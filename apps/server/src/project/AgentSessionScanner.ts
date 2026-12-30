@@ -47,6 +47,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import { CLAUDE_T3_ENTRYPOINT } from "../provider/Drivers/ClaudeHome.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -221,6 +222,7 @@ const selectTranscriptPath = createTranscriptJsonSelector(TranscriptRecord);
 const selectCwdPath = createTranscriptJsonSelector(
   Schema.Struct({
     cwd: Schema.String,
+    entrypoint: Schema.String,
     type: Schema.String,
     payload: Schema.Struct({
       cwd: Schema.String,
@@ -1075,8 +1077,8 @@ const metadataRecordDecoder = new TextDecoder();
 
 /**
  * Parses a short complete metadata record natively when the streaming reader would see the
- * same value, or returns undefined to defer to it. Escapes, a repeated cwd key and
- * `__proto__` are the cases where the two can disagree.
+ * same value, or returns undefined to defer to it. Escapes, a repeated cwd or entrypoint key
+ * and `__proto__` are the cases where the two can disagree.
  */
 function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown } | undefined {
   if (bytes.byteLength > MAX_NATIVE_METADATA_RECORD_BYTES) return undefined;
@@ -1087,11 +1089,15 @@ function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown 
     }
   }
   const text = metadataRecordDecoder.decode(bytes);
-  const cwdKey = text.indexOf('"cwd"');
+  const repeatsKey = (key: string) => {
+    const first = text.indexOf(key);
+    return first !== -1 && text.includes(key, first + 1);
+  };
   if (
     text.includes("\\u") ||
     text.includes('"__proto__"') ||
-    (cwdKey !== -1 && text.includes('"cwd"', cwdKey + 1))
+    repeatsKey('"cwd"') ||
+    repeatsKey('"entrypoint"')
   ) {
     return undefined;
   }
@@ -1100,6 +1106,11 @@ function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown 
   } catch {
     return undefined;
   }
+}
+
+// A session T3 Code started is a thread already, so it is neither counted nor offered.
+function cwdUnlessT3Owned(source: AgentSessionSource, cwd: string, entrypoint: unknown) {
+  return source === "claudeAgent" && entrypoint === CLAUDE_T3_ENTRYPOINT ? false : cwd;
 }
 
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
@@ -1111,7 +1122,7 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
     return record.type === "session" ? nonBlankCwd(record.cwd) : null;
   }
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
-    return record.cwd;
+    return cwdUnlessT3Owned(source, record.cwd, record.entrypoint);
   }
   const payload = record.payload;
   if (typeof payload === "object" && payload !== null) {
@@ -1556,8 +1567,13 @@ export const make = Effect.gen(function* () {
   const readCwd = Effect.fn("AgentSessionScanner.readCwd")(function* (
     source: AgentSessionSource,
     transcript: TranscriptCandidate,
-    budget: MetadataReadBudget,
+    scanBudget: MetadataReadBudget,
+    originBudget: MetadataReadBudget,
   ) {
+    let budget = scanBudget;
+    // A Claude cwd whose record may still name T3 Code as its origin. It stands when the rest
+    // of the record cannot be read.
+    let provisionalCwd: string | null = null;
     if (transcript.identity.size === 0) return null;
     if (
       budget.bytesRemaining === 0 ||
@@ -1587,15 +1603,16 @@ export const make = Effect.gen(function* () {
                 });
               }
             };
-            // Claude writes cwd before message, so a record with a large image need not be read to its end.
+            // Returning early spares reading the rest of a record, such as an image.
             // Pi uses a small header, which must be complete before its cwd is trusted.
             let topLevelCwd: string | null = null;
+            let topLevelEntrypoint: string | null = null;
             const createReader = () =>
               createTranscriptJsonReader(reserveSelected, selectCwdPath, {
                 onTopLevelString: (key, value) => {
-                  if (source !== "pi" && key === "cwd" && value.trim().length > 0) {
-                    topLevelCwd ??= value;
-                  }
+                  if (source === "pi") return;
+                  if (key === "cwd" && value.trim().length > 0) topLevelCwd ??= value;
+                  else if (key === "entrypoint") topLevelEntrypoint ??= value;
                 },
               });
             const createRecordReader = () => ({
@@ -1626,6 +1643,7 @@ export const make = Effect.gen(function* () {
               record = undefined;
               recordStarted = false;
               selectedBytes = 0;
+              topLevelEntrypoint = null;
               return extractCwd(value, source);
             };
             const scanChunk = (chunk: Uint8Array): string | false | null | undefined => {
@@ -1649,7 +1667,14 @@ export const make = Effect.gen(function* () {
                   record.reader.write(
                     record.decoder.decode(chunk.subarray(start, end), { stream: true }),
                   );
-                  if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
+                  if (topLevelCwd !== null) {
+                    if (provisionalCwd === null && !reserveRecord()) return null;
+                    if (source !== "claudeAgent" || topLevelEntrypoint !== null || newline !== -1) {
+                      return cwdUnlessT3Owned(source, topLevelCwd, topLevelEntrypoint);
+                    }
+                    provisionalCwd = topLevelCwd;
+                    budget = originBudget;
+                  }
                 }
                 if (newline === -1) return undefined;
                 if (!reserveRecord()) return null;
@@ -1699,7 +1724,10 @@ export const make = Effect.gen(function* () {
           }),
         ),
       ),
-    ).pipe(Effect.orElseSucceed(() => null));
+    ).pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.map((cwd) => cwd ?? provisionalCwd),
+    );
   });
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
@@ -2219,6 +2247,7 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
     budget: MetadataReadBudget,
+    originBudget: MetadataReadBudget,
     importedByFile: ReadonlyMap<
       string,
       ReadonlyArray<{ readonly cwd: string; readonly source: AgentSessionImportSource }>
@@ -2258,18 +2287,28 @@ export const make = Effect.gen(function* () {
     });
 
     for (const candidate of transcripts) {
-      // Unchanged imported transcripts keep their import cwd, so they never spend the read budget.
+      // Unchanged imported transcripts keep their import cwd, so they never spend the scan's read budget.
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
-      const rolloutCwd =
-        (source === "codex"
+      const importedCwd = (
+        source === "codex"
           ? undefined
           : importedByFile.get(`${candidate.providerInstanceId}\0${candidate.filePath}`)
-        )?.find(
-          (imported) =>
-            imported.source.provider === source &&
-            sameTranscriptIdentity(imported.source, candidate.identity),
-        )?.cwd ?? (yield* readCwd(source, candidate, budget));
+      )?.find(
+        (imported) =>
+          imported.source.provider === source &&
+          sameTranscriptIdentity(imported.source, candidate.identity),
+      )?.cwd;
+      // T3 Code's own Claude sessions could be imported before they were left out. Reads that only
+      // look for the origin have their own budget, so they never keep the scan from older transcripts.
+      if (
+        importedCwd !== undefined &&
+        source === "claudeAgent" &&
+        (yield* readCwd(source, candidate, originBudget, originBudget)) === false
+      ) {
+        continue;
+      }
+      const rolloutCwd = importedCwd ?? (yield* readCwd(source, candidate, budget, originBudget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const transcript = yield* withDesktopProjectRoots(candidate, rolloutCwd);
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
@@ -2471,16 +2510,18 @@ export const make = Effect.gen(function* () {
         truncated = true;
       }
       const selectedTranscripts = selectMetadataTranscripts(transcriptCandidates);
-      const metadataBudget: MetadataReadBudget = {
+      const makeMetadataBudget = (): MetadataReadBudget => ({
         bytesRemaining: MAX_METADATA_BYTES_PER_SOURCE,
         operationsRemaining: MAX_METADATA_OPERATIONS_PER_SOURCE,
         recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
         truncated: false,
-      };
+      });
+      const metadataBudget = makeMetadataBudget();
       const candidates = yield* groupTranscriptsByCwd(
         source,
         selectedTranscripts,
         metadataBudget,
+        makeMetadataBudget(),
         importedByFile,
       );
       return { candidates, truncated, metadataTruncated: metadataBudget.truncated };
