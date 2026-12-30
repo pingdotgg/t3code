@@ -286,6 +286,10 @@ ${script}`,
       env: {
         ...process.env,
         HOME: home,
+        T3CODE_HOME: "",
+        XDG_CONFIG_HOME: "",
+        XDG_RUNTIME_DIR: home,
+        DBUS_SESSION_BUS_ADDRESS: "",
         PATH: `${bin}:/usr/bin:/bin`,
         TEST_REAL_NODE: process.execPath,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
@@ -309,10 +313,12 @@ ${script}`,
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
+    const { serverHome: _, ...output } =
+      result.status === 0 ? JSON.parse(result.stdout.trim()) : { serverHome: undefined };
     return {
       status: result.status,
       stderr: result.stderr,
-      output: result.status === 0 ? JSON.parse(result.stdout.trim()) : undefined,
+      output: result.status === 0 ? output : undefined,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),
       now: Number(NodeFS.readFileSync(NodePath.join(home, "clock"), "utf8")),
       markerExists: NodeFS.existsSync(markerPath),

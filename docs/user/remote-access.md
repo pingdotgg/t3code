@@ -72,8 +72,9 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `runtime` in the T3 home (`~/.t3` by default) on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
 
+- T3 Code uses a custom T3 home on the host when `T3CODE_HOME` is set in a non-interactive login shell or the [background service](./background-service.md) was installed with it. If only `~/.t3` has T3 Code data, it keeps using `~/.t3`.
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `t3 auth session revoke <id>`.

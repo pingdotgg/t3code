@@ -216,6 +216,7 @@ const RemoteLaunchResult = Schema.Struct({
   remotePort: Schema.Number,
   remoteHost: Schema.optional(Schema.Literals(["127.0.0.1", "::1"])),
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
+  serverHome: Schema.optional(Schema.StringFromHex),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -694,13 +695,18 @@ fi
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
-T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+# Launch and pairing write this script to <T3 home>/ssh-launch/<key>/.
+case "$0" in
+  */ssh-launch/*) T3_VERSIONS_DIR="\${0%/ssh-launch/*}/runtime/versions" ;;
+  *) T3_VERSIONS_DIR="$HOME/.t3/runtime/versions" ;;
+esac
+T3_RUNTIME_DIR="$T3_VERSIONS_DIR/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
 if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
-mkdir -p "$HOME/.t3/runtime/versions"
-T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+mkdir -p "$T3_VERSIONS_DIR"
+T3_LOCK="$T3_VERSIONS_DIR/.$T3_ARCHIVE_VERSION.install.lock"
 T3_STAGING=
 ${REMOTE_LOCK_SCRIPT}
 t3_cleanup_install() {
@@ -723,7 +729,7 @@ if ! t3_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
-  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  T3_STAGING="$(mktemp -d "$T3_VERSIONS_DIR/.staging-XXXXXX")"
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
@@ -802,10 +808,82 @@ managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
-// NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
+// Follows T3CODE_HOME, then the installed background service's unit (bootService.ts), because a
+// non-interactive shell often skips the profile line that exports it. Older launchers always
+// used ~/.t3, so it still wins while it alone holds data.
+const REMOTE_T3_HOME_SCRIPT = `# The systemd user manager can have a config directory that this shell does not know.
+# Matches systemdUnitDirectoryOf (serviceProtocol.ts).
+manager_unit_dir() {
+  command -v busctl >/dev/null 2>&1 || return 0
+  XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" timeout -k 1 5 \\
+    busctl --user --json=short get-property org.freedesktop.systemd1 /org/freedesktop/systemd1 \\
+    org.freedesktop.systemd1.Manager UnitPath </dev/null 2>/dev/null |
+    awk -F'"' '{
+      for (i = 1; i <= NF; i++) listed[$i] = 1
+      for (i = 1; i <= NF; i++) {
+        dir = $i
+        if (dir ~ /^\\/.*\\/systemd\\/user\\.control$/ && sub(/\\.control$/, "", dir) && dir in listed) {
+          print dir
+          exit
+        }
+      }
+    }' 2>/dev/null || true
+}
+read_service_home() {
+  [ -r "$1" ] || return 1
+  sed -n -e '/^Environment=T3CODE_HOME=/{
+      s///
+      /^".*"$/{
+        s/^"\\(.*\\)"$/\\1/
+        s/\\\\\\(["\\\\]\\)/\\1/g
+      }
+      s/%%/%/g
+      p
+    }' -e '/<key>T3CODE_HOME<\\/key>/{
+      n
+      s/^[[:space:]]*<string>\\(.*\\)<\\/string>.*$/\\1/
+      s/&lt;/</g
+      s/&gt;/>/g
+      s/&amp;/\\&/g
+      p
+    }' "$1"
+}
+service_home() {
+  for UNIT_FILE in "\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/t3code.service" \\
+    "$HOME/.config/systemd/user/t3code.service" \\
+    "$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"; do
+    if read_service_home "$UNIT_FILE"; then return; fi
+  done
+  read_service_home "$(manager_unit_dir)/t3code.service" || true
+}
+CUSTOM_HOME="\${T3CODE_HOME:-}"
+CUSTOM_HOME="\${CUSTOM_HOME#"\${CUSTOM_HOME%%[![:space:]]*}"}"
+CUSTOM_HOME="\${CUSTOM_HOME%"\${CUSTOM_HOME##*[![:space:]]}"}"
+[ -n "$CUSTOM_HOME" ] || CUSTOM_HOME="$(service_home)"
+case "$CUSTOM_HOME" in
+  "") CUSTOM_HOME="$HOME/.t3" ;;
+  "~") CUSTOM_HOME="$HOME" ;;
+  "~/"*) CUSTOM_HOME="$HOME/\${CUSTOM_HOME#"~/"}" ;;
+  /*) ;;
+  *) CUSTOM_HOME="$HOME/$CUSTOM_HOME" ;;
+esac
+while [ "$CUSTOM_HOME" != / ] && [ "$CUSTOM_HOME" != "\${CUSTOM_HOME%/}" ]; do CUSTOM_HOME="\${CUSTOM_HOME%/}"; done
+DEFAULT_SERVER_HOME="$HOME/.t3"
+if [ -d "$CUSTOM_HOME/userdata" ] || [ ! -d "$HOME/.t3/userdata" ]; then
+  DEFAULT_SERVER_HOME="$CUSTOM_HOME"
+fi`;
+
+// Pairing, stop and log reading take the home their launch reported: a service installed since
+// then would change the choice. Without a report, as after an app restart, they choose again.
+const remoteT3HomeScript = (serverHome?: string) =>
+  serverHome === undefined
+    ? REMOTE_T3_HOME_SCRIPT
+    : `DEFAULT_SERVER_HOME=${shellSingleQuote(serverHome)}`;
+
+// NFS-shared homes can link the T3 home to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
-  (cd "$HOME" && mkdir -p "$(readlink .t3)")
+const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$DEFAULT_SERVER_HOME" ] && [ ! -e "$DEFAULT_SERVER_HOME" ]; then
+  (cd "$(dirname "$DEFAULT_SERVER_HOME")" && mkdir -p "$(readlink "$DEFAULT_SERVER_HOME")")
 fi`;
 
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
@@ -816,8 +894,8 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
-STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+@@T3_HOME_SCRIPT@@
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
@@ -1326,14 +1404,16 @@ REMOTE_HOST_FIELD=""
 if [ "$REMOTE_HOST" = "::1" ]; then
   REMOTE_HOST_FIELD='"remoteHost":"::1",'
 fi
-printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}"
+SERVER_HOME_HEX="$(printf '%s' "$DEFAULT_SERVER_HOME" | od -An -v -tx1 | tr -d ' \\n')"
+printf '{"remotePort":%s,%s"serverKind":"%s","serverHome":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}" "$SERVER_HOME_HEX"
 exit 0
 }
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
@@ -1346,7 +1426,9 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
@@ -1378,7 +1460,9 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_KEY="@@T3_STATE_KEY@@"
+@@T3_HOME_SCRIPT@@
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1458,6 +1542,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
     T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T3_HOME_SCRIPT: REMOTE_T3_HOME_SCRIPT,
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
     T3_REMOTE_PORT_SCAN_WINDOW: String(REMOTE_PORT_SCAN_WINDOW),
@@ -1472,9 +1557,14 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
   });
 }
 
-function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOptions): string {
+function buildRemotePairingScript(
+  stateKey: string,
+  input?: RemoteT3RunnerOptions,
+  serverHome?: string,
+): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
     T3_STATE_KEY: stateKey,
+    T3_HOME_SCRIPT: remoteT3HomeScript(serverHome),
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
   });
@@ -1484,17 +1574,23 @@ function buildRemotePairingScript(stateKey: string, input?: RemoteT3RunnerOption
 const validLauncherId = (launcherId: string | null | undefined) =>
   typeof launcherId === "string" && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
 
-function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
+function buildRemoteStopScript(
+  stateKey: string,
+  launcherId: string | null,
+  serverHome?: string,
+): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
     T3_STATE_KEY: stateKey,
     T3_LAUNCHER_ID: launcherId ?? "",
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
+    T3_HOME_SCRIPT: remoteT3HomeScript(serverHome),
   });
 }
 
-function buildRemoteLogTailScript(stateKey: string): string {
+function buildRemoteLogTailScript(stateKey: string, serverHome?: string): string {
   return applyScriptPlaceholders(REMOTE_LOG_TAIL_SCRIPT, {
     T3_STATE_KEY: stateKey,
+    T3_HOME_SCRIPT: remoteT3HomeScript(serverHome),
   });
 }
 
@@ -1519,6 +1615,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       readonly remotePort: number;
       readonly remoteHost: "127.0.0.1" | "::1";
       readonly remoteServerKind: "external" | "managed" | null;
+      readonly serverHome?: string;
     },
     SshCommandError | SshInvalidTargetError | SshLaunchError,
     ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
@@ -1574,6 +1671,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       remotePort: parsed.remotePort,
       remoteHost: parsed.remoteHost ?? "127.0.0.1",
       remoteServerKind: parsed.serverKind ?? null,
+      ...(parsed.serverHome === undefined ? {} : { serverHome: parsed.serverHome }),
     };
   },
 );
@@ -1582,6 +1680,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
   runner?: RemoteT3RunnerOptions,
+  serverHome?: string,
 ): Effect.fn.Return<
   {
     readonly credential: string;
@@ -1596,7 +1695,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   });
   const result = yield* runSshCommand(target, {
     remoteCommandArgs: remoteLoginShellArgs(),
-    stdin: buildRemotePairingScript(stateKey, runner),
+    stdin: buildRemotePairingScript(stateKey, runner, serverHome),
     ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1633,10 +1732,15 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   };
 });
 
+/** Stop and log reading need the login profile only to find a T3CODE_HOME it sets. */
+const remoteKnownHomeShellArgs = (serverHome: string | undefined) =>
+  serverHome === undefined ? remoteLoginShellArgs() : ["sh", "-s"];
+
 const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
   launcherId?: string | null,
+  serverHome?: string,
 ): Effect.fn.Return<
   void,
   SshCommandError | SshInvalidTargetError,
@@ -1648,8 +1752,8 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     stateKey,
   });
   yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
+    remoteCommandArgs: remoteKnownHomeShellArgs(serverHome),
+    stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId), serverHome),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1663,14 +1767,15 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
 const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
+  serverHome?: string,
 ): Effect.fn.Return<
   string,
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
 > {
   const result = yield* runSshCommand(target, {
-    remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
+    remoteCommandArgs: remoteKnownHomeShellArgs(serverHome),
+    stdin: buildRemoteLogTailScript(yield* remoteStateKey(target), serverHome),
     timeoutMs: 10_000,
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1798,6 +1903,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
   readonly remoteServerKind: "external" | "managed" | null;
+  readonly serverHome: string | undefined;
   readonly scope: Scope.Closeable;
 }): Effect.fn.Return<
   SshTunnelEntry,
@@ -2036,7 +2142,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
         const remoteLogTailExit = yield* Effect.exit(
-          readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
+          readRemoteServerLogTail(input.resolvedTarget, input.authOptions, input.serverHome),
         );
         const processRunning = Exit.isSuccess(processRunningExit) ? processRunningExit.value : null;
         const localPortAvailable = Exit.isSuccess(localPortAvailableExit)
@@ -2086,6 +2192,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const managerScope = yield* Scope.Scope;
   const tunnels = new Map<string, SshTunnelEntry>();
   const preferredPorts = new Map<string, number>();
+  /** Kept until a stop succeeds, so retrying a failed stop still looks in the launch's home. */
+  const serverHomes = new Map<string, string | undefined>();
   const tunnelClaims = new Map<string, SshTunnelEntry>();
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
@@ -2295,6 +2403,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       operation: (authOptions) =>
         launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
     });
+    serverHomes.set(input.key, remoteLaunch.serverHome);
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2328,6 +2437,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             authOptions,
             controlPath,
             remoteServerKind: remoteLaunch.remoteServerKind,
+            serverHome: remoteLaunch.serverHome,
             scope: entryScope,
           });
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
@@ -2391,6 +2501,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 interactiveAuth: true,
               },
           launcherId,
+          remoteLaunch.serverHome,
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawnerService),
           Effect.provideService(Digest.Digest, digestService),
@@ -2566,7 +2677,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
               key,
               target: entry.target,
               operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner),
+                issueRemotePairingToken(entry.target, authOptions, runner, serverHomes.get(key)),
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) && claim !== undefined
@@ -2631,8 +2742,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         yield* runWithSshAuth({
           key,
           target: resolvedTarget,
-          operation: (authOptions) => stopRemoteServer(resolvedTarget, authOptions, launcherId),
+          operation: (authOptions) =>
+            stopRemoteServer(resolvedTarget, authOptions, launcherId, serverHomes.get(key)),
         });
+        serverHomes.delete(key);
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {
           ...sshTargetLogFields(resolvedTarget),
           key,

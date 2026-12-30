@@ -108,6 +108,9 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
+// Test shells set XDG_RUNTIME_DIR to a scratch directory: over the real user bus the scripts
+// could find the background service of whoever runs the tests, and its T3 home.
+
 // The launch's POSIX bootstrap without the account login shell around it, so the
 // test machine's login profile cannot move HOME.
 const launchStateKey = (command: ChildProcess.Command) =>
@@ -899,7 +902,7 @@ describe("ssh tunnel scripts", () => {
               }
               return tunnel;
             }
-            if (args.includes("-c")) {
+            if (launchStateKey(command) !== undefined) {
               if (isTarget) {
                 launches += 1;
                 remoteRunning = true;
@@ -1107,14 +1110,19 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
         const stateKey = launchStateKey(command);
-        const remoteArgs =
-          stateKey === undefined
-            ? command.args.slice(command.args.indexOf("--") + 2)
-            : ["sh", "-s", "--", ...stateKey.split(" ")];
+        const remoteArgs = [
+          "sh",
+          "-s",
+          ...(stateKey === undefined ? [] : ["--", ...stateKey.split(" ")]),
+        ];
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: {
+              PATH: `${home}/bin:${process.env.PATH ?? ""}`,
+              HOME: home,
+              XDG_RUNTIME_DIR: home,
+            },
             extendEnv: false,
           }),
         );
@@ -1179,19 +1187,43 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.live("adopts a running server bound to IPv6 loopback", () =>
+  it.live.each([
+    ["::1", "the default T3 home"],
+    ["127.0.0.1", "the background service's T3 home"],
+    ["127.0.0.1", "a T3 home only the systemd manager's unit names, beside data in ~/.t3"],
+  ] as const)("adopts a running server bound to %s in %s", ([host, homeKind]) =>
     Effect.gen(function* () {
-      const { home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      let t3Home = `${home}/.t3`;
+      if (homeKind !== "the default T3 home") {
+        t3Home = `${home}/T3 "data"\t100%`;
+        let unitDir = `${home}/.config/systemd/user`;
+        if (homeKind !== "the background service's T3 home") {
+          unitDir = `${home}/manager config/systemd/user`;
+          yield* fs.makeDirectory(`${home}/.t3/userdata`, { recursive: true });
+          yield* fs.makeDirectory(`${home}/bin`);
+          yield* fs.writeFileString(
+            `${home}/bin/busctl`,
+            `#!/bin/sh\necho '{"type":"as","data":["${unitDir}.control","${unitDir}"]}'\n`,
+            { mode: 0o755 },
+          );
+        }
+        yield* fs.makeDirectory(unitDir, { recursive: true });
+        yield* fs.writeFileString(
+          `${unitDir}/t3code.service`,
+          `[Service]\nEnvironment=T3CODE_HOME="${home}/T3 \\"data\\"\t100%%"\n`,
+        );
+      }
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const external = yield* realSpawner.spawn(
         ChildProcess.make("node", [
           fakeServer,
           "--host",
-          "::1",
+          host,
           "--port",
           "0",
           "--base-dir",
-          `${home}/.t3`,
+          t3Home,
         ]),
       );
       const externalPort = Number(
@@ -1222,7 +1254,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
-      assert.equal(result.remoteHost, "::1");
+      assert.equal(result.remoteHost, host);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -1422,7 +1454,10 @@ const canBind = (port) =>
       // Effect kills a detached command's process group on nonzero exit. A failed SSH
       // command cannot signal the server on the other machine.
       const child = yield* spawner.spawn(
-        ChildProcess.make("sh", args, { env: { HOME: home }, detached: false }),
+        ChildProcess.make("sh", args, {
+          env: { HOME: home, XDG_RUNTIME_DIR: home },
+          detached: false,
+        }),
       );
       const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
         stream.pipe(Stream.decodeText(), Stream.mkString);
@@ -1830,11 +1865,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
           return realSpawner.spawn(command);
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
-        const [remote = "sh", ...remoteArgs] = command.args.slice(command.args.indexOf("--") + 2);
         return realSpawner.spawn(
-          ChildProcess.make(remote as string, remoteArgs, {
+          ChildProcess.make("sh", ["-s"], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, XDG_RUNTIME_DIR: home },
             extendEnv: false,
           }),
         );
