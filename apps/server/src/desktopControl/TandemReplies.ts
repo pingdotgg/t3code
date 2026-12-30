@@ -32,7 +32,10 @@ export const make = Effect.gen(function* () {
   });
   /** How many of those the model was told of. */
   const known = yield* Ref.make(0);
-  /** What the last reply of each answered: the words up to here, and the news by then. */
+  /**
+   * What the last reply of each answered: the words up to here, or beside a call this many typed
+   * messages, as those move while the user speaks. And the news by then.
+   */
   const answered = yield* Ref.make<
     ReadonlyMap<Answers, { readonly words: number; readonly news: number }>
   >(new Map());
@@ -45,7 +48,11 @@ export const make = Effect.gen(function* () {
     newsCame: Ref.update(news, (count) => count + 1),
     /** The words from here on changed. */
     rewritten: (from: number) =>
-      Ref.update(answered, (all) => new Map([...all].filter(([, { words }]) => words <= from))),
+      Ref.update(
+        answered,
+        (all) =>
+          new Map([...all].filter(([answers, { words }]) => answers === "beside" || words <= from)),
+      ),
     telling: (threadId: ThreadId, text: string) =>
       Ref.update(spoken, ({ count }) => ({ count: count + 1, threadId, text })),
     /** The model hears of all that was said, with the next news or as a line of the talk. */
@@ -56,7 +63,7 @@ export const make = Effect.gen(function* () {
       Effect.map(Ref.get(last), (one) =>
         one !== undefined && one.at > since ? one.text : undefined,
       ),
-    /** Whether to say a reply that read `words` words, or else what was being said instead. */
+    /** Whether to say a reply that read this far (as in `answered`), or else what was being said instead. */
     judge: Effect.fnUntraced(function* (
       text: string,
       words: number,

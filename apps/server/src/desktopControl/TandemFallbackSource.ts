@@ -95,6 +95,12 @@ class FallbackError extends Schema.TaggedError<FallbackError>()("TandemFallbackE
   reason: Schema.String,
 }) {}
 
+export type OpenedChat = Effect.Effect<
+  UnsavedChat,
+  FallbackError | NoFallbackModelError | TextGenerationError,
+  Scope.Scope
+>;
+
 export class TandemFallback extends Context.Service<
   TandemFallback,
   {
@@ -106,17 +112,17 @@ export class TandemFallback extends Context.Service<
       situation: (fresh: boolean) => Effect.Effect<Situation>,
       decide: (answer: Answer) => Effect.Effect<void>,
     ) => Effect.Effect<DecisionSource, never, Scope.Scope>;
+    /** A chat of its own with the same fast model. */
+    readonly chat: (instructions: string) => OpenedChat;
   }
 >()("t3/desktopControl/TandemFallbackSource/TandemFallback") {}
 
 /** Decides with the chat `openChat` gives, opening another when it goes stale. */
 export const make = (
-  openChat: Effect.Effect<
-    UnsavedChat,
-    FallbackError | NoFallbackModelError | TextGenerationError,
-    Scope.Scope
-  >,
+  openChat: (instructions: string) => OpenedChat,
   hasModel: Effect.Effect<boolean>,
+  /** What its own chat goes by, read as one opens. */
+  rules: Effect.Effect<string>,
 ) => {
   const open: TandemFallback["Service"]["open"] = Effect.fn("TandemFallback.open")(
     function* (situation, decide) {
@@ -161,7 +167,8 @@ export const make = (
 
       /** Talks to one provider process until it is stale, idle or gone. */
       const conversation = Effect.gen(function* () {
-        const chat = yield* openChat.pipe(
+        const chat = yield* rules.pipe(
+          Effect.flatMap(openChat),
           Effect.timeoutOrElse({
             duration: TOO_SLOW_TO_START,
             orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
@@ -239,7 +246,7 @@ export const make = (
     },
   );
 
-  return TandemFallback.of({ open });
+  return TandemFallback.of({ open, chat: openChat });
 };
 
 const makeLive = Effect.gen(function* () {
@@ -285,12 +292,12 @@ const makeLive = Effect.gen(function* () {
     }
     return undefined;
   });
-  const openChat = Effect.gen(function* () {
+  const openChat = Effect.fn("TandemFallback.openChat")(function* (instructions: string) {
     const found = yield* best;
     if (found === undefined) return yield* new NoFallbackModelError();
     return yield* found.open({
       modelSelection: found.modelSelection,
-      instructions: fallbackInstructions(yield* ServerSettings.problemReportsOn(settings)),
+      instructions,
     });
   });
 
@@ -298,6 +305,7 @@ const makeLive = Effect.gen(function* () {
   return make(
     openChat,
     Effect.map(best, (found) => found !== undefined),
+    Effect.map(ServerSettings.problemReportsOn(settings), fallbackInstructions),
   );
 });
 

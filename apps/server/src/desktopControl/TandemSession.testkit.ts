@@ -82,6 +82,7 @@ export const makeSession = (
             events: Stream.fromQueue(threadEvents),
           }),
           Layer.succeed(TandemFallbackSource.TandemFallback, {
+            chat: () => Effect.die("Only a yes from the call is asked about."),
             open: (situation, decide) =>
               Deferred.succeed(decider, decide).pipe(
                 Effect.as({

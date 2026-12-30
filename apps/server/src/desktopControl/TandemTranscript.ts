@@ -23,6 +23,8 @@ export interface Transcript {
   /** How many older words were let go. */
   readonly dropped: number;
   readonly words: ReadonlyArray<Word>;
+  /** Words before this one are only left for a question about them, and approve nothing else. */
+  readonly past?: number;
 }
 
 export const EMPTY_TRANSCRIPT: Transcript = { rev: 0, dropped: 0, words: [] };
@@ -69,6 +71,8 @@ export const hear = (
     readonly settled?: number | undefined;
     /** The utterance with this word stays, however old, as nobody has read it yet. */
     readonly keep?: number | undefined;
+    /** So does the one with this word, but only for the question about it. */
+    readonly asked?: number | undefined;
   },
 ): Heard => {
   const first = transcript.words.findIndex((word) => word.source === input.id);
@@ -129,12 +133,17 @@ export const hear = (
       word.at > input.at - WINDOW_MS ||
       transcript.dropped + index >= keep,
   );
-  const drop = Math.max(0, stale);
+  const past = transcript.dropped + Math.max(0, stale);
+  const dropped = Math.max(
+    transcript.dropped,
+    Math.min(past, utteranceOf(transcript, input.asked)),
+  );
   return {
     transcript: {
       rev: changed ? transcript.rev + 1 : transcript.rev,
-      dropped: transcript.dropped + drop,
-      words: all.slice(drop),
+      dropped,
+      words: all.slice(dropped - transcript.dropped),
+      past: Math.max(past, transcript.past ?? 0),
     },
     changedFrom: changed ? transcript.dropped + begin + kept : null,
     cutFrom,
@@ -145,13 +154,20 @@ export const hear = (
 
 export const wordCount = (transcript: Transcript) => transcript.dropped + transcript.words.length;
 
-/** How many of the first `within` words there are up to the last one that was typed, or said. */
-export const wordsTo = ({ dropped, words }: Transcript, within: number, typed: boolean) =>
+/** How many of the first `within` words there are up to the last one that was said. */
+export const saidTo = ({ dropped, words }: Transcript, within: number) =>
   dropped +
   words
     .slice(0, Math.max(0, within - dropped))
-    .findLastIndex(({ source }) => source.startsWith("typed:") === typed) +
+    .findLastIndex(({ source }) => !source.startsWith("typed:")) +
   1;
+
+/** Without the words that are only left for a question. */
+export const withoutPast = ({ past = 0, ...transcript }: Transcript): Transcript => ({
+  ...transcript,
+  dropped: Math.max(past, transcript.dropped),
+  words: transcript.words.slice(Math.max(0, past - transcript.dropped)),
+});
 
 /** Lets go of every word without losing count. */
 export const withoutWords = (transcript: Transcript): Transcript => ({
@@ -169,6 +185,17 @@ export const endOf = ({ dropped, words }: Transcript, index: number) => {
   if (word === undefined) return "lost";
   if (word.end !== "heard") return word.end ?? "open";
   return dropped + words.findLastIndex(({ source }) => source === word.source) + 1;
+};
+
+/** All that was said from the start of the utterance with word `index` on. */
+export const saidFrom = ({ dropped, words }: Transcript, index: number) => {
+  const source = words[index - dropped]?.source;
+  const first = words.findIndex((word) => word.source === source);
+  return words
+    .slice(first === -1 ? words.length : first)
+    .filter((word) => !word.source.startsWith("typed:"))
+    .map(({ text }) => text)
+    .join(" ");
 };
 
 /** Nobody will hear how the utterance that is still open ends. */

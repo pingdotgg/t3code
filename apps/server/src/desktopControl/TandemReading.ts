@@ -47,6 +47,8 @@ export interface Asked extends Basis {
   readonly about: "all" | "typed" | "news";
   /** The last Stop before it. */
   readonly stoppedAt: number;
+  /** How many messages had been typed. */
+  readonly typedCount: number;
   readonly knows: Knows;
 }
 

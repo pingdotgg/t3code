@@ -317,7 +317,9 @@ before the handler):
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
   both sent without a question. A spoken yes answers what was asked for before it, so it uses up
-  everything said until that step. The question is never dropped, and no list of words decides it, so it works in any language.
+  everything said until that step. Words that answered one of two questions don't answer the other in
+  a later decision, so after "send both" the second may wait on with its card, unless one decision
+  approves both. The question is never dropped, and no list of words decides it, so it works in any language.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
@@ -350,7 +352,9 @@ before the handler):
   words. The words of the yes before it stay used up. The question stays open
   meanwhile, and is all that is left when the end is never heard, the answer can't be read, or
   Tandem falls asleep. An approval that the model calls an instruction follows this rule too when
-  its step already waited for an answer: a "yes" is sometimes called one. A typed yes is finished
+  its step already waited for an answer: a "yes" is sometimes called one. A waiting step of the same
+  kind in that bubble is enough, as one decision can replace the step and approve it. A yes that was
+  used approves no second step either way, whatever either is called. A typed yes is finished
   already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
 - **An instruction on tentative words waits** until those settle, and is dropped if they change.
@@ -379,7 +383,25 @@ before the handler):
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
   helper crash, once something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
-  from the fallback, by when the words were spoken, not when they arrived.
+  from the fallback, by when the words were spoken, not when they arrived. One thing is added for
+  the call.
+- **On the call, a yes to a step that already waited is asked about first.** The call's model reads
+  "yes, dinner at six is fine" as an answer to Tandem. So once the sentence has ended, a fast model on
+  the subscription gets the step and that one sentence, and says whether it was meant for the step
+  (`TandemYesQuestion.ts`). That goes for every approval of a step that waited when the words were
+  read, also one the call names an instruction: that label would let it out before the sentence ends.
+  It goes for one in a slip or on a start too, and for a step of the same kind in another bubble, as
+  the call can replace the waiting step by a new bubble's. That can take it two decisions, so a step
+  that waited when the quoted words were said counts as well, though it is gone. With no step of that
+  kind waiting then or now, a clear instruction isn't asked about. The question takes about a second and
+  holds up nothing else. When its answer comes, the approval counts only if the step still waits
+  unchanged, there was no Stop and the words weren't rewritten. If the user said more meanwhile, in that
+  sentence or a new one, it is asked about again with all of it, one question at a time. So while
+  people keep talking the step waits for a lull as long as a question, since a "no" may be in what
+  nobody has judged yet; the words of the yes are kept until then, however old they get, but past the
+  half minute they approve nothing else. A bubble merged meanwhile takes its question along. A chat that ended since it was started is replaced once. After "other", an answer nobody can read or no
+  answer at all, the step waits on with its card, and there is no timeout. After "other" the same
+  sentence can't approve it again. The user can then say yes again.
 
 **Proposals, not decided:**
 
@@ -746,7 +768,8 @@ bubble supersedes the older one:
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
 - a `reply` is said only when it read words that no earlier `reply` had, or news since. What counts
   is how far it read, not what the words are, and rewritten words count as new. Beside a call the
-  fallback answers what is typed, so each of the two is held only against its own replies. A `reply`
+  fallback answers what is typed, so each of the two is held only against its own replies, and the
+  fallback's by how many messages were typed: the words said meanwhile move them. A `reply`
   the model was still thinking of when a bubble began to speak isn't said: the model hears what the
   bubble said, and is asked again. The next question holds the last `reply`, so that the model
   doesn't give it again once the rest of the words come;

@@ -55,10 +55,10 @@ const WORD_MS = 400;
 const FINAL_AFTER_MS = 700;
 const BUBBLE_WORKS_MS = 25_000;
 
-const openChat = Effect.gen(function* () {
+const openChat = Effect.fnUntraced(function* (instructions: string) {
   const selection = {
     modelSelection: { instanceId: ProviderInstanceId.make("eval"), model: flags.model },
-    instructions: fallbackInstructions(true),
+    instructions,
   };
   const open = flags.model.startsWith("claude")
     ? yield* makeClaudeUnsavedChat(
@@ -76,7 +76,7 @@ const runCases = Effect.gen(function* () {
   for (const one of CASES.filter(({ id }) => wanted === undefined || wanted.includes(id))) {
     for (let sample = 1; sample <= samples; sample++) {
       const row = yield* Effect.gen(function* () {
-        const chat = yield* openChat;
+        const chat = yield* openChat(fallbackInstructions(true));
         const text = yield* chat.ask(
           askText({
             board: {
@@ -125,26 +125,28 @@ const speak = Effect.fn("speak")(function* (run: number) {
   const events = yield* PubSub.unbounded<TandemBubbles.BubbleEvent>();
   const finished = yield* Queue.unbounded<{ readonly threadId: ThreadId; readonly goal: string }>();
   const goals = new Map<string, string>();
-  const services = yield* Effect.context<Effect.Services<typeof openChat>>();
+  const services = yield* Effect.context<Effect.Services<ReturnType<typeof openChat>>>();
   const scope = yield* Effect.scope;
 
   let requests = 0;
   const source = TandemFallbackSource.make(
-    openChat.pipe(
-      Effect.map((chat): UnsavedChat => ({
-        ask: Effect.fnUntraced(function* (text) {
-          requests += 1;
-          const start = yield* at;
-          const answer = yield* chat
-            .ask(text)
-            .pipe(Effect.onInterrupt(() => note("cut off the model")));
-          asks.push({ at: start, tookMs: (yield* at) - start, text: answer });
-          return answer;
-        }),
-      })),
-      Effect.provideContext(services),
-    ),
+    (instructions) =>
+      openChat(instructions).pipe(
+        Effect.map((chat): UnsavedChat => ({
+          ask: Effect.fnUntraced(function* (text) {
+            requests += 1;
+            const start = yield* at;
+            const answer = yield* chat
+              .ask(text)
+              .pipe(Effect.onInterrupt(() => note("cut off the model")));
+            asks.push({ at: start, tookMs: (yield* at) - start, text: answer });
+            return answer;
+          }),
+        })),
+        Effect.provideContext(services),
+      ),
     Effect.succeed(true),
+    Effect.succeed(fallbackInstructions(true)),
   );
 
   const layerSettings = ServerSettings.layerTest({

@@ -120,6 +120,63 @@ it.effect("a yes that the model calls an instruction waits for the end of its se
   }).pipe(Effect.scoped),
 );
 
+it.effect.each(["corrects the bubble", "rewords the step"] as const)(
+  "a yes called an instruction waits for its end too when the same answer %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { session, decide, bubbleId, say, sent } = yield* asking;
+      const step =
+        how === "corrects the bubble"
+          ? SEND_SAM
+          : ({ action: "send", what: "I am late", to: "Sam Smith" } as const);
+      const answer = decide({
+        actions: [
+          ...(how === "corrects the bubble"
+            ? [{ kind: "steer", bubbleId, text: "Text Sam" } as const]
+            : []),
+          { kind: "approve", bubbleId, ...step },
+          { kind: "approved", bubbleId, via: "instruction", words: "yes" },
+        ],
+      });
+      const approvedTexts = Effect.map(Queue.clear(sent), (all) =>
+        all.map(({ text }) => text).filter((text) => text.includes("[Approved by the user]")),
+      );
+      yield* say("yes");
+      yield* answer;
+      for (const _ of [1, 2, 3]) yield* say("yes");
+      yield* TestClock.adjust("1 milli");
+      assert.deepStrictEqual(yield* approvedTexts, []);
+      yield* say("yes", true);
+      yield* TestClock.adjust("1 milli");
+      assert.lengthOf(yield* approvedTexts, 1);
+      assert.lengthOf((yield* session.board).bubbles, 1);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  ["spoken-yes", "instruction"],
+  ["instruction", "spoken-yes"],
+  ["instruction", "instruction"],
+] as const)("a yes used as %s approves no second step as %s", ([first, second]) =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, step, sent } = yield* asking;
+    const yes = (via: "spoken-yes" | "instruction") =>
+      decide({ actions: [{ kind: "approved", bubbleId, via, words: "yes" }] });
+    yield* say("yes", true);
+    yield* yes(first);
+    assert.strictEqual(yield* step, "sent");
+    yield* Queue.clear(sent);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM, to: "Kim" }] });
+    yield* yes(second);
+    yield* TestClock.adjust("1 milli");
+    assert.isUndefined((yield* session.board).bubbles[0]?.approval?.approved);
+    assert.strictEqual(yield* Queue.size(sent), 0);
+    yield* say("yes", true, "u3");
+    yield* yes(second);
+    assert.include((yield* Queue.take(sent)).text, "send (Kim)");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes that was used approves no second step when the next yes was misheard", () =>
   Effect.gen(function* () {
     const { session, decide, bubbleId, say, yes, step, sent } = yield* asking;
@@ -833,6 +890,48 @@ it.effect.each([undefined, "please send this to Sam", "send it to Sam"])(
       yield* decide(clearly(bubbleId));
       assert.include((yield* Queue.take(sent)).text, "send (Sam): Running late");
     }).pipe(Effect.scoped),
+);
+
+it.effect.each(["send both", "yes"])(
+  "an answer to one of two questions doesn't reach the other an answer later: %s",
+  (words) =>
+    Effect.gen(function* () {
+      const { session, decide, bubbleId, say, sent } = yield* asking;
+      const kim = { ...SEND_SAM, to: "Kim" };
+      const both = [SEND_SAM, kim].flatMap((step) => [
+        { kind: "approve", bubbleId, ...step } as const,
+        { kind: "approved", bubbleId, via: "instruction", words } as const,
+      ]);
+      yield* decide({ actions: both.filter(({ kind }) => kind === "approve") });
+      yield* say(words, true);
+      yield* decide({ actions: both.slice(0, 2) });
+      yield* decide({ actions: both });
+      yield* TestClock.adjust("1 milli");
+      const texts = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n");
+      assert.include(texts, "send (Sam)");
+      assert.notInclude(texts, "send (Kim)");
+      const { approval } = (yield* session.board).bubbles[0]!;
+      assert.include(approval, kim);
+      assert.isUndefined(approval?.approved);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("one answer that names both recipients sends to both", () =>
+  Effect.gen(function* () {
+    const { decide, bubbleId, say, sent } = yield* asking;
+    const kim = { ...SEND_SAM, to: "Kim" };
+    yield* say("send both", true);
+    yield* decide({
+      actions: [SEND_SAM, kim].flatMap((step) => [
+        { kind: "approve", bubbleId, ...step } as const,
+        { kind: "approved", bubbleId, via: "instruction", words: "send both" } as const,
+      ]),
+    });
+    yield* TestClock.adjust("1 milli");
+    const texts = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n");
+    assert.include(texts, "send (Sam)");
+    assert.include(texts, "send (Kim)");
+  }).pipe(Effect.scoped),
 );
 
 /** As the real tool is called, which names a person by an id only. */
