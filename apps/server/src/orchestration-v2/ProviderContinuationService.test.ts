@@ -519,10 +519,19 @@ describe("ProviderContinuationService", () => {
       yield* sql`CREATE TRIGGER fail_writes BEFORE INSERT ON orchestration_events
         BEGIN INSERT INTO full_disk VALUES (zeroblob(16777216)); END`;
       yield* sql`PRAGMA max_page_count = 1`;
-      yield* offerRefused(threadId, () => true);
+      for (const tid of [stoppedThreadId, switchedThreadId]) {
+        yield* offerRefused(tid, () => true);
+        // Waits behind the first wake, so its first try comes after the Stop or the switch.
+        yield* requests.offer({
+          threadId: tid,
+          providerThreadId,
+          driver,
+          detail: "Tests finished.",
+          clearIfCurrent: () => Effect.sync(() => void cleared.push(tid)),
+        });
+      }
       yield* offerRefused(exitedThreadId, () => !agentExited);
-      yield* offerRefused(stoppedThreadId, () => true);
-      yield* offerRefused(switchedThreadId, () => true);
+      yield* offerRefused(threadId, () => true);
       yield* sql`PRAGMA max_page_count = 1073741823`;
       yield* sql`DROP TRIGGER fail_writes`;
       agentExited = true;
@@ -542,7 +551,12 @@ describe("ProviderContinuationService", () => {
         (event) => event.type === "run.created" && event.threadId === threadId,
       );
       yield* TestClock.adjust("1 second");
-      assert.sameMembers(cleared, [stoppedThreadId, switchedThreadId]);
+      assert.deepEqual(cleared.toSorted(), [
+        stoppedThreadId,
+        stoppedThreadId,
+        switchedThreadId,
+        switchedThreadId,
+      ]);
       yield* Fiber.join(runCreated);
       const { messages } = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(

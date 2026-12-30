@@ -513,7 +513,7 @@ function isPlanningReadFailure(error: unknown) {
     : isProjectionStoreReadError(current);
 }
 
-/** A due usage-limit resume retries under one ID, so only a lasting refusal may consume it. */
+/** A due usage-limit resume or a notice retries under one ID, so only a lasting refusal may consume it. */
 function isTemporaryResumeFailure(error: unknown) {
   let current = error;
   while (
@@ -605,8 +605,21 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+/** When a provider offered a wake, and for which instance. A later Stop or switch ends the wake. */
+export interface WakeOffered {
+  readonly at: DateTime.Utc;
+  readonly providerInstanceId?: ProviderInstanceId;
+}
+export type MessageDispatchCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "message.dispatch" }
+> & { readonly wakeOffered?: WakeOffered };
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "queued-run.edit" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "message.dispatch" | "run.interrupt" | "queued-run.edit" }
+    >
+  | MessageDispatchCommand
   | RunInterruptCommand
   | QueuedRunEditCommand;
 
@@ -9308,7 +9321,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    command: MessageDispatchCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
@@ -9464,6 +9477,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "This thread can no longer be resumed from that run.",
         });
+      }
+    }
+    const wake = command.wakeOffered;
+    if (wake !== undefined) {
+      const { turnItems: stops } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["turnItems"], {
+          turnItemTypes: ["run_interrupt_request"],
+          turnItemStatuses: ["completed"],
+        })
+        .pipe(mapDispatchError(command));
+      if (
+        (wake.providerInstanceId !== undefined &&
+          wake.providerInstanceId !== projection.thread.modelSelection.instanceId) ||
+        stops.some(
+          (stop) => stop.startedAt !== null && DateTime.isGreaterThan(stop.startedAt, wake.at),
+        )
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
       }
     }
     if (command.usageLimitContinuationOfRunId !== undefined) {
@@ -20895,8 +20935,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             command.type === "message.dispatch" &&
             (command.steerFollowUpOfRunId !== undefined ||
-              (command.notification !== undefined && isPlanningReadFailure(cause)) ||
-              (command.usageLimitContinuationOfRunId !== undefined &&
+              ((command.notification !== undefined ||
+                command.usageLimitContinuationOfRunId !== undefined) &&
                 isTemporaryResumeFailure(cause)))
           ) {
             return yield* cause;
