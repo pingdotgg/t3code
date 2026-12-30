@@ -30,6 +30,12 @@ export function resolvePullRequestDetailChecks(
   };
 }
 
+/** Merged with no check still running: only its editable text can change now. */
+export const isSettledPullRequestDetail = (
+  detail: Pick<PullRequestDetail, "state" | "checks">,
+): boolean =>
+  detail.state === "merged" && !detail.checks.some((check) => check.status === "pending");
+
 /** Checks still running are worth a tighter poll than a settled head. */
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,

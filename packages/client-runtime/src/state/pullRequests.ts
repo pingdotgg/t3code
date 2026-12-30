@@ -68,6 +68,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import { isSettledPullRequestDetail } from "../pullRequestChecks.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -1698,6 +1699,27 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const detailReadVersion = normalizePullRequestQuery((target) =>
     detailReadVersions(detail(target))(detailAnswers(target)),
   );
+  const listedDetails = Atom.family((source: ReturnType<typeof detail>) =>
+    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+      Atom.readable(
+        (get): Atom.Type<typeof source> => {
+          const held = get(answer)?.value;
+          return held !== undefined && isSettledPullRequestDetail(held)
+            ? AsyncResult.success(held)
+            : get(source);
+        },
+        (refresh) => refresh(source),
+      ),
+    ),
+  );
+  /**
+   * Detail for a row in a list of linked pull requests. A settled one lets go of its query, so
+   * hundreds of merged rows do not all read the host again after every turn. It still follows
+   * the answers a view that reads `detail` gets.
+   */
+  const listedDetail = normalizePullRequestQuery((target) =>
+    listedDetails(detail(target))(detailAnswers(target)),
+  );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>
     normalizePullRequestQuery(
@@ -2015,6 +2037,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }),
     detail,
     detailReadVersion,
+    listedDetail,
     preview,
     previewCard,
     checks,

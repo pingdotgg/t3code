@@ -147,9 +147,13 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
-it.effect.each(["notes", "web"] as const)(
-  "shows a description an agent of a project without a remote edited during its turn (%s ref)",
-  (refProject) =>
+it.effect.each([
+  ["notes", "open"],
+  ["web", "open"],
+  ["web", "merged"],
+] as const)(
+  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s)",
+  ([refProject, state]) =>
     Effect.gen(function* () {
       let body = "Old description";
       const service = yield* makeService({
@@ -159,7 +163,7 @@ it.effect.each(["notes", "web"] as const)(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+            getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest(body), state })),
           }),
         ],
       });
@@ -175,49 +179,6 @@ it.effect.each(["notes", "web"] as const)(
       body = "New description";
       yield* service.refreshAfterTurn("notes" as ProjectId);
       assert.strictEqual((yield* service.detail(ref)).body, "New description");
-    }),
-);
-
-it.effect(
-  "a finished turn in any project reads open and closed details again, not merged ones",
-  () =>
-    Effect.gen(function* () {
-      const states = ["merged", "open", "closed"] as const;
-      const reads: string[] = [];
-      const service = yield* makeService({
-        projects: [
-          project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
-          project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: ({ number }) =>
-              Effect.sync(() => {
-                const state = states[number - 1]!;
-                reads.push(state);
-                return { ...hostedChangeRequest("Body"), number, state };
-              }),
-          }),
-        ],
-      });
-      const readAll = Effect.forEach(states, (_, index) =>
-        service.detail({
-          projectId: "web" as ProjectId,
-          host: "github.com",
-          repository: "acme/web",
-          number: index + 1,
-          allowStale: false,
-        }),
-      );
-      yield* readAll;
-      assert.deepStrictEqual(reads, ["merged", "open", "closed"]);
-
-      for (const turnProject of ["notes", "web"]) {
-        reads.length = 0;
-        yield* service.refreshAfterTurn(turnProject as ProjectId);
-        yield* readAll;
-        assert.deepStrictEqual(reads, ["open", "closed"]);
-      }
     }),
 );
 

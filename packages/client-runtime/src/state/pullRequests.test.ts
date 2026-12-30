@@ -1,9 +1,26 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  createPullRequestEnvironmentAtoms,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
@@ -596,3 +613,92 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
     false,
   );
 });
+
+it.effect("a finished turn rereads open and opened pull requests, not a list's merged rows", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("environment");
+    const projectId = ProjectId.make("project");
+    const target = new PrimaryConnectionTarget({
+      environmentId,
+      label: "Environment",
+      httpBaseUrl: "https://environment.example.test",
+      wsBaseUrl: "wss://environment.example.test",
+    });
+    const reads = yield* Queue.unbounded<number>();
+    const refreshLog = yield* SubscriptionRef.make(EMPTY_PULL_REQUEST_REFRESH_LOG);
+    let body = "Old";
+    const session = {
+      initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+      client: {
+        [WS_METHODS.pullRequestsDetail]: ({ number }: PullRequestRef) =>
+          Queue.offer(reads, number).pipe(
+            // Like a socket, never answers while the query atom still builds.
+            Effect.andThen(Effect.promise(() => Promise.resolve())),
+            Effect.as({ number, body, state: number === 3 ? "open" : "merged", checks: [] }),
+          ),
+      },
+    };
+    const supervisor = {
+      target,
+      state: yield* SubscriptionRef.make({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        generation: 1,
+      }),
+      session: yield* SubscriptionRef.make(Option.some(session)),
+    } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const provide = Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    const atoms = createPullRequestEnvironmentAtoms(
+      Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            entries: yield* SubscriptionRef.make(new Map([[environmentId, { target }]])),
+            run: (_: EnvironmentId, effect: Effect.Effect<unknown>) => provide(effect),
+            followStream: (_: EnvironmentId, stream: Stream.Stream<unknown>) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            stateChanges: () => SubscriptionRef.changes(supervisor.state),
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(PullRequestRefreshes.PullRequestRefreshes, {
+            logs: () => SubscriptionRef.changes(refreshLog),
+          } as unknown as PullRequestRefreshes.PullRequestRefreshes["Service"]),
+          Layer.succeed(
+            PullRequestDiffLoader.PullRequestDiffLoader,
+            {} as PullRequestDiffLoader.PullRequestDiffLoader["Service"],
+          ),
+        ),
+      ),
+    );
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const of = (number: number) => ({
+      environmentId,
+      input: { projectId, host: "github.com", repository: "acme/web", number, allowStale: false },
+    });
+    const mergedRow = atoms.listedDetail(of(1));
+    const openedRow = atoms.listedDetail(of(2));
+    const opened = atoms.detail(of(2));
+    const openRow = atoms.listedDetail(of(3));
+    const settled = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+      AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+    for (const atom of [mergedRow, openedRow, opened, openRow]) {
+      registry.mount(atom);
+      yield* settled(atom);
+    }
+    expect(yield* Queue.takeAll(reads)).toEqual([1, 2, 3]);
+
+    body = "Edited by the agent";
+    yield* SubscriptionRef.update(refreshLog, (log) =>
+      appendPullRequestRefreshLog(log, { revision: 1, reason: "turn", scope: { projectId } }),
+    );
+    // The merged row was mounted first, so a read of it would come first.
+    expect([yield* Queue.take(reads), yield* Queue.take(reads)]).toEqual([2, 3]);
+    expect((yield* settled(opened)).body).toBe(body);
+    expect((yield* settled(openedRow)).body).toBe(body);
+    expect(yield* Queue.size(reads)).toBe(0);
+  }),
+);

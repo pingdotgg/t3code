@@ -4919,14 +4919,7 @@ const make = Effect.gen(function* () {
     yield* forgetProviderReads();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
-    // Merged is final, so those details stay: reading every linked merged one again after each
-    // turn spends the host's quota. A CLI edit to one shows once its TTL ends or on a refresh.
-    for (const key of Array.from(yield* Cache.keys(detailCache))) {
-      const cached = yield* Cache.getSuccess(detailCache, key);
-      if (!Option.exists(cached, (detail) => detail.state === "merged")) {
-        yield* Cache.invalidate(detailCache, key);
-      }
-    }
+    yield* Cache.invalidateAll(detailCache);
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];

@@ -1,4 +1,7 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  isSettledPullRequestDetail,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
@@ -101,6 +104,7 @@ export function ThreadDetailsPrRow({
   onActed,
   onStopWatching,
   composerTarget,
+  listed = false,
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
@@ -114,6 +118,8 @@ export function ThreadDetailsPrRow({
   onStopWatching?: (() => void) | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
+  /** One of the thread's other pull requests: once merged, it is not read again after each turn. */
+  listed?: boolean;
 }) {
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -132,7 +138,7 @@ export function ThreadDetailsPrRow({
   const detailAtom =
     reference === null
       ? null
-      : pullRequestEnvironment.detail({
+      : pullRequestEnvironment[listed ? "listedDetail" : "detail"]({
           environmentId,
           input: { ...reference, allowStale: false },
         });
@@ -142,7 +148,10 @@ export function ThreadDetailsPrRow({
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksAtom =
-    supportsChecks && reference !== null && detailData !== null
+    supportsChecks &&
+    reference !== null &&
+    detailData !== null &&
+    !(listed && isSettledPullRequestDetail(detailData))
       ? pullRequestEnvironment.checks({ environmentId, input: reference })
       : null;
   const checksData = useEnvironmentQuerySelector(checksAtom, selectEnvironmentQueryData);
