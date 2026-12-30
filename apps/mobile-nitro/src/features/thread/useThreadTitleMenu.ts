@@ -114,7 +114,7 @@ export function useThreadTitleMenu(
     archive: () => Actions.archiveThread(thread, () => leave("archive")),
     delete: () => Actions.confirmDeleteThread(thread, () => leave("delete")),
   };
-  const rowActions = threadTitleRowActions(thread, config, permitted);
+  const rowActions = threadTitleRowActions(thread, config.environment.capabilities, permitted);
   const items = [
     ...(pin ? [pin] : []),
     ...(menu.snooze ? [snooze] : []),

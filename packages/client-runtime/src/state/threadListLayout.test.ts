@@ -65,28 +65,20 @@ it("offers title menu actions only for eligible threads", () => {
 });
 
 it("offers the row's other actions in the title menu only where they work", () => {
-  const config = (autoSettle: boolean, guestSharing: boolean) => ({
-    environment: { capabilities: { threadAutoSettleOptOut: autoSettle } },
-    settings: { guestSharingEnabled: guestSharing },
-  });
   const permitted = { operate: true, share: true };
-  const finished = threadTitleRowActions(settledOther!, config(true, false), permitted);
+  const enabled = { threadAutoSettleOptOut: true };
+  const finished = threadTitleRowActions(settledOther!, enabled, { ...permitted, share: false });
   expect(finished).toContain("mark-unread");
   expect(finished).toContain("auto-settle");
   expect(finished).not.toContain("share-guest");
-  const running = threadTitleRowActions(active!, config(false, true), permitted);
+  const running = threadTitleRowActions(active!, { threadAutoSettleOptOut: false }, permitted);
   expect(running).not.toContain("mark-unread");
   expect(running).not.toContain("auto-settle");
   expect(running).toContain("share-guest");
-  expect(
-    threadTitleRowActions(active!, config(true, true), { ...permitted, share: false }),
-  ).not.toContain("share-guest");
-  expect(
-    threadTitleRowActions(active!, config(true, true), { ...permitted, operate: false }),
-  ).toEqual([]);
+  expect(threadTitleRowActions(active!, enabled, { ...permitted, operate: false })).toEqual([]);
 });
 
-it("removes every copy in history and keeps only children that survive the action", () => {
+it("leaves the removed thread and its pages without losing independent forks", () => {
   const environmentId = EnvironmentId.make("here");
   const threadId = ThreadId.make("parent");
   const parent = { name: "Thread", params: { environmentId, threadId } };
@@ -95,31 +87,28 @@ it("removes every copy in history and keeps only children that survive the actio
     name: "Thread",
     params: { environmentId: EnvironmentId.make("there"), threadId },
   };
-  const stack = [other, parent, child, parent, parent];
+  const file = { name: "ThreadFile", params: parent.params };
+  const prs = { name: "ThreadPullRequests", params: parent.params };
+  const stack = [other, parent, child, prs, file, parent, parent];
   const fork = {
     parentThreadId: threadId,
     rootThreadId: threadId,
     relationshipToParent: "fork" as const,
   };
   const keep = (action: "archive" | "delete", lineage: NonNullable<typeof active>["lineage"]) =>
-    routesAfterThreadRemoval(stack, parent.params, action, () => ({
-      lineage,
-      pendingBackgroundTasks: [],
-    }));
+    routesAfterThreadRemoval(stack, parent.params, action, () => ({ lineage }));
   const agent = { ...fork, relationshipToParent: "subagent" as const };
   expect(keep("delete", fork)).toEqual([other, child]);
   expect(keep("delete", agent)).toEqual([other]);
   expect(keep("archive", agent)).toEqual([other, child]);
   const sideChat = { ...fork, sideChat: true };
   expect(keep("archive", sideChat)).toEqual([other]);
+  const nested = { ...agent, parentThreadId: ThreadId.make("side") };
   expect(
-    routesAfterThreadRemoval(stack, parent.params, "archive", () => ({
-      lineage: sideChat,
-      pendingBackgroundTasks: [
-        { kind: "subagent", taskId: "running", childThreadId: ThreadId.make("task") },
-      ],
+    routesAfterThreadRemoval(stack, parent.params, "delete", (id) => ({
+      lineage: id === child.params.threadId ? nested : sideChat,
     })),
-  ).toEqual([other, child]);
+  ).toEqual([other]);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

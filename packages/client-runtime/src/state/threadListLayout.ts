@@ -27,7 +27,6 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { canShareWithGuest } from "./guestShare.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -169,16 +168,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
 /** The list row's other actions on one thread, in the order its title menu shows them. */
 export function threadTitleRowActions(
   thread: EnvironmentThreadShell,
-  config: {
-    readonly environment: {
-      readonly capabilities: Pick<
-        ServerConfig["environment"]["capabilities"],
-        "threadAutoSettleOptOut"
-      >;
-    };
-    readonly settings: Pick<ServerConfig["settings"], "guestSharingEnabled">;
-    readonly managedPolicy?: ServerConfig["managedPolicy"];
-  },
+  capabilities: Pick<ServerConfig["environment"]["capabilities"], "threadAutoSettleOptOut">,
   permitted: { readonly operate: boolean; readonly share: boolean },
 ) {
   if (!permitted.operate) return [];
@@ -188,8 +178,8 @@ export function threadTitleRowActions(
     "regenerate-title",
     "copy-thread",
     "copy-thread-id",
-    ...(config.environment.capabilities.threadAutoSettleOptOut ? (["auto-settle"] as const) : []),
-    ...(canShareWithGuest(permitted.share, config) ? (["share-guest"] as const) : []),
+    ...(capabilities.threadAutoSettleOptOut ? (["auto-settle"] as const) : []),
+    ...(permitted.share ? (["share-guest"] as const) : []),
     "archive",
     "delete",
   ] as const;
@@ -203,31 +193,28 @@ export function routesAfterThreadRemoval<
   routes: readonly Route[],
   thread: ScopedThreadRef,
   action: "archive" | "delete",
-  lookup: (
-    id: ThreadId,
-  ) => Pick<EnvironmentThreadShell, "lineage" | "pendingBackgroundTasks"> | null,
+  lookup: (id: ThreadId) => Pick<EnvironmentThreadShell, "lineage"> | null,
 ) {
   const threadIdOf = (route: Route) => {
-    if (route.name !== "Thread" && route.name !== "ThreadFiles") return;
     const params = route.params as Partial<ScopedThreadRef> | undefined;
     return params?.environmentId === thread.environmentId ? params.threadId : undefined;
   };
   const top = routes.at(-1);
-  if (!top || threadIdOf(top) !== thread.threadId) return null;
+  if (
+    !top ||
+    (top.name !== "Thread" && top.name !== "ThreadFiles") ||
+    threadIdOf(top) !== thread.threadId
+  )
+    return null;
   return routes.filter((route) => {
+    if (!route.name.startsWith("Thread")) return true;
     const id = threadIdOf(route);
     if (!id) return true;
     if (id === thread.threadId) return false;
     if (action === "archive") {
-      // Only direct side chats follow Archive, and a running delegated task keeps one open.
+      // Leave the parent's side-chat screens even when the server keeps a delegated task running.
       const child = lookup(id);
-      return (
-        !child?.lineage.sideChat ||
-        child.lineage.parentThreadId !== thread.threadId ||
-        child.pendingBackgroundTasks.some(
-          (task) => task.kind === "subagent" && task.childThreadId != null,
-        )
-      );
+      return !child?.lineage.sideChat || child.lineage.parentThreadId !== thread.threadId;
     }
     const seen = new Set<ThreadId>();
     let current: ThreadId = id;
