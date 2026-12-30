@@ -1,3 +1,4 @@
+import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -442,6 +443,24 @@ export class LoadWithheldFile extends Command.Service<LoadWithheldFile>()(
 /** A file whose patch has no hunk: its diff was withheld, or it has no text change. */
 const hasHunks = (file: PullRequestFile) => /^@@ /m.test(file.patch);
 
+const DIFF_CHANGE_TYPE = {
+  added: "new",
+  deleted: "deleted",
+  modified: "change",
+  renamed: "rename-changed",
+} as const;
+
+/**
+ * The loaded side of a withheld file for one entry of the list: a file turned into a symlink, or
+ * back, is a deletion and a creation at one path, each its own entry.
+ */
+const withheldSide = (loaded: ReadonlyArray<PullRequestFile>, file: PullRequestFile) =>
+  withheldDiffFile(
+    loaded,
+    DIFF_CHANGE_TYPE[file.changeType],
+    (entry) => DIFF_CHANGE_TYPE[entry.changeType],
+  );
+
 /**
  * apps/web's withheld files: each one the page names gets a row, from the patch's own header
  * when it has one, else from its stats.
@@ -782,15 +801,15 @@ export const PullRequestCodeTab = Html.component({
         if (commit !== $.model.commit) return $;
         const withheld = omitted.map((stat) => stat.path);
         // apps/web refreshes a withheld file the reader loaded: it keeps showing until it is read again.
-        const loaded = new Map(
-          append
-            ? []
-            : $.model.files.flatMap((file) =>
-                withheld.includes(file.path) && hasHunks(file) ? [[file.path, file] as const] : [],
-              ),
-        );
+        const loaded = new Map<string, Array<PullRequestFile>>();
+        if (!append) {
+          for (const file of $.model.files) {
+            if (!withheld.includes(file.path) || !hasHunks(file)) continue;
+            loaded.set(file.path, [...(loaded.get(file.path) ?? []), file]);
+          }
+        }
         const parsed = withWithheldFiles(splitPullRequestPatch(patch), omitted).map(
-          (file) => loaded.get(file.path) ?? file,
+          (file) => withheldSide(loaded.get(file.path) ?? [], file) ?? file,
         );
         const files = reviewOrder(append ? [...$.model.files, ...parsed] : parsed);
         const { seekPath } = $.model;
@@ -893,11 +912,11 @@ export const PullRequestCodeTab = Html.component({
             ),
       SucceededLoadWithheld: ($, { commit, path, patch }) => {
         if (commit !== $.model.commit) return $;
-        const loaded = splitPullRequestPatch(patch).find(
+        const loaded = splitPullRequestPatch(patch).filter(
           (file) => file.path === path && hasHunks(file),
         );
         const { [path]: _done, ...others } = $.model.withheldStatus ?? {};
-        if (loaded === undefined) {
+        if (loaded.length === 0) {
           return $.evolve({
             withheldStatus: { ...others, [path]: "empty" },
             // A refreshed file that no longer has a text diff shows the notice again.
@@ -906,9 +925,14 @@ export const PullRequestCodeTab = Html.component({
             ),
           });
         }
+        const files = $.model.files.map((file) =>
+          file.path === path ? (withheldSide(loaded, file) ?? file) : file,
+        );
+        // An entry the answer has no text for shows as empty beside the ones it has.
+        const unmatched = files.some((file) => file.path === path && !hasHunks(file));
         return $.evolve({
-          withheldStatus: others,
-          files: $.model.files.map((file) => (file.path === path ? loaded : file)),
+          withheldStatus: unmatched ? { ...others, [path]: "empty" } : others,
+          files,
         });
       },
       FailedLoadWithheld: ($, { commit, path }) =>

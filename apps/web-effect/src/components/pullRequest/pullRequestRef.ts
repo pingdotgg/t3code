@@ -82,6 +82,7 @@ export function splitPullRequestPatch(patch: string): ReadonlyArray<PullRequestF
     let newPath: string | null = null;
     let renameFrom: string | null = null;
     let renameTo: string | null = null;
+    let fileMode: "new" | "deleted" | null = null;
     let additions = 0;
     let deletions = 0;
     let inHunk = false;
@@ -95,6 +96,9 @@ export function splitPullRequestPatch(patch: string): ReadonlyArray<PullRequestF
         else if (line.startsWith("+++ ")) newPath = line.slice(4);
         else if (line.startsWith("rename from ")) renameFrom = line.slice(12);
         else if (line.startsWith("rename to ")) renameTo = line.slice(10);
+        // A header without `---`/`+++` lines, as a withheld or binary file's, still names its mode.
+        else if (line.startsWith("new file mode ")) fileMode = "new";
+        else if (line.startsWith("deleted file mode ")) fileMode = "deleted";
         continue;
       }
       if (line.startsWith("+")) additions += 1;
@@ -103,8 +107,8 @@ export function splitPullRequestPatch(patch: string): ReadonlyArray<PullRequestF
     const header = /^diff --git (\S+|"[^"]+") (\S+|"[^"]+")/.exec(lines[0] ?? "");
     const fromHeaderOld = header?.[1] ? stripPrefix(header[1]) : null;
     const fromHeaderNew = header?.[2] ? stripPrefix(header[2]) : null;
-    const added = oldPath?.trim() === "/dev/null";
-    const deleted = newPath?.trim() === "/dev/null";
+    const added = oldPath?.trim() === "/dev/null" || fileMode === "new";
+    const deleted = newPath?.trim() === "/dev/null" || fileMode === "deleted";
     const resolvedNew =
       renameTo ?? (newPath && !deleted ? stripPrefix(newPath) : null) ?? fromHeaderNew;
     const resolvedOld =
