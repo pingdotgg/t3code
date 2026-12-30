@@ -112,9 +112,10 @@ export function canEditPullRequestComment(
   return sameLogin(detail.viewer, comment.author?.login);
 }
 
-export type PullRequestEditField = "title" | "body" | "comment";
-
-export function isPullRequestEditValueValid(field: PullRequestEditField, value: string): boolean {
+export function isPullRequestEditValueValid(
+  field: "title" | "body" | "comment",
+  value: string,
+): boolean {
   return field === "body" || value.trim().length > 0;
 }
 

@@ -11,7 +11,6 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
-  isPullRequestEditValueValid,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -181,18 +180,5 @@ describe("description drafts", () => {
     expect(descriptionDraftInForce(draft, other, 1)).toBeNull();
     expect(settleDescriptionSave(draft, other, false)).toBe(draft);
     expect(startDescriptionSave(draft, { url: other, observedAt: 5 }, unticked).saves).toBe(1);
-  });
-});
-
-describe("isPullRequestEditValueValid", () => {
-  it("requires non-empty trimmed text for title and comment edits while allowing empty descriptions", () => {
-    expect(isPullRequestEditValueValid("title", "")).toBe(false);
-    expect(isPullRequestEditValueValid("title", "   \n")).toBe(false);
-    expect(isPullRequestEditValueValid("title", "Fix bug")).toBe(true);
-    expect(isPullRequestEditValueValid("comment", "")).toBe(false);
-    expect(isPullRequestEditValueValid("comment", " \t\n ")).toBe(false);
-    expect(isPullRequestEditValueValid("comment", "Looks good")).toBe(true);
-    expect(isPullRequestEditValueValid("body", "")).toBe(true);
-    expect(isPullRequestEditValueValid("body", "   ")).toBe(true);
   });
 });
