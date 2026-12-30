@@ -193,6 +193,9 @@ const OFFICE_FORMAT_ALIASES: {
     ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
     ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
   },
+  odt: { ".ott": "application/vnd.oasis.opendocument.text-template" },
+  ods: { ".ots": "application/vnd.oasis.opendocument.spreadsheet-template" },
+  odp: { ".otp": "application/vnd.oasis.opendocument.presentation-template" },
 };
 
 export function officePreviewKind(file: {
