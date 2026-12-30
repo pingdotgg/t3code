@@ -3,7 +3,7 @@ import Foundation
 /// The server's requests, read on one thread and answered one at a time, in order, on another.
 ///
 /// `cancel-act` is taken off the line as it is read, so it reaches a batch that is running, and so is
-/// `tandem-call`, because a live call can't wait for one. The rest wait their turn. A cancel
+/// `tandem-call`, because a live call and the microphone can't wait for one. The rest wait their turn. A cancel
 /// covers the requests read before it and none after: a cancel that arrives as its batch ends must
 /// not stop the next one.
 final class RequestLines {

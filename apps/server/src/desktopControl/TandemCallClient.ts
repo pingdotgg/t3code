@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -31,6 +32,13 @@ export class TandemCallClient extends Context.Service<
   {
     /** Never fails: every problem is a reason to use the fallback. */
     readonly grant: Effect.Effect<TandemCallGrant>;
+    /**
+     * Calls `listener` whenever the account may have changed: false before it does, true once an
+     * account is known. A renewal for the same account is only told as true.
+     */
+    readonly onAccountChange: (
+      listener: (bound: boolean) => Effect.Effect<void>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/desktopControl/TandemCallClient") {}
 
@@ -86,7 +94,12 @@ const make = Effect.gen(function* () {
     });
   });
 
-  return TandemCallClient.of({ grant });
+  return TandemCallClient.of({
+    grant,
+    onAccountChange: Effect.fn("TandemCallClient.onAccountChange")((listener) =>
+      binding.onAccountChange((change) => listener(change !== "unknown" && Option.isSome(change))),
+    ),
+  });
 });
 
 export const layer = Layer.effect(TandemCallClient, make);
