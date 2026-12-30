@@ -475,6 +475,10 @@ function DraftHeroProjectPicker({
       <ComboboxPopup
         align={externalAnchor ? "start" : "center"}
         anchor={externalAnchor ?? undefined}
+        // Base UI knows only its own trigger was tapped, so focusing search here would raise the keyboard.
+        initialFocus={
+          externalAnchor ? () => !window.matchMedia("(pointer: coarse)").matches : undefined
+        }
         finalFocus={externalAnchor ? () => externalAnchor : undefined}
         className="w-72 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
