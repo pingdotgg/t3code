@@ -276,6 +276,7 @@ export interface ClaudeAgentSdkSessionForkInput {
   /** `readHead: false` skips reading the whole copy back for its `headMessageId`. */
   readonly options: ForkSessionOptions & { readonly readHead?: boolean };
   readonly environment: NodeJS.ProcessEnv;
+  readonly timeout?: Duration.Input;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }

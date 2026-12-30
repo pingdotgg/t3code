@@ -577,4 +577,182 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect("Send now releases a held message when it skips an agent's compaction", () => {
+    const story = Story.make({ name: "send-now-held-over-compaction" });
+    const t1 = Thread.ref("held-over-compaction");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "interrupted", "completed"]),
+    );
+  });
+
+  it.effect("Send now releases a held command to run after an agent's turn", () => {
+    const story = Story.make({ name: "send-now-held-command" });
+    const t1 = Thread.ref("held-command");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "/compact"), Thread.queue(t1, "still held")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["failed", "queued", "queued:held", "running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["disabled", "limited"] as const)(
+    "Send now keeps a %s provider's command held, so other held work still runs",
+    (reason) => {
+      const story = Story.make({
+        name: `send-now-held-${reason}`,
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          codex_alt: { driver: "codex", enabled: reason !== "disabled" },
+        },
+      });
+      const { codex, codex_alt: alt } = story.providers;
+      const t1 = Thread.ref(`held-${reason}`);
+      const earlier = reason === "limited" ? (["failed"] as const) : [];
+      return story(
+        Story.when(
+          Thread.create(t1, { modelSelection: reason === "limited" ? altModel : codexModel }),
+        ),
+        ...(reason === "limited"
+          ? [
+              Story.when(Thread.send(t1, "limited")),
+              Story.turnStarts(t1, "limited"),
+              Story.emit(
+                Provider.turnFailed(t1, {
+                  message: "Usage limit reached",
+                  class: "usage_limit",
+                  code: "usage_limit",
+                  resetInMs: 60 * 60_000,
+                }),
+              ),
+            ]
+          : []),
+        Story.when(Thread.send(t1, "active", { modelSelection: codexModel })),
+        ...(reason === "limited"
+          ? [Story.call(alt.unloadThread, { threadId: t1 }), Story.succeed(alt.unloadThread)]
+          : []),
+        Story.call(codex.startTurn, { threadId: t1, text: /active/ }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.when(
+          Thread.queue(t1, "agent-issue", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+          Thread.queue(t1, "/compact", { modelSelection: altModel }),
+        ),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "queued:held"]),
+
+        Story.when(
+          Thread.send(t1, "tick", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+        ),
+        Story.turnStarts(t1, /tick/),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          reason === "disabled" ? /is disabled for this project/ : /Continue the limited thread/,
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "agent-issue"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("Send now starts only the held message whose target turn just ended", () => {
+    const story = Story.make({ name: "send-now-held-after-target-ended" });
+    const t1 = Thread.ref("held-after-target-ended");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up"), Thread.queue(t1, "still held")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "queued:held", "completed"]),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+    );
+  });
+
+  it.effect.each(["misses the turn", "is declined", "waits on an ended turn"] as const)(
+    "Send now still runs a held message next when its steer %s",
+    (outcome) => {
+      const story = Story.make({ name: "send-now-held-steer" });
+      const t1 = Thread.ref("held-steer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "follow-up"), Thread.queue(t1, "still held")),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+        Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+        Story.turnStarts(t1, /agent work/),
+        ...(outcome === "waits on an ended turn"
+          ? [
+              Story.emit(Provider.turnCompletedSnapshot(t1)),
+              Story.when(Thread.promoteQueued(t1, 0)),
+              Story.emit(Provider.turnCompleted(t1)),
+            ]
+          : [
+              Story.when(Thread.promoteQueued(t1, 0)),
+              Story.call(Provider.steerTurn, { threadId: t1, text: /follow-up/ }),
+              ...(outcome === "is declined"
+                ? [
+                    Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+                    Story.emit(Provider.turnCompleted(t1)),
+                  ]
+                : [
+                    Story.emit(Provider.turnCompleted(t1)),
+                    Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+                  ]),
+            ]),
+        Story.turnStarts(t1, /follow-up/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) =>
+          assert.deepEqual(
+            p.runs.flatMap((run) => (run.status === "queued" ? [run.queueHeld] : [])),
+            [true],
+          ),
+        ),
+      );
+    },
+  );
 });

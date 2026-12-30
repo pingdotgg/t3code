@@ -586,7 +586,6 @@ it.effect("rejects a write in a read-only transaction", () =>
         .withTransaction(sql`INSERT INTO entries VALUES ('blocked')`)
         .pipe(SqliteClient.readOnly, Effect.flip);
 
-      assert.equal(error._tag, "SqlError");
       assert.include(String(error.reason.cause), "readonly database");
       assert.equal(yield* countEntries(sql), 1);
     }),

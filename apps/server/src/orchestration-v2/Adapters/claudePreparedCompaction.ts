@@ -650,6 +650,18 @@ export function claudeCursorInTranscript(
   return { uuid: copied, sources: [...sources] };
 }
 
+/** Whether one of these transcript lines is the entry with this id. */
+export function claudeTranscriptLinesHold(lines: ReadonlyArray<string>, uuid: string): boolean {
+  return lines.some((line) => {
+    if (!line.includes(uuid)) return false;
+    try {
+      return uuidOf(JSON.parse(line)) === uuid;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** The entry copied from `sourceUuid` of `sourceSessionId`, when this transcript holds one. */
 export function claudeCopyOf(
   entries: Entries,
