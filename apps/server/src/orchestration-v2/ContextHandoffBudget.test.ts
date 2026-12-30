@@ -836,7 +836,7 @@ describe("handoff delivery", () => {
             {
               ...reply,
               itemId: TurnItemId.make(`error-${i}`),
-              text: reply.text.slice(0, 500),
+              text: `Claude Code: ${reply.text}`.slice(0, 500),
               kind: "error" as const,
               status: "failed" as const,
             },

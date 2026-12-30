@@ -464,10 +464,15 @@ export function selectHistory(input: {
     const failures =
       message.kind === "assistant_message" ? failuresByRun.get(runKey(message)) : undefined;
     if (failures === undefined) return false;
-    const text = makeProviderFailure({ message: message.text }).message;
-    return failures.some(
-      (failure) =>
-        text === failure.text || (failure.text.length >= 490 && text.startsWith(failure.text)),
+    // Failures stored before T3 named the CLI in them have no prefix.
+    const texts = [undefined, "Claude Code"].map(
+      (quotedFrom) => makeProviderFailure({ message: message.text, quotedFrom }).message,
+    );
+    return failures.some((failure) =>
+      texts.some(
+        (text) =>
+          text === failure.text || (failure.text.length >= 490 && text.startsWith(failure.text)),
+      ),
     );
   };
   // Only a failure that fit can stand in for earlier copies from the same provider thread.
