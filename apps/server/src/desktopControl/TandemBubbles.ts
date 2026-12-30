@@ -20,6 +20,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,7 @@ import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
@@ -61,7 +63,7 @@ export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
 export type BubbleEvent =
   /** A run began, whoever asked for it. */
   | { readonly kind: "started"; readonly threadId: ThreadId }
-  /** It edited files outside the scratch project, which makes it lasting work. */
+  /** It edited files that are neither scratch files nor its agent's own, which makes it lasting work. */
   | { readonly kind: "changed-code"; readonly threadId: ThreadId }
   | { readonly kind: "promoted"; readonly threadId: ThreadId }
   | {
@@ -98,17 +100,15 @@ export const wasReplaced = (
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
 ) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
 
-/** Whether a file change reaches past the scratch folder a bubble works in, given as each of its paths. */
+/** Whether a file change reaches past the folders a bubble may write in, given as each of their paths. */
 export const editsOutside = (
   path: Path.Path,
   { fileName, changes = [] }: Pick<FileChange, "fileName" | "changes">,
-  scratchRoots: ReadonlyArray<string>,
+  roots: ReadonlyArray<string>,
 ) =>
   [fileName, ...changes.flatMap((change) => [change.path, change.oldPath ?? change.path])].some(
     (file) =>
-      !scratchRoots.some((root) =>
-        isWithinRoot(path, path.resolve(root, file), path.resolve(root)),
-      ),
+      !roots.some((root) => isWithinRoot(path, path.resolve(root, file), path.resolve(root))),
   );
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
@@ -153,6 +153,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const policies = yield* RuntimePolicy.RuntimePolicyV2;
@@ -363,11 +364,21 @@ const make = Effect.gen(function* () {
   });
 
   const changedCode = Effect.fn("TandemBubbles.changedCode")(function* (item: FileChange) {
-    const root = Option.getOrUndefined(yield* folders.scratchRoot);
-    if (root === undefined) return true;
+    const shell = yield* shellOf(item.threadId);
+    if (shell === null || !isBubbleThread(shell)) return false;
+    const provider = yield* instances.getInstance(shell.providerInstanceId);
+    const roots = [
+      ...Option.toArray(yield* folders.scratchRoot),
+      ...(provider?.homePaths ?? []),
+      yield* HostProcess.TemporaryDirectory,
+      // Claude Code on macOS keeps its temporary files here whatever TMPDIR says.
+      ...((yield* HostProcess.isWindows) ? [] : ["/tmp"]),
+    ];
     // Providers report either the folder as set or where its symlinks lead.
-    const real = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    return editsOutside(path, item, [root, real]);
+    const real = yield* Effect.forEach(roots, (root) =>
+      fs.realPath(root).pipe(Effect.orElseSucceed(() => root)),
+    );
+    return editsOutside(path, item, [...roots, ...real]);
   });
 
   return TandemBubbles.of({
