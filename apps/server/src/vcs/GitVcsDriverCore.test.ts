@@ -2077,6 +2077,22 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("branch refresh keeps an ignored file the target commit starts to track", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
+      yield* writeTextFile(cwd, "remote.txt", "local secret");
+
+      const result = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "local secret");
+      assert.deepInclude(result, { moved: false, onTarget: false });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
