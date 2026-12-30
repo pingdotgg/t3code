@@ -295,10 +295,37 @@ async function guardMatches(
 const ZSTD_FRAME_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
 const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
+const ZSTD_HEADER_READ_BYTES = 4 * 1024;
+const ZSTD_EMPTY_BLOCKS_BEFORE_SKIP = 1024;
 
 interface ZstdFrame {
   readonly start: number;
   readonly end: number;
+}
+
+/**
+ * Returns the first block header at or after `position` that is not three zero bytes, or the last
+ * boundary before the end of the file. A zero-filled file parses as empty blocks to its end, too
+ * many to walk one by one, but a valid frame may hold a long run of them too.
+ */
+async function skipEmptyZstdBlocks(
+  handle: NodeFSP.FileHandle,
+  position: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const zeros = Buffer.alloc(READ_CHUNK_BYTES);
+  for (;;) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    const length = bytesRead - (bytesRead % 3);
+    if (length === 0) return position;
+    if (chunk.compare(zeros, 0, length, 0, length) !== 0) {
+      const nonZero = chunk.findIndex((byte) => byte !== 0);
+      return position + nonZero - (nonZero % 3);
+    }
+    position += length;
+  }
 }
 
 /**
@@ -313,12 +340,18 @@ async function readZstdFrames(
   signal?: AbortSignal,
 ): Promise<ZstdFrame[]> {
   if (size === 0) throw new Error("Empty Zstandard archive.");
-  const header = Buffer.alloc(4);
+  const window = Buffer.alloc(ZSTD_HEADER_READ_BYTES);
+  let windowStart = 0;
+  let windowEnd = 0;
   const read = async (position: number, length: number): Promise<Buffer> => {
-    signal?.throwIfAborted();
-    const { bytesRead } = await handle.read(header, 0, length, position);
-    if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
-    return header;
+    if (position < windowStart || position + length > windowEnd) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(window, 0, window.length, position);
+      windowStart = position;
+      windowEnd = position + bytesRead;
+      if (bytesRead < length) throw new Error("Truncated Zstandard archive.");
+    }
+    return window.subarray(position - windowStart, position - windowStart + length);
   };
   const frames: ZstdFrame[] = [];
   for (let position = 0; position < size;) {
@@ -335,6 +368,7 @@ async function readZstdFrames(
         (singleSegment ? 0 : 1) +
         ZSTD_DICTIONARY_ID_BYTES[descriptor & 3]! +
         (contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag);
+      let emptyBlocks = 0;
       for (let last = false; !last;) {
         const block = (await read(position, 3)).readUIntLE(0, 3);
         const type = (block >>> 1) & 3;
@@ -342,6 +376,11 @@ async function readZstdFrames(
         last = (block & 1) === 1;
         // A run-length block stores one byte, whatever size it expands to.
         position += 3 + (type === 1 ? 1 : block >>> 3);
+        emptyBlocks = block === 0 ? emptyBlocks + 1 : 0;
+        if (emptyBlocks === ZSTD_EMPTY_BLOCKS_BEFORE_SKIP) {
+          position = await skipEmptyZstdBlocks(handle, position, signal);
+          emptyBlocks = 0;
+        }
       }
       if ((descriptor & 4) !== 0) position += 4;
       frames.push({ start, end: position });

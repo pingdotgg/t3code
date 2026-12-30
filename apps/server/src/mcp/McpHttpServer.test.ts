@@ -477,6 +477,42 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("saves a screenshot from a host that returns only its URL and pixels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+      const events = yield* broker.connect({ clientId: "mcp-save-only-client", environmentId });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        expect(event.request.input).toEqual({ fullScreenshot: true, pageDetailsRequired: false });
+        return broker.respond({
+          clientId: "mcp-save-only-client",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result: {
+            url: "http://example.test/",
+            screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
+          },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId, save: true });
+      expect(snapshot.structuredContent).toEqual({
+        url: "http://example.test/",
+        screenshotPath: expect.any(String),
+      });
+      const { screenshotPath } = snapshot.structuredContent as { readonly screenshotPath: string };
+      const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
+      expect(Buffer.from(saved).toString("base64")).toBe(png);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps screenshot results only for provider instances that recover them", () =>
   Effect.scoped(
     Effect.gen(function* () {
