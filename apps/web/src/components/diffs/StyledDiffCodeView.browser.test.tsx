@@ -168,6 +168,28 @@ it("finds a header's file when its shadow root belongs to a pop-out's window", (
   expect(getDiffHeaderFileKey(header)).toBe("a.ts");
 });
 
+it("opens the file when a header parsed from HTML belongs to a pop-out's window", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const popout = frame.contentDocument!;
+  const host = popout.createElement("div");
+  host.innerHTML = '<button data-diff-file-key="a.ts"></button>';
+  const root = host.attachShadow({ mode: "open" });
+  root.innerHTML = "<div data-diffs-header><span data-title>a.ts</span></div>";
+  popout.body.append(host);
+  const actions: ReturnType<typeof getDiffHeaderClickAction>[] = [];
+  popout.addEventListener("click", (event) => actions.push(getDiffHeaderClickAction(event)));
+
+  root.querySelector<HTMLElement>("[data-title]")!.click();
+  root.querySelector<HTMLElement>("[data-diffs-header]")!.click();
+
+  expect(actions).toEqual([
+    { type: "open", filePath: "a.ts" },
+    { type: "toggle", fileKey: "a.ts" },
+  ]);
+});
+
 /** Chromium before 137 has no composed ranges, and Safari 16.4 no shadow selection at all. */
 function withoutSelectionApis(shadowSelection: boolean) {
   const { getComposedRanges } = Selection.prototype;

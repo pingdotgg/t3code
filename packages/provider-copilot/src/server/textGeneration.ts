@@ -11,37 +11,11 @@ import * as Schema from "effect/Schema";
 import type { CopilotSettings } from "../settings.ts";
 import { copilotImages } from "./images.ts";
 import { copilotAutoTier, copilotInference, copilotModel } from "./models.ts";
-import {
-  copilotCall,
-  copilotFailureMessage,
-  CopilotSdk,
-  type CopilotSessionOptions,
-} from "./sdk.ts";
+import { copilotCall, copilotFailureMessage, COPILOT_ISOLATED_SESSION, CopilotSdk } from "./sdk.ts";
 
 const TIMEOUT = "3 minutes";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
-
-// Naming and summary helpers need only the prompt: no tools, and nothing from the user's setup.
-const ISOLATED: CopilotSessionOptions = {
-  enableConfigDiscovery: false,
-  tools: { availableTools: [] },
-  mcp: { disabledServers: ["github-mcp-server"] },
-  skills: { enabled: false },
-  hooks: { enableRepositoryHooks: false },
-  instructions: { skipCustomInstructions: true },
-  state: {
-    memory: { enabled: false },
-    infiniteSessions: { enabled: false },
-    skipEmbeddingRetrieval: true,
-    enableCrossSessionStore: false,
-  },
-  systemMessage: {
-    mode: "replace",
-    content:
-      "You write short pieces of text for a coding app. Reply with only what the request asks for.",
-  },
-};
 
 export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(function* (
   settings: CopilotSettings,
@@ -80,7 +54,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
       const text = yield* copilotCall("complete", () =>
         client.complete(
           {
-            ...ISOLATED,
+            ...COPILOT_ISOLATED_SESSION,
             workingDirectory: request.cwd,
             model: copilotModel(modelSelection),
             ...(autoTier === undefined ? {} : { github: { capi: { autoTier } } }),
