@@ -938,7 +938,7 @@ export const make = Effect.gen(function* () {
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
       // The check before the write and the slot limit both decide here, in one step each, so the limit
       // never closes a shell that may run the script, and a late shell never gets it.
-      let verdict = "waiting" as "waiting" | "granted" | "stale" | "expired";
+      let verdict = "waiting" as "waiting" | "granted" | "stale" | "unreadable" | "expired";
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -974,12 +974,14 @@ export const make = Effect.gen(function* () {
               verdict = stale ? "stale" : granted ? "granted" : "waiting";
               return granted;
             }),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("settle script skipped: its thread could not be read", {
+            Effect.catchCause((cause) => {
+              // Not "waiting": the limit must leave this script queued for the next start.
+              verdict = "unreadable";
+              return Effect.logWarning("settle script skipped: its thread could not be read", {
                 threadId,
                 cause,
-              }).pipe(Effect.as(false)),
-            ),
+              }).pipe(Effect.as(false));
+            }),
           ),
         })
         .pipe(

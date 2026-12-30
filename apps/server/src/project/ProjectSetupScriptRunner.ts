@@ -144,7 +144,8 @@ export class ProjectSetupScriptRunner extends Context.Service<
 /** @public */
 // Random per-run tokens prevent script output from spoofing completion.
 const COMPLETION_SENTINEL_PREFIX = "__T3_SETUP_DONE__";
-const PERMISSION_GRANT = "run";
+// Windows PowerShell 5.1 reads at most 254 characters per console line.
+const POWERSHELL_INPUT_LINE = /.{1,200}/g;
 const OUTPUT_LINE_MAX_LENGTH = 400;
 const PARTIAL_LINE_MAX_LENGTH = 4_096;
 
@@ -694,15 +695,15 @@ export const make = Effect.gen(function* () {
             yield* terminalManager.write(writeInput);
             return true;
           }
-          // Without a line editor's signal the shell can still be starting, so an answer now would be
-          // old by the time a settle script tears down its worktree. Have the shell print a marker once
-          // it reads input; its echo of the split halves never matches. A slow prompt can follow each
-          // PowerShell line, so there the same line waits for the answer and runs the script.
+          // A shell without a line editor's signal may still be starting: have it print a marker once it
+          // reads input (its echo of the split halves never matches), and only then check permission.
+          // PowerShell gets the script only as the answer to that same line: a slow prompt can follow
+          // each line, and a profile that reads input could eat one line and leave the rest to run.
           if (trigger === "settle" && observed && completionToken) {
             const sentinel = completionSentinel(completionToken);
             const request =
               completionShell === "powershell"
-                ? `Write-Host ('${sentinel}' + 'ask'); if ([Console]::ReadLine() -cne '${PERMISSION_GRANT}') { exit }; ${commandLine}`
+                ? `Write-Host ('${sentinel}' + 'ask'); $__t3s = ''; while ($__t3l = [Console]::ReadLine()) { $__t3s += $__t3l }; if (!$__t3s) { exit }; Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($__t3s)))`
                 : completionShell === "posix" && shell === "quiet"
                   ? `command printf '%s\\n' '${sentinel}''ask'`
                   : null;
@@ -712,7 +713,10 @@ export const make = Effect.gen(function* () {
                 data: projectScriptTerminalInput(request),
               });
               if (!(yield* observed.asked)) return false;
-              if (completionShell === "powershell") writeInput.data = `${PERMISSION_GRANT}\r`;
+              if (completionShell === "powershell") {
+                const script = Buffer.from(commandLine.replaceAll("\r", "\n")).toString("base64");
+                writeInput.data = `${script.replace(POWERSHELL_INPUT_LINE, "$&\r")}\r`;
+              }
             }
           }
           const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
