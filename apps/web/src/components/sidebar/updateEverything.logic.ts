@@ -89,11 +89,6 @@ export function resolveFleetTargetVersion(
     : appTarget;
 }
 
-/** A managed fleet can install from an update mirror that trails the registry. */
-export function fleetCanFollowRegistry(machines: ReadonlyArray<UpdateEverythingMachine>): boolean {
-  return machines.every((machine) => machine.serverConfig?.managedPolicy === undefined);
-}
-
 /** Skip current servers and app-hosted ones, which update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. A managed server's update mirror can trail the
  * registry, so it moves only to `appVersion`. Every other server does the same when the one serving

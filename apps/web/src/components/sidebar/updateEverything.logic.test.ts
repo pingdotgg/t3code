@@ -10,7 +10,6 @@ import {
   describeUpdateCapsule,
   describeUpdateEverything,
   finishMachineProviders,
-  fleetCanFollowRegistry,
   machineProviderFailure,
   resolveUpdateRunMachineStatus,
   resolveFleetTargetVersion,
@@ -108,15 +107,6 @@ function managed(base: UpdateEverythingMachine): UpdateEverythingMachine {
     },
   };
 }
-
-describe("fleetCanFollowRegistry", () => {
-  it("is false when any machine is managed", () => {
-    const primary = machine("primary", "1.1.0", "boot-service");
-    const peer = machine("managed-peer", "1.0.0", "boot-service");
-    expect(fleetCanFollowRegistry([primary, peer])).toBe(true);
-    expect(fleetCanFollowRegistry([primary, managed(peer)])).toBe(false);
-  });
-});
 
 describe("collectServerUpdateTargets", () => {
   it("moves the primary to the newer release while a managed peer keeps this app's version", () => {
@@ -277,18 +267,6 @@ describe("collectChannelSwitchTargets", () => {
     ]);
   });
 
-  const managedHost = (base: UpdateEverythingMachine): UpdateEverythingMachine => ({
-    ...base,
-    serverConfig: {
-      ...base.serverConfig!,
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { updates: { mode: "auto", allowNightly: false } },
-      },
-    },
-  });
-
   it("moves stable hosts to nightly only when nightly knows their database", () => {
     const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
     const { targets, skipped } = collectChannelSwitchTargets(
@@ -301,7 +279,7 @@ describe("collectChannelSwitchTargets", () => {
         withoutDesktopControl(machine("behind-desktop", OLD_NIGHTLY, "desktop-managed")),
         machine("current", NIGHTLY, "boot-service"),
         // The server refuses a track its policy rules out, so the dialog skips it up front.
-        managedHost(host(machine("no-nightly", "0.1.2", "boot-service"), 70)),
+        managed(host(machine("no-nightly", "0.1.2", "boot-service"), 70)),
       ],
       nightly,
     );

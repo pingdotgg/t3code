@@ -29,7 +29,6 @@ import {
   collectUpdateEverythingResult,
   describeUpdateEverything,
   finishMachineProviders,
-  fleetCanFollowRegistry,
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
@@ -91,13 +90,13 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet keeps the version this app found.
-  const followsRegistry = fleetCanFollowRegistry(machines);
+  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
+  // mirror that trails the registry, so it keeps the version this app found.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
       cliReleaseChannelOf(appVersion) !== "preview" &&
-      followsRegistry
+      machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(appVersion))
       : noRegistryLookupAtom,
   );
