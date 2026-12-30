@@ -2232,3 +2232,192 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
+
+it.effect("a cut continuation's note names the command it was running, not work it stopped", () => {
+  const activated = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("cut-continuation");
+    yield* startThread(threadId);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const settled = projection.runs[0]!;
+    const attempt = projection.attempts.find((entry) => entry.id === settled.activeAttemptId)!;
+    const rootNode = projection.nodes.find((node) => node.id === settled.rootNodeId)!;
+    const now = yield* DateTime.now;
+    const later = DateTime.add(now, { seconds: 1 });
+    const server = "python3 -m http.server 37731";
+    const continuation: OrchestrationV2Run = {
+      ...settled,
+      id: RunId.make("cut-continuation:run:2"),
+      ordinal: 2,
+      userMessageId: MessageId.make("cut-continuation:message:2"),
+      rootNodeId: NodeId.make("cut-continuation:node:2"),
+      activeAttemptId: RunAttemptId.make("cut-continuation:attempt:2"),
+      restartContinuationOfRunId: settled.id,
+      status: "running",
+      requestedAt: later,
+      startedAt: later,
+      completedAt: null,
+    };
+    const providerSessionId = ProviderSessionId.make("cut-continuation:session");
+    const turn = (run: OrchestrationV2Run, status: "running" | "completed") =>
+      ({
+        id: EventId.make(`${run.id}:turn`),
+        type: "provider-turn.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make(`${run.id}:turn`),
+          providerThreadId: run.providerThreadId!,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: run.ordinal,
+          status,
+          startedAt: now,
+          completedAt: status === "completed" ? now : null,
+        },
+      }) satisfies OrchestrationV2DomainEvent;
+    const command = (ordinal: number, input: string, status: "running" | "completed") =>
+      ({
+        id: EventId.make(`cut-continuation:command:${ordinal}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: continuation.id,
+        providerInstanceId,
+        occurredAt: later,
+        payload: {
+          id: TurnItemId.make(`cut-continuation:command:${ordinal}`),
+          threadId,
+          runId: continuation.id,
+          nodeId: null,
+          providerThreadId: continuation.providerThreadId,
+          providerTurnId: ProviderTurnId.make(`${continuation.id}:turn`),
+          nativeItemRef: { driver, nativeId: `call-${ordinal}`, strength: "strong" },
+          parentItemId: null,
+          ordinal: 100 + ordinal,
+          type: "command_execution",
+          status,
+          title: null,
+          input,
+          startedAt: later,
+          completedAt: status === "completed" ? later : null,
+          updatedAt: later,
+        },
+      }) satisfies OrchestrationV2DomainEvent;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("cut-continuation:session"),
+          type: "provider-session.attached",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: providerSessionId,
+            driver,
+            providerInstanceId,
+            status: "ready",
+            cwd: "/repo",
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        },
+        {
+          id: EventId.make("cut-continuation:provider-thread"),
+          type: "provider-thread.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...projection.providerThreads.find((thread) => thread.id === settled.providerThreadId)!,
+            providerSessionId,
+            status: "active",
+            nativeThreadRef: { driver, nativeId: "native", strength: "strong" },
+          },
+        },
+        {
+          id: EventId.make("cut-continuation:settled"),
+          type: "run.updated",
+          threadId,
+          runId: settled.id,
+          occurredAt: now,
+          payload: {
+            ...settled,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+            restartCancelledBackgroundWork: [
+              { kind: "shell", label: server, id: "first-server", awaited: true },
+            ],
+          },
+        },
+        turn(settled, "completed"),
+        {
+          id: EventId.make("cut-continuation:run"),
+          type: "run.created",
+          threadId,
+          runId: continuation.id,
+          occurredAt: later,
+          payload: continuation,
+        },
+        {
+          id: EventId.make("cut-continuation:node"),
+          type: "node.updated",
+          threadId,
+          runId: continuation.id,
+          nodeId: continuation.rootNodeId!,
+          occurredAt: later,
+          payload: {
+            ...rootNode,
+            id: continuation.rootNodeId!,
+            runId: continuation.id,
+            rootNodeId: continuation.rootNodeId!,
+            status: "running",
+          },
+        },
+        {
+          id: EventId.make("cut-continuation:attempt"),
+          type: "run-attempt.updated",
+          threadId,
+          runId: continuation.id,
+          occurredAt: later,
+          payload: {
+            ...attempt,
+            id: continuation.activeAttemptId!,
+            runId: continuation.id,
+            rootNodeId: continuation.rootNodeId!,
+            status: "running",
+          },
+        },
+        turn(continuation, "running"),
+        command(1, server, "completed"),
+        command(2, "sleep 900", "running"),
+      ],
+    });
+
+    yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+    yield* Deferred.succeed(activated, undefined);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
+
+    const { messages } = yield* orchestrator.getThreadProjection(threadId);
+    const note = messages.find(
+      (message) => message.id === `message:restart-continuation:${continuation.id}`,
+    );
+    assert.isDefined(note);
+    assert.deepEqual(
+      note.text.split("\n").filter((line) => line.startsWith("- ")),
+      ["- shell: sleep 900"],
+    );
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "cut-continuation-note" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { runEffectWorker: false, continueThreadsAfterServerUpdate: true },
+      ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
+    ),
+  );
+});
