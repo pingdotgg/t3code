@@ -55,7 +55,8 @@ jobs:
       matrix:
         version: ${{ fromJSON(needs.list.outputs.versions) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 60
+    # A timed-out run pushes no progress, so the next hourly run would repeat the same work and time out again.
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
@@ -152,12 +153,7 @@ jobs:
               echo "::error::$platform fingerprint is $hash, but the $VERSION store build has $expected."
               exit 1
             fi
-            owner="$("$RUNNER_TEMP/mobile-release-owner.sh" "$platform" "$hash")"
-            if [ "$owner" != "$VERSION" ]; then
-              echo "- $platform: updated by release/mobile-$owner, which has the same fingerprint" >> "$GITHUB_STEP_SUMMARY"
-              continue
-            fi
-            platforms="$platforms $platform"
+            platforms="$platforms $platform/$hash"
           done
           echo "platforms=${platforms# }" >> "$GITHUB_OUTPUT"
 
@@ -187,7 +183,14 @@ jobs:
             exit 0
           fi
           message="$(git log -1 --pretty=%s | head -c 120) ($VERSION)"
-          for platform in $PLATFORMS; do
+          for target in $PLATFORMS; do
+            platform="${target%%/*}"
+            # Recheck right before each upload: a newer release branch can take over this fingerprint mid-run.
+            owner="$("$RUNNER_TEMP/mobile-release-owner.sh" "$platform" "${target#*/}")"
+            if [ "$owner" != "$VERSION" ]; then
+              echo "- $platform: updated by release/mobile-$owner, which has the same fingerprint" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
             eas update \
               --channel production \
               --environment production \

@@ -2,12 +2,17 @@
 // Native-fingerprint and app-version commits are merged with the branch's own tree so they
 // count as handled while their changes stay out.
 const { execFileSync } = require("node:child_process");
-const { readFileSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
 
 const { CONFIG_PATH, VERSION_LINE } = require("./set-mobile-version.cjs");
 
 const SHA = /^[0-9a-f]{40}$/;
 const PLATFORMS = ["ios", "android"];
+const LOCKFILE = "pnpm-lock.yaml";
+// Files in other apps cannot affect the store build; package.json stays out so the lockfile still matches.
+const NOT_SHIPPED = /^apps\/(?!mobile\/)(?!.*\/package\.json$)/;
 // mobile-release-ota.yml tells its own commits from pushed fixes by this email.
 const BOT = {
   name: "github-actions[bot]",
@@ -50,18 +55,77 @@ function createGit(cwd) {
       },
     });
 
+  const pipe = (input, args, options) =>
+    git(args, { input, stdio: ["pipe", "pipe", "inherit"], ...options });
+
+  /** git merge-tree and merge-file exit 1..127 on conflicts and >=128 on errors. */
+  const tryMerge = (args) => {
+    try {
+      return { output: git(args), clean: true };
+    } catch (error) {
+      if (!(error.status > 0 && error.status < 128)) throw error;
+      return { output: error.stdout.trim(), clean: false };
+    }
+  };
+
+  /**
+   * Left-out commits can edit Nitro patches, causing later edits to conflict in pnpm-lock.yaml.
+   * The store app does not use Nitro packages, so those patches and hashes follow main.
+   */
+  const mergeLockfile = (tip, sha) => {
+    const lockfiles = [tip, git(["merge-base", tip, sha]), sha].map((commit) => {
+      const text = `${git(["show", `${commit}:${LOCKFILE}`])}\n`;
+      const hashes = [...text.matchAll(/^ {2}(nitro-ui-\S+): ([0-9a-f]{64})$/gm)];
+      return { text, hashes: new Map(hashes.map(([, patch, hash]) => [patch, hash])) };
+    });
+    const main = lockfiles[2].hashes;
+    const directory = mkdtempSync(join(tmpdir(), "mobile-release-lockfile-"));
+    try {
+      const files = lockfiles.map(({ text, hashes }, index) => {
+        let followed = text;
+        for (const [patch, hash] of hashes) {
+          followed = followed.replaceAll(hash, main.get(patch) ?? hash);
+        }
+        const file = join(directory, String(index));
+        writeFileSync(file, followed);
+        return file;
+      });
+      const { output, clean } = tryMerge(["merge-file", "-p", ...files]);
+      if (!clean) return null;
+      const patches = [...lockfiles[0].hashes]
+        .filter(([patch, hash]) => main.has(patch) && main.get(patch) !== hash)
+        .map(([patch]) => `patches/${patch}.patch`);
+      return { blob: pipe(`${output}\n`, ["hash-object", "-w", "--stdin"]), patches };
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  };
+
   return {
     git,
     treeOf,
+    /** Takes main's version for conflicts outside the store app, or returns all conflicts to stop. */
     merge(tip, sha) {
-      try {
-        return {
-          tree: git(["merge-tree", "--write-tree", "--name-only", "--no-messages", tip, sha]),
-        };
-      } catch (error) {
-        if (error.status !== 1) throw error;
-        return { conflicts: [...new Set(error.stdout.trim().split("\n").slice(1))] };
-      }
+      const options = ["--write-tree", "--name-only", "--no-messages"];
+      const { output, clean } = tryMerge(["merge-tree", ...options, tip, sha]);
+      if (clean) return { tree: output };
+      const [tree, ...names] = output.split("\n");
+      const conflicts = [...new Set(names)];
+      const lockfile = conflicts.includes(LOCKFILE) ? mergeLockfile(tip, sha) : null;
+      const mains = conflicts.filter((path) => NOT_SHIPPED.test(path));
+      if (lockfile) mains.push(...lockfile.patches);
+      const settled = (path) => mains.includes(path) || (path === LOCKFILE && lockfile);
+      if (!conflicts.every(settled)) return { conflicts };
+
+      const entries = mains.map((path) => `0 ${"0".repeat(40)}\t${path}`);
+      if (mains.length > 0) entries.push(git(["ls-tree", "-r", sha, "--", ...mains]));
+      if (lockfile) entries.push(`100644 blob ${lockfile.blob}\t${LOCKFILE}`);
+      const index = join(git(["rev-parse", "--absolute-git-dir"]), "mobile-release-sync.index");
+      const env = { ...process.env, GIT_INDEX_FILE: index };
+      git(["read-tree", tree], { env });
+      pipe(`${entries.filter(Boolean).join("\n")}\n`, ["update-index", "--index-info"], { env });
+      // The push job runs in a blobless clone, so main's blobs may not be fetched.
+      return { tree: git(["write-tree", "--missing-ok"], { env }) };
     },
     commit(tip, sha, tree, skipped) {
       const [date, subject] = git(["log", "-1", "--format=%cI%n%s", sha]).split("\n");

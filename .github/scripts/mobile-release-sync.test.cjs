@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
@@ -78,6 +79,36 @@ test("a conflict stops at that commit, and merging it by hand lets the next run 
   assert.equal(second.stopped, null);
   assert.equal(show(second.tip, "a.ts"), "js without native");
   assert.equal(show(second.tip, "b.ts"), "3");
+});
+
+test("conflicts in other apps and Nitro patches follow main, while other lockfile conflicts stop", (t) => {
+  const { repo, run, change, fingerprint, show } = setup(t);
+  const patch = "patches/nitro-ui-renderer@1.patch";
+  const nitro = (contents, dependency) => {
+    const hash = createHash("sha256").update(contents).digest("hex");
+    return {
+      [patch]: contents,
+      "pnpm-lock.yaml": `patches:\n  nitro-ui-renderer@1: ${hash}\nmobile:\n  list: ${dependency}\nnitro:\n  renderer: 1(patch_hash=${hash})\n`,
+    };
+  };
+  change("base", { "native.swift": "1", "apps/server/a.ts": "1", ...nitro("1", "1") });
+  run("branch", "release");
+  change("native", { "native.swift": "2", "apps/server/a.ts": "2", ...nitro("2", "1") });
+  change("nitro and server", { "apps/server/a.ts": "3", ...nitro("3", "1") });
+  const updated = change("dependency", nitro("3", "2"));
+
+  const result = plan({ repo, branch: "release", main: "main", fingerprint });
+  assert.equal(result.stopped, null);
+  for (const path of ["apps/server/a.ts", patch, "pnpm-lock.yaml"]) {
+    assert.equal(show(result.tip, path), show(updated, path));
+  }
+  assert.equal(show(result.tip, "native.swift"), "1");
+  assert.equal(replay({ repo, main: "main", plan: result }), result.tip);
+
+  change("native dependency", { "native.swift": "3", ...nitro("3", "native") });
+  const conflicting = change("same dependency", nitro("4", "3"));
+  const next = plan({ repo, branch: result.tip, main: "main", fingerprint });
+  assert.deepEqual(next.stopped, { sha: conflicting, conflicts: ["pnpm-lock.yaml"] });
 });
 
 test("a pushed fix with nothing to merge is marked published only once", (t) => {

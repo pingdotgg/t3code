@@ -62,6 +62,11 @@ jobs:
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
 
+      # Rerunning a failed build skips the production job's release-branch check.
+      - name: Check release branch on a rerun
+        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'production' && github.run_attempt > 1
+        run: .github/scripts/mobile-release-rerun.sh "$BUILD_TAG"
+
       # A queued run can follow a build of the same fingerprint; manual runs always build.
       - id: record
         name: Check build record
@@ -136,6 +141,11 @@ jobs:
       # The steps below run dependency and build scripts; they get no token.
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
+
+      # Rerunning a failed build skips the production job's release-branch check.
+      - name: Check release branch on a rerun
+        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'production' && github.run_attempt > 1
+        run: .github/scripts/mobile-release-rerun.sh "$BUILD_TAG"
 
       # A queued run can follow a build of the same fingerprint; manual runs always build.
       - id: record

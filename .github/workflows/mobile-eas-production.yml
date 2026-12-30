@@ -75,6 +75,13 @@ on:
 permissions:
   contents: read
 
+# Queue manual store builds so the first cuts its release branch before the next checks it;
+# otherwise two builds of one version can both submit and the second gets no OTAs.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'build' && inputs.profile != 'testflight' && 'mobile-store-release' || github.run_id }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   production:
     name: EAS ${{ inputs.profile || 'production' }} ${{ github.event_name == 'push' && 'auto' || inputs.mode }}
