@@ -5,9 +5,10 @@ import type {
   MessageId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2ThreadProjection,
+import {
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2ThreadProjection,
+  RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
@@ -19,6 +20,63 @@ import {
   repositoryFilePath,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
+import {
+  turnItemIsWorkspacePreparation,
+  turnItemIsWithdrawnReply,
+} from "./turnItemPresentation.ts";
+
+/** Only skip confirmation if the rewind removes a single prompt stopped before the agent acted. */
+export function canEditStoppedPromptDirectly(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "checkpoints">,
+  turnCount: number,
+  messageId: MessageId,
+): boolean {
+  const [run, other] = projection.runs.filter(
+    (candidate) => candidate.ordinal > turnCount && candidate.status !== "rolled_back",
+  );
+  if (
+    !run ||
+    other ||
+    run.userMessageId !== messageId ||
+    (run.status !== "interrupted" && run.status !== "cancelled")
+  )
+    return false;
+
+  let stoppedByUser = false;
+  let foundPrompt = false;
+  for (const item of projection.turnItems) {
+    if (item.runId !== run.id) continue;
+    if (item.deferredWork) return false;
+    if (item.type === "user_message") {
+      if (item.messageId !== messageId) return false;
+      foundPrompt = true;
+      continue;
+    }
+    if (
+      item.type === "run_interrupt_result" ||
+      item.type === "checkpoint" ||
+      item.type === "reasoning" ||
+      turnItemIsWorkspacePreparation(item) ||
+      turnItemIsWithdrawnReply(item)
+    )
+      continue;
+    if (
+      item.type !== "run_interrupt_request" ||
+      item.status !== "completed" ||
+      item.stoppedBy ||
+      item.message !== RUN_STOPPED_BY_USER_REASON
+    )
+      return false;
+    stoppedByUser = true;
+  }
+
+  if (!foundPrompt || !stoppedByUser) return false;
+  return !projection.checkpoints.some(
+    (checkpoint) =>
+      checkpoint.runId === run.id &&
+      (checkpoint.files.length > 0 || (checkpoint.filesTotal?.count ?? 0) > 0),
+  );
+}
 
 export function findRevertCheckpoint(
   projection:

@@ -6,6 +6,7 @@ import {
   NodeId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Checkpoint,
@@ -14,7 +15,9 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { v2MessageRow, v2Now, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
+  canEditStoppedPromptDirectly,
   deriveThreadCheckpointSummaries,
   findLatestTurnChangingFile,
 } from "./threadCheckpoints.ts";
@@ -61,6 +64,92 @@ function message(
     ...overrides,
   };
 }
+
+describe("canEditStoppedPromptDirectly", () => {
+  const run = {
+    id: RunId.make("stopped"),
+    threadId: v2ThreadShell.id,
+    ordinal: 2,
+    providerInstanceId: v2ThreadShell.providerInstanceId,
+    modelSelection: v2ThreadShell.modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("prompt"),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "interrupted" as const,
+    requestedAt: v2Now,
+    startedAt: v2Now,
+    completedAt: DateTime.add(v2Now, { minutes: 1 }),
+    checkpointId: null,
+    contextHandoffId: null,
+  };
+  const prompt = { ...v2MessageRow("prompt", 1).item, runId: run.id };
+  const stoppedAt = run.completedAt;
+  const stop = {
+    id: TurnItemId.make("stop"),
+    threadId: run.threadId,
+    runId: run.id,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 3,
+    status: "completed" as const,
+    title: "Interrupt requested",
+    type: "run_interrupt_request" as const,
+    message: "Stopped by user",
+    startedAt: stoppedAt,
+    completedAt: stoppedAt,
+    updatedAt: stoppedAt,
+  };
+  const projection = { runs: [run], turnItems: [prompt, stop], checkpoints: [] };
+  const direct = (input: Parameters<typeof canEditStoppedPromptDirectly>[0]) =>
+    canEditStoppedPromptDirectly(input, 1, run.userMessageId);
+
+  it("allows editing after a long wait or reasoning alone, only for a user stop", () => {
+    const thought = {
+      ...stop,
+      id: TurnItemId.make("thought"),
+      ordinal: 2,
+      type: "reasoning" as const,
+      text: "Considering the request",
+      streaming: false,
+    };
+    expect(direct(projection)).toBe(true);
+    expect(direct({ ...projection, turnItems: [prompt, thought, stop] })).toBe(true);
+    expect(direct({ ...projection, turnItems: [prompt] })).toBe(false);
+    const reply = {
+      ...thought,
+      type: "assistant_message" as const,
+      messageId: MessageId.make("reply"),
+    };
+    expect(direct({ ...projection, turnItems: [prompt, reply, stop] })).toBe(false);
+  });
+
+  it("requires confirmation if a rewind would discard another turn, a tool call or file changes", () => {
+    const later = {
+      ...run,
+      id: RunId.make("later"),
+      ordinal: 3,
+      userMessageId: MessageId.make("later"),
+    };
+    expect(direct({ ...projection, runs: [run, later] })).toBe(false);
+    const command = {
+      ...stop,
+      id: TurnItemId.make("command"),
+      ordinal: 2,
+      type: "command_execution" as const,
+      input: "git status",
+    };
+    expect(direct({ ...projection, turnItems: [prompt, command, stop] })).toBe(false);
+    const changed = checkpoint("stopped", {
+      appRunOrdinal: run.ordinal,
+      files: [{ path: "a.ts", kind: "modified", additions: 1, deletions: 0 }],
+    });
+    expect(direct({ ...projection, checkpoints: [changed] })).toBe(false);
+  });
+});
 
 describe("deriveThreadCheckpointSummaries", () => {
   it("preserves checkpoint order, status, file references and ISO dates while filtering null keys and stale turns", () => {
