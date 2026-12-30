@@ -1270,7 +1270,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       yield* git(["add", "locked.txt"]);
       yield* git(["commit", "-m", "locked"]);
       yield* fileSystem.writeFileString(path.join(cwd, "locked.txt"), "changed\n");
-      const secret = "drafts/quote'\nfile";
+      const secret = "drafts/quote'\n\u2028file";
       yield* fileSystem.makeDirectory(path.join(cwd, "drafts"));
       yield* fileSystem.writeFileString(path.join(cwd, secret), "untracked\n");
       yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");

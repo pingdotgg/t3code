@@ -869,7 +869,7 @@ const CAPTURED_AT_TRAILER = "T3-Captured-At";
 const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 // One for each path Git could not read, Git-quoted and relative to the captured folder.
 const SKIPPED_TRAILER = "T3-Skipped";
-const SKIPPED_TRAILER_PATTERN = new RegExp(`^${SKIPPED_TRAILER}: (.+)$`, "gm");
+const SKIPPED_TRAILER_PATTERN = new RegExp(`^${SKIPPED_TRAILER}: ([^\\n]+)$`, "gm");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -3428,14 +3428,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       untrackedPaths,
       metadata,
     }: GitPreparedRestore,
-    protectedPaths: ReadonlySet<string>,
+    isProtected: (entry: string) => boolean,
     onSpawn: () => void,
   ) {
     if (Exit.isFailure(metadata)) return false;
     const old = yield* Effect.filter(
       // cat-file reads one path per line and drops a carriage return at its end.
       rewritePaths.filter(
-        (entry) => !/[\r\n]/.test(entry) && !protectedPaths.has(entry.slice(prefix.length)),
+        (entry) => !/[\r\n]/.test(entry) && !isProtected(entry.slice(prefix.length)),
       ),
       (entry) =>
         Effect.promise(() =>
@@ -3999,18 +3999,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ? (yield* prepared?.metadata ?? readRestoreMetadata(operation, input.cwd, commitOid))
             .skipped
         : [];
+      // Like Git, core.ignoreCase folds only ASCII. The file may have been renamed in case alone.
+      const foldCase =
+        recorded.length > 0 &&
+        (prepared ?? (yield* readRestoreConfig(operation, input.cwd))).ignoreCase;
+      const fold = (entry: string) =>
+        foldCase ? entry.replace(/[A-Z]+/g, (letters) => letters.toLowerCase()) : entry;
       const protectedPaths = new Set(
-        yield* Effect.filter(
+        (yield* Effect.filter(
           recorded,
           (entry) =>
             fileSystem.exists(path.join(input.cwd, entry)).pipe(Effect.orElseSucceed(() => true)),
           { concurrency: 32 },
-        ),
+        )).map(fold),
       );
+      const isProtected = (entry: string) => protectedPaths.has(fold(entry));
+      const protectedMagic = foldCase ? "icase,literal" : "literal";
       // Folders with checkpoints of their own are another restore's to change.
       const scope = [".", ...excludedPathspecs(input.excludePaths)];
 
-      const writePaths = [...scope, ...excludedPathspecs([...protectedPaths])];
+      const writePaths = [
+        ...scope,
+        ...Array.from(protectedPaths, (entry) => `:(exclude,${protectedMagic})${entry}`),
+      ];
       const writeScope = (args: string[], extra: string[] = []) =>
         protectedPaths.size === 0 && extra.length === 0
           ? { args: [...args, "--", ...scope] }
@@ -4047,7 +4058,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       let stagedUntouched = false;
       const keepUntouched = Effect.gen(function* () {
         if (prepared === undefined) return;
-        if (yield* stageUntouched(operation, input.cwd, prepared, protectedPaths, onSpawn))
+        if (yield* stageUntouched(operation, input.cwd, prepared, isProtected, onSpawn))
           stagedUntouched = true;
       });
       // Queued commands preserve user staging; spawned children stop before this scope resets it.
@@ -4417,9 +4428,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               prepared?.prefix ?? (yield* resolveCaptureRepository(input.cwd, operation)).prefix;
             return rules.stdout
               .split("\0")
-              .filter(
-                (entry) => entry.length > 0 && !protectedPaths.has(entry.slice(prefix.length)),
-              );
+              .filter((entry) => entry.length > 0 && !isProtected(entry.slice(prefix.length)));
           }).pipe(
             // A Git without ls-files --sparse or check-rules keeps the plain restore's result.
             Effect.orElseSucceed((): string[] => []),
@@ -4470,7 +4479,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           operation,
           cwd: input.cwd,
           args: [...add, "--pathspec-from-file=-", "--pathspec-file-nul"],
-          stdin: Array.from(protectedPaths, (entry) => `:(literal)${entry}\0`).join(""),
+          stdin: Array.from(protectedPaths, (entry) => `:(${protectedMagic})${entry}\0`).join(""),
           env: cleanEnv,
         });
       }
