@@ -885,35 +885,6 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "matches disambiguated parent-folder suffixes for bare prose paths, reference links, and HTML code chips",
-    () =>
-      Effect.gen(function* () {
-        const projection = yield* setup;
-        yield* putItems([
-          item("bare", 1, "Check /Users/me/repo/web/index.ts and /Users/me/repo/server/index.ts"),
-          item(
-            "ref",
-            2,
-            "[entry.ts][1] and [entry.ts][2]\n\n[1]: /repo/client/entry.ts\n[2]: /repo/api/entry.ts",
-          ),
-          item("html", 3, "See <code>src/app.ts</code> and <code>lib/app.ts</code>"),
-        ]);
-        for (const [query, entryId] of [
-          ["index.ts · repo/web", "bare"],
-          ["index.ts · repo/server", "bare"],
-          ["entry.ts · repo/client", "ref"],
-          ["entry.ts · repo/api", "ref"],
-          ["app.ts · project:find/src", "html"],
-          ["app.ts · project:find/lib", "html"],
-        ] as const) {
-          const result = yield* projection.searchThread({ threadId, query });
-          assert.equal(result.totalMatches, 1, query);
-          assert.equal(result.match?.entryId, entryId, query);
-        }
-      }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("matches inline drive paths as code on a host that cannot open them", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

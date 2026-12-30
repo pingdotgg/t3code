@@ -1,7 +1,4 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
-import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { shouldRenderMarkdownImageAsFileLink } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -52,7 +49,6 @@ function fileChipMeta(
   node: Element,
   base: MarkdownLinkBase,
   inLink: boolean,
-  parentIsPre: boolean,
 ): MarkdownFileLinkMeta | null {
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     // ChatMarkdown keeps prose `C:\x` as text on a host that cannot open drive paths.
@@ -60,12 +56,7 @@ function fileChipMeta(
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
-  if (
-    node.tagName === "code" &&
-    !parentIsPre &&
-    !inLink &&
-    node.properties.dataInlineCode != null
-  ) {
+  if (node.tagName === "code" && node.properties.dataInlineCode != null) {
     const meta = resolveInlineCodeFileLinkMeta(
       hastPlainTextDeep(node),
       base.cwd,
@@ -90,25 +81,16 @@ export function markdownFileChips(
   base: MarkdownLinkBase,
 ): Map<Element, MarkdownFileLinkMeta> {
   const chips = new Map<Element, MarkdownFileLinkMeta>();
-  const visit = (node: Nodes, inLink: boolean, parentIsPre: boolean) => {
+  const visit = (node: Nodes, inLink: boolean) => {
     if (node.type === "element") {
-      const href = node.properties.href ?? node.properties.src;
-      if (typeof href === "string" && parseComposerContextHref(href)) return;
-      if (node.tagName === "a" && typeof href === "string" && parseAssistantCitationHref(href)) {
-        return;
-      }
-      const { className } = node.properties;
-      if (Array.isArray(className) && className.includes("sr-only")) return;
-      if (artifactTemplateFromHastProperties(node.properties)) return;
-      const meta = fileChipMeta(node, base, inLink, parentIsPre);
+      const meta = fileChipMeta(node, base, inLink);
       if (meta) chips.set(node, meta);
       const childInLink = inLink || node.tagName === "a";
-      const childParentIsPre = node.tagName === "pre";
-      for (const child of node.children) visit(child, childInLink, childParentIsPre);
+      for (const child of node.children) visit(child, childInLink);
     } else if (node.type === "root") {
-      for (const child of node.children) visit(child, inLink, false);
+      for (const child of node.children) visit(child, inLink);
     }
   };
-  visit(tree, false, false);
+  visit(tree, false);
   return chips;
 }

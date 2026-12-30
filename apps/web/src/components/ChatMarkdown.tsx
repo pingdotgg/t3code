@@ -542,7 +542,6 @@ interface PrefixTextFlags {
 
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-const EMPTY_TREES: ReadonlyArray<HastRoot> = [];
 const EMPTY_PARENT_SUFFIXES_KEY = "[]";
 const EMPTY_PREFIX_FILE_CHIP_PATHS: PrefixFileChipPaths = {
   paths: EMPTY_STRING_SET,
@@ -610,11 +609,8 @@ function getPrefixFileChipPaths(
   const cached = byConfig?.get(baseKey);
   if (cached !== undefined) return cached;
   const paths = new Set<string>();
-  for (let index = 0; index < finishedTrees.length; index += 1) {
-    const blockPaths = treeFileChipPaths(finishedTrees[index]!, baseKey, base);
-    for (let pathIndex = 0; pathIndex < blockPaths.length; pathIndex += 1) {
-      paths.add(blockPaths[pathIndex]!);
-    }
+  for (const tree of finishedTrees) {
+    for (const path of treeFileChipPaths(tree, baseKey, base)) paths.add(path);
   }
   const entry: PrefixFileChipPaths =
     paths.size === 0
@@ -637,27 +633,11 @@ function treesFileLinkParentSuffixesKey(
   base: MarkdownLinkBase,
 ): string {
   const baseKey = markdownLinkBaseKey(base);
-  if (parsedTrees.finished.length === 0) {
-    const paths = treeFileChipPaths(parsedTrees.tail, baseKey, base);
-    return paths.length === 0
-      ? EMPTY_PARENT_SUFFIXES_KEY
-      : JSON.stringify([...buildFileLinkParentSuffixByPath(paths)]);
-  }
   const prefix = getPrefixFileChipPaths(parsedTrees.finished, baseKey, base);
   const tailPaths = treeFileChipPaths(parsedTrees.tail, baseKey, base);
-  let hasNewPath = false;
-  for (let index = 0; index < tailPaths.length; index += 1) {
-    if (!prefix.paths.has(tailPaths[index]!)) {
-      hasNewPath = true;
-      break;
-    }
-  }
-  if (!hasNewPath) return prefix.parentSuffixesKey;
-  const merged = new Set(prefix.paths);
-  for (let index = 0; index < tailPaths.length; index += 1) {
-    merged.add(tailPaths[index]!);
-  }
-  return JSON.stringify([...buildFileLinkParentSuffixByPath([...merged])]);
+  if (tailPaths.every((path) => prefix.paths.has(path))) return prefix.parentSuffixesKey;
+  const paths = new Set([...prefix.paths, ...tailPaths]);
+  return JSON.stringify([...buildFileLinkParentSuffixByPath([...paths])]);
 }
 
 function parseFileLinkParentSuffixes(key: string): ReadonlyMap<string, string> {
@@ -2529,104 +2509,51 @@ interface FinishedMarkdownBlocks {
   readonly elements: ReadonlyArray<React.ReactElement>;
 }
 
-interface PreviousFinishedMarkdownBlocks {
+interface PreviousFinishedMarkdownBlocks extends FinishedMarkdownBlocks {
   readonly sources: ReadonlyArray<string>;
   readonly markdown: MarkdownParseOptions;
-  readonly result: FinishedMarkdownBlocks;
 }
 
-const EMPTY_MARKDOWN_ELEMENTS: ReadonlyArray<React.ReactElement> = [];
-const EMPTY_FINISHED_MARKDOWN_BLOCKS: FinishedMarkdownBlocks = {
-  trees: EMPTY_TREES,
-  elements: EMPTY_MARKDOWN_ELEMENTS,
-};
-const finishedMarkdownBlocksCache = new WeakMap<
-  ReadonlyArray<string>,
-  WeakMap<MarkdownParseOptions, FinishedMarkdownBlocks>
->();
-const previousFinishedMarkdownBlocksByOwner = new WeakMap<object, PreviousFinishedMarkdownBlocks>();
+const EMPTY_FINISHED_MARKDOWN_BLOCKS: FinishedMarkdownBlocks = { trees: [], elements: [] };
+const finishedMarkdownBlocksByOwner = new WeakMap<object, PreviousFinishedMarkdownBlocks>();
 
+/** Extends the owner's last result, as a block too large for the parse cache would parse again. */
 function getFinishedMarkdownBlocks(
-  finishedBlocks: ReadonlyArray<string> | null,
+  sources: ReadonlyArray<string>,
   markdown: MarkdownParseOptions,
-  ownerKey: object,
-): FinishedMarkdownBlocks | null {
-  if (finishedBlocks === null) {
-    previousFinishedMarkdownBlocksByOwner.delete(ownerKey);
-    return null;
-  }
-  if (finishedBlocks.length === 0) {
-    previousFinishedMarkdownBlocksByOwner.delete(ownerKey);
-    return EMPTY_FINISHED_MARKDOWN_BLOCKS;
-  }
-  let byOptions = finishedMarkdownBlocksCache.get(finishedBlocks);
-  const cached = byOptions?.get(markdown);
-  if (cached !== undefined) {
-    previousFinishedMarkdownBlocksByOwner.set(ownerKey, {
-      sources: finishedBlocks,
-      markdown,
-      result: cached,
-    });
-    return cached;
-  }
-  const previous = previousFinishedMarkdownBlocksByOwner.get(ownerKey);
-  const canReusePrefix = previous !== undefined && previous.markdown === markdown;
-  let reusedCount = 0;
+  owner: object,
+): FinishedMarkdownBlocks {
+  const last = finishedMarkdownBlocksByOwner.get(owner);
+  const previous = last?.markdown === markdown ? last : undefined;
+  if (previous?.sources === sources) return previous;
+  let index = 0;
   let offset = 0;
-  if (canReusePrefix) {
-    const maxPrefix = Math.min(previous.sources.length, finishedBlocks.length);
-    while (
-      reusedCount < maxPrefix &&
-      previous.sources[reusedCount] === finishedBlocks[reusedCount]
-    ) {
-      offset += finishedBlocks[reusedCount]!.length;
-      reusedCount += 1;
-    }
+  while (previous && index < sources.length && previous.sources[index] === sources[index]) {
+    offset += sources[index]!.length;
+    index += 1;
   }
-  let result: FinishedMarkdownBlocks;
-  if (
-    canReusePrefix &&
-    reusedCount === finishedBlocks.length &&
-    previous.sources.length === finishedBlocks.length
-  ) {
-    result = previous.result;
-  } else {
-    const render = markdownRenderer(markdown);
-    const trees: Array<HastRoot> = canReusePrefix
-      ? previous.result.trees.slice(0, reusedCount)
-      : [];
-    const elements: Array<React.ReactElement> = canReusePrefix
-      ? previous.result.elements.slice(0, reusedCount)
-      : [];
-    for (let index = reusedCount; index < finishedBlocks.length; index += 1) {
-      const source = finishedBlocks[index]!;
-      const entry = render.parse(source, offset);
-      trees.push(entry.tree);
-      elements.push(
-        <MarkdownSource
-          // Blocks only change at the end, so the index keeps every finished block mounted.
-          key={index}
-          text={source}
-          offset={offset}
-          markdown={markdown}
-          entry={entry}
-          cache
-        />,
-      );
-      offset += source.length;
-    }
-    result = { trees, elements };
+  const trees = previous?.trees.slice(0, index) ?? [];
+  const elements = previous?.elements.slice(0, index) ?? [];
+  const render = markdownRenderer(markdown);
+  for (; index < sources.length; index += 1) {
+    const text = sources[index]!;
+    const entry = render.parse(text, offset);
+    trees.push(entry.tree);
+    elements.push(
+      <MarkdownSource
+        // Blocks only change at the end, so the index keeps every finished block mounted.
+        key={index}
+        text={text}
+        offset={offset}
+        markdown={markdown}
+        entry={entry}
+        cache
+      />,
+    );
+    offset += text.length;
   }
-  if (byOptions === undefined) {
-    byOptions = new WeakMap();
-    finishedMarkdownBlocksCache.set(finishedBlocks, byOptions);
-  }
-  byOptions.set(markdown, result);
-  previousFinishedMarkdownBlocksByOwner.set(ownerKey, {
-    sources: finishedBlocks,
-    markdown,
-    result,
-  });
+  const result = { sources, markdown, trees, elements };
+  finishedMarkdownBlocksByOwner.set(owner, result);
   return result;
 }
 
@@ -2648,7 +2575,7 @@ function ChatMarkdown({
   const keepBlocks = isStreaming || (streamingId !== undefined && streamedId === streamingId);
   const nextId = keepBlocks ? streamingId : undefined;
   if (streamedId !== nextId) setStreamedId(nextId);
-  const [finishedBlockCacheKey] = useState(() => ({}));
+  const [finishedBlocksOwner] = useState(() => ({}));
   const [textAtMount] = useState(text);
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
@@ -2681,47 +2608,31 @@ function ChatMarkdown({
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
   });
-  const render = tree ? null : markdownRenderer(markdown);
-  const finishedBlocks = render
-    ? getFinishedMarkdownBlocks(streamingBlocks?.finished ?? null, markdown, finishedBlockCacheKey)
-    : null;
-  const singleEntry = render && streamingBlocks === null ? render.parse(text, 0) : null;
-  const tailEntry =
-    render && streamingBlocks !== null
-      ? render.parse(streamingBlocks.tail, streamingBlocks.finishedLength)
-      : null;
-  const parsedTrees: ParsedMarkdownTrees = tree
-    ? { finished: EMPTY_TREES, tail: tree }
-    : finishedBlocks !== null && tailEntry !== null
-      ? { finished: finishedBlocks.trees, tail: tailEntry.tree }
-      : { finished: EMPTY_TREES, tail: singleEntry!.tree };
-  // Build the non-tree elements before calling useChatMarkdownState so React Compiler keeps the
-  // split, parse, parsedTrees, and element array in one memoized scope.
-  const blockSources = tree
-    ? null
-    : streamingBlocks === null
-      ? [
-          <MarkdownSource
-            key={0}
-            text={text}
-            offset={0}
-            markdown={markdown}
-            entry={singleEntry!}
-            cache={!isStreaming}
-          />,
-        ]
-      : [
-          ...finishedBlocks!.elements,
-          <MarkdownSource
-            key={streamingBlocks.finished.length}
-            text={streamingBlocks.tail}
-            offset={streamingBlocks.finishedLength}
-            markdown={markdown}
-            entry={tailEntry!}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!isStreaming}
-          />,
-        ];
+  const finishedBlocks =
+    tree || streamingBlocks === null
+      ? EMPTY_FINISHED_MARKDOWN_BLOCKS
+      : getFinishedMarkdownBlocks(streamingBlocks.finished, markdown, finishedBlocksOwner);
+  const tailText = streamingBlocks?.tail ?? text;
+  const tailOffset = streamingBlocks?.finishedLength ?? 0;
+  const tailEntry = tree ? null : markdownRenderer(markdown).parse(tailText, tailOffset);
+  const parsedTrees: ParsedMarkdownTrees = {
+    finished: finishedBlocks.trees,
+    tail: tree ?? tailEntry!.tree,
+  };
+  // Built before the hook call below so React Compiler keeps the split, the parse and the elements
+  // in one memoized scope. After it, a render that changes no text would parse again.
+  const blockSources = tailEntry && [
+    ...finishedBlocks.elements,
+    <MarkdownSource
+      key={finishedBlocks.elements.length}
+      text={tailText}
+      offset={tailOffset}
+      markdown={markdown}
+      entry={tailEntry}
+      // Every block before the last is finished, so its parse can be reused.
+      cache={!isStreaming}
+    />,
+  ];
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
       { text, tree, inline, ...props },

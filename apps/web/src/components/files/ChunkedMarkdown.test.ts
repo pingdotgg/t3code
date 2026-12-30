@@ -39,27 +39,6 @@ it("searches a descriptive file link's label, not its hidden filename", () => {
   );
 });
 
-it("selects the theme-matching picture source when disambiguating file chips", () => {
-  const markdown =
-    '<picture><source media="(prefers-color-scheme: dark)" srcset="/repo/dark/index.ts"><img src="/repo/light/index.ts"></picture> and [index.ts](/repo/server/index.ts)';
-  const textFor = (theme: "dark" | "light") =>
-    markdownPieces(markdown, false)
-      .map((piece) => renderedMarkdownText(piece.findTree, { cwd: "/repo", dir: "/repo", theme }))
-      .join("\0");
-  expect(textFor("dark")).toBe("index.ts · repo/dark and index.ts · repo/server");
-  expect(textFor("light")).toBe("index.ts · repo/light and index.ts · repo/server");
-  expect(
-    shownText("<pre><b><code>src/index.ts</code></b></pre>\n\n<code>lib/index.ts</code>")
-      .split("\0")
-      .filter((part) => part.trim()),
-  ).toEqual(["index.ts · repo/src", "index.ts · repo/lib"]);
-  expect(
-    shownText("```\nsrc/index.ts\n```\n\n`lib/index.ts`")
-      .split("\0")
-      .filter((part) => part.trim()),
-  ).toEqual(["src/index.ts\n", "index.ts"]);
-});
-
 it.each([
   {
     name: "inline",

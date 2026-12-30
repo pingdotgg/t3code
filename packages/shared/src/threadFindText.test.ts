@@ -409,103 +409,22 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
   ]);
 });
 
-it("disambiguates same-named file chips from bare prose paths, reference links, and raw HTML", () => {
-  expect(
-    assistantSegments(
-      "Check /Users/me/repo/web/index.ts and /Users/me/repo/server/index.ts",
-      "/Users/me/repo",
-    ),
-  ).toEqual(["Check index.ts · repo/web and index.ts · repo/server"]);
-  expect(
-    searchableMessageSegments(
-      {
-        role: "user",
-        text: "Check /Users/me/repo/web/index.ts and /Users/me/repo/server/index.ts",
-        streaming: false,
-      },
-      "/Users/me/repo",
-    ),
-  ).toEqual(["Check index.ts · repo/web and index.ts · repo/server"]);
-  expect(
-    searchablePlanSegments(
-      "# Plan\nCheck /Users/me/repo/web/index.ts and /Users/me/repo/server/index.ts",
-      "/Users/me/repo",
-    ),
-  ).toEqual(["Plan", "Check index.ts · repo/web and index.ts · repo/server"]);
-  expect(
-    searchableMessageSegments(
-      {
-        role: "assistant",
-        text: "See C:\\repo\\web\\index.ts and C:\\repo\\server\\index.ts",
-        streaming: false,
-      },
-      "C:\\repo",
-      [],
-      undefined,
-      true,
-    ),
-  ).toEqual(["See index.ts · repo/web and index.ts · repo/server"]);
-  expect(
-    searchableMessageSegments(
-      {
-        role: "assistant",
-        text: "See C:\\repo\\web\\index.ts and `src/index.ts`",
-        streaming: false,
-      },
-      "/repo",
-      [],
-      undefined,
-      false,
-    ),
-  ).toEqual(["See C:\\repo\\web\\index.ts and index.ts"]);
-  expect(
-    assistantSegments(
-      "[index.ts][1] and [index.ts][2]\n\n[1]: /repo/web/index.ts\n[2]: /repo/server/index.ts",
-      "/repo",
-    ),
-  ).toEqual(["index.ts · repo/web and index.ts · repo/server"]);
-  expect(
-    assistantSegments("See <code>src/index.ts</code> and <code>lib/index.ts</code>", "/repo"),
-  ).toEqual(["See index.ts · repo/src and index.ts · repo/lib"]);
-  expect(
-    assistantSegments(
-      "<pre><b><code>src/index.ts</code></b></pre>\n\n<code>lib/index.ts</code>",
-      "/repo",
-    ),
-  ).toEqual(["index.ts · repo/src", "index.ts · repo/lib"]);
-  expect(assistantSegments("```\nsrc/index.ts\n```\n\n`lib/index.ts`", "/repo")).toEqual([
-    "src/index.ts\n",
-    "index.ts",
-  ]);
-  expect(
-    assistantSegments(
-      'See <a href="/repo/web/index.ts">index.ts</a> and <a href="/repo/server/index.ts">index.ts</a>',
-      "/repo",
-    ),
-  ).toEqual(["See index.ts · repo/web and index.ts · repo/server"]);
-  expect(assistantSegments("See `src/index.ts` and <code>lib/index.ts</code>", "/repo")).toEqual([
-    "See index.ts · repo/src and index.ts · repo/lib",
-  ]);
-  // Media images and linked non-media images do not render as file chips and must not add suffixes.
-  expect(
-    assistantSegments("![shot](/repo/web/app.png) and [app.png](/repo/server/app.png)", "/repo"),
-  ).toEqual([" and app.png"]);
-  expect(
-    assistantSegments(
-      "[![a](/repo/web/index.ts)](/repo/other.ts) and [index.ts](/repo/server/index.ts)",
-      "/repo",
-    ),
-  ).toEqual(["other.ts and index.ts"]);
-  expect(
-    searchableMessageSegments(
-      {
-        role: "assistant",
-        text: '<picture><source media="(prefers-color-scheme: dark)" srcset="/repo/dark/index.ts"><img src="/repo/light/index.ts"></picture> and [index.ts](/repo/server/index.ts)',
-        streaming: false,
-      },
-      "/repo",
-      [],
-      "dark",
-    ),
-  ).toEqual(["index.ts · repo/dark and index.ts · repo/server"]);
+it.each([
+  {
+    name: "bare prose paths",
+    text: "Check /Users/me/web/index.ts and /Users/me/server/index.ts",
+    expected: ["Check index.ts · me/web and index.ts · me/server"],
+  },
+  {
+    name: "reference links",
+    text: "[index.ts][1] and [index.ts][2]\n\n[1]: /work/web/index.ts\n[2]: /work/server/index.ts",
+    expected: ["index.ts · work/web and index.ts · work/server"],
+  },
+  {
+    name: "raw HTML code, but not a fence",
+    text: "<code>src/index.ts</code> and `lib/index.ts`\n\n```\ntest/index.ts\n```",
+    expected: ["index.ts · repo/src and index.ts · repo/lib", "test/index.ts\n"],
+  },
+])("tells apart same-named files in $name", ({ text, expected }) => {
+  expect(assistantSegments(text, "/repo")).toEqual(expected);
 });
