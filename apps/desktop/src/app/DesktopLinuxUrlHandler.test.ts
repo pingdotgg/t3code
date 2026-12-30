@@ -275,6 +275,10 @@ describe("DesktopLinuxUrlHandler", () => {
       });
       assert.include(
         refreshed.files[0]?.content,
+        `[ -n "$T3CODE_HOME" ] || export T3CODE_URL_HANDLER_IMPLICIT_HOME=1`,
+      );
+      assert.include(
+        refreshed.files[0]?.content,
         `[ -n "$T3CODE_HOME" ] || export T3CODE_HOME='/home/alice/T3'"'"'s $HOME'`,
       );
       assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);

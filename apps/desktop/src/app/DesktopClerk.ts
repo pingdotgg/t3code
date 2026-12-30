@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -130,21 +131,80 @@ export const make = Effect.gen(function* () {
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
   const preReady = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
+  const env = yield* HostProcess.Environment;
+  const launchArgs = yield* HostProcess.Arguments;
+  const execPath =
+    (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
+    (yield* HostProcess.ExecutablePath);
+  const { baseName, stageLabel } = environment.branding;
+  const lockMetadata = { stageLabel, execPath };
+  const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+
+  const hasAppSchemeArg = launchArgs
+    .slice(1)
+    .some((value) => value.toLowerCase().startsWith(appSchemePrefix));
+  const hasExplicitT3Home =
+    environment.configuredT3Home !== undefined && Option.isSome(environment.configuredT3Home);
+  const implicitHome = !hasExplicitT3Home || env.T3CODE_URL_HANDLER_IMPLICIT_HOME === "1";
+
+  // OS protocol handlers spawn a callback process without per-launch T3CODE_HOME.
+  // Forward to the most recently active running packaged instance before falling back to our own profile.
+  if (!environment.isDevelopment && hasAppSchemeArg && implicitHome) {
+    const activeInstances = yield* DesktopUserData.listActivePackagedInstances({
+      appDataDirectory: environment.appDataDirectory,
+      platform: environment.platform,
+    });
+    for (const candidate of activeInstances) {
+      yield* electronApp.setPath("userData", candidate.userDataPath);
+      if (!(yield* electronApp.requestSingleInstanceLock(lockMetadata))) {
+        yield* preReady.completeForwardedLaunch;
+        yield* electronApp.quit;
+        return yield* Effect.interrupt;
+      }
+      // Candidate exited before we could forward; release its lock and prune the stale record.
+      yield* electronApp.releaseSingleInstanceLock;
+      yield* DesktopUserData.removeActivePackagedInstance({
+        appDataDirectory: environment.appDataDirectory,
+        pid: candidate.pid,
+      });
+    }
+  }
 
   // Must not yield: the bridge registers a scheme Electron rejects once ready.
   const userDataPath = yield* DesktopUserData.resolveUserDataPath(environment);
   yield* electronApp.setPath("userData", userDataPath);
 
-  const env = yield* HostProcess.Environment;
-  const execPath =
-    (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
-    (yield* HostProcess.ExecutablePath);
-  const { baseName, stageLabel } = environment.branding;
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
-  if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
+  if (!(yield* electronApp.requestSingleInstanceLock(lockMetadata))) {
     yield* preReady.completeForwardedLaunch;
     yield* electronApp.quit;
     return yield* Effect.interrupt;
+  }
+
+  const fsPathContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const runFsSync = Effect.runSyncWith(fsPathContext);
+  const recordActiveInstance = DesktopUserData.recordActivePackagedInstance({
+    appDataDirectory: environment.appDataDirectory,
+    userDataPath,
+    platform: environment.platform,
+  }).pipe(Effect.provideContext(fsPathContext));
+  if (!environment.isDevelopment) {
+    yield* recordActiveInstance;
+    const removeActiveInstance = DesktopUserData.removeActivePackagedInstance({
+      appDataDirectory: environment.appDataDirectory,
+      pid: process.pid,
+    });
+    const removeOnExit = () => {
+      try {
+        runFsSync(removeActiveInstance);
+      } catch {}
+    };
+    process.once("exit", removeOnExit);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        process.off("exit", removeOnExit);
+      }).pipe(Effect.andThen(removeActiveInstance.pipe(Effect.provideContext(fsPathContext)))),
+    );
   }
   // Chromium opens these caches at the first event-loop turn, before ready.
   yield* DesktopUserData.clearStaleGpuCaches({
@@ -353,6 +413,11 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
       };
       for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
+      if (!environment.isDevelopment) {
+        yield* electronApp.on("browser-window-focus", () => {
+          void runPromise(recordActiveInstance);
+        });
+      }
       const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
       let relaunchAfterQuit = false;
       handleSecondInstance = (argv, additionalData) => {

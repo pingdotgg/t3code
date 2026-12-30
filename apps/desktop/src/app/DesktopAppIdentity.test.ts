@@ -44,6 +44,7 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
     requestSingleInstanceLock: () => Effect.succeed(true),
+    releaseSingleInstanceLock: Effect.void,
     quit: Effect.void,
     exit: () => Effect.void,
     relaunch: () => Effect.void,
@@ -154,6 +155,21 @@ describe("DesktopAppIdentity", () => {
         assert.equal(userDataPath, "/Users/alice/Library/Application Support/t3code-v2");
       }),
       { legacyPathExists: true },
+    ),
+  );
+
+  it.effect("derives a separate packaged profile when T3CODE_HOME is non-default", () =>
+    withIdentity(
+      Effect.gen(function* () {
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        const userDataPath = yield* identity.resolveUserDataPath;
+
+        assert.match(
+          userDataPath,
+          /^\/Users\/alice\/Library\/Application Support\/t3code-v2-t3-second-[0-9a-f]{20}$/,
+        );
+      }),
+      { environment: { env: { T3CODE_HOME: "/Users/alice/.t3-second" } } },
     ),
   );
 

@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
@@ -50,6 +51,7 @@ import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
+import * as DesktopUserData from "./DesktopUserData.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
@@ -76,6 +78,7 @@ const layerDesktopClerk = (
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
   pathLayer = NodePathLayer.layerPosix,
+  environmentOverrides: Partial<DesktopEnvironment.DesktopEnvironment["Service"]> = {},
 ) => {
   const branding = DesktopEnvironment.resolveDesktopAppBranding({
     isDevelopment,
@@ -89,6 +92,7 @@ const layerDesktopClerk = (
     displayName: branding.displayName,
     appDataDirectory: "/tmp/app-data",
     platform,
+    ...environmentOverrides,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
   const electronApp = {
@@ -101,6 +105,9 @@ const layerDesktopClerk = (
         events.push("requestSingleInstanceLock");
         return requestSingleInstanceLockMock(additionalData);
       }),
+    releaseSingleInstanceLock: Effect.sync(() => {
+      events.push("releaseSingleInstanceLock");
+    }),
     quit: Effect.sync(() => {
       events.push("quit");
     }),
@@ -370,6 +377,231 @@ describe("DesktopClerk", () => {
         ]);
         assert.equal(createClerkBridgeMock.mock.calls.length, 0);
         assert.equal(storageMock.mock.calls.length, 0);
+      }),
+  );
+
+  it.effect(
+    "forwards OS protocol callback launches to a running custom-home packaged instance",
+    () =>
+      Effect.gen(function* () {
+        const appDataDirectory = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "t3-clerk-forward-"),
+        );
+        try {
+          const customProfile = NodePath.join(
+            appDataDirectory,
+            "t3code-v2-custom-0123456789abcdef0123",
+          );
+          const defaultProfile = NodePath.join(appDataDirectory, "t3code-v2");
+          NodeFS.mkdirSync(customProfile, { recursive: true });
+          NodeFS.mkdirSync(defaultProfile, { recursive: true });
+          // Use a live PID (process.ppid) with matching SingletonLock so POSIX liveness passes.
+          const livePid = process.ppid;
+          NodeFS.symlinkSync(`host-${livePid}`, NodePath.join(customProfile, "SingletonLock"));
+          yield* DesktopUserData.recordActivePackagedInstance({
+            appDataDirectory,
+            userDataPath: customProfile,
+            platform: "linux",
+            pid: livePid,
+            updatedAt: 5000,
+          }).pipe(
+            Effect.provide(Layer.mergeAll(DesktopPreReadyFileSystem.layer, NodePathLayer.layer)),
+          );
+
+          // 1. OS handler spawns without T3CODE_HOME -> forwards to active custom-home profile.
+          requestSingleInstanceLockMock.mockReturnValueOnce(false);
+          const events: string[] = [];
+          const exit = yield* Effect.exit(
+            Effect.scoped(
+              Layer.build(
+                layerDesktopClerk(
+                  false,
+                  events,
+                  "linux",
+                  DesktopPreReadyFileSystem.layer,
+                  undefined,
+                  undefined,
+                  clerkStateDir,
+                  NodePathLayer.layer,
+                  { appDataDirectory, configuredT3Home: Option.none() },
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(HostProcess.Arguments, [
+                "t3code",
+                "t3code://app/?__clerk_oauth_attempt=abc",
+              ]),
+            ),
+          );
+          assert.isTrue(Exit.hasInterrupts(exit));
+          assert.deepEqual(events, [
+            `setPath:userData:${customProfile}`,
+            "requestSingleInstanceLock",
+            "completeForwardedLaunch",
+            "quit",
+          ]);
+
+          // 2. If candidate exited right before forwarding, release its lock, prune it, and fall back.
+          requestSingleInstanceLockMock.mockReturnValueOnce(true).mockReturnValueOnce(false);
+          const fallbackEvents: string[] = [];
+          const fallbackExit = yield* Effect.exit(
+            Effect.scoped(
+              Layer.build(
+                layerDesktopClerk(
+                  false,
+                  fallbackEvents,
+                  "linux",
+                  DesktopPreReadyFileSystem.layer,
+                  undefined,
+                  undefined,
+                  clerkStateDir,
+                  NodePathLayer.layer,
+                  { appDataDirectory, configuredT3Home: Option.none() },
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(HostProcess.Arguments, [
+                "t3code",
+                "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc",
+              ]),
+            ),
+          );
+          assert.isTrue(Exit.hasInterrupts(fallbackExit));
+          assert.deepEqual(fallbackEvents, [
+            `setPath:userData:${customProfile}`,
+            "requestSingleInstanceLock",
+            "releaseSingleInstanceLock",
+            `setPath:userData:${defaultProfile}`,
+            "requestSingleInstanceLock",
+            "completeForwardedLaunch",
+            "quit",
+          ]);
+          assert.isFalse(
+            NodeFS.existsSync(
+              NodePath.join(appDataDirectory, "t3code-v2-instances", `${livePid}.json`),
+            ),
+          );
+        } finally {
+          NodeFS.rmSync(appDataDirectory, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "respects an explicit user T3CODE_HOME on URL launch while still routing AppImage implicit home",
+    () =>
+      Effect.gen(function* () {
+        const appDataDirectory = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "t3-clerk-explicit-"),
+        );
+        try {
+          const runningDefault = NodePath.join(appDataDirectory, "t3code-v2");
+          NodeFS.mkdirSync(runningDefault, { recursive: true });
+          const livePid = process.ppid;
+          NodeFS.symlinkSync(`host-${livePid}`, NodePath.join(runningDefault, "SingletonLock"));
+          yield* DesktopUserData.recordActivePackagedInstance({
+            appDataDirectory,
+            userDataPath: runningDefault,
+            platform: "linux",
+            pid: livePid,
+            updatedAt: 5000,
+          }).pipe(
+            Effect.provide(Layer.mergeAll(DesktopPreReadyFileSystem.layer, NodePathLayer.layer)),
+          );
+
+          const explicitHome = NodePath.join(appDataDirectory, "explicit-home");
+          const expectedExplicitProfile = yield* DesktopUserData.resolveUserDataPath({
+            appDataDirectory,
+            homeDirectory: "/home/alice",
+            baseDir: explicitHome,
+            isDevelopment: false,
+            platform: "linux",
+          }).pipe(
+            Effect.provide(Layer.mergeAll(DesktopPreReadyFileSystem.layer, NodePathLayer.layer)),
+          );
+
+          // Explicit user T3CODE_HOME targets its own profile instead of redirecting to runningDefault.
+          requestSingleInstanceLockMock.mockReturnValueOnce(false);
+          const explicitEvents: string[] = [];
+          const explicitExit = yield* Effect.exit(
+            Effect.scoped(
+              Layer.build(
+                layerDesktopClerk(
+                  false,
+                  explicitEvents,
+                  "linux",
+                  DesktopPreReadyFileSystem.layer,
+                  undefined,
+                  undefined,
+                  clerkStateDir,
+                  NodePathLayer.layer,
+                  {
+                    appDataDirectory,
+                    homeDirectory: "/home/alice",
+                    baseDir: explicitHome,
+                    configuredT3Home: Option.some(explicitHome),
+                  },
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(HostProcess.Arguments, [
+                "t3code",
+                "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc",
+              ]),
+              Effect.provideService(HostProcess.Environment, {}),
+            ),
+          );
+          assert.isTrue(Exit.hasInterrupts(explicitExit));
+          assert.deepEqual(explicitEvents, [
+            `setPath:userData:${expectedExplicitProfile}`,
+            "requestSingleInstanceLock",
+            "completeForwardedLaunch",
+            "quit",
+          ]);
+
+          // AppImage's implicit fallback env still forwards to the live runningDefault instance.
+          requestSingleInstanceLockMock.mockReturnValueOnce(false);
+          const implicitEvents: string[] = [];
+          const implicitExit = yield* Effect.exit(
+            Effect.scoped(
+              Layer.build(
+                layerDesktopClerk(
+                  false,
+                  implicitEvents,
+                  "linux",
+                  DesktopPreReadyFileSystem.layer,
+                  undefined,
+                  undefined,
+                  clerkStateDir,
+                  NodePathLayer.layer,
+                  {
+                    appDataDirectory,
+                    homeDirectory: "/home/alice",
+                    baseDir: explicitHome,
+                    configuredT3Home: Option.some(explicitHome),
+                  },
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(HostProcess.Arguments, [
+                "t3code",
+                "t3code://app/?__clerk_oauth_attempt=abc",
+              ]),
+              Effect.provideService(HostProcess.Environment, {
+                T3CODE_URL_HANDLER_IMPLICIT_HOME: "1",
+              }),
+            ),
+          );
+          assert.isTrue(Exit.hasInterrupts(implicitExit));
+          assert.deepEqual(implicitEvents, [
+            `setPath:userData:${runningDefault}`,
+            "requestSingleInstanceLock",
+            "completeForwardedLaunch",
+            "quit",
+          ]);
+        } finally {
+          NodeFS.rmSync(appDataDirectory, { recursive: true, force: true });
+        }
       }),
   );
 
