@@ -498,12 +498,10 @@ function dedicatedPullRequestBranchName(
   const sanitizedHeadBranch = sanitizeBranchFragment(pullRequest.headBranch).trim();
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
   for (const branch of localBranches) {
-    const recordedUrl = recordedPullRequests.get(branch);
+    // Exact, because parsed links drop the port that tells two self-hosted servers apart.
     if (
-      recordedUrl !== undefined &&
-      isPullRequestWorktreeLocalBranchName(branch) &&
-      (recordedUrl === pullRequest.url ||
-        sourceControlDefinitions.isSameChangeRequest(recordedUrl, pullRequest.url))
+      recordedPullRequests.get(branch) === pullRequest.url &&
+      isPullRequestWorktreeLocalBranchName(branch)
     ) {
       return branch;
     }
