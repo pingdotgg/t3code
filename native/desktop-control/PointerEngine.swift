@@ -636,6 +636,9 @@ final class UserInputMonitor {
   private func handle(type: CGEventType, event: CGEvent) {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+      let control: [CGKeyCode] = [59, 62]
+      controlKeyWatcher.isBack(
+        controlIsDown: control.contains { CGEventSource.keyState(.hidSystemState, key: $0) })
       return
     }
     guard isPhysical(type, event) else { return }

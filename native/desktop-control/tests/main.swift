@@ -659,7 +659,8 @@ do {
   }
 }
 do {
-  enum Input { case down, up, key, scroll, shift }
+  /// `backUp`, `backDown`: the listener is on again after it missed input, and where Control is then.
+  enum Input { case down, up, key, scroll, shift, backUp, backDown }
   /// Plays input at the given seconds through the watcher, and ticks it at every tenth in between.
   func gestures(_ inputs: [(Double, Input)], until end: Double, on: Bool = true) -> [ControlKeyGesture.Action] {
     var seen: [ControlKeyGesture.Action] = []
@@ -676,6 +677,8 @@ do {
         case .shift: watcher.saw(.flagsChanged, keyCode: 56, flags: [.maskControl, .maskShift], at: at)
         case .key: watcher.saw(.keyDown, keyCode: 8, flags: .maskControl, at: at)
         case .scroll: watcher.saw(.scrollWheel, keyCode: 0, flags: .maskControl, at: at)
+        case .backUp: watcher.isBack(controlIsDown: false)
+        case .backDown: watcher.isBack(controlIsDown: true)
         }
       }
     }
@@ -705,6 +708,14 @@ do {
       && gestures(tap + [(0.4, .down), (2, .scroll), (3, .up)], until: 4) == [.pressed, .hold, .holdEnded]
       && gestures([(0.1, .down), (0.2, .shift), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == []
       && gestures([(0.1, .down), (0.2, .key), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == [])
+  check(
+    "Control let go while macOS had the listener off ends the talk, and the next tap and hold works",
+    gestures(tap + [(0.4, .down), (3, .backUp), (4, .down), (4.1, .up), (4.3, .down), (6, .up)], until: 7)
+      == [.pressed, .hold, .holdEnded, .pressed, .hold, .holdEnded]
+      && gestures(tap + [(0.4, .down), (0.6, .backUp)], until: 3) == [.pressed, .abandoned])
+  check(
+    "Control still down when the listener is on again talks on",
+    gestures(tap + [(0.4, .down), (3, .backDown), (4, .up)], until: 5) == [.pressed, .hold, .holdEnded])
   check(
     "with the live session off, Control does nothing",
     gestures(tap + [(0.4, .down), (3, .up)], until: 4, on: false) == []
