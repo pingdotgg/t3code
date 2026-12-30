@@ -19,6 +19,7 @@ import {
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { openSheetCountAtom } from "../../ui/sheet.ts";
 import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
@@ -46,6 +47,7 @@ const NO_THREAD = Atom.make(null);
 export function HardwareKeyboardCommandProvider() {
   const m = useMessages();
   const paletteOpen = useAtomValue(commandPaletteOpenAtom);
+  const sheetOpen = useAtomValue(openSheetCountAtom) > 0;
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const activeThreadRef = activeRoute.threadRef;
   const activeThread = useAtomValue(
@@ -102,11 +104,18 @@ export function HardwareKeyboardCommandProvider() {
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-      if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
+      if (activeRoute.name !== "ThreadTerminal" && !sheetOpen) commands.add("copyThreadReference");
     }
     return [...commands];
+  }, [
+    activeRoute.name,
+    activeThreadRef,
+    paletteOpen,
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
-  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
+    registrationVersion,
+    sheetOpen,
+    splitControlsKey,
+  ]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {

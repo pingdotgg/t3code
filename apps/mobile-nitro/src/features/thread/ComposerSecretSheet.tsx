@@ -32,6 +32,7 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { presentSheet } from "../../ui/sheet.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { Chip } from "./AgentRequestCards.tsx";
 import { RequestField } from "./RequestCards.tsx";
@@ -67,7 +68,7 @@ export function openComposerSecretSheet(input: Omit<SheetTarget, "session">): vo
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     mNow(msg("Add a secret")),
     "",

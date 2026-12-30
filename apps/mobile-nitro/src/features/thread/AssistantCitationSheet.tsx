@@ -32,6 +32,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { presentSheet } from "../../ui/sheet.ts";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import {
@@ -99,7 +100,7 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     title,
     "",

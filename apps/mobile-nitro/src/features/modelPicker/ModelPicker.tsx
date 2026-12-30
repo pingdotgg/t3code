@@ -84,6 +84,7 @@ import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { presentSheet } from "../../ui/sheet.ts";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -1278,7 +1279,7 @@ function presentModelSheet(target: PickerTarget): void {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     // iOS leads with the search field alone.
     Platform.OS === "android" ? mNow(msg("Model")) : "",

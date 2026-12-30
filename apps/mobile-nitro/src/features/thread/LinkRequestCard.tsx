@@ -52,6 +52,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { presentSheet } from "../../ui/sheet.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import {
@@ -243,7 +244,7 @@ function openLinkRequestSheet(target: SheetTarget) {
     picksMachine(target.item) || target.item.url === undefined
       ? mNow(msg("Link a machine"))
       : mNow(msg`Link ${{ targetName: linkDestination(target.item.url) }}`);
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     title,
     "",

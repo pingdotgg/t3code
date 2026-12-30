@@ -27,6 +27,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { presentSheet } from "../../ui/sheet.ts";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
@@ -178,7 +179,7 @@ export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
       detailsSheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     detailsSheet,
     mNow(msg("Worktree setup")),
     "",
