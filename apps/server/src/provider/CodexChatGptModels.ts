@@ -1,8 +1,9 @@
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { mapCodexModelCapabilities } from "./CodexProvider.ts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { applyConfiguredCodexReasoningEffort, mapCodexModelCapabilities } from "./CodexProvider.ts";
 
 export class ChatGptCatalogError extends Schema.TaggedError<ChatGptCatalogError>()(
   "ChatGptCatalogError",
@@ -33,6 +34,7 @@ const Catalog = Schema.Struct({
 export const chatGptModels = Effect.fn("chatGptModels")(function* (
   accessToken: string,
   nativeModels: ReadonlyArray<ServerProviderModel>,
+  configuredEffort: string | undefined,
 ) {
   const http = yield* HttpClient.HttpClient;
   const response = yield* http.execute(
@@ -42,7 +44,7 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
   );
   if (response.status !== 200) return yield* new ChatGptCatalogError({ status: response.status });
   const catalog = yield* response.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Catalog)));
-  return catalog.models
+  const models = catalog.models
     .filter((model) => model.visibility === "list")
     .map((model): ServerProviderModel => {
       const native = nativeModels.find((candidate) => candidate.slug === model.slug);
@@ -72,4 +74,5 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
         isCustom: false,
       };
     });
+  return applyConfiguredCodexReasoningEffort(models, configuredEffort);
 }, Effect.timeout("15 seconds"));

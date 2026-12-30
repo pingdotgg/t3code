@@ -1,14 +1,12 @@
+import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2PlanArtifact,
   OrchestrationV2TurnItem,
-  type MessageId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
-  type PlanId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
