@@ -202,11 +202,20 @@ export function editCaptureConfig(
     : hyprlandBinds(source, format === "hyprland-lua").filter(
         (bind) => bind.action === `${appId}:capture-window`,
       );
+  if (operation === "remove") {
+    const candidate = existing[0]?.keys.trim() || requestedKeys?.trim() || "Ctrl+Shift+2";
+    let shortcut = candidate;
+    try {
+      shortcut = captureConfigKeys(candidate).label;
+    } catch {
+      // Existing bindings may use compositor-specific modifiers, variables, or keys.
+    }
+    return { after: removeNodes(source, existing), shortcut };
+  }
   const keys = captureConfigKeys(requestedKeys ?? existing[0]?.keys).label;
-  if (operation === "install" && existing.length === 1 && sameKeys(existing[0]!.keys, keys))
+  if (existing.length === 1 && sameKeys(existing[0]!.keys, keys))
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
-  if (operation === "remove") return { after, shortcut: keys };
   const conflict = niri
     ? niriConfigConflict(after, appId, keys)
     : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));
