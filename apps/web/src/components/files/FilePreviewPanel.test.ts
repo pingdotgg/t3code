@@ -179,7 +179,7 @@ describe("document preview contents", () => {
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
+        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\comment begin body}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
       ),
     );
     expect(result.type).toBe("document");
@@ -643,6 +643,18 @@ describe("document preview contents", () => {
                     "application/json": "a".repeat(256_001),
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": { type: "Point", coordinates: [90.4, 23.8] },
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "application/json": ["a", "b"] } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
@@ -717,6 +729,8 @@ describe("document preview contents", () => {
             { kind: "text", text: "$$\\frac{a}{b}$$" },
             { kind: "text", text: '{"rows":["a","b"]}' },
             { kind: "text", text: "<IPython.core.display.JSON object>" },
+            { kind: "text", text: '{"type":"Point","coordinates":[90.4,23.8]}' },
+            { kind: "text", text: "<IPython.display.GeoJSON object>" },
             { kind: "text", text: '["a","b"]' },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
@@ -1876,11 +1890,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz and Visio text needs in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz, Visio and Qt drawings need in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
     // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
     // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
-    // Graphviz raises <SUP> only with baseline-shift; Visio's vertical text needs writing-mode.
+    // Graphviz <SUP> needs baseline-shift, Visio vertical text writing-mode, Qt thin lines vector-effect.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1892,7 +1906,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/></svg></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1904,6 +1918,7 @@ describe("document preview contents", () => {
     expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
     expect(html).toContain('<text baseline-shift="super">6</text>');
     expect(html).toContain('<text writing-mode="tb-rl">DataStore</text>');
+    expect(html).toMatch(/<path [^>]*vector-effect="non-scaling-stroke"/);
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
