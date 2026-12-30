@@ -129,7 +129,7 @@ export const besideLinkedLaunches = <A, E, R>(
     (batch) => leaveBatch(threads, parentId, batch),
   );
 
-const isUncertain = Schema.is(Schema.Struct({ code: Schema.Literal("orchestration_error") }));
+const hasFailureCode = Schema.is(Schema.Struct({ code: Schema.String }));
 const isLaunch = Schema.is(Schema.Struct({ threadId: ThreadId }));
 
 /**
@@ -221,6 +221,11 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         }),
       ),
       Effect.uninterruptible,
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          if (guarded && made) batch.joined.add(made.id);
+        }),
+      ),
     );
   // Legacy peers assign a fresh command id to each write, so a replay could undo manual removal.
   if (claim === "seen" && (!guarded || !parent.group)) return;
@@ -243,7 +248,12 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
           batch.joined.add(used.id);
           return;
         }
-        if (isUncertain(Cause.squash(exit.cause))) batch.joined.add(used.id);
+        const error = Cause.squash(exit.cause);
+        if (
+          hasFailureCode(error) &&
+          (error.code === "orchestration_error" || (guarded && error.code === "capability_denied"))
+        )
+          batch.joined.add(used.id);
       }),
     ),
     Effect.ignore,

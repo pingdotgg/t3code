@@ -859,7 +859,8 @@ const make = Effect.gen(function* () {
     const origin = thread.launchedFrom;
     if (origin?.threadId !== sender.threadId || origin.environmentId !== sender.environmentId)
       return null;
-    const current = thread.group ?? null;
+    const current = thread.group;
+    if (!current) return null;
     // A replay may carry a different proposal. Only replace the original creation group.
     if (!sameThreadGroup(current, group)) {
       const creation = yield* orchestrator
@@ -869,11 +870,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Stream.runHead);
       const event = Option.getOrUndefined(creation)?.event;
-      if (
-        !current ||
-        event?.type !== "thread.created" ||
-        !sameThreadGroup(event.payload.group, current)
-      )
+      if (event?.type !== "thread.created" || !sameThreadGroup(event.payload.group, current))
         return null;
     }
     return yield* orchestrator.dispatch({
