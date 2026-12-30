@@ -39,8 +39,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import * as NodeNet from "node:net";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  isLanAddress,
+  isLocalLoopbackHost,
+  isTailnetHost,
+} from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -183,14 +186,6 @@ const sendsInClear = (url: string | URL) => {
   const { protocol, hostname } = url instanceof URL ? url : new URL(url);
   return protocol === "http:" && !isLocalLoopbackHost(hostname) && !isTailnetHost(hostname);
 };
-
-/**
- * An RFC 1918 address, as a home or office LAN hands out. Not the shared
- * 100.64.0.0/10 space carrier-grade NAT uses, nor link-local or test ranges:
- * plain http to those can cross networks the user doesn't control.
- */
-const isLanAddress = (host: string) =>
-  NodeNet.isIPv4(host) && /^(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./.test(host);
 
 /**
  * The base URL a peer is reached at, normalised to its origin. The pairing

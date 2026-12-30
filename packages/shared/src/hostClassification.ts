@@ -89,6 +89,21 @@ export const isTailnetHost = (host: string): boolean => {
   return ipv6 !== null && ipv6PrefixMatches(ipv6, [0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0], 48);
 };
 
+/**
+ * An RFC 1918 address, as a home or office LAN hands out. Not the shared 100.64.0.0/10 space
+ * carrier-grade NAT uses, nor link-local or test ranges, and never a name: DNS could resolve it to a
+ * public address.
+ */
+export const isLanAddress = (host: string): boolean => {
+  const parts = parseIpv4Address(host);
+  return (
+    parts !== null &&
+    (parts[0] === 10 ||
+      (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) ||
+      (parts[0] === 192 && parts[1] === 168))
+  );
+};
+
 export const isSharedAddressSpaceHost = (host: string): boolean => {
   const parts = parseIpv4Address(host);
   return parts !== null && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;

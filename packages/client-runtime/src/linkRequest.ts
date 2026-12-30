@@ -9,7 +9,11 @@ import type {
   PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import {
+  isLanAddress,
+  isLocalLoopbackHost,
+  isTailnetHost,
+} from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -138,12 +142,14 @@ export interface LinkableMachine {
   readonly urls: ReadonlyArray<string>;
 }
 
-/** PeerLinks accepts plain HTTP only over Tailscale or loopback, which names the linking server. */
+/** What PeerLinks accepts, without loopback: that names the linking server. */
 const isLinkAddress = (url: string) => {
   const parsed = parsedUrl(url);
   if (parsed === undefined || isLocalLoopbackHost(parsed.hostname)) return false;
   return (
-    parsed.protocol === "https:" || (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" &&
+      (isTailnetHost(parsed.hostname) || isLanAddress(parsed.hostname)))
   );
 };
 
