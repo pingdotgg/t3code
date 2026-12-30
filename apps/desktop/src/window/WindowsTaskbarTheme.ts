@@ -1,6 +1,7 @@
 import * as Electron from "electron";
 
 const HKEY_CURRENT_USER = -2147483647;
+const WM_SETTINGCHANGE = 0x001a;
 const RRF_RT_REG_DWORD = 0x10;
 const PERSONALIZE_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 
@@ -35,15 +36,26 @@ async function loadTaskbarReader() {
 }
 
 export function watchWindowsTaskbarTheme(onChange: (isLight: boolean) => void) {
-  let isLight: (() => boolean) | null = null;
+  let readIsLight: (() => boolean) | null = null;
+  let current: boolean | null = null;
   let closed = false;
   const report = () => {
-    if (!closed && isLight !== null) onChange(isLight());
+    if (closed || readIsLight === null) return;
+    const isLight = readIsLight();
+    if (isLight === current) return;
+    current = isLight;
+    onChange(isLight);
   };
-  Electron.nativeTheme.on("updated", report);
+  const hook = (window: Electron.BrowserWindow) => {
+    window.hookWindowMessage(WM_SETTINGCHANGE, report);
+    report();
+  };
+  const onWindowCreated = (_event: Electron.Event, window: Electron.BrowserWindow) => hook(window);
+  Electron.app.on("browser-window-created", onWindowCreated);
+  Electron.BrowserWindow.getAllWindows().forEach(hook);
   void loadTaskbarReader().then(
     (reader) => {
-      isLight = reader;
+      readIsLight = reader;
       report();
     },
     () => undefined,
@@ -51,7 +63,10 @@ export function watchWindowsTaskbarTheme(onChange: (isLight: boolean) => void) {
   return {
     stop: () => {
       closed = true;
-      Electron.nativeTheme.removeListener("updated", report);
+      Electron.app.removeListener("browser-window-created", onWindowCreated);
+      for (const window of Electron.BrowserWindow.getAllWindows()) {
+        window.unhookWindowMessage(WM_SETTINGCHANGE);
+      }
     },
   };
 }
