@@ -40,7 +40,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -587,6 +586,104 @@ describe("EventSinkV2 batching and isolation", () => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  const fileSink = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const db = yield* fs.makeTempFileScoped({ suffix: ".sqlite" });
+    return {
+      fileLayer: EventSink.layer.pipe(
+        Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(db)),
+      ),
+      readWal: fs.readFile(`${db}-wal`),
+    };
+  });
+
+  it.effect("commits each tool transition once in live and replay order", () =>
+    Effect.gen(function* () {
+      const { fileLayer, readWal } = yield* fileSink;
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("paired");
+        const nodeId = NodeId.make("node");
+        const itemId = TurnItemId.make("tool");
+        const created = threadCreatedEvent("created", makeThread(threadId, now));
+        const [start] = yield* sink.write({ events: [created] });
+        yield* sql`PRAGMA wal_autocheckpoint = 0`;
+        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+        const stream = sink.stream({ threadId, afterSequence: start!.sequence });
+        const read = stream.pipe(Stream.take(6), Stream.runCollect);
+        const live = yield* read.pipe(Effect.forkScoped({ startImmediately: true }));
+        const expected = [];
+        let sequence = start!.sequence;
+        for (const status of ["running", "completed"] as const) {
+          const node = makeNode(threadId, nodeId, now, { kind: "tool_call", status });
+          const item = makeDynamicToolItem(threadId, itemId, now, { nodeId, status });
+          const events = [
+            nodeUpdatedEvent(`node:${status}`, node),
+            turnItemUpdatedEvent(`item:${status}`, item),
+          ];
+          const pair = events.map((event) => ({ sequence: ++sequence, commandId: null, event }));
+          assert.deepEqual(yield* sink.write({ events, skipUnchangedNode: true }), pair);
+          expected.push(...pair);
+          const records = yield* projections.getThreadRecords(threadId, ["nodes", "turnItems"]);
+          assert.deepEqual(records.nodes, [node]);
+          assert.deepEqual(records.turnItems, [item]);
+        }
+        const failedNode = makeNode(threadId, nodeId, now, { kind: "tool_call", status: "failed" });
+        const failedItem = makeDynamicToolItem(threadId, itemId, now, {
+          nodeId,
+          status: "failed",
+        });
+        const guarded = {
+          skipUnchangedNode: true,
+          onlyIfNode: Effect.succeed(true),
+          onlyIf: Effect.succeed(true),
+        };
+        yield* sink
+          .write({
+            ...guarded,
+            events: [
+              nodeUpdatedEvent("node:rollback", failedNode),
+              turnItemUpdatedEvent("item:completed", failedItem),
+            ],
+          })
+          .pipe(Effect.flip);
+        assert.equal(
+          (yield* projections.getThreadRecords(threadId, ["nodes"])).nodes[0]?.status,
+          "completed",
+        );
+        const guardedEvents = [
+          nodeUpdatedEvent("node:guarded", failedNode),
+          turnItemUpdatedEvent("item:guarded", failedItem),
+        ];
+        const guardedPair = guardedEvents.map((event) => ({
+          sequence: ++sequence,
+          commandId: null,
+          event,
+        }));
+        assert.deepEqual(yield* sink.write({ ...guarded, events: guardedEvents }), guardedPair);
+        expected.push(...guardedPair);
+        const bytes = yield* readWal;
+        const wal = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        // SQLite records the new database size only on a transaction's last frame.
+        const headerBytes = 32;
+        const frameSize = 24 + wal.getUint32(8);
+        assert.equal((wal.byteLength - headerBytes) % frameSize, 0);
+        let commits = 0;
+        for (let offset = headerBytes; offset < wal.byteLength; offset += frameSize) {
+          if (wal.getUint32(offset + 4) !== 0) commits++;
+        }
+        assert.equal(commits, 3);
+        assert.deepEqual(yield* Fiber.join(live), expected);
+        assert.deepEqual(yield* read, expected);
+      }).pipe(Effect.provide(fileLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "isolates a rejected progress write and skips repeated tool state without touching its thread",
     () =>
@@ -613,14 +710,7 @@ describe("EventSinkV2 batching and isolation", () => {
           (spy) => Effect.sync(() => spy.mockRestore()),
         );
 
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "progress-retry-" });
-        const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
-          Layer.provide(NodeCrypto.layerDigest),
-          Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
-        );
-
+        const { fileLayer } = yield* fileSink;
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
           const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -636,7 +726,7 @@ describe("EventSinkV2 batching and isolation", () => {
           const nodes = threads.map((thread) =>
             nodeUpdatedEvent(
               `node-cache:${thread.id}`,
-              makeNode(thread.id, NodeId.make(`node:${thread.id}`), now),
+              makeNode(thread.id, NodeId.make(`node:${thread.id}`), now, { kind: "tool_call" }),
               now,
             ),
           );
@@ -665,10 +755,20 @@ describe("EventSinkV2 batching and isolation", () => {
           yield* Deferred.await(acquired);
 
           atomicBatches.length = 0;
+          const rejectedNode = nodes[2]!;
+          const duplicate = turnItemUpdatedEvent(
+            first.id,
+            makeDynamicToolItem(rejectedNode.threadId, TurnItemId.make("rejected-item"), now, {
+              nodeId: rejectedNode.payload.id,
+            }),
+          );
           const writers = yield* Effect.forEach(
-            [nodes[1]!, { ...nodes[2]!, id: first.id }, repeat],
-            (event) =>
-              writeProgress(event).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+            [
+              writeProgress(nodes[1]!),
+              sink.write({ events: [rejectedNode, duplicate], skipUnchangedNode: true }),
+              writeProgress(repeat),
+            ],
+            (write) => write.pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
           );
           yield* TestClock.adjust(0);
           // A writer waiting behind the group must see its valid members, even on rollback.
@@ -681,10 +781,13 @@ describe("EventSinkV2 batching and isolation", () => {
           const [valid, rejected, skipped] = yield* Effect.forEach(writers, Fiber.join);
           assert.isTrue(yield* Fiber.join(next));
 
-          const ids = [nodes[1]!.id, first.id, repeat.id];
+          const ids = [nodes[1]!.id, rejectedNode.id, duplicate.id, repeat.id];
           assert.deepEqual(
             atomicBatches.map((params) => ids.filter((id) => params.has(id))),
-            [ids, ...ids.map((id) => [id])],
+            [ids, [nodes[1]!.id], [rejectedNode.id, duplicate.id], [repeat.id]],
+          );
+          assert.isEmpty(
+            yield* sql`SELECT ordinal FROM orchestration_v2_turn_item_positions WHERE thread_id = ${rejectedNode.threadId}`,
           );
           assert.deepEqual(
             valid,
@@ -701,7 +804,6 @@ describe("EventSinkV2 batching and isolation", () => {
               WHERE projection_name = 'thread-projections'`,
             [{ last_sequence: before + 1 }],
           );
-
           // Settling keeps the node's IDs. A late parent changes one, so it takes the full update.
           // Cleanup is not thread activity.
           for (const [minutes, parentNodeId, cleanup] of [
@@ -740,7 +842,7 @@ describe("EventSinkV2 batching and isolation", () => {
               cleanup ? DateTime.add(now, { minutes: 3 }) : at,
             );
           }
-        }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+        }).pipe(Effect.provide(fileLayer));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -807,7 +909,19 @@ describe("EventSinkV2 batching and isolation", () => {
 
       const writeEvent = (event: OrchestrationV2DomainEvent) =>
         sink.write({ events: [event] }).pipe(Effect.forkScoped({ startImmediately: true }));
-      const sameThread = yield* writeEvent({ ...busyNode, id: EventId.make("busy-command") });
+      const tool = nodeUpdatedEvent(
+        "busy-tool",
+        makeNode(busy.id, NodeId.make("tool:busy"), now, { kind: "tool_call" }),
+      );
+      const item = turnItemUpdatedEvent(
+        "busy-item",
+        makeDynamicToolItem(busy.id, TurnItemId.make("item:busy"), now, {
+          nodeId: tool.payload.id,
+        }),
+      );
+      const sameThread = yield* sink
+        .write({ events: [tool, item], skipUnchangedNode: true })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
       const otherThread = yield* writeEvent(
         nodeUpdatedEvent(
           "independent",
@@ -840,7 +954,8 @@ describe("EventSinkV2 batching and isolation", () => {
           "independent",
           "busy-provider-2",
           "busy-provider-3",
-          "busy-command",
+          "busy-tool",
+          "busy-item",
           "busy-child",
         ],
       );

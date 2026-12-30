@@ -143,55 +143,70 @@ describe("ProviderEventIngestor plan updates", () => {
 });
 
 describe("ProviderEventIngestor progress writes", () => {
+  const driver = ProviderDriverKind.make("acp");
+  const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00.123Z");
+  const nativeItemRef = { driver, nativeId: "  call-1  ", strength: "strong" as const };
+  const node: OrchestrationV2ExecutionNode = {
+    id: NodeId.make("node:ingest-tool"),
+    threadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: NodeId.make("node:ingest-root"),
+    kind: "tool_call",
+    status: "running",
+    countsForRun: true,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt,
+    completedAt: null,
+  };
+  const item: OrchestrationV2TurnItem = {
+    type: "command_execution",
+    id: TurnItemId.make("item:ingest-tool"),
+    threadId,
+    runId: null,
+    nodeId: node.id,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef,
+    parentItemId: null,
+    ordinal: 4,
+    status: "completed",
+    title: null,
+    toolSource: { key: " shell ", name: "Shell", kind: "integration" },
+    input: "ls",
+    output: "a\nb",
+    exitCode: 0,
+    startedAt,
+    completedAt: DateTime.makeUnsafe("2026-03-01T10:00:01Z"),
+    updatedAt: startedAt,
+  };
+  const ingest = (
+    event: ProviderEventIngestor.ProviderEventIngestInput["event"],
+    keepLaterEnd = false,
+  ) =>
+    Effect.flatMap(ProviderEventIngestor.ProviderEventIngestorV2, (ingestor) =>
+      ingestor.ingestNormalized({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-tool"),
+        providerInstanceId: instanceId,
+        threadId,
+        ...(keepLaterEnd ? { keepLaterEnd } : {}),
+        event,
+      }),
+    );
+  const ingestTool = (toolNode: typeof node, turnItem: typeof item, keepLaterEnd = false) =>
+    ingest({ type: "turn_item.updated", driver, toolNode, turnItem }, keepLaterEnd);
+
   it.effect(
     "stores tool nodes, command items and messages exactly as the JSON event codec encodes them",
     () =>
       Effect.gen(function* () {
         yield* createThread;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
         const eventStore = yield* EventStore.EventStoreV2;
         const sql = yield* SqlClient.SqlClient;
-        const driver = ProviderDriverKind.make("acp");
-        const startedAt = DateTime.makeUnsafe("2026-03-01T10:00:00.123Z");
-        const nativeItemRef = { driver, nativeId: "  call-1  ", strength: "strong" as const };
-        const node: OrchestrationV2ExecutionNode = {
-          id: NodeId.make("node:ingest-tool"),
-          threadId,
-          runId: null,
-          parentNodeId: null,
-          rootNodeId: NodeId.make("node:ingest-root"),
-          kind: "tool_call",
-          status: "running",
-          countsForRun: true,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef,
-          runtimeRequestId: null,
-          checkpointScopeId: null,
-          startedAt,
-          completedAt: null,
-        };
-        const item: OrchestrationV2TurnItem = {
-          type: "command_execution",
-          id: TurnItemId.make("item:ingest-tool"),
-          threadId,
-          runId: null,
-          nodeId: node.id,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef,
-          parentItemId: null,
-          ordinal: 4,
-          status: "completed",
-          title: null,
-          toolSource: { key: " shell ", name: "Shell", kind: "integration" },
-          input: "ls",
-          output: "a\nb",
-          exitCode: 0,
-          startedAt,
-          completedAt: DateTime.makeUnsafe("2026-03-01T10:00:01Z"),
-          updatedAt: startedAt,
-        };
         const message: OrchestrationV2ConversationMessage = {
           createdBy: "agent",
           creationSource: "provider",
@@ -213,21 +228,23 @@ describe("ProviderEventIngestor progress writes", () => {
           notification: { source: { kind: "subagent" }, outcome: "completed", summary: "Done" },
         };
         const extraNode = { ...node, extra: "dropped" };
-        const ingest = (event: ProviderEventIngestor.ProviderEventIngestInput["event"]) =>
-          ingestor.ingestNormalized({
-            providerSessionId: ProviderSessionId.make("provider-session:ingest-tool"),
-            providerInstanceId: instanceId,
-            threadId,
-            event,
-          });
         const stored = [
-          ...(yield* ingest({ type: "node.updated", driver, node: extraNode })),
-          ...(yield* ingest({ type: "turn_item.updated", driver, turnItem: item })),
+          ...(yield* ingestTool(extraNode, item)),
+          ...(yield* ingestTool(extraNode, { ...item, output: "updated" })),
           ...(yield* ingest({ type: "message.updated", driver, message })),
           ...(yield* ingest({ type: "message.updated", driver, message: notice })),
         ];
         assert.deepEqual(yield* ingest({ type: "node.updated", driver, node: extraNode }), []);
-        assert.equal(stored.length, 4);
+        assert.deepEqual(
+          stored.map(({ event }) => event.type),
+          [
+            "node.updated",
+            "turn-item.updated",
+            "turn-item.updated",
+            "message.updated",
+            "message.updated",
+          ],
+        );
         const encode = Schema.encodeEffect(OrchestrationV2DomainEventJson);
         for (const { event, sequence } of stored) {
           const [row] = yield* sql<{
@@ -247,5 +264,31 @@ describe("ProviderEventIngestor progress writes", () => {
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps an interrupted tool node under keepLaterEnd when its paired item is newer", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const stoppedAt = item.completedAt!;
+      const laterAt = DateTime.makeUnsafe("2026-03-01T10:00:02Z");
+      yield* ingestTool(
+        { ...node, status: "interrupted", completedAt: stoppedAt },
+        { ...item, status: "interrupted", completedAt: stoppedAt, updatedAt: stoppedAt },
+      );
+      const stored = yield* ingestTool(
+        node,
+        { ...item, status: "running", completedAt: null, updatedAt: laterAt },
+        true,
+      );
+      const { nodes } = yield* projections.getThreadRecords(threadId, ["nodes"]);
+      const storedItem = yield* projections.getTurnItem({ threadId, itemId: item.id });
+      assert.deepEqual(
+        stored.map((s) => s.event.type),
+        ["turn-item.updated"],
+      );
+      assert.deepEqual([nodes[0]?.status, nodes[0]?.completedAt], ["interrupted", stoppedAt]);
+      assert.deepEqual([storedItem?.status, storedItem?.updatedAt], ["running", laterAt]);
+    }).pipe(Effect.provide(layer)),
   );
 });
