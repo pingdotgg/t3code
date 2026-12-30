@@ -192,6 +192,17 @@ describe("CloudManagedEndpointRuntime", () => {
         '2026-06-17T02:00:00Z ERR Failed to serve tunnel connection error="Unauthorized: Tunnel not found" connIndex=0',
       ),
     ).toBe(false);
+    // cloudflared 2026.12 fetches tunnel metadata first, so a deleted tunnel never reaches registration.
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"',
+      ),
+    ).toBe(true);
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 503"',
+      ),
+    ).toBe(false);
   });
 
   it.effect("reads the public hostname and its origin from cloudflared's remote config", () =>

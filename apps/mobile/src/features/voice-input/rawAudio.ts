@@ -83,7 +83,10 @@ export async function attachVoiceRecording(input: {
       return "cancelled" as const;
     }
     // Sending checks the attachment count, so a full draft never costs the recording.
-    appendComposerDraftAttachments(input.draftKey, attachments, { restore: true });
+    appendComposerDraftAttachments(input.draftKey, attachments, {
+      restore: true,
+      addition: operation.addition,
+    });
   } catch (error) {
     await discard();
     if (isComposerFileValidationError(error)) {
