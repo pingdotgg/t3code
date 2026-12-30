@@ -107,6 +107,14 @@ it.each([
   },
 );
 
+it("pastes a task above a checked item without moving its checkmark, as apps/web (#69001)", () => {
+  const value = "- [x] built";
+  assert.strictEqual(
+    pasteAt(value, value.indexOf("built"), "- [ ] test\n"),
+    "- [ ] test\n- [x] built",
+  );
+});
+
 // `|` marks the caret before and after the paste.
 it.each([
   ["1. a| b\n2. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n| b\n\n2. c"],
