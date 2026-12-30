@@ -5,6 +5,7 @@ import * as Component from "effect/ui/Component";
 import * as Effect from "effect/Effect";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 
+import { hostedPullRequest } from "../../../testkit/fixtures/SourceControl.ts";
 import { askOf, PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { explainPullRequestHandoff } from "./pullRequestHandoff.ts";
 import { ReadPullRequestReviewDraft } from "./pullRequestReviewDrafts.ts";
@@ -194,4 +195,55 @@ it("a title save leaves the description and comment editors opened meanwhile ope
     }),
   );
   assert.strictEqual(s.model.editingCommentId, "c-1");
+});
+
+it("a stack that turns ineligible while its merge confirm is open keeps the merge unsent, as apps/web", () => {
+  const { detail } = hostedPullRequest(142);
+  const layer = (number: number, isDraft: boolean) => ({
+    number,
+    title: `Layer ${number}`,
+    isDraft,
+    headSha: `sha${number}`,
+    headBranch: `layer-${number}`,
+    state: "open" as const,
+  });
+  const stack = (draftBelow: boolean) => ({
+    id: "stack-1",
+    number: 7,
+    url: "https://github.com/pingdotgg/t3code/stacks/7",
+    base: "main",
+    layers: [layer(138, draftBelow), layer(142, false)],
+  });
+  const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "summary" })
+    .keepPending(ReadPullRequestReviewDraft)
+    .keepPending("config")
+    .keepPending("activity")
+    .loaded("cached", null)
+    .loaded("stack", stack(false))
+    .loaded("linked", [])
+    .loaded("guides", false)
+    .loaded("detail", detail)
+    // The read goes up to the list, as apps/web's does.
+    .emitted(
+      PullRequestDetailPanelEvents.Changed({
+        state: "open",
+        isDraft: false,
+        title: detail.title,
+        observed: {
+          state: "open",
+          mergeability: "mergeable",
+          headBranch: "feat/effect-ui",
+          baseBranch: "main",
+          updatedAt: detail.updatedAt,
+        },
+        unreportedCheck: false,
+      }),
+    )
+    .keepPending("baseRefs");
+  s.send(PullRequestDetailPanelMessage.PressedStackAction({ action: "merge" }));
+  assert.strictEqual(s.model.stackConfirm, "merge");
+  // The layer below turned back into a draft while the dialog was open.
+  s.loaded("stack", stack(true)).send(PullRequestDetailPanelMessage.ConfirmedStackAction());
+  assert.strictEqual(s.model.stackConfirm, "merge");
+  assert.isNull(s.model.pending);
 });

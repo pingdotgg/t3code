@@ -94,6 +94,7 @@ import {
   EditTitleButton,
   EditTitleInput,
   PullRequestDetailHeader,
+  stackActionBlocked,
   stackMergePlan,
   StackConfirmDialog,
   APPROVE_ARM_KEY,
@@ -1063,6 +1064,7 @@ export const PullRequestDetailPanel = Html.component({
         const action = $.model.stackConfirm;
         if (loaded === null || loaded.stack === null || action === null || $.model.pending !== null)
           return $.evolve({ stackConfirm: null });
+        if (stackActionBlocked(action, loaded, false)) return $;
         const plan = stackMergePlan(loaded.stack, loaded.detail.number);
         const merging = action !== "update-branch";
         const methods = allowedMergeMethods(loaded.detail);

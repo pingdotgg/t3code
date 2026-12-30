@@ -90,6 +90,7 @@ import {
   type PullRequestDetailPanelMessage,
   type DetailH,
   type DetailState,
+  type StackAction,
 } from "./pullRequestDetailSchema.ts";
 
 /** The header Approve's inline confirm, armed apart from the other actions. */
@@ -373,6 +374,22 @@ export function stackControls(detail: PullRequestDetail, loaded: PullRequestLoad
   };
 }
 
+/**
+ * apps/web's stack confirm gating: a stack that turned stale or ineligible while the dialog was
+ * open keeps its confirm button off.
+ */
+export function stackActionBlocked(action: StackAction, loaded: PullRequestLoaded, busy: boolean) {
+  const stack = loaded.stack;
+  if (stack === null || busy || loaded.stackStale) return true;
+  const plan = stackMergePlan(stack, loaded.detail.number);
+  const controls = stackControls(loaded.detail, loaded);
+  return action === "merge"
+    ? !controls.canMerge || plan.mergeBlocked
+    : action === "enable-auto-merge"
+      ? !controls.canAutoMerge || controls.autoMergeArmed || plan.mergeBlocked
+      : !controls.canRebase || plan.rebaseBlocked;
+}
+
 function StackPopover(
   h: DetailH,
   model: DetailState,
@@ -651,7 +668,10 @@ export function StackConfirmDialog(
             Button(h, { variant: "outline", onPress: Msg.CancelledStackAction() }).children(
               m(msg("Cancel")),
             ),
-            Button(h, { onPress: Msg.ConfirmedStackAction() }).children(
+            Button(h, {
+              disabled: stackActionBlocked(action, loaded, model.pending !== null),
+              onPress: Msg.ConfirmedStackAction(),
+            }).children(
               action === "merge"
                 ? m(msg("Merge stack"))
                 : action === "enable-auto-merge"
