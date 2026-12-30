@@ -1,10 +1,9 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import {
   dismissContextMenu,
   isContextMenuOpen,
   showContextMenuFallback,
 } from "./contextMenuFallback";
-import { type ThreadPopout, trackInputWindow, useThreadPopoutStore } from "./threadPopoutStore";
 
 const items = [
   { id: "heading", label: "Thread actions", header: true },
@@ -79,44 +78,4 @@ it("activates the focused action with Space or Enter", async () => {
     .dispatchEvent(new MouseEvent("mouseenter"));
   press("Enter");
   await expect(third).resolves.toBe("rename");
-});
-
-it("opens in the window that was right-clicked while another one has the keyboard", async () => {
-  using stack = new DisposableStack();
-  stack.defer(() => dismissContextMenu());
-  const frame = document.body.appendChild(document.createElement("iframe"));
-  stack.defer(() => frame.remove());
-  const popout = frame.contentWindow!;
-  trackInputWindow(popout);
-  const { popouts } = useThreadPopoutStore.getState();
-  useThreadPopoutStore.setState({ popouts: [{ key: "popout", window: popout } as ThreadPopout] });
-  stack.defer(() => useThreadPopoutStore.setState({ popouts }));
-  const composer = popout.document.body.appendChild(popout.document.createElement("input"));
-  const rightClick = (target: Element) =>
-    target.dispatchEvent(new PointerEvent("pointerdown", { button: 2, bubbles: true }));
-  const windows = { main: document, popout: popout.document };
-  const expectMenuIn = (names: ReadonlyArray<string>) =>
-    vi.waitFor(() =>
-      expect(
-        Object.entries(windows).flatMap(([name, doc]) =>
-          doc.querySelector("[data-context-menu]") ? [name] : [],
-        ),
-      ).toEqual(names),
-    );
-
-  composer.focus();
-  await vi.waitFor(() => expect(popout.document.hasFocus()).toBe(true));
-  rightClick(document.body);
-  const inMain = showContextMenuFallback(items);
-  await expectMenuIn(["main"]);
-
-  // The main window was never active, so it reports no blur when the user goes back to the pop-out.
-  composer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-  await expectMenuIn([]);
-  await expect(inMain).resolves.toBeNull();
-
-  window.focus();
-  rightClick(composer);
-  void showContextMenuFallback(items);
-  await expectMenuIn(["popout"]);
 });

@@ -115,7 +115,7 @@ let inputWindow: Window | null = typeof window === "undefined" ? null : window;
 const inputWindowListeners = new Set<() => void>();
 
 /** Records presses and keys in a window; a thread pop-out's must be tracked as well as this page's. */
-export function trackInputWindow(view: Window): void {
+function trackInputWindow(view: Window): void {
   const record = () => {
     if (inputWindow === view) return;
     inputWindow = view;
