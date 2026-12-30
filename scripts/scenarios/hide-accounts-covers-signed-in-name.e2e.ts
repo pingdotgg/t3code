@@ -12,7 +12,7 @@ const OTHER = "octo-personal";
 test(
   "Hiding a provider's accounts also hides the one it is authenticated as",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, browser, screen }) => {
     const login = (account: string, active: boolean) =>
       `  ✓ Logged in to source.tanstack.com account ${account} (hosts.json)\n  - Active account: ${active}`;
     const status = ["source.tanstack.com", login(ACTIVE, true), login(OTHER, false)].join("\n");
@@ -24,9 +24,10 @@ test(
         source: `console.log(${JSON.stringify(status)});`,
       });
       await t3.open("/settings/source-control");
-      const signedInAs = screen
-        .getByRole("button", "Toggle source control account visibility")
-        .last();
+      // Another signed-in provider's row has a button with the same name.
+      const signedInAs = browser.locator(
+        'div:has(> div > [aria-label="Toggle TanStack Source details"]) [aria-label="Toggle source control account visibility"]',
+      );
       await screen.getByRole("button", "Toggle TanStack Source details").tap();
 
       await screen.getByRole("button", "Reveal TanStack Source accounts").tap();

@@ -56,7 +56,9 @@ export function RedactedSensitiveText(props: {
         <button
           type="button"
           className={cn(
-            "min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal transition hover:text-foreground",
+            "min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal hover:text-foreground",
+            // Once the text is the placeholder, a blur that fades in would show it readable.
+            revealed || hiding ? "transition" : "transition-colors",
             revealed ? "text-muted-foreground" : "select-none text-muted-foreground blur-xs",
             props.className,
           )}
