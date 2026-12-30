@@ -998,6 +998,22 @@ describe("buildThreadFeed", () => {
         );
         expect(buildThreadFeed(edited)[3]).not.toHaveProperty("answeredQuestion");
       }
+      const withFile = rows.map((row) => {
+        const { item } = row;
+        if (item.type === "user_input_request" && item.questionAnswer) {
+          const questionAnswer = {
+            ...item.questionAnswer,
+            attachmentsByQuestionId: { color: [file] },
+          };
+          return { ...row, item: { ...item, questionAnswer } } as typeof row;
+        }
+        return item.type === "user_message" && item.messageId === answerMessageId
+          ? ({ ...row, item: { ...item, attachments: [file] } } as typeof row)
+          : row;
+      });
+      const fileFeed = buildThreadFeed(withFile);
+      expect(fileFeed.map((entry) => entry.id)).toEqual(feed.map((entry) => entry.id));
+      expect(fileFeed[2]).not.toHaveProperty("answeredQuestion");
     },
   );
 

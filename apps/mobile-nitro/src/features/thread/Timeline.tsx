@@ -2141,8 +2141,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      // The question row only names files, so an answer with files stays a message that opens them.
-      if (entry.answeredQuestion && entry.message.attachments.length === 0) {
+      if (entry.answeredQuestion) {
         return (
           <View>
             <ActivityGroup row={props.row} entry={entry.answeredQuestion} />
