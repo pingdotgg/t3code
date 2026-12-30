@@ -31,6 +31,7 @@ import {
   ClientSurface,
   ClientWebDeployment,
   RpcClientId,
+  RunId,
   ThreadId,
   type MessageId,
 } from "@t3tools/contracts/baseSchemas";
@@ -3273,6 +3274,38 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
+      const random = yield* SecureRandom.SecureRandom;
+      // An edit hold lasts only while the socket that set it is open: a client that reloads, quits
+      // or loses its connection mid-edit must not leave the queue waiting.
+      const editHolds = yield* Ref.make(new Map<RunId, ThreadId>());
+      const editHolder = yield* random.uuidV4();
+      yield* Effect.addFinalizer(() =>
+        Ref.get(editHolds).pipe(
+          Effect.flatMap((holds) =>
+            Effect.forEach(
+              holds,
+              ([runId, threadId]) =>
+                random.uuidV4().pipe(
+                  Effect.orDie,
+                  Effect.map((id) => CommandId.make(`server:release-edit-hold:${id}`)),
+                  Effect.flatMap((commandId) =>
+                    orchestrationEngine.dispatch({
+                      type: "queued-run.edit-hold",
+                      commandId,
+                      threadId,
+                      runId,
+                      held: false,
+                      holder: editHolder,
+                    }),
+                  ),
+                  Effect.ignore,
+                ),
+              { discard: true },
+            ),
+          ),
+        ),
+      );
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3315,12 +3348,17 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.withCreationProvenance(
+                          command.type === "queued-run.edit-hold"
+                            ? { ...command, holder: editHolder }
+                            : command,
+                          {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          },
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3337,6 +3375,16 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .pipe(
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                  ),
+                  Effect.tap(() =>
+                    command.type === "queued-run.edit-hold"
+                      ? Ref.update(editHolds, (holds) => {
+                          const next = new Map(holds);
+                          if (command.held) next.set(command.runId, command.threadId);
+                          else next.delete(command.runId);
+                          return next;
+                        })
+                      : Effect.void,
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {

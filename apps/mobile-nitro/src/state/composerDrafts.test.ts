@@ -312,6 +312,8 @@ vi.mock("./threads.ts", () => ({
   selectThreadModel,
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
+    // The server holds the message, so the edit opens.
+    holdQueuedRunForEdit: { run: () => Effect.succeed(true) },
     editQueuedRun: {
       run: (_: unknown, { input }: { input: unknown }) =>
         Effect.sync(() => {
@@ -346,12 +348,12 @@ const {
   waitForReviewCommentsLoaded,
 } = await import("./reviewComments.ts");
 
-it("keeps a queued message's existing mention when the run starts during the edit", () => {
+it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
-  beginQueuedRunEdit(target, {
+  await beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
     originalText: text,
@@ -415,10 +417,10 @@ it("moves the unsent review note with the draft to the other machine", async () 
 
 const threadModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const pickedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
-const beginModelEdit = (threadId: string) => {
+const beginModelEdit = async (threadId: string) => {
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
   const target = { environmentId: ref.environmentId, threadId: ThreadId.make(threadId) };
-  beginQueuedRunEdit(target, {
+  await beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
     originalText: "original",
@@ -430,19 +432,19 @@ const beginModelEdit = (threadId: string) => {
 };
 
 it("saves a model picked in a queued edit on the message, not the thread", async () => {
-  const target = beginModelEdit("model-save");
+  const target = await beginModelEdit("model-save");
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).not.toHaveProperty("modelSelection");
 
-  beginModelEdit("model-save");
+  await beginModelEdit("model-save");
   selectComposerModel(target, pickedModel);
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).toMatchObject({ modelSelection: pickedModel });
   expect(selectThreadModel).not.toHaveBeenCalled();
 });
 
-it("returns the picked model with the edit's text when the run starts", () => {
-  const target = beginModelEdit("model-recovery");
+it("returns the picked model with the edit's text when the run starts", async () => {
+  const target = await beginModelEdit("model-recovery");
   selectComposerModel(target, pickedModel);
   setComposerDraftText(composerDraftKey(target), "changed");
 

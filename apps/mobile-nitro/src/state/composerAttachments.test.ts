@@ -439,6 +439,8 @@ vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { canc
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
+    // The server holds the message, so the edit opens.
+    holdQueuedRunForEdit: { run: () => Effect.succeed(true) },
     editQueuedRun: {
       run: (_: unknown, { input }: { input: EditQueuedRunInput }) =>
         Effect.sync(() => {
@@ -481,7 +483,7 @@ it("saves without the queued file and mention whose chips were deleted", async (
   } as const;
   const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
   const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
-  beginQueuedRunEdit(ref, {
+  await beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,
