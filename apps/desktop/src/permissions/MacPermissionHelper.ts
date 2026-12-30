@@ -6,8 +6,9 @@ import { m } from "../i18n/messages.ts";
 import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 
 import {
-  macSettingsSupportsAppDrop,
+  macSettingsAcceptsAppDrop,
   settingsHelperBounds,
+  settingsHelperBoundsOutside,
   watchMacSettingsWindow,
   type SettingsWindow,
 } from "./MacSettingsWindow.ts";
@@ -28,38 +29,24 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-function currentMacSystemVersion(): string | undefined {
-  return typeof process.getSystemVersion === "function" ? process.getSystemVersion() : undefined;
-}
-
-export function helperHtml(
-  permission: MacPermission,
-  icon: string,
-  options?: { readonly supportsDrag?: boolean },
-) {
-  const supportsDrag = options?.supportsDrag ?? true;
+function helperHtml(permission: MacPermission, icon: string, canDrag: boolean) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
   return renderHtml(helperTemplate, {
     locale: escapeHtml(getLocale()),
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
+    draggable: String(canDrag),
     heading: escapeHtml(
-      m(
-        supportsDrag
-          ? msg("↑ Drag T3 Code into the list above")
-          : msg("Click + and choose T3 Code"),
-      ),
+      m(canDrag ? msg("↑ Drag T3 Code into the list above") : msg("Click + and choose T3 Code")),
     ),
-    draggable: supportsDrag ? "true" : "false",
     label: escapeHtml(
       m(
-        supportsDrag
+        canDrag
           ? msg("Drag T3 Code to System Settings, or click to reveal in Finder")
           : msg("Reveal T3 Code in Finder"),
       ),
     ),
-    action: supportsDrag ? "" : escapeHtml(m(msg("Show in Finder"))),
   });
 }
 
@@ -87,7 +74,7 @@ export class MacPermissionHelper {
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
     if (!bundle) return;
     if (owner?.isDestroyed()) return;
-    const supportsDrag = macSettingsSupportsAppDrop(currentMacSystemVersion());
+    const canDrag = macSettingsAcceptsAppDrop(process.getSystemVersion());
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
@@ -135,7 +122,6 @@ export class MacPermissionHelper {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
         return;
       if (action === "drag") {
-        if (!supportsDrag) return;
         try {
           window.webContents.startDrag({ file: bundle, icon });
         } catch {
@@ -164,16 +150,17 @@ export class MacPermissionHelper {
         window.hide();
         return;
       }
-      const workArea = Electron.screen.getDisplayMatching({
-        x: Math.round(settingsWindow.x),
-        y: Math.round(settingsWindow.y),
-        width: Math.max(1, Math.round(settingsWindow.width)),
-        height: Math.max(1, Math.round(settingsWindow.height)),
-      }).workArea;
-      const bounds = settingsHelperBounds(settingsWindow, {
-        placement: supportsDrag ? "inside-bottom" : "outside",
-        workArea,
-      });
+      const bounds = canDrag
+        ? settingsHelperBounds(settingsWindow)
+        : settingsHelperBoundsOutside(
+            settingsWindow,
+            Electron.screen.getDisplayMatching({
+              x: Math.round(settingsWindow.x),
+              y: Math.round(settingsWindow.y),
+              width: Math.round(settingsWindow.width),
+              height: Math.round(settingsWindow.height),
+            }).workArea,
+          );
       const current = window.getBounds();
       if (
         current.x !== bounds.x ||
@@ -204,7 +191,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), { supportsDrag }))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), canDrag))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(

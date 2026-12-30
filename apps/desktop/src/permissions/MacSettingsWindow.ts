@@ -18,129 +18,57 @@ const SettingsWindow = Schema.NullOr(
 export type SettingsWindow = typeof SettingsWindow.Type;
 const decodeSettingsWindow = Schema.decodeUnknownSync(Schema.fromJsonString(SettingsWindow));
 
-const HELPER_WIDTH = 560;
-const HELPER_HEIGHT = 140;
-const SIDEBAR_WIDTH = 216;
-const INSET = 16;
-const OUTSIDE_GAP = 12;
-const MIN_OUTSIDE_WIDTH = 340;
-const MAX_SIDE_WIDTH = 420;
-const TOP_CLEARANCE = 56;
-// macOS 27.3 removed drag-and-drop into System Settings privacy lists.
-const MACOS_DROP_REMOVED_MAJOR = 27;
-const MACOS_DROP_REMOVED_MINOR = 3;
-
-export type MacPermissionHelperPlacement = "inside-bottom" | "outside";
-
-export interface SettingsHelperBoundsOptions {
-  readonly placement?: MacPermissionHelperPlacement;
-  readonly workArea?: Electron.Rectangle;
+// From macOS 27.3 the privacy lists in System Settings ignore dropped apps.
+export function macSettingsAcceptsAppDrop(systemVersion: string): boolean {
+  const [major = 0, minor = 0] = systemVersion.split(".").map(Number);
+  return major < 27 || (major === 27 && minor < 3);
 }
 
-export function macSettingsSupportsAppDrop(systemVersion?: string): boolean {
-  if (!systemVersion) return true;
-  const match = /^\s*(\d+)(?:\.(\d+))?/.exec(systemVersion);
-  if (!match) return true;
-  const major = Number(match[1]);
-  const minor = match[2] === undefined ? 0 : Number(match[2]);
-  if (major !== MACOS_DROP_REMOVED_MAJOR) return major < MACOS_DROP_REMOVED_MAJOR;
-  return minor < MACOS_DROP_REMOVED_MINOR;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (max < min) return min;
-  return Math.min(Math.max(value, min), max);
-}
-
-export function settingsHelperBounds(
-  settings: NonNullable<SettingsWindow>,
-  options?: SettingsHelperBoundsOptions,
-): Electron.Rectangle {
-  if (options?.placement !== "outside") {
-    const width = Math.min(HELPER_WIDTH, settings.width - SIDEBAR_WIDTH - INSET * 2);
-    return {
-      x: Math.round(settings.x + SIDEBAR_WIDTH + (settings.width - SIDEBAR_WIDTH - width) / 2),
-      y: Math.round(settings.y + settings.height - HELPER_HEIGHT - INSET),
-      width: Math.round(width),
-      height: HELPER_HEIGHT,
-    };
-  }
-
-  const workArea = options.workArea;
-  const preferredWidth = Math.min(
-    HELPER_WIDTH,
-    Math.max(MIN_OUTSIDE_WIDTH, settings.width - INSET * 2),
-  );
-  const horizontalWidth = workArea ? Math.min(preferredWidth, workArea.width) : preferredWidth;
-  const centeredX = settings.x + (settings.width - horizontalWidth) / 2;
-  const horizontalX = workArea
-    ? clamp(centeredX, workArea.x, workArea.x + workArea.width - horizontalWidth)
-    : centeredX;
-
-  const belowY = settings.y + settings.height + OUTSIDE_GAP;
-  if (!workArea || belowY + HELPER_HEIGHT <= workArea.y + workArea.height) {
-    const y = workArea ? Math.max(workArea.y, belowY) : belowY;
-    return {
-      x: Math.round(horizontalX),
-      y: Math.round(y),
-      width: Math.round(horizontalWidth),
-      height: HELPER_HEIGHT,
-    };
-  }
-
-  const workAreaRight = workArea.x + workArea.width;
-  const workAreaBottom = workArea.y + workArea.height;
-  const aboveY = settings.y - HELPER_HEIGHT - OUTSIDE_GAP;
-  if (aboveY >= workArea.y && aboveY + HELPER_HEIGHT <= workAreaBottom) {
-    return {
-      x: Math.round(horizontalX),
-      y: Math.round(aboveY),
-      width: Math.round(horizontalWidth),
-      height: HELPER_HEIGHT,
-    };
-  }
-
-  const rightX = settings.x + settings.width + OUTSIDE_GAP;
-  const rightSpace = workAreaRight - rightX;
-  if (rightX >= workArea.x && rightSpace >= MIN_OUTSIDE_WIDTH) {
-    const width = Math.min(MAX_SIDE_WIDTH, rightSpace);
-    return {
-      x: Math.round(rightX),
-      y: Math.round(clamp(settings.y + INSET, workArea.y, workAreaBottom - HELPER_HEIGHT)),
-      width: Math.round(width),
-      height: HELPER_HEIGHT,
-    };
-  }
-
-  const leftEdge = settings.x - OUTSIDE_GAP;
-  const leftSpace = leftEdge - workArea.x;
-  if (leftEdge <= workAreaRight && leftSpace >= MIN_OUTSIDE_WIDTH) {
-    const width = Math.min(MAX_SIDE_WIDTH, leftSpace);
-    return {
-      x: Math.round(leftEdge - width),
-      y: Math.round(clamp(settings.y + INSET, workArea.y, workAreaBottom - HELPER_HEIGHT)),
-      width: Math.round(width),
-      height: HELPER_HEIGHT,
-    };
-  }
-
-  // Settings fills the work area in every direction; stay near the top so the bottom + button stays clear.
-  const fallbackWidth = Math.min(
-    HELPER_WIDTH,
-    Math.max(200, settings.width - SIDEBAR_WIDTH - INSET * 2),
-    workArea.width,
-  );
-  const fallbackX = clamp(
-    settings.x + SIDEBAR_WIDTH + (settings.width - SIDEBAR_WIDTH - fallbackWidth) / 2,
-    workArea.x,
-    workAreaRight - fallbackWidth,
-  );
+export function settingsHelperBounds(settings: NonNullable<SettingsWindow>): Electron.Rectangle {
+  const sidebarWidth = 216;
+  const inset = 16;
+  const width = Math.min(560, settings.width - sidebarWidth - inset * 2);
   return {
-    x: Math.round(fallbackX),
-    y: Math.round(clamp(settings.y + TOP_CLEARANCE, workArea.y, workAreaBottom - HELPER_HEIGHT)),
-    width: Math.round(fallbackWidth),
-    height: HELPER_HEIGHT,
+    x: Math.round(settings.x + sidebarWidth + (settings.width - sidebarWidth - width) / 2),
+    y: Math.round(settings.y + settings.height - 140 - inset),
+    width: Math.round(width),
+    height: 140,
   };
+}
+
+/** Keeps the helper off the + button, which can be anywhere in the Settings content. */
+export function settingsHelperBoundsOutside(
+  settings: NonNullable<SettingsWindow>,
+  workArea: Electron.Rectangle,
+): Electron.Rectangle {
+  const height = 140;
+  const gap = 12;
+  const minWidth = 400;
+  const right = workArea.x + workArea.width;
+  const bottom = workArea.y + workArea.height;
+  const place = (x: number, y: number, width: number) => ({
+    x: Math.round(Math.max(workArea.x, Math.min(x, right - width))),
+    y: Math.round(Math.max(workArea.y, Math.min(y, bottom - height))),
+    width: Math.floor(width),
+    height,
+  });
+
+  const width = Math.min(560, workArea.width);
+  const centeredX = settings.x + (settings.width - width) / 2;
+  const below = settings.y + settings.height + gap;
+  if (below + height <= bottom) return place(centeredX, below, width);
+  const above = settings.y - gap - height;
+  if (above >= workArea.y) return place(centeredX, above, width);
+
+  const rightX = settings.x + settings.width + gap;
+  const rightWidth = Math.min(width, right - rightX);
+  if (rightWidth >= minWidth) return place(rightX, settings.y, rightWidth);
+  const leftWidth = Math.min(width, settings.x - gap - workArea.x);
+  if (leftWidth >= minWidth) return place(settings.x - gap - leftWidth, settings.y, leftWidth);
+
+  // No room around Settings: cover the top of its content, because + sits below the list.
+  const inside = settingsHelperBounds(settings);
+  return place(inside.x, settings.y + 56, inside.width);
 }
 
 export function watchMacSettingsWindow(

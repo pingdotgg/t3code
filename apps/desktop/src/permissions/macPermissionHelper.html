@@ -34,19 +34,15 @@
         background: transparent;
         color: var(--text);
         font:
-          15px/20px -apple-system,
+          15px/22px -apple-system,
           BlinkMacSystemFont,
           sans-serif;
         user-select: none;
       }
       #panel {
         position: relative;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 8px;
         margin: 2px;
-        padding: 16px 20px;
+        padding: 20px;
         height: 136px;
         border: 1px solid var(--line);
         border-radius: 24px;
@@ -54,7 +50,7 @@
       }
       header {
         font-weight: 600;
-        padding-right: 22px;
+        white-space: nowrap;
       }
       button {
         font: inherit;
@@ -88,7 +84,7 @@
         gap: 12px;
         width: 100%;
         height: 52px;
-        flex-shrink: 0;
+        margin-top: 20px;
         padding: 8px 12px;
         border: 0;
         border-radius: 10px;
@@ -104,25 +100,9 @@
       #app[draggable="true"]:active {
         cursor: grabbing;
       }
-      .name {
-        flex-shrink: 0;
-      }
-      .action {
-        margin-left: auto;
-        font-size: 13px;
-        font-weight: 500;
-        opacity: 0.65;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .action:empty {
-        display: none;
-      }
       img {
         width: 32px;
         height: 32px;
-        flex-shrink: 0;
         pointer-events: none;
       }
     </style>
@@ -132,9 +112,7 @@
       <button id="close" aria-label="__close__">×</button>
       <header>__heading__</header>
       <button id="app" draggable="__draggable__" aria-label="__label__">
-        <img src="__icon__" alt="" draggable="false" />
-        <span class="name">T3 Code</span>
-        <span class="action">__action__</span>
+        <img src="__icon__" alt="" draggable="false" />T3 Code
       </button>
     </main>
   </body>
