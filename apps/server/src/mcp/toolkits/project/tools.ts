@@ -262,6 +262,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     status: Schema.NullOr(OrchestrationV2RunStatus),
     /** The group it is in, or null. Absent while Thread groups is off. */
     group: Schema.optional(Schema.NullOr(ThreadGroup)),
+    next: Schema.optional(Schema.String),
   }),
   dependencies: [
     ...shared.dependencies,
