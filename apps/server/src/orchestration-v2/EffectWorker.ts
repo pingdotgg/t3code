@@ -29,6 +29,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1034,7 +1035,7 @@ export const layerWithOptions = (
               newLaunch:
                 effect.request.type === "provider-turn.start" &&
                 effect.attemptCount === 1 &&
-                effect.commandId !== `command:restart-resend:${effect.request.runId}`,
+                effect.request.resumed !== true,
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
@@ -1166,9 +1167,15 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     // A provider request can hang indefinitely; release the soft slot sooner while the hard
     // cap bounds this lane's in-flight executions.
     turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
-    // Claims every start as soon as it is there: a start left waiting would show its agent as
-    // starting with nobody told why. `DelegateLaunches` bounds them by refusing the excess.
-    delegates: { concurrency: 1, hardCap: Infinity, slotWait: Duration.seconds(30) },
+    // Claims a launch as soon as it is there: one left waiting would show its agent as starting
+    // with nobody told why. `DelegateLaunches` lets fewer start than this and refuses the rest at
+    // once, so there is always room to claim the next.
+    delegates: {
+      concurrency: 1,
+      hardCap: DelegateLaunches.MAX_HELD_STARTS + 1,
+      slotWait: Duration.seconds(30),
+    },
+    "resumed-delegates": { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
     // Equal caps keep at most three generations running even after their slots time out.
     titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },

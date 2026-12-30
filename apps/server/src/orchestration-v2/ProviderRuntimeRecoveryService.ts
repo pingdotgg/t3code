@@ -684,7 +684,7 @@ export const make = Effect.gen(function* () {
           id: `effect:restart-resend:${run.id}:${commandId}`,
           commandId: resendCommandId,
           threadId: projection.thread.id,
-          request: { type: "provider-turn.start", runId: run.id },
+          request: { type: "provider-turn.start", runId: run.id, resumed: true },
         });
       }
       for (const run of resentRuns) {

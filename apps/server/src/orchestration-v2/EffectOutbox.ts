@@ -66,6 +66,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
+    /** Its message was accepted earlier and waited behind a turn or for a restart. */
+    resumed: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -178,10 +180,18 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 /**
- * `delegates` holds the turns an agent started in a delegated thread, and `turns` every other one.
- * Which it is depends on the thread and message, not only on the effect's type.
+ * Turns an agent started in a delegated thread have two lanes of their own. `delegates` holds new
+ * launches, which are refused when there is no room, and `resumed-delegates` holds accepted work
+ * that starts again or in its turn, which waits for room. `turns` holds every other one.
  */
-export const EFFECT_LANES = ["control", "turns", "delegates", "titles", "housekeeping"] as const;
+export const EFFECT_LANES = [
+  "control",
+  "turns",
+  "delegates",
+  "resumed-delegates",
+  "titles",
+  "housekeeping",
+] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
@@ -213,7 +223,8 @@ const EFFECT_TYPES_BY_LANE: Record<
   const grouped: Record<EffectLane, Array<OrchestrationEffectRequestV2["type"]>> = {
     control: [],
     turns: [],
-    delegates: ["provider-turn.start", "provider-turn.restart"],
+    delegates: ["provider-turn.start"],
+    "resumed-delegates": ["provider-turn.start", "provider-turn.restart"],
     titles: [],
     housekeeping: [],
   };
@@ -422,6 +433,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
       delegates: yield* Queue.dropping<void>(64),
+      "resumed-delegates": yield* Queue.dropping<void>(64),
       titles: yield* Queue.dropping<void>(64),
       housekeeping: yield* Queue.dropping<void>(64),
     } satisfies Record<EffectLane, Queue.Queue<void>>;
@@ -444,7 +456,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         () => undefined,
       );
       const woken = new Set(lanes);
-      if (woken.has("turns")) woken.add("delegates");
+      if (woken.has("turns")) woken.add("delegates").add("resumed-delegates");
       return Effect.forEach(woken, (lane) => Queue.offerAll(available[lane], tokens), {
         discard: true,
       });
@@ -487,7 +499,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         AND candidate.status = 'pending'
         AND ${
-          lane === "turns" || lane === "delegates"
+          lane === "turns" || lane === "delegates" || lane === "resumed-delegates"
             ? sql`${lane === "turns" ? sql`NOT` : sql``} EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
@@ -498,6 +510,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND json_extract(m.payload_json, '$.createdBy') = 'agent'
                   AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                     OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL)
+                  ${
+                    lane === "turns"
+                      ? sql``
+                      : sql`AND ${lane === "delegates" ? sql`` : sql`NOT`} (
+                          candidate.effect_type = 'provider-turn.start'
+                          AND json_extract(candidate.payload_json, '$.resumed') IS NULL
+                          AND json_extract(m.payload_json, '$.creationSource') IS 'mcp'
+                        )`
+                  }
               )`
             : sql`1 = 1`
         }

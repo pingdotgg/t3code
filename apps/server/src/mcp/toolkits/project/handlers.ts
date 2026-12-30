@@ -626,6 +626,8 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A blank message is no message: clients that fill every optional field send "".
+      const startsTurn = Boolean(input.message?.trim()) || attachments.length > 0;
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -640,8 +642,7 @@ const launchesThread = McpToolAccess.startsThreads(
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },
-        // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
+        ...(!startsTurn
           ? {}
           : {
               initialMessage: {
@@ -673,7 +674,7 @@ const launchesThread = McpToolAccess.startsThreads(
         !replaying &&
         linkOrigin !== undefined &&
         input.delegatedFrom !== undefined &&
-        input.message?.trim()
+        startsTurn
       ) {
         yield* (yield* DelegateLaunches.DelegateLaunches)
           .reserve({

@@ -26,6 +26,7 @@ import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -699,7 +700,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
   );
 
   it.effect(
-    "an agent's delegate and a person's turn each start behind the other's hung boots",
+    "new delegates start at once beside hung turns and a bounded pool of resumed ones",
     () =>
       Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
@@ -707,79 +708,112 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         const now = yield* DateTime.now;
         const commandId = CommandId.make("command:outbox-hung-boots");
         const parentThreadId = ThreadId.make("thread:outbox-hung-boots:parent");
-        // More than any lane's cap, so one that shared a pool would be left unclaimed.
-        const starts = [
-          ...["person-0", "person-1"].map((name) => ({ name, delegated: false })),
-          ...Array.from({ length: 70 }, (_, i) => ({ name: `delegate-${i}`, delegated: true })),
-        ].map(({ name, delegated }) => ({
-          name,
-          delegated,
-          threadId: ThreadId.make(`thread:outbox-hung-boots:${name}`),
-          run: RunId.make(`run:outbox-hung-boots:${name}`),
-        }));
-        yield* sink.write({
-          events: starts.flatMap(({ name, delegated, threadId, run: runId }) => {
-            const run = makeRun(threadId, runId, now, { status: "starting" });
-            return [
-              threadCreatedEvent(
-                `event:hung-boots:${name}:thread`,
-                makeThread(
-                  threadId,
-                  now,
-                  delegated
-                    ? {
-                        lineage: {
-                          parentThreadId,
-                          relationshipToParent: "subagent",
-                          rootThreadId: parentThreadId,
+        const makeStarts = Effect.fnUntraced(function* (
+          kind: "person" | "launch" | "resumed",
+          count: number,
+        ) {
+          const starts = Array.from({ length: count }, (_, index) => {
+            const name = `outbox-hung-boots:${kind}-${index}`;
+            return {
+              name,
+              threadId: ThreadId.make(`thread:${name}`),
+              runId: RunId.make(`run:${name}`),
+            };
+          });
+          yield* sink.write({
+            events: starts.flatMap(({ name, threadId, runId }) => {
+              const run = makeRun(threadId, runId, now, { status: "starting" });
+              return [
+                threadCreatedEvent(
+                  `event:${name}:thread`,
+                  makeThread(
+                    threadId,
+                    now,
+                    kind === "person"
+                      ? {}
+                      : {
+                          lineage: {
+                            parentThreadId,
+                            relationshipToParent: "subagent",
+                            rootThreadId: parentThreadId,
+                          },
                         },
-                      }
-                    : {},
+                  ),
                 ),
-              ),
-              runEvent(`event:hung-boots:${name}:run`, "run.created", run),
-              messageUpdatedEvent(
-                `event:hung-boots:${name}:message`,
-                makeMessage(threadId, run.userMessageId, now, {
-                  role: "user",
-                  runId,
-                  ...(delegated ? { createdBy: "agent", creationSource: "mcp" } : {}),
-                }),
-              ),
-            ];
-          }),
+                runEvent(`event:${name}:run`, "run.created", run),
+                messageUpdatedEvent(
+                  `event:${name}:message`,
+                  makeMessage(threadId, run.userMessageId, now, {
+                    role: "user",
+                    runId,
+                    ...(kind === "person" ? {} : { createdBy: "agent", creationSource: "mcp" }),
+                  }),
+                ),
+              ];
+            }),
+          });
+          return starts.map(({ name, threadId, runId }) => ({
+            id: `effect:${name}`,
+            commandId,
+            threadId,
+            request: {
+              type: "provider-turn.start" as const,
+              runId,
+              ...(kind === "resumed" ? { resumed: true as const } : {}),
+            },
+          }));
         });
-        const started = yield* Queue.unbounded<ThreadId>();
-        const release = yield* Deferred.make<void>();
+        type Start = Effect.Success<ReturnType<typeof makeStarts>>[number];
+        const people = yield* makeStarts("person", 2);
+        const resumed = yield* makeStarts("resumed", 3);
+        // As many as may be starting, and one more for `DelegateLaunches` to refuse.
+        const launches = yield* makeStarts("launch", DelegateLaunches.MAX_HELD_STARTS + 1);
+        const all = [...people, ...resumed, ...launches];
+
+        const started = yield* Queue.unbounded<string>();
+        const gates = new Map<string, Deferred.Deferred<void>>();
+        for (const { id } of all) gates.set(id, yield* Deferred.make<void>());
         const layerWorker = makeWorkerLayer("hung-boots-worker", outbox, (effect) =>
-          Queue.offer(started, effect.threadId).pipe(Effect.andThen(Deferred.await(release))),
+          Queue.offer(started, effect.id).pipe(
+            Effect.andThen(Deferred.await(gates.get(effect.id)!)),
+          ),
         );
-        const effects = starts.map(({ threadId, run }) => ({
-          id: `effect:${run}`,
-          commandId,
-          threadId,
-          request: { type: "provider-turn.start" as const, runId: run },
-        }));
+        const enqueue = (starts: ReadonlyArray<Start>) =>
+          Effect.andThen(outbox.enqueue(starts), outbox.notifyAvailable(["turns"], starts.length));
+        const begins = Effect.fnUntraced(function* (starts: ReadonlyArray<Start>) {
+          assert.sameMembers(
+            yield* Queue.takeN(started, starts.length),
+            starts.map(({ id }) => id),
+          );
+        });
+        const statusOf = ({ id }: Start) =>
+          Effect.map(outbox.get(id), (effect) => Option.getOrThrow(effect).status);
 
         yield* Effect.gen(function* () {
           yield* EffectWorker.runDaemonWithOptions({
-            lanes: { turns: { concurrency: 2, hardCap: 2 } },
+            lanes: {
+              turns: { concurrency: 2, hardCap: 2 },
+              "resumed-delegates": { concurrency: 2, hardCap: 2 },
+            },
           }).pipe(Effect.forkScoped);
-          const people = starts.filter((start) => !start.delegated).map((start) => start.threadId);
-          const delegates = starts
-            .filter((start) => start.delegated)
-            .map((start) => start.threadId);
-          // Every place for a person's turn is taken by a boot that never ends.
-          yield* outbox.enqueue(effects.slice(0, people.length));
-          yield* outbox.notifyAvailable(["turns"], people.length);
-          assert.sameMembers(yield* Queue.takeN(started, people.length), people);
-          // The clock does not move: nothing has to time out before a delegate starts.
-          yield* outbox.enqueue(effects.slice(people.length));
-          yield* outbox.notifyAvailable(["turns"], delegates.length);
-          assert.sameMembers(yield* Queue.takeN(started, delegates.length), delegates);
+          yield* enqueue(people);
+          yield* begins(people);
+          yield* enqueue(resumed);
+          yield* begins(resumed.slice(0, 2));
+          // The clock does not move: nothing has to end or time out before a new launch starts.
+          yield* enqueue(launches);
+          yield* begins(launches);
 
-          yield* Deferred.succeed(release, undefined);
-          yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
+          // However long the first two take, the third accepted start does not boot beside them.
+          yield* TestClock.adjust("1 minute");
+          assert.equal(yield* statusOf(resumed[2]!), "pending");
+          yield* Deferred.succeed(gates.get(resumed[0]!.id)!, undefined);
+          yield* outbox.awaitSettled(resumed[0]!.id);
+          yield* outbox.notifyAvailable(["turns"]);
+          yield* begins([resumed[2]!]);
+
+          for (const gate of gates.values()) yield* Deferred.succeed(gate, undefined);
+          yield* Effect.forEach(all, ({ id }) => outbox.awaitSettled(id));
         }).pipe(Effect.provide(layerWorker), Effect.scoped);
       }),
   );

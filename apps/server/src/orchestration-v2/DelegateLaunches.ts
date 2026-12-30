@@ -188,7 +188,7 @@ interface LaunchRequest {
 
 /** An agent on its way to its provider: from the accepted request, through worktree setup and boot. */
 interface Start {
-  readonly account: string;
+  account: string;
   readonly since: number;
   /** Requests and executions using it. Without any, its run says whether it is still starting. */
   holds: number;
@@ -691,19 +691,21 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("delegate-launches.starts-read-failed", cause)),
   );
 
-  const startsAreFull = (account: string, now: number) => {
+  /** Whether there is no room on the account for this thread's start, not counting its own place. */
+  const startsAreFull = (threadId: ThreadId, account: string, now: number) => {
     // A slow boot stops counting against other accounts after the observation window, but still
     // counts against its own until its provider accepts it.
+    let held = 0;
     let recent = 0;
     let own = 0;
-    for (const start of starts.values()) {
+    for (const [id, start] of starts) {
+      if (id === threadId) continue;
+      held++;
       if (start.since + OBSERVATION_MS > now) recent++;
       if (start.account === account) own++;
     }
     return (
-      starts.size >= MAX_HELD_STARTS ||
-      recent >= MAX_STARTING_DELEGATES ||
-      own >= MAX_STARTING_DELEGATES
+      held >= MAX_HELD_STARTS || recent >= MAX_STARTING_DELEGATES || own >= MAX_STARTING_DELEGATES
     );
   };
 
@@ -742,11 +744,13 @@ const make = Effect.gen(function* () {
     if (reset > now) return yield* refuse(request, "model_usage_limit", reset);
     const { pressure } = account;
     const reserved = starts.get(threadId);
+    // A sign-in that changed since the place was taken needs one on the account it uses now.
+    const moved = reserved !== undefined && reserved.account !== accountId;
     const blockedUntil = pressure.phase === "healthy" ? now : Math.max(now, pressure.blockedUntil);
     const opensAt =
       pressure.phase === "healthy" || !newLaunch
         ? blockedUntil
-        : Math.max(blockedUntil, reserved?.opensAt ?? pressure.nextAt);
+        : Math.max(blockedUntil, (moved ? undefined : reserved?.opensAt) ?? pressure.nextAt);
     const wait = opensAt - now;
     if (wait > 0 && paced + wait > MAX_PACING_MS)
       return yield* refuse(
@@ -754,10 +758,14 @@ const make = Effect.gen(function* () {
         opensAt > blockedUntil ? "capacity" : "provider_rate_limit",
         opensAt,
       );
-    if (newLaunch && reserved === undefined && startsAreFull(accountId, now))
+    if (newLaunch && (reserved === undefined || moved) && startsAreFull(threadId, accountId, now))
       return yield* refuse(request, "capacity");
 
     const start = reserved ?? { account: accountId, since: now, holds: 0 };
+    if (moved) {
+      start.account = accountId;
+      start.opensAt = undefined;
+    }
     starts.set(threadId, start);
     if (held.start !== start) {
       if (held.start) held.start.holds--;

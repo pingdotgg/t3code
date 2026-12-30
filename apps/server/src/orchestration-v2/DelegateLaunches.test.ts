@@ -353,6 +353,29 @@ describe("DelegateLaunches", () => {
     );
   });
 
+  it.effect("a reserved launch whose sign-in changed needs room on the new account", () => {
+    const first = { status: "authenticated", type: "max", email: "a@example.com" } as const;
+    const second = { status: "authenticated", type: "apiKey" } as const;
+    let auth: ServerProvider["auth"] = second;
+    return Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const slow = names("slow", DelegateLaunches.MAX_STARTING_DELEGATES);
+      yield* Effect.forEach(slow, (name) => accept(name), { discard: true });
+      yield* TestClock.adjust("1 minute");
+      auth = first;
+      yield* accept("moved");
+      auth = second;
+      const start = Effect.scoped(launches.acquire(attempt("moved"), launch("moved")));
+      assert.deepEqual(yield* refusal(start), { reason: "capacity" });
+      yield* setRun(slow[0]!, "cancelled");
+      yield* start;
+      // It gave up its place on the first account for the one it uses.
+      assert.deepEqual(yield* refusal(Effect.scoped(launches.reserve(launch("next")))), {
+        reason: "capacity",
+      });
+    }).pipe(Effect.provide(layerSignIn(() => auth)));
+  });
+
   it.effect.each([
     {
       now: "is only described less fully",

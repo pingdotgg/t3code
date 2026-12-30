@@ -616,11 +616,18 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
 
 it.effect.each([
   { from: "a linked environment's task", linked: true, delegated: true, refused: true },
+  {
+    from: "a linked environment's task that is only a file",
+    linked: true,
+    delegated: true,
+    file: true,
+    refused: true,
+  },
   { from: "a linked environment", linked: true, delegated: false, refused: false },
   { from: "a client", linked: false, delegated: false, refused: false },
 ])(
   "a launch from $from into a spent usage limit is refused before it exists: $refused",
-  ({ linked, delegated, refused }) =>
+  ({ linked, delegated, refused, file }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -651,7 +658,19 @@ it.effect.each([
         const result = yield* call("t3_thread_launch", {
           projectId,
           title: "Task",
-          message: "Run the suite",
+          ...(file
+            ? {
+                attachments: [
+                  {
+                    type: "file" as const,
+                    id: "pending-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+                    name: "brief.md",
+                    mimeType: "text/markdown",
+                    sizeBytes: 12,
+                  },
+                ],
+              }
+            : { message: "Run the suite" }),
           ...(delegated
             ? {
                 delegatedFrom: {

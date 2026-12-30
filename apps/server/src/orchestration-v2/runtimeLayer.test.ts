@@ -4921,6 +4921,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("only a message that waited its turn starts as resumed work", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const thread = yield* queueTestThread(ThreadId.make("resumed-queue-start"));
+      const claimStart = Effect.gen(function* () {
+        const { id, request } = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "worker", lane: "turns" }),
+        );
+        yield* outbox.succeed({ effectId: id, workerId: "worker" });
+        return request;
+      });
+      yield* thread.send("now", "agent", true);
+      yield* thread.send("later", "agent", false);
+      const [now, later] = [yield* thread.runFor("now"), yield* thread.runFor("later")];
+      assert.deepEqual(yield* claimStart, { type: "provider-turn.start", runId: now.id });
+      yield* thread.end("now", "completed");
+      assert.equal(yield* Queue.take(thread.startedRunIds), later.id);
+      assert.deepEqual(yield* claimStart, {
+        type: "provider-turn.start",
+        runId: later.id,
+        resumed: true,
+      });
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
@@ -4940,7 +4965,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* restart;
         assert.deepEqual(yield* thread.runFor("first"), first);
         const start = Option.getOrThrow(yield* claim);
-        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        assert.deepEqual(start.request, {
+          type: "provider-turn.start",
+          runId: first.id,
+          resumed: true,
+        });
         // Another shutdown cuts the worker before it reaches the provider.
       }
       yield* restart;
@@ -5251,7 +5280,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           );
           assert.deepEqual(
             starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id }],
+            [{ type: "provider-turn.start", runId: run.id, resumed: true }],
           );
         });
         yield* recovery.reconcile(trigger);
@@ -5397,7 +5426,16 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           resends.map((effect) => [effect.status, effect.request]),
           cancelled
             ? []
-            : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
+            : [
+                [
+                  "pending",
+                  {
+                    type: "provider-turn.start",
+                    runId: RunId.make(turn.turnId),
+                    resumed: true,
+                  },
+                ],
+              ],
         );
         // A cancel after the restart can only stop the turn its step knows.
         if (!cancelled) {
