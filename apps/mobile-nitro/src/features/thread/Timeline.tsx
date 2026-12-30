@@ -6,6 +6,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -68,7 +69,16 @@ import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -100,6 +110,7 @@ import {
   citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
+import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -143,6 +154,8 @@ export interface TimelineActions {
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  /** The card of a template Codex saved, which fills the composer where the thread has one. */
+  readonly renderTemplate: (template: CodexArtifactTemplate) => ReactNode;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -971,7 +984,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -998,6 +1011,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           mediaSizes={message.mediaSizes}
           onCite={onCite}
           reply={message.projectedItem}
+          renderTemplate={renderTemplate}
         />
       ) : null}
       {attachments.map((attachment) =>
@@ -1438,6 +1452,7 @@ function WorkRowDetail(props: {
             workspaceRoot={workspaceRoot}
             text={text}
             streaming={reasoning.streaming}
+            renderTemplate={renderArtifactTemplate}
           />
         ) : null}
         {status ? <DetailText text={status} /> : null}
@@ -1781,7 +1796,7 @@ const WorkRow = memo(function WorkRow(props: {
             <Text
               fontSize={14}
               color={tone ?? theme.muted}
-              numberOfLines={expanded ? 0 : 1}
+              numberOfLines={expanded || notifiedThreadId !== undefined ? 0 : 1}
               layout={FLEX_ONE}
             >
               {label}
@@ -1798,7 +1813,11 @@ const WorkRow = memo(function WorkRow(props: {
           fontSize={14}
           fontWeight="medium"
           color={
-            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
+            mcpSignIn.signedIn
+              ? theme.online
+              : mcpSignIn.turnedOff
+                ? theme.muted
+                : theme.primaryText
           }
         >
           {mcpSignIn.signedIn
@@ -1913,6 +1932,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           workspaceRoot={workspaceRoot}
           onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
+          renderTemplate={renderArtifactTemplate}
         />
         <View layout={{ flexDirection: "row" }}>
           <Button
@@ -2166,7 +2186,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
   const theme = useTheme();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const m = useMessages();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
   const hasText = props.text.trim().length > 0;
@@ -2177,6 +2197,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={props.text}
+        renderTemplate={renderTemplate}
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
