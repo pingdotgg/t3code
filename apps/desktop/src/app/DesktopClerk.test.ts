@@ -196,6 +196,21 @@ describe("DesktopClerk", () => {
     },
   );
 
+  it.effect("reads a stored token that cannot be an HTTP header value as missing", () => {
+    storageMock.mockReturnValue({
+      ...storageAdapter,
+      getItem: vi.fn().mockResolvedValue("damaged\u0100token"),
+    });
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+
+    return Effect.gen(function* () {
+      yield* DesktopClerk.DesktopClerk;
+      const bridgeStorage = createClerkBridgeMock.mock.calls[0]?.[0]?.storage;
+      const token = yield* Effect.promise(() => bridgeStorage.getItem("__clerk_client_jwt"));
+      assert.isNull(token);
+    }).pipe(Effect.scoped, Effect.provide(layerDesktopClerk()));
+  });
+
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {
