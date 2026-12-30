@@ -1041,6 +1041,100 @@ describe("workspace browser preview refresh", () => {
     if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
     else expect(state.fileRefresh).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    { label: "HTML", relativePath: "page.html", isPdf: false },
+    { label: "PDF", relativePath: "report.pdf", isPdf: true },
+  ])(
+    "keeps an unchanged $label preview across commands and reloads it on manual refresh when fileRevision is unchanged",
+    async ({ relativePath, isPdf }) => {
+      using _settings = setup();
+      using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+      localStorage.setItem("t3code.fileExplorerOpen", "true");
+      const pdfBlobUrl = isPdf
+        ? URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }))
+        : null;
+      const baseUrl = isPdf ? pdfBlobUrl! : "data:text/html,same";
+      if (!isPdf) {
+        state.file = {
+          relativePath,
+          contents: "<h1>same</h1>",
+          byteLength: 13,
+          truncated: false,
+        };
+      }
+      state.assetUrl = {
+        _tag: "Success",
+        url: baseUrl,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        fileRevision: "rev-1",
+      };
+      try {
+        await using screen = await render(filePreview(relativePath, "mutation-1"));
+        const shownIframe = () =>
+          screen.container.querySelector('iframe:not([aria-hidden="true"])');
+        await vi.waitFor(() => expect(shownIframe()).not.toBeNull());
+        const initialFrame = shownIframe();
+        const initialSrc = initialFrame?.getAttribute("src");
+        expect(initialSrc).toContain("file-revision=rev-1");
+
+        await screen.rerender(filePreview(relativePath, "mutation-2"));
+        expect(shownIframe(), "an unchanged preview was remounted on command").toBe(initialFrame);
+
+        await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+        await vi.waitFor(() => {
+          const nextFrame = shownIframe();
+          expect(nextFrame).not.toBeNull();
+          expect(nextFrame).not.toBe(initialFrame);
+          expect(nextFrame?.getAttribute("src")).toContain("file-revision=rev-1%3Arefresh%3A1");
+        });
+      } finally {
+        if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+      }
+    },
+  );
+
+  it.each([
+    { label: "video", relativePath: "demo.mp4", selector: "video" as const },
+    { label: "audio", relativePath: "clip.wav", selector: "audio" as const },
+  ])(
+    "keeps an unchanged $label preview across commands and reloads it on manual refresh when fileRevision is unchanged",
+    async ({ relativePath, selector }) => {
+      using _settings = setup();
+      localStorage.setItem("t3code.fileExplorerOpen", "true");
+      const wavBytes = Uint8Array.from(
+        atob("UklGRiUAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACA"),
+        (char) => char.charCodeAt(0),
+      );
+      const mediaBlobUrl = URL.createObjectURL(new Blob([wavBytes], { type: "audio/wav" }));
+      const baseUrl = `${mediaBlobUrl}#preview`;
+      state.assetUrl = {
+        _tag: "Success",
+        url: baseUrl,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        fileRevision: "rev-1",
+      };
+      try {
+        await using screen = await render(filePreview(relativePath, "mutation-1"));
+        const media = () => screen.container.querySelector(selector);
+        await vi.waitFor(() =>
+          expect(media()?.getAttribute("src")).toContain("file-revision=rev-1"),
+        );
+        const initialSrc = media()!.getAttribute("src");
+        await act(() => media()!.dispatchEvent(new Event("loadedmetadata")));
+
+        await screen.rerender(filePreview(relativePath, "mutation-2"));
+        expect(media()?.getAttribute("src")).toBe(initialSrc);
+
+        await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+        await vi.waitFor(() =>
+          expect(media()?.getAttribute("src")).toContain("file-revision=rev-1%3Arefresh%3A1"),
+        );
+      } finally {
+        URL.revokeObjectURL(mediaBlobUrl);
+      }
+    },
+  );
 });
 
 describe("rendered Markdown select all", () => {
