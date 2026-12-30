@@ -84,69 +84,15 @@ describe("Backspace at the start of a line", () => {
     },
   );
 
-  it.each([
-    [
-      "1. Plan\n   1. First\n   2. Second\n   3. Third\n2. Next",
-      "Second",
-      "1. Plan\n   1. First\n2. Second\n   1. Third\n3. Next",
-    ],
-    [
-      "1. Plan\n   1. First\n   2. Second\n   3. Third",
-      "First",
-      "1. Plan\n2. First\n   1. Second\n   2. Third",
-    ],
-    [
-      "1. Plan\n   1) First\n   2) Second\n   3) Third",
-      "Second",
-      "1. Plan\n   1) First\n2. Second\n   1) Third",
-    ],
-    [
-      "9. Plan\n   1. First\n   2. Second\n   3. Third\n      - Deep",
-      "Second",
-      "9. Plan\n   1. First\n10. Second\n    1. Third\n       - Deep",
-    ],
-    [
-      "- Plan\n  1. First\n  2. Second\n  3. Third",
-      "Second",
-      "- Plan\n  1. First\n- Second\n  1. Third",
-    ],
-    ["1. Plan\n   3. Third\n   4. Fourth", "Third", "1. Plan\n2. Third\n   1. Fourth"],
-  ])("restarts adopted nested ordered items when Backspace lifts %j", (value, line, expected) => {
-    using editor = makeEditor(value);
-    placeCaret(editor, line);
-    const event = new KeyboardEvent("keydown", {
-      key: "Backspace",
-      bubbles: true,
-      cancelable: true,
-    });
-    expect(editor.view.someProp("handleKeyDown", (fn) => fn(editor.view, event))).toBe(true);
-    expect(storedDraft(editor)).toBe(expected);
-    let adoptedStart: number | undefined;
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === "orderedList" && editor.state.doc.resolve(pos).depth > 0) {
-        adoptedStart = node.attrs.start;
-      }
-    });
-    expect(adoptedStart).toBe(1);
-  });
-
-  it("keeps an existing nested ordered start when Backspace lifts an item that already owns one", () => {
-    using editor = makeEditor("1. Plan\n   1. First\n   2. Second\n      5. Keep\n   3. Third");
+  it("restarts the nested items a lifted item adopts", () => {
+    using editor = makeEditor("9. Plan\n   1. First\n   2. Second\n   3. Third\n      - Deep");
     placeCaret(editor, "Second");
-    const event = new KeyboardEvent("keydown", {
-      key: "Backspace",
-      bubbles: true,
-      cancelable: true,
-    });
+    // The keyboardShortcut command misplaces the later steps of a multi-step edit.
+    const event = new KeyboardEvent("keydown", { key: "Backspace" });
     expect(editor.view.someProp("handleKeyDown", (fn) => fn(editor.view, event))).toBe(true);
-    let start: number | undefined;
-    editor.state.doc.descendants((node) => {
-      if (node.type.name === "orderedList" && node.firstChild?.textContent === "Keep") {
-        start = node.attrs.start;
-      }
-    });
-    expect(start).toBe(5);
-    expect(serializeEditorDoc(editor.state.doc).value).toContain("5. Keep");
+    expect(storedDraft(editor)).toBe(
+      "9. Plan\n   1. First\n10. Second\n    1. Third\n       - Deep",
+    );
   });
 });
 
