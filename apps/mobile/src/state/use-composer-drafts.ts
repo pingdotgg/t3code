@@ -552,6 +552,8 @@ export interface ComposerDraftProject {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly createdAt: string;
+  /** The project was filled in, not chosen: shared files must not reach its server yet. */
+  readonly suggested?: boolean;
 }
 
 export interface ComposerDraftContent {
@@ -605,6 +607,7 @@ const ComposerDraftProjectSchema = Schema.Struct({
   environmentId: EnvironmentIdSchema,
   projectId: ProjectIdSchema,
   createdAt: Schema.String,
+  suggested: Schema.optional(Schema.Boolean),
 });
 
 // Recovery can exceed send limits; keep payloads reloadable and let send guards request trimming.
@@ -2374,7 +2377,9 @@ export function retargetNewTaskDraft(
       stamp.environmentId === project.environmentId &&
       stamp.projectId === project.projectId
     ) {
-      return current;
+      if (!stamp.suggested) return current;
+      const { suggested: _suggested, ...chosen } = stamp;
+      return { ...current, [draftKey]: { ...normalizeDraft(existing), project: chosen } };
     }
     const { workspaceSelection, ...retained } = normalizeDraft(existing);
     // The PR checkout is recreated on the target machine, so only the old local path is dropped.

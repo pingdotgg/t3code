@@ -210,12 +210,12 @@ export function NewTaskDraftScreen(props: {
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
-  const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const { projectScopes, selectedProject, selectedProjectKey, setProject, suggestProject } = flow;
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   const hasExplicitProject =
     selectedProject !== null &&
     selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
-  useRememberThreadProject(hasExplicitProject ? selectedProject : null);
+  useRememberThreadProject(hasExplicitProject && !flow.projectSuggested ? selectedProject : null);
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
     const scope = projectScopes.find((candidate) =>
@@ -360,9 +360,14 @@ export function NewTaskDraftScreen(props: {
     !incomingShare &&
     !hasImportedIncomingShare,
   );
+  // An attachment uploads as soon as a draft holds it, so it stays in the inbox until the user
+  // has chosen where it goes. Shared text stays on this device until it is sent.
+  const awaitsProjectChoice = (share: typeof incomingShare) =>
+    flow.projectSuggested && share !== null && share.attachments.length > 0;
   // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
   const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
     if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
+    if (awaitsProjectChoice(share)) return null;
     if (
       share.attachments.some((attachment) => attachment.type === "file") &&
       selectedEnvironmentServerConfig === null
@@ -404,11 +409,14 @@ export function NewTaskDraftScreen(props: {
   const handedShareId = useAtomValue(
     flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
   );
+  const handedShare = handedShareId ? getShare(handedShareId) : null;
+  const isShareAwaitingProject =
+    awaitsProjectChoice(incomingShare) || awaitsProjectChoice(handedShare);
   // A share handed to this open draft merges in once the route's own share has finished. Not while
   // submitting: the post-submit clear would drop content the queued message doesn't contain.
   const handedShareImportTarget =
     handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
-      ? importTargetFor(getShare(handedShareId), false)
+      ? importTargetFor(handedShare, false)
       : null;
   useAtomValue(
     handedShareImportTarget === null
@@ -426,7 +434,10 @@ export function NewTaskDraftScreen(props: {
     flowKey === undefined ? idleShareFlagAtom : incomingShareImports.inFlightAtom(flowKey),
   );
   const isIncomingShareTransferPending = Boolean(
-    incomingShare && shareImportPhase !== "cancelled" && !isIncomingShareAwaitingServerConfig,
+    incomingShare &&
+    shareImportPhase !== "cancelled" &&
+    !isIncomingShareAwaitingServerConfig &&
+    !awaitsProjectChoice(incomingShare),
   );
   // A failed import waits in a modal alert, and a cancel finishes its undo even
   // after the route leaves, so neither holds the route: the cancel can leave as
@@ -560,6 +571,7 @@ export function NewTaskDraftScreen(props: {
         pickerClosed: initialPickerRef.current === "open" && isFocused,
         useLastProject: saved?.useLastProjectForNewThreads,
         lastProject: saved?.lastThreadProject,
+        shownProject: selectedProject,
       },
     );
     if (selection.kind === "preserve") {
@@ -568,6 +580,10 @@ export function NewTaskDraftScreen(props: {
     }
     if (selection.kind === "select") {
       setProject(readNewThreadProject(selection.project));
+      return;
+    }
+    if (selection.kind === "suggest") {
+      suggestProject(readNewThreadProject(selection.project));
       return;
     }
     if (selection.kind === "dismiss") {
@@ -596,6 +612,7 @@ export function NewTaskDraftScreen(props: {
     selectedProject,
     selectedProjectKey,
     setProject,
+    suggestProject,
   ]);
 
   const { loadBranches } = flow;
@@ -678,6 +695,7 @@ export function NewTaskDraftScreen(props: {
       !draftKey ||
       cloneBlocksStart ||
       !isIncomingShareReady ||
+      isShareAwaitingProject ||
       isImportingShare ||
       isComposerInteractionLocked
     ) {
@@ -808,8 +826,9 @@ export function NewTaskDraftScreen(props: {
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
 
-  const setupBlockReason =
-    isIncomingShareReady && !isImportingShare
+  const setupBlockReason = isShareAwaitingProject
+    ? gt`Choose a project for what you shared`
+    : isIncomingShareReady && !isImportingShare
       ? cloneBlocksStart
         ? gt`Wait for the project clone to finish.`
         : flow.submitting
@@ -848,7 +867,11 @@ export function NewTaskDraftScreen(props: {
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
-  const shareUnavailableNotice = isIncomingShareUnavailable ? (
+  const shareNotice = isShareAwaitingProject ? (
+    <Text textRole="footnote" className="text-center text-foreground-muted">
+      {gt`Choose a project for what you shared`}
+    </Text>
+  ) : isIncomingShareUnavailable ? (
     <Text textRole="footnote" className="text-center text-foreground-muted">
       <T>The shared content is no longer in the inbox. You can continue editing this task draft.</T>
     </Text>
@@ -885,7 +908,7 @@ export function NewTaskDraftScreen(props: {
         {environmentControl}
       </View>
       {groupNote}
-      {shareUnavailableNotice}
+      {shareNotice}
     </View>
   ) : (
     <View className="items-center gap-6 px-6" testID="new-task-hero">
@@ -920,7 +943,7 @@ export function NewTaskDraftScreen(props: {
 
       {environmentControl}
       {groupNote}
-      {shareUnavailableNotice}
+      {shareNotice}
     </View>
   );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.

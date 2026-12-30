@@ -308,6 +308,26 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
+it("keeps text typed on a suggested project, which counts as chosen only once the user picks", async () => {
+  using screen = setup();
+  await screen.render(true);
+  const [shown, , elsewhere] = screen.projects;
+  act(() => screen.current.suggestProject(shown!));
+  const draftKey = screen.current.draftKey!;
+  act(() => screen.current.setPrompt("hello"));
+  expect(screen.current.projectSuggested).toBe(true);
+  expect(screen.snapshot(draftKey).project?.suggested).toBe(true);
+
+  act(() => screen.current.setProject(shown!));
+  expect(screen.current.projectSuggested).toBe(false);
+
+  act(() => screen.current.suggestProject(shown!));
+  await act(async () => void (await screen.current.switchEnvironment(elsewhere!.environmentId)));
+  expect(screen.current.projectSuggested).toBe(false);
+  expect(screen.current.draftKey).toBe(draftKey);
+  expect(screen.snapshot(draftKey).text).toBe("hello");
+});
+
 it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
