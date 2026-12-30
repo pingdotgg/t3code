@@ -97,9 +97,11 @@ class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFai
 }
 const isMuseTurnFailure = Schema.is(MuseTurnFailure);
 
+const museTurnError = (cause: unknown) =>
+  isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
+
 function museFailureDetail(cause: unknown): string {
-  const error =
-    isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
+  const error = museTurnError(cause);
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
   if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
     return "Muse Code usage limit reached. Try again after it resets.";
@@ -312,6 +314,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
           new TextGenerationError({
             operation,
             detail: museFailureDetail(cause),
+            // Only the structured field: the message match also reads a throttle as a limit.
+            ...(museTurnError(cause)?.quota === undefined ? {} : { usageLimited: true }),
             cause,
           }),
       ),

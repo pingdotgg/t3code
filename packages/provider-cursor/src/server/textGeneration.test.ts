@@ -240,6 +240,13 @@ describe("CursorTextGeneration", () => {
         "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
     },
     {
+      // A throttle reads as a usage limit to the user, but it is no reason to switch providers.
+      status: "error",
+      error: { message: "Raw Cursor throttle text", code: "RATE_LIMITED" },
+      detail:
+        "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
+    },
+    {
       status: "error",
       error: { message: "Raw Cursor backend text", code: "internal" },
       detail: "Cursor SDK request finished with an error.",
@@ -273,6 +280,9 @@ describe("CursorTextGeneration", () => {
         expect(failure).toBeInstanceOf(TextGenerationError);
         expect(failure.operation).toBe("generateThreadTitle");
         expect(failure.detail).toBe(detail);
+        expect(failure.usageLimited).toBe(
+          error?.code === "PRO_USER_USAGE_LIMIT" ? true : undefined,
+        );
         expect(failure.message).not.toContain("Raw Cursor");
         expect(failure.cause).toBe(error);
         expect(cursorSdkMock.close).toHaveBeenCalledOnce();

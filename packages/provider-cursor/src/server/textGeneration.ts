@@ -286,6 +286,10 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           return yield* new TextGenerationError({
             operation,
             detail: cursorSdkResultDetail(promptResult),
+            ...(promptResult.status === "error" &&
+            CursorAgentSdk.isCursorPlanLimitError(promptResult.error)
+              ? { usageLimited: true }
+              : {}),
             ...(promptResult.error ? { cause: promptResult.error } : {}),
           });
         }

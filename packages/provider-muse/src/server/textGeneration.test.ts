@@ -174,6 +174,18 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect.each([
+    [{ kind: "modelError", message: "Tier limit", quota: { limitKind: "tierLimit" } }, true],
+    [{ kind: "modelError", message: "Rate limit exceeded, slow down" }, undefined],
+  ] as const)("marks only a structured quota error as a spent allowance", ([error, usageLimited]) =>
+    Effect.gen(function* () {
+      const test = fixture((emit) => emit("turn/completed", { terminal: "failed", error }));
+      const service = yield* test.make;
+      const failure = yield* service.generateThreadTitle(titleInput).pipe(Effect.flip);
+      expect(failure.usageLimited).toBe(usageLimited);
+    }),
+  );
+
   it.effect("denies approval requests and fails the noninteractive request", () =>
     Effect.gen(function* () {
       const test = fixture((emit) =>

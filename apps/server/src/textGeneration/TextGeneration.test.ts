@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -471,6 +472,23 @@ it.effect("a naming model whose allowance is spent hands the name to the thread'
         Effect.sync(() => calls.push(request.modelSelection)).pipe(Effect.andThen(Effect.never)),
       ),
     } satisfies ProviderInstance;
+    const prompts: Array<{ readonly prompt: string; readonly attachments: number }> = [];
+    const listening = {
+      ...answers(ProviderInstanceId.make("listening")),
+      textGeneration: TextGenerationOperations.fromRunner("Listening", (request) =>
+        Effect.sync(() =>
+          prompts.push({ prompt: request.prompt, attachments: request.attachments?.length ?? 0 }),
+        ).pipe(
+          Effect.andThen(
+            TextGenerationOperations.decodeJsonReply(
+              request,
+              "Test",
+              JSON.stringify({ title: "Named" }),
+            ),
+          ),
+        ),
+      ),
+    } satisfies ProviderInstance;
     const spentId = ProviderInstanceId.make("spent");
     const spent = {
       ...answers(spentId),
@@ -493,7 +511,7 @@ it.effect("a naming model whose allowance is spent hands the name to the thread'
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          layerProviderInstanceRegistry([work, signedOut, stalled, spent]),
+          layerProviderInstanceRegistry([work, signedOut, stalled, spent, listening]),
           TextGenerators.layer.pipe(
             Layer.provide(
               Layer.succeed(
@@ -517,7 +535,7 @@ it.effect("a naming model whose allowance is spent hands the name to the thread'
           Layer.provideMerge(
             ServerSettings.layerTest({
               providerInstances: Object.fromEntries(
-                [work, signedOut, stalled, spent].map((instance) => [
+                [work, signedOut, stalled, spent, listening].map((instance) => [
                   instance.instanceId,
                   { driver },
                 ]),
@@ -535,12 +553,16 @@ it.effect("a naming model whose allowance is spent hands the name to the thread'
         ),
       ),
     );
+    const titleRequest = (thread: ProviderInstance, message = "hello") => ({
+      cwd: "/tmp",
+      message,
+      modelSelection: { instanceId: spentId, model: "naming-model" },
+      usageLimitFallback: { instanceId: thread.instanceId, model: "thread-model" },
+    });
     const title = (primary: ProviderInstanceId, thread: ProviderInstance) =>
       service.generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
+        ...titleRequest(thread),
         modelSelection: { instanceId: primary, model: "naming-model" },
-        usageLimitFallback: { instanceId: thread.instanceId, model: "thread-model" },
       });
     const called = () => calls.splice(0).map((selection) => selection.instanceId);
 
@@ -560,6 +582,34 @@ it.effect("a naming model whose allowance is spent hands the name to the thread'
 
     expect((yield* title(spentId, work)).title).toBe("Named");
     expect(called()).toEqual([spentId, work.instanceId]);
+
+    // The second provider gets the user's text alone: no attachment, and nothing the server
+    // looked up for the first request, such as a linked private issue's body.
+    yield* service.generateThreadTitle({
+      ...titleRequest(listening),
+      message: "see the issue",
+      linkedContext: "PRIVATE ISSUE BODY",
+      referencedThreadTitles: ["PRIVATE THREAD TITLE"],
+      forkSource: { title: "PRIVATE FORK", history: "PRIVATE HISTORY" },
+      attachments: [
+        {
+          type: "image",
+          id: ChatAttachmentId.make("shot"),
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+        },
+      ],
+    });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.attachments).toBe(0);
+    expect(prompts[0]?.prompt).toContain("see the issue");
+    expect(prompts[0]?.prompt).not.toContain("PRIVATE");
+    calls.splice(0);
+
+    // A message that is only attachments has no text to send, so nothing else is asked.
+    yield* Effect.flip(service.generateThreadTitle(titleRequest(work, "  ")));
+    expect(called()).toEqual([spentId]);
 
     // The same instance is not asked twice, and one that cannot answer is not asked at all.
     // Either way the user reads the refusal, which says when the limit resets.

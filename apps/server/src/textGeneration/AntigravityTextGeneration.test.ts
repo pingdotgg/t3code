@@ -509,6 +509,19 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 
+  it.effect("reports a quota stop as a spent allowance", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        prompt: () => Effect.succeed({ stopReason: "refusal" }),
+      });
+      const failure = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.flip);
+      expect(failure.usageLimited).toBe(true);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
   it.effect("closes all helper resources when stopped by caller", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ prompt: () => Effect.never });

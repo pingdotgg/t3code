@@ -3,6 +3,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type {
   OrchestrationV2AppThread,
@@ -187,6 +188,8 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    // Pinned on the first attempt: a retry must not follow a model the user switched to since.
+    let usageLimitFallback: ModelSelection | undefined;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -265,7 +268,10 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
-        usageLimitFallback: projection.thread.modelSelection,
+        // A regeneration's message is the whole conversation, which a text-only request cannot carry.
+        ...(input.kind.type === "initial"
+          ? { usageLimitFallback: (usageLimitFallback ??= projection.thread.modelSelection) }
+          : {}),
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

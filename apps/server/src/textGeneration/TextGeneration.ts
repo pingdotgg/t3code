@@ -93,8 +93,13 @@ const canGenerate = (
   provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !== false &&
   !exhaustedUsageWindow(provider, now, model);
 
-interface UsageLimitFallback {
-  readonly selection: ModelSelection | undefined;
+interface UsageLimitFallback<A> {
+  readonly selection: ModelSelection;
+  /**
+   * Sends only the user's own text. The first request's attachments and what the server looked up
+   * for it, such as a linked issue's body, were not given to this provider by the user.
+   */
+  readonly invoke: (service: ProviderTextGeneration) => Effect.Effect<A, TextGenerationError>;
   /** The fallback must answer within this long of the request starting. */
   readonly within?: Duration.Input | undefined;
 }
@@ -206,10 +211,12 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
-    usageLimitFallback?: UsageLimitFallback,
+    usageLimitFallback?: UsageLimitFallback<A>,
   ) {
-    const fallback = usageLimitFallback?.selection;
-    if (fallback === undefined) return yield* dispatch(operation, selection, projectId, invoke);
+    if (usageLimitFallback === undefined) {
+      return yield* dispatch(operation, selection, projectId, invoke);
+    }
+    const { selection: fallback, within } = usageLimitFallback;
     const startedAt = yield* Clock.currentTimeMillis;
     let refusedInstanceId = selection.instanceId;
     return yield* dispatch(operation, selection, projectId, (service, modelSelection) => {
@@ -222,29 +229,53 @@ export const make = Effect.gen(function* () {
         (refusal) =>
           Effect.gen(function* () {
             if (fallback.instanceId === refusedInstanceId) return yield* refusal;
-            const instance = yield* registry.getInstance(fallback.instanceId);
-            if (instance === undefined) return yield* refusal;
-            const settings = yield* serverSettings.getSettings;
-            const provider = yield* instance.snapshot.getSnapshot;
             const now = yield* Clock.currentTimeMillis;
-            if (!canGenerate(settings, projectId, provider, fallback.model, now)) {
-              return yield* refusal;
-            }
-            const attempt = installationGate.execute(
-              fallback.instanceId,
-              invoke(instance.textGeneration, fallback),
-            );
-            if (usageLimitFallback?.within === undefined) return yield* attempt;
-            const remaining =
-              Duration.toMillis(Duration.fromInputUnsafe(usageLimitFallback.within)) -
-              (now - startedAt);
+            const attempt = Effect.gen(function* () {
+              const instance = yield* registry.getInstance(fallback.instanceId);
+              if (instance === undefined) return yield* refusal;
+              const settings = yield* serverSettings.getSettings;
+              const provider = yield* instance.snapshot.getSnapshot;
+              if (!canGenerate(settings, projectId, provider, fallback.model, now)) {
+                return yield* refusal;
+              }
+              return yield* installationGate.execute(
+                fallback.instanceId,
+                usageLimitFallback.invoke(instance.textGeneration),
+              );
+            });
+            if (within === undefined) return yield* attempt;
             return yield* attempt.pipe(
-              Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(refusal) }),
+              Effect.timeoutOrElse({
+                duration: Duration.toMillis(Duration.fromInputUnsafe(within)) - (now - startedAt),
+                orElse: () => Effect.fail(refusal),
+              }),
             );
           }).pipe(Effect.mapError(() => refusal)),
       ),
     );
   });
+  // A message that is only attachments leaves a text-only request nothing to name.
+  const textOnlyFallback = <A>(
+    input: {
+      readonly message: string;
+      readonly usageLimitFallback?: ModelSelection | undefined;
+      readonly responseTimeout?: Duration.Input | undefined;
+    },
+    invoke: (
+      service: ProviderTextGeneration,
+      modelSelection: ModelSelection,
+    ) => Effect.Effect<A, TextGenerationError>,
+  ): UsageLimitFallback<A> | undefined => {
+    const selection = input.usageLimitFallback;
+    return selection === undefined || input.message.trim().length === 0
+      ? undefined
+      : {
+          selection,
+          invoke: (service) => invoke(service, selection),
+          // The first turn waits for a branch name, so its fallback gets what is left of the limit.
+          within: input.responseTimeout,
+        };
+  };
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
@@ -281,8 +312,16 @@ export const make = Effect.gen(function* () {
           Deferred.succeed(admitted, undefined).pipe(
             Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
           ),
-        // The first turn waits for this name, so the fallback gets only what is left of the limit.
-        { selection: input.usageLimitFallback, within: input.responseTimeout },
+        textOnlyFallback(input, (service, modelSelection) =>
+          service.generateBranchName({
+            naming: input.naming,
+            cwd: input.cwd,
+            message: input.message,
+            modelSelection,
+            projectId: input.projectId,
+            responseTimeout: input.responseTimeout,
+          }),
+        ),
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -304,30 +343,37 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
-    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
-      // Cached so a fallback after a usage limit does not fetch the links again.
-      const resolveLinks = yield* Effect.cached(
-        ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-          Effect.provideService(
-            SourceControlProviderRegistry.SourceControlProviderRegistry,
-            sourceControl,
-          ),
-        ),
-      );
-      return yield* generate(
+    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
+      return generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
         (textGeneration, modelSelection) =>
           Effect.gen(function* () {
-            const linkedContext = input.linkedContext ?? (yield* resolveLinks);
+            const linkedContext =
+              input.linkedContext ??
+              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+                Effect.provideService(
+                  SourceControlProviderRegistry.SourceControlProviderRegistry,
+                  sourceControl,
+                ),
+              ));
             return yield* textGeneration.generateThreadTitle({
               ...input,
               linkedContext,
               modelSelection,
             });
           }),
-        { selection: input.usageLimitFallback },
+        textOnlyFallback(input, (service, modelSelection) =>
+          service.generateThreadTitle({
+            cwd: input.cwd,
+            message: input.message,
+            projectTitle: input.projectTitle,
+            instructions: input.instructions,
+            modelSelection,
+            projectId: input.projectId,
+          }),
+        ),
       );
     }),
   });

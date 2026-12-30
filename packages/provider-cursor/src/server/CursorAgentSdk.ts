@@ -63,6 +63,14 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
   );
 }
 
+/** A plan's allowance is spent. `isCursorUsageLimitError` also accepts throttles and a bare 429. */
+export function isCursorPlanLimitError(cause: unknown): boolean {
+  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  if (typeof error !== "object" || error === null) return false;
+  const code = Reflect.get(error, "code");
+  return typeof code === "string" && /_usage_limit$/i.test(code);
+}
+
 // Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
 export function cursorSandboxUnsupported(cause: unknown): boolean {
   const seen = new Set<object>();

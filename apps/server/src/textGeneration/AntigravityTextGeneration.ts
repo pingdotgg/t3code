@@ -259,6 +259,14 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             if (yield* Deferred.isDone(rejected)) {
               return yield* Deferred.await(rejected);
             }
+            // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
+            if (result.stopReason === "refusal") {
+              return yield* new TextGenerationError({
+                operation,
+                detail: "You have reached your Antigravity quota for this period.",
+                usageLimited: true,
+              });
+            }
             if (result.stopReason === "cancelled") {
               return yield* new TextGenerationError({
                 operation,
