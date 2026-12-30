@@ -1,4 +1,4 @@
-import { reportedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
+import { countedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
@@ -125,15 +125,15 @@ export function isFailingCheck(check: PullRequestCheck) {
 }
 
 export function pullRequestChecksSummary(
-  rawPr: Pick<PullRequestDetail, "checks">,
+  pr: Pick<PullRequestDetail, "checks">,
   resolve: MessageResolver = mSource,
 ) {
-  const pr = { checks: reportedPullRequestChecks(rawPr.checks) };
-  const failed = pr.checks.filter(isFailingCheck).length;
-  const required = pr.checks.filter((check) => check.status === "action-required").length;
-  const pending = pr.checks.filter((check) => check.status === "pending").length;
-  const passed = pr.checks.filter((check) => check.status === "success").length;
-  const total = pr.checks.length;
+  const checks = countedPullRequestChecks(pr.checks);
+  const failed = checks.filter(isFailingCheck).length;
+  const required = checks.filter((check) => check.status === "action-required").length;
+  const pending = checks.filter((check) => check.status === "pending").length;
+  const passed = checks.filter((check) => check.status === "success").length;
+  const total = checks.length;
   const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
   if (failed) {
     const failing = resolve(

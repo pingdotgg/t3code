@@ -1369,17 +1369,17 @@ describe("pullRequestLinkSubject", () => {
 });
 
 describe("placeholder pull request checks", () => {
-  it("does not classify or count a withheld-checks placeholder as passing", () => {
-    const placeholderOnly: readonly PullRequestCheck[] = [
-      {
-        name: "Overall check status",
-        status: "neutral",
-        placeholder: true,
-        description: "Individual checks are unavailable with the current GitHub credential.",
-        url: "https://github.com/owner/repo/pull/1/checks",
-      },
-    ];
-    expect(classifyPullRequestChecks(placeholderOnly)).toBe("none");
-    expect(describePullRequestChecks(placeholderOnly)).toBe("No checks reported");
+  it("never read as passing", () => {
+    const passed: PullRequestCheck = {
+      name: "CI",
+      status: "success",
+      description: null,
+      url: null,
+    };
+    const withheld: PullRequestCheck = { ...passed, status: "neutral", placeholder: true };
+    const unreadApproval: PullRequestCheck = { ...withheld, status: "action-required" };
+    expect(classifyPullRequestChecks([withheld])).toBe("none");
+    expect(describePullRequestChecks([withheld])).toBe("No checks reported");
+    expect(classifyPullRequestChecks([passed, unreadApproval])).toBe("pending");
   });
 });

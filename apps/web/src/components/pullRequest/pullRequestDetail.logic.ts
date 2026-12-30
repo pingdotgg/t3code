@@ -4,7 +4,7 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { reportedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
+import { countedPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
@@ -319,9 +319,9 @@ export function isPullRequestConflicting(
 export type PullRequestChecksState = "none" | "pending" | "failing" | "passing";
 
 export function classifyPullRequestChecks(
-  rawChecks: ReadonlyArray<PullRequestCheck>,
+  reported: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState {
-  const checks = reportedPullRequestChecks(rawChecks);
+  const checks = countedPullRequestChecks(reported);
   if (checks.length === 0) return "none";
   if (checks.some((check) => check.status === "failure" || check.status === "cancelled")) {
     return "failing";
@@ -333,10 +333,10 @@ export function classifyPullRequestChecks(
 }
 
 export function describePullRequestChecks(
-  rawChecks: ReadonlyArray<PullRequestCheck>,
+  reported: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = mSource,
 ): string {
-  const checks = reportedPullRequestChecks(rawChecks);
+  const checks = countedPullRequestChecks(reported);
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const failed = checks.filter(
     (check) => check.status === "failure" || check.status === "cancelled",

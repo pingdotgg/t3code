@@ -30,10 +30,14 @@ export function resolvePullRequestDetailChecks(
   };
 }
 
-export function reportedPullRequestChecks(
+/**
+ * The checks a verdict or total counts. A placeholder without a state is not one of them. An
+ * unread workflow approval stays, so checks that may still need approval never read as passing.
+ */
+export function countedPullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
 ): ReadonlyArray<PullRequestCheck> {
-  return checks.filter((check) => check.placeholder !== true);
+  return checks.filter((check) => check.placeholder !== true || check.status === "action-required");
 }
 
 /** Checks still running are worth a tighter poll than a settled head. */
