@@ -3,9 +3,11 @@ import {
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
+  SCRIPT_RUN_COMMAND_PATTERN,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -459,6 +461,36 @@ export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "thread.copyReference",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ]);
+
+/**
+ * apps/web's hasCommandForKeyDown, for a focused terminal: the commands the page's own listeners
+ * run there, whose keys the terminal hands back instead of sending to the shell. A key nothing
+ * would run stays with the shell.
+ */
+const TERMINAL_YIELDED_COMMANDS: ReadonlySet<string> = new Set<string>([
+  ...APP_SHORTCUT_COMMANDS,
+  ...SIDEBAR_SHORTCUT_COMMANDS,
+  "workspace.focusNext",
+  "workspace.focusPrevious",
+  "threadPanel.toggle",
+  "thread.regenerateTitle",
+  "terminal.close",
+  "terminal.new",
+  "terminal.split",
+  "terminal.splitVertical",
+  "terminal.previous",
+  "terminal.next",
+]);
+
+const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
+
+/** Whether a focused terminal hands `press` to the app: a command it runs there is bound to it. */
+export function terminalYieldsKey(press: KeyPressLike, options: ShortcutOptions): boolean {
+  const command = resolveShortcutCommand({ ...press, editable: true }, options);
+  return (
+    command !== null && (TERMINAL_YIELDED_COMMANDS.has(command) || isScriptRunCommand(command))
+  );
+}
 
 /** Whether focus is in a field recording a keybinding, which a capture listener must leave alone. */
 export const isKeybindingCaptureFocused = () =>

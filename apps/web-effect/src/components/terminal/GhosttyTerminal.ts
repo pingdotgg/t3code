@@ -1,4 +1,5 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -14,7 +15,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
-import { currentPlatform } from "../../lib/keybindings.ts";
+import { currentPlatform, terminalYieldsKey } from "../../lib/keybindings.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import { makeTerminalHost } from "./terminalHost.ts";
@@ -152,6 +153,9 @@ export const MountGhosttyTerminal = Mount.makeStream(
       menuAction: Schema.NullOr(Schema.Struct({ action: TerminalMenuAction, seq: Schema.Number })),
       /** A find action the mount has not reported; it runs once per `seq`. */
       findAction: Schema.NullOr(Schema.Struct({ action: TerminalFindAction, seq: Schema.Number })),
+      /** The app's keymap and its `when` context here, for the keys the terminal hands back. */
+      keybindings: ResolvedKeybindingsConfig,
+      shortcutContext: Schema.Record(Schema.String, Schema.UndefinedOr(Schema.Boolean)),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
@@ -180,6 +184,19 @@ export const MountGhosttyTerminal = Mount.makeStream(
             let canOpenPaths = initial.canOpenPaths;
             let homeDirectory = initial.homeDirectory;
             let linksInApp = initial.linksInApp;
+            let shortcuts = { keybindings: initial.keybindings, context: initial.shortcutContext };
+            const yieldsToApp = (event: KeyboardEvent) =>
+              terminalYieldsKey(
+                {
+                  key: event.key,
+                  code: event.code,
+                  meta: event.metaKey,
+                  ctrl: event.ctrlKey,
+                  shift: event.shiftKey,
+                  alt: event.altKey,
+                },
+                shortcuts,
+              );
             // What earlier stats found, so a link hovered once activates without asking again.
             const knownPaths = new Map<string, boolean>();
             // The hovered candidate's readings, longest first.
@@ -318,6 +335,15 @@ export const MountGhosttyTerminal = Mount.makeStream(
                     // A key the app took in the capture phase (F6, Back) isn't the shell's too.
                     if (event.defaultPrevented) return false;
                     const platform = currentPlatform();
+                    if (isTerminalFindShortcut(event, platform)) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      report(GhosttyTerminalEvent.RequestedFind());
+                      return false;
+                    }
+                    // apps/web: a key bound to a command the app runs with focus here, such as
+                    // one declared `when: terminalFocus`, bubbles to it instead of the shell.
+                    if (yieldsToApp(event)) return false;
                     // Full-screen apps such as vim read their own modified arrows.
                     const navigation =
                       ready === null || ready.isAlternateScreen()
@@ -328,12 +354,6 @@ export const MountGhosttyTerminal = Mount.makeStream(
                     if (deletion !== null) return sendKeys(event, deletion);
                     if (isTerminalClearShortcut(event, platform)) {
                       return sendKeys(event, TERMINAL_CLEAR);
-                    }
-                    if (isTerminalFindShortcut(event, platform)) {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      report(GhosttyTerminalEvent.RequestedFind());
-                      return false;
                     }
                     return true;
                   },
@@ -641,6 +661,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                 surface.setVisible(next.visible);
                 readOnly = next.readOnly;
                 linksInApp = next.linksInApp;
+                shortcuts = { keybindings: next.keybindings, context: next.shortcutContext };
                 surface.input.readOnly = readOnly;
                 homeDirectory = next.homeDirectory;
                 if (next.canOpenPaths !== canOpenPaths) {

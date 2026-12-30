@@ -1141,6 +1141,11 @@ export const TerminalDrawer = Html.component({
         );
 
       const vertical = activeGroup.splitDirection === "vertical";
+      // apps/web's threadShortcutContext, with focus in this terminal.
+      const terminalShortcutContext = {
+        ...threadPanelsContext(model.shortcutContext),
+        ...TERMINAL_CONTEXT,
+      };
       const pane = (terminalId: string) => {
         return (
           h.div
@@ -1161,8 +1166,7 @@ export const TerminalDrawer = Html.component({
                 if (press.composing || press.repeat) return undefined;
                 const command = resolveHandledCommand(press, TERMINAL_SHORTCUTS, {
                   keybindings: props.keybindings,
-                  // apps/web's threadShortcutContext, with focus in this terminal.
-                  context: { ...threadPanelsContext(model.shortcutContext), ...TERMINAL_CONTEXT },
+                  context: terminalShortcutContext,
                 });
                 switch (command) {
                   case "terminal.close":
@@ -1231,6 +1235,8 @@ export const TerminalDrawer = Html.component({
                       model.findAction?.terminalId === terminalId
                         ? { action: model.findAction.action, seq: model.findAction.seq }
                         : null,
+                    keybindings: props.keybindings,
+                    shortcutContext: terminalShortcutContext,
                   }).pipe(
                     Mount.map((event) =>
                       TerminalDrawerMessage.ReportedTerminal({ terminalId, event }),
