@@ -69,15 +69,36 @@ function buildSocietyUrl(path: string, params?: QueryParams): string {
   return base.includes("?") ? `${base}&${query}` : `${base}?${query}`;
 }
 
+function isSameOriginBrowserPrimary(): boolean {
+  if (
+    typeof window === "undefined" ||
+    window.desktopBridge !== undefined ||
+    !window.location.origin.startsWith("http")
+  ) {
+    return false;
+  }
+  try {
+    return new URL(resolvePrimaryEnvironmentHttpUrl("/")).origin === window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
+function societyCredentials(): RequestCredentials {
+  return isSameOriginBrowserPrimary() ? "include" : "omit";
+}
+
 async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
   const headers: Record<string, string> = { ...extra };
-  let token: string | null = null;
-  try {
-    token = await readDesktopPrimaryBearerToken();
-  } catch {
-    token = null;
+  if (!isSameOriginBrowserPrimary()) {
+    let token: string | null = null;
+    try {
+      token = await readDesktopPrimaryBearerToken();
+    } catch {
+      token = null;
+    }
+    if (token) headers["Authorization"] = `Bearer ${token}`;
   }
-  if (token) headers["Authorization"] = `Bearer ${token}`;
   return headers;
 }
 
@@ -105,7 +126,7 @@ async function societyGet<T>(path: string, params?: QueryParams): Promise<T> {
   const response = await fetch(buildSocietyUrl(path, params), {
     method: "GET",
     headers: await authHeaders(),
-    credentials: "include",
+    credentials: societyCredentials(),
     cache: "no-store",
   });
   return readJson<T>(response);
@@ -115,7 +136,7 @@ async function societyPost<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(buildSocietyUrl(path), {
     method: "POST",
     headers: await authHeaders({ "content-type": "application/json" }),
-    credentials: "include",
+    credentials: societyCredentials(),
     cache: "no-store",
     body: JSON.stringify(body ?? {}),
   });
@@ -216,7 +237,7 @@ export function subscribeSocietyEvents(
           Accept: "text/event-stream",
           ...(lastSeq > 0 ? { "Last-Event-ID": String(lastSeq) } : {}),
         }),
-        credentials: "include",
+        credentials: societyCredentials(),
         cache: "no-store",
         signal: controller.signal,
       });
