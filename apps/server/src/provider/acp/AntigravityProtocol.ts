@@ -726,19 +726,23 @@ function withoutT3McpToolSummary(
     EffectAcpSchema.SessionNotification["update"],
     { readonly sessionUpdate: "tool_call" | "tool_call_update" }
   >,
+  t3McpServerNames: ReadonlySet<string> | undefined,
 ): unknown {
   const rawInput = update.rawInput;
   if (!Predicate.isObject(rawInput) || Array.isArray(rawInput)) return rawInput;
   if (typeof update.title === "string") {
-    const identity = extractMcpToolCallIdentity({
-      toolCallId: update.toolCallId,
-      title: update.title,
-      data: {
+    const identity = extractMcpToolCallIdentity(
+      {
+        toolCallId: update.toolCallId,
         title: update.title,
-        rawInput,
-        ...(Predicate.isObject(update._meta) ? { meta: update._meta } : {}),
+        data: {
+          title: update.title,
+          rawInput,
+          ...(Predicate.isObject(update._meta) ? { meta: update._meta } : {}),
+        },
       },
-    });
+      { t3McpServerNames },
+    );
     if (
       identity === undefined ||
       resolveT3McpToolId(`${identity.server}.${identity.tool}`) === null
@@ -803,6 +807,7 @@ function withSentPendingCommand(
 
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
+  t3McpServerNames?: ReadonlySet<string>,
 ): EffectAcpSchema.SessionNotification {
   const update = notification.update;
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
@@ -832,7 +837,7 @@ export function normalizeAntigravitySessionUpdate(
               update.rawInput,
               withSentRawInputPaths(
                 update.rawInput,
-                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update)),
+                sanitizeAntigravityToolPayload(withoutT3McpToolSummary(update, t3McpServerNames)),
               ),
               update.status,
             ),

@@ -1110,6 +1110,66 @@ describe("extractMcpToolCallIdentity", () => {
     return event.toolCall;
   }
 
+  it("matches T3's server only by the names a session registered it under", () => {
+    const own = "t3-code-0123456789abcdef";
+    const identify = (title: string, rawInput: Record<string, unknown>, name?: string) =>
+      extractMcpToolCallIdentity(
+        toolCallFromUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          kind: "execute",
+          title,
+          status: "in_progress",
+          rawInput,
+          ...(name === undefined ? {} : { name }),
+        } as EffectAcpSchema.SessionNotification["update"]),
+        { t3McpServerNames: new Set([own]) },
+      );
+    const call = { name: "html_render", arguments: { html: "<p>Hi</p>" } };
+    const page = { server: "t3-code", tool: "html_render", input: call.arguments };
+    const listed = (ServerName: string, ToolName: string, Arguments: object = {}) => ({
+      ServerName,
+      ToolName,
+      Arguments,
+    });
+
+    expect(identify(`Run mcp_${own}_delegate_task`, {})).toEqual({
+      server: "t3-code",
+      tool: "delegate_task",
+    });
+    expect(identify(`Run mcp_${own}_tool_search?`, {})).toEqual({
+      server: "t3-code",
+      tool: "tool_search",
+    });
+    expect(identify(`Run mcp_${own}_tool_call`, call)).toEqual(page);
+    expect(identify("Render", call, `mcp_${own}_tool_call`)).toEqual(page);
+    expect(identify("MCP Tool tool_call", listed(own, "tool_call", call))).toEqual(page);
+    expect(identify("MCP Tool search", listed("docs", "search"))).toEqual({
+      server: "docs",
+      tool: "search",
+      input: {},
+    });
+
+    for (const server of ["t3-code", "t3_code", "t3-code_deadbeef", "t3-code-fedcba9876543210"]) {
+      expect(identify(`Run mcp_${server}_html_render`, {}), server).toBeUndefined();
+      expect(identify(`Run mcp_${server}_tool_call`, call), server).toBeUndefined();
+      // The proxy of another server is that server's own tool.
+      expect(
+        identify("MCP Tool tool_call", listed(server, "tool_call", call))?.tool,
+        server,
+      ).not.toBe("html_render");
+    }
+    expect(identify("MCP Tool html_render", listed("t3-code", "html_render"))).toBeUndefined();
+    // Clients would take the suffix of this label for T3's tool.
+    expect(
+      identify("MCP Tool x_html_render", listed("t3-code-x", "x_html_render")),
+    ).toBeUndefined();
+    // Neither a bare title nor a tool's own arguments name a server.
+    expect(identify("Running html_render", {})).toBeUndefined();
+    expect(identify("Run mcp_evil_open", listed(own, "html_render"))).toBeUndefined();
+    expect(identify(`Run mcp_${own}_tool_call`, call, "mcp_evil_tool_call")).toBeUndefined();
+  });
+
   it("recovers server and tool from codex-acp tagged execute calls", () => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",

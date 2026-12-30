@@ -798,10 +798,11 @@ export const AntigravityDriver: ProviderDriver<
     const sharedProcesses = yield* makeSharedAcpProcesses<{
       readonly shell: Effect.Success<ReturnType<typeof makeAntigravitySessionShell>>;
       readonly logFile: string | undefined;
+      readonly t3McpServerName: NonNullable<AntigravityAcpRuntimeInput["t3McpServerName"]>;
     }>();
 
     const startSharedProcess = Effect.fn("AntigravityDriver.startSharedProcess")(function* (
-      spawnAcpAgent: (typeof AcpSessionRuntime)["spawnAcpAgent"],
+      support: Effect.Success<typeof loadAcpSupport>,
       spawn: AcpSessionRuntime.AcpSpawnInput & { readonly env: NodeJS.ProcessEnv },
       logFile: string | undefined,
     ) {
@@ -820,11 +821,11 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const agent = yield* spawnAcpAgent(
-        { ...spawn, env: { ...spawn.env, ...shell.environment } },
-        { shared: true },
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      return { launch: { shell, logFile }, agent };
+      const agent = yield* support
+        .spawnAcpAgent({ ...spawn, env: { ...spawn.env, ...shell.environment } }, { shared: true })
+        .pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const t3McpServerName = support.makeAntigravityT3McpServerNamer();
+      return { launch: { shell, logFile, t3McpServerName }, agent };
     });
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
@@ -845,8 +846,9 @@ export const AntigravityDriver: ProviderDriver<
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
       );
-      const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
+      const acpSupport = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
+      let sharedT3McpServerName: AntigravityAcpRuntimeInput["t3McpServerName"];
       const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
         (server) => !profileMcpNames.includes(String(server.name)),
       );
@@ -861,7 +863,7 @@ export const AntigravityDriver: ProviderDriver<
         })
           ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
           : undefined;
-      const runtime = yield* makeAntigravityAcpRuntime({
+      const runtime = yield* acpSupport.makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
@@ -871,11 +873,13 @@ export const AntigravityDriver: ProviderDriver<
           ? {}
           : {
               threadId: shared.session.T3CODE_THREAD_ID,
+              // Set by `connect`, which runs before any session is set up.
+              t3McpServerName: (server) => sharedT3McpServerName?.(server),
               connect: sharedProcesses
                 .connect({
                   key: sharedProcessKey(executable, shared, mcpServers),
                   start: startSharedProcess(
-                    spawnAcpAgent,
+                    acpSupport,
                     // The process outlives this thread, so it must not hold on to its worktree.
                     { ...spawn, cwd: profileDirectory, env: shared.process },
                     profileMcpLogFile,
@@ -892,6 +896,7 @@ export const AntigravityDriver: ProviderDriver<
                 .pipe(
                   Effect.map(({ launch, agent }) => {
                     sharedLogFile = launch.logFile;
+                    sharedT3McpServerName = launch.t3McpServerName;
                     return agent;
                   }),
                 ),

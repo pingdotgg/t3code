@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Server names are derived synchronously while a request is built.
+import * as NodeCrypto from "node:crypto";
+
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -39,7 +42,10 @@ import {
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  antigravityMcpToolOf,
+  collectSessionConfigOptionValues,
+} from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
@@ -66,6 +72,8 @@ export {
 };
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
+const T3_MCP_SERVER_NAME = "t3-code";
+
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
   | "authMethodId"
@@ -73,6 +81,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   | "cancelBehavior"
   | "clientCapabilities"
   | "clientInfo"
+  | "mapMcpServers"
   | "onStderr"
   | "resumeMethod"
   | "sessionMeta"
@@ -93,6 +102,23 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly profileMcpNames?: ReadonlyArray<string>;
   /** Named to the session's stdio MCP servers, which cannot inherit it from a shared agy. */
   readonly threadId?: string | undefined;
+  /** Names T3's own server for an agy that other threads share; without it T3's is `t3-code`. */
+  readonly t3McpServerName?: (server: EffectAcpSchema.McpServer) => string | undefined;
+}
+
+/**
+ * Names T3's MCP server in one agy process. agy ties a server name to the first config it sees,
+ * bearer included, until it exits, and any other config under it becomes `<name>_<hash>`. So each
+ * config gets its own name, and the same config keeps its name. The key makes names unpredictable,
+ * so no other server can already hold one.
+ */
+export function makeAntigravityT3McpServerNamer(): (server: EffectAcpSchema.McpServer) => string {
+  const key = NodeCrypto.randomBytes(32);
+  return (server) => {
+    const digest = NodeCrypto.createHmac("sha256", key).update(JSON.stringify(server));
+    // agy hides tools whose `mcp_<server>_<tool>` passes 64 characters; 16 digits fit T3's longest.
+    return `${T3_MCP_SERVER_NAME}-${digest.digest("hex").slice(0, 16)}`;
+  };
 }
 
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
@@ -157,31 +183,25 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const profileMcpNames = new Set(input.profileMcpNames);
   const threadEnvironment =
     input.threadId === undefined ? [] : [{ name: "T3CODE_THREAD_ID", value: input.threadId }];
-  const withSessionMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
-    options: Options,
-  ): Options => {
-    const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
-      servers
-        ?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))))
-        .map((server) =>
+  const t3McpServerNames = input.t3McpServerName === undefined ? undefined : new Set<string>();
+  const mapMcpServers = (servers: ReadonlyArray<EffectAcpSchema.McpServer>) =>
+    servers
+      .map((server) => {
+        const own =
           "command" in server && Array.isArray(server.env)
             ? { ...server, env: [...threadEnvironment, ...server.env] }
-            : server,
-        );
-    return {
-      ...options,
-      ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
-      ...(options.acpMcpServers === undefined
-        ? {}
-        : { acpMcpServers: filter(options.acpMcpServers) }),
-      ...(options.httpMcpServers === undefined
-        ? {}
-        : { httpMcpServers: filter(options.httpMcpServers) }),
-    };
-  };
+            : server;
+        const isT3Server = "name" in own && own.name === T3_MCP_SERVER_NAME;
+        const name = isT3Server ? input.t3McpServerName?.(own) : undefined;
+        if (name === undefined) return own;
+        t3McpServerNames?.add(name);
+        return { ...own, name };
+      })
+      .filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...withSessionMcp(input),
+      ...input,
+      mapMcpServers,
       authMethodId: (initializeResult) =>
         antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
@@ -190,12 +210,20 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
       acceptsUnadvertisedHttpMcp: true,
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
-      sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(
+      sessionMeta: (initializeResult, mcpServers) => {
+        const sentNames = mcpServers.map((server) => String(server.name));
+        return antigravitySessionMeta(
           initializeResult,
           input.sessionSystemPromptAppend,
-          input.eagerMcpServers,
-        ),
+          t3McpServerNames === undefined
+            ? input.eagerMcpServers
+            : input.eagerMcpServers?.flatMap((eager) =>
+                eager === T3_MCP_SERVER_NAME
+                  ? sentNames.filter((name) => t3McpServerNames.has(name))
+                  : [eager],
+              ),
+        );
+      },
       clientCapabilities: {
         ...input.clientCapabilities,
         // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
@@ -211,7 +239,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       onStderr: makeAntigravityStderrHandler(
         input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {},
       ),
-      transformSessionUpdate: normalizeAntigravitySessionUpdate,
+      transformSessionUpdate: (notification) =>
+        normalizeAntigravitySessionUpdate(notification, t3McpServerNames),
     }).pipe(
       Layer.provide(
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
@@ -221,17 +250,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
-  if (profileMcpNames.size === 0 && threadEnvironment.length === 0) return runtime;
-  return {
-    ...runtime,
-    newSession: (options) => runtime.newSession(options && withSessionMcp(options)),
-    loadSession: (sessionId, options) =>
-      runtime.loadSession(sessionId, options && withSessionMcp(options)),
-    resumeSession: (sessionId, options) =>
-      runtime.resumeSession(sessionId, options && withSessionMcp(options)),
-    forkSession: (sessionId, options, meta) =>
-      runtime.forkSession(sessionId, options && withSessionMcp(options), meta),
-  };
+  return t3McpServerNames === undefined ? runtime : { ...runtime, t3McpServerNames };
 });
 
 export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
@@ -252,9 +271,10 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
  * Those stay in `default`, where it asks before acting and T3 answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
-// Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
+// Only titles that name a server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
-const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
+const ANTIGRAVITY_MCP_TITLE = /^Run (?<name>mcp_[A-Za-z0-9_-]+)\??$/;
+const DEFAULT_T3_MCP_SERVER_NAMES: ReadonlySet<string> = new Set([T3_MCP_SERVER_NAME]);
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
@@ -275,25 +295,31 @@ const isAntigravityT3McpTool = (
   );
 };
 
-function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function isAntigravityT3McpRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  t3McpServerNames: ReadonlySet<string>,
+): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     return (
-      rawInput?.ServerName === "t3-code" &&
+      typeof rawInput?.ServerName === "string" &&
+      t3McpServerNames.has(rawInput.ServerName) &&
       rawInput.ToolName === proxiedTool &&
       isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
-  const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
+  const functionName = ANTIGRAVITY_MCP_TITLE.exec(title)?.groups?.name ?? "";
+  const tool = antigravityMcpToolOf(functionName, t3McpServerNames);
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  t3McpServerNames = DEFAULT_T3_MCP_SERVER_NAMES,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
@@ -301,7 +327,7 @@ export function antigravityPermissionDisposition(
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
-    isAntigravityT3McpRequest(request)
+    isAntigravityT3McpRequest(request, t3McpServerNames)
   ) {
     return "allow";
   }

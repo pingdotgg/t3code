@@ -1045,6 +1045,29 @@ describe("Antigravity served reads", () => {
     });
   });
 
+  it("drops agy's toolSummary only for the T3 server names a session registered", () => {
+    const own = "t3-code-0123456789abcdef";
+    const rawInput = { message: "Hello", toolSummary: "Send greeting" };
+    const updateFrom = (server: string) =>
+      normalizeAntigravitySessionUpdate(
+        {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_t3_send",
+            title: `Run mcp_${server}_send_to_user`,
+            kind: "other",
+            status: "in_progress",
+            rawInput,
+          },
+        },
+        new Set([own]),
+      ).update;
+    expect(updateFrom(own)).toMatchObject({ rawInput: { message: "Hello" } });
+    expect(updateFrom("t3-code")).toMatchObject({ rawInput });
+    expect(updateFrom("t3-code_deadbeef")).toMatchObject({ rawInput });
+  });
+
   it("drops agy's toolSummary from T3 MCP call arguments only", () => {
     const t3Call = normalizeAntigravityToolCall(
       parseToolUpdate(

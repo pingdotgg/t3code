@@ -3,7 +3,7 @@ import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1017,13 +1017,69 @@ function unwrapT3ToolCallProxy(
   };
 }
 
+/** The tool of an Antigravity function name `mcp_<server>_<tool>` whose server is in `serverNames`. */
+export function antigravityMcpToolOf(
+  functionName: string,
+  serverNames: ReadonlySet<string>,
+): string | undefined {
+  for (const server of serverNames) {
+    const prefix = `mcp_${server}_`;
+    if (functionName.startsWith(prefix)) return functionName.slice(prefix.length);
+  }
+  return undefined;
+}
+
+/**
+ * Identity for a session whose T3 server has a name only that session knows. The loose matching
+ * below would accept any server with a T3-like name, so a call here is T3's only by exact name.
+ */
+function extractNamedT3McpIdentity(
+  toolCall: AcpToolCallState,
+  t3McpServerNames: ReadonlySet<string>,
+  embeddedTerminalCommands: ReadonlyArray<string>,
+): AcpMcpToolCallIdentity | undefined {
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
+  // A call with a function name is that tool, whatever its arguments say.
+  const functionName = [toolCall.data.name, toolCall.data.title]
+    .filter((value) => typeof value === "string")
+    .map((value) => ANTIGRAVITY_TOOL_TITLE.exec(value.trim())?.groups?.name ?? value.trim())
+    .find((name) => name.startsWith("mcp_"));
+  if (functionName !== undefined) {
+    const tool = antigravityMcpToolOf(functionName, t3McpServerNames);
+    return tool === undefined
+      ? undefined
+      : unwrapT3ToolCallProxy({ server: "t3-code", tool }, rawInput);
+  }
+  const server = typeof rawInput?.ServerName === "string" ? rawInput.ServerName.trim() : "";
+  const tool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
+  if (server.length > 0 && tool.length > 0) {
+    const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
+    const call = { tool, ...(input === undefined ? {} : { input }) };
+    if (t3McpServerNames.has(server)) {
+      return unwrapT3ToolCallProxy({ server: "t3-code", ...call }, input);
+    }
+    // Clients read T3's tools from `<server>.<tool>`, so a label they would accept is withheld.
+    return resolveT3McpToolId(`${server}.${tool}`) === null ? { server, ...call } : undefined;
+  }
+  return acpMcpFallbackIdentity(toolCall, embeddedTerminalCommands);
+}
+
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
   options?: {
     readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+    /** The only names that are T3's server in this session, when it is not registered as `t3-code`. */
+    readonly t3McpServerNames?: ReadonlySet<string> | undefined;
   },
 ): AcpMcpToolCallIdentity | undefined {
+  if (options?.t3McpServerNames !== undefined) {
+    return extractNamedT3McpIdentity(
+      toolCall,
+      options.t3McpServerNames,
+      options.embeddedTerminalCommands ?? [],
+    );
+  }
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
@@ -1155,11 +1211,18 @@ export function extractMcpToolCallIdentity(
       return { server: "t3-code", tool: candidateTool };
     }
   }
+  return acpMcpFallbackIdentity(toolCall, options?.embeddedTerminalCommands ?? []);
+}
+
+function acpMcpFallbackIdentity(
+  toolCall: AcpToolCallState,
+  embeddedTerminalCommands: ReadonlyArray<string>,
+): AcpMcpToolCallIdentity | undefined {
   const commands = [
     ...(toolCall.command === undefined ? [] : [toolCall.command]),
     // pi-acp reports the exec command line only as the verbatim title.
     ...(typeof toolCall.data.title === "string" ? [toolCall.data.title] : []),
-    ...(options?.embeddedTerminalCommands ?? []),
+    ...embeddedTerminalCommands,
   ];
   for (const command of commands) {
     const identity = acpMcpFallbackCall(command);

@@ -19,6 +19,7 @@ Use `ProviderHost` instead of importing the server. Keep client exports browser 
 - [Shared processes](../../packages/provider-acp/src/server/SharedAcpProcess.ts) must isolate cwd,
   MCP credentials, cancellation and cleanup. Never put thread credentials in shared env.
   Give `agy` a private process for MCP commands because it keeps them alive past session close.
+  Trust T3's MCP tools only under the server names the session registered. Never match a pattern.
 - Expose only permission modes the provider enforces natively. Never emulate a mode by
   auto-answering approvals. Fall back to Supervised if a saved mode disappears.
   Preserve native option IDs and always allow users to decline.

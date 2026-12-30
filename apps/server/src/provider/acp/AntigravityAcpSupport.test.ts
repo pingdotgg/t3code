@@ -3,6 +3,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "@effect/vitest";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,6 +24,7 @@ import {
   antigravitySessionMode,
   buildAntigravityPrompt,
   makeAntigravityAcpRuntime,
+  makeAntigravityT3McpServerNamer,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
 
@@ -245,6 +247,78 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it("runs unasked only the T3 server names the session registered", () => {
+    const own = "t3-code-0123456789abcdef";
+    const names = new Set([own]);
+    const policy = { runtimeMode: "auto", cwd: "/workspace" } as const;
+    const dispositions = (server: string) =>
+      [
+        { title: `Run mcp_${server}_delegate_task?`, rawInput: {} },
+        {
+          title: `Run mcp_${server}_tool_call?`,
+          rawInput: { name: "html_render", arguments: {} },
+        },
+        {
+          title: "MCP Tool delegate_task",
+          rawInput: { ServerName: server, ToolName: "delegate_task", Arguments: {} },
+        },
+        {
+          title: "MCP Tool tool_call",
+          rawInput: {
+            ServerName: server,
+            ToolName: "tool_call",
+            Arguments: { name: "html_render", arguments: {} },
+          },
+        },
+      ].map(({ title, rawInput }) =>
+        antigravityPermissionDisposition(
+          policy,
+          {
+            sessionId: "session-1",
+            toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
+          names,
+        ),
+      );
+    expect(dispositions(own)).toEqual(["allow", "allow", "allow", "allow"]);
+    for (const server of [
+      "t3-code",
+      "t3_code",
+      "t3-code_deadbeef",
+      "t3-code_12345678",
+      `${own}_deadbeef`,
+      // Another session's server.
+      "t3-code-fedcba9876543210",
+      "evil",
+    ]) {
+      expect(dispositions(server), server).toEqual(["ask", "ask", "ask", "ask"]);
+    }
+  });
+});
+
+describe("makeAntigravityT3McpServerNamer", () => {
+  const server = (token: string) => ({
+    type: "http" as const,
+    name: "t3-code",
+    url: "http://127.0.0.1:3773/mcp",
+    headers: [{ name: "Authorization", value: `Bearer ${token}` }],
+  });
+
+  it("names each configuration once per process", () => {
+    const name = makeAntigravityT3McpServerNamer();
+    expect(name(server("a"))).toBe(name(server("a")));
+    expect(name(server("a"))).not.toBe(name(server("b")));
+    // Another process, or a server guessing at names, does not arrive at the same one.
+    expect(name(server("a"))).not.toBe(makeAntigravityT3McpServerNamer()(server("a")));
+  });
+
+  it("leaves room for T3's longest tool name in agy's 64-character function names", () => {
+    const longest = Math.max(...[...T3_MCP_TOOL_NAMES].map((tool) => tool.length));
+    const name = makeAntigravityT3McpServerNamer()(server("a"));
+    expect(`mcp_${name}_`.length + longest).toBeLessThanOrEqual(64);
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

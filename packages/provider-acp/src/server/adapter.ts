@@ -666,6 +666,8 @@ export interface AcpAdapterFlavor {
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
+    /** The asking runtime's own names for T3's server, when it is not `t3-code`. */
+    t3McpServerNames?: ReadonlySet<string>,
   ) => AcpPermissionDisposition;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -5231,6 +5233,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ? []
                 : embeddedTerminalCommands(rootSessionId, toolCall.toolCallId)),
             ],
+            t3McpServerNames: runtime.t3McpServerNames,
           });
           const now = yield* DateTime.now;
           const status = projectedStatus ?? toolStatus(merged.status);
@@ -5472,7 +5475,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
               const rawInputRecord = unknownRecord(toolCall.data.rawInput);
               const rawOutputRecord = unknownRecord(rawOutput);
-              const mcpIdentity = extractMcpToolCallIdentity(toolCall);
+              const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
+                t3McpServerNames: runtime.t3McpServerNames,
+              });
               const turnItem: OrchestrationV2TurnItem =
                 mcpIdentity !== undefined
                   ? {
@@ -7220,6 +7225,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.nativeThreadId,
               toolCall.toolCallId,
             ),
+            t3McpServerNames: runtime.t3McpServerNames,
           });
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
@@ -9886,7 +9892,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) =>
+                (flavor.permissionDisposition ?? acpPermissionDisposition)(
+                  policy,
+                  request,
+                  targetRuntime.t3McpServerNames,
+                );
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so
@@ -12482,7 +12493,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const { message } = context.input;
           const call =
-            lastTool?.status === "completed" ? extractMcpToolCallIdentity(lastTool) : undefined;
+            lastTool?.status === "completed"
+              ? extractMcpToolCallIdentity(lastTool, { t3McpServerNames: runtime.t3McpServerNames })
+              : undefined;
           if (
             acpIsAppOwnedWakeTurn(message) ||
             // T3's own tools can give the answer or end the turn, such as a message or a watch.

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 import * as Config from "effect/Config";
@@ -22,6 +23,23 @@ const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL ===
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+// JSON list of the MCP calls each prompt makes. In their text, `{own}` is the name this session's
+// first MCP server got and `{other}` the one an earlier session's got.
+const antigravityMcpCalls =
+  process.env.T3_ACP_ANTIGRAVITY_MCP_CALLS === undefined
+    ? undefined
+    : Schema.decodeSync(
+        Schema.fromJsonString(
+          Schema.Array(
+            Schema.Struct({
+              id: Schema.String,
+              title: Schema.String,
+              rawInput: Schema.Json,
+              rawOutput: Schema.optionalKey(Schema.Json),
+            }),
+          ),
+        ),
+      )(process.env.T3_ACP_ANTIGRAVITY_MCP_CALLS);
 const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const completeFirstPromptOnCancel = process.env.T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
 const floodStderr = process.env.T3_ACP_FLOOD_STDERR === "1";
@@ -60,6 +78,26 @@ let authenticated = !requiresAuthentication;
 let promptCount = 0;
 const sessionsLoading = new Set<string>();
 let configuredProvider: AcpSchema.ProviderCurrentConfig | null = null;
+
+const mcpConfigsByName = new Map<string, string>();
+const mcpServerBySession = new Map<string, string>();
+
+/** agy keeps a server name for the first config it sees; another config under it gets a suffix. */
+function bindFirstMcpServer(
+  targetSessionId: string,
+  mcpServers: ReadonlyArray<unknown> | undefined,
+): void {
+  const [server] = mcpServers ?? [];
+  if (typeof server !== "object" || server === null) return;
+  const name = String(Reflect.get(server, "name"));
+  const config = JSON.stringify(server);
+  if (!mcpConfigsByName.has(name)) mcpConfigsByName.set(name, config);
+  const hash = NodeCrypto.createHash("sha256").update(config).digest("hex").slice(0, 8);
+  mcpServerBySession.set(
+    targetSessionId,
+    mcpConfigsByName.get(name) === config ? name : `${name}_${hash}`,
+  );
+}
 
 function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
@@ -342,17 +380,22 @@ const program = Effect.gen(function* () {
     }
   });
 
-  yield* agent.handleCreateSession(() =>
+  yield* agent.handleCreateSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
+      const createdSessionId =
+        antigravityMcpCalls === undefined
+          ? sessionId
+          : `mock-session-${mcpServerBySession.size + 1}`;
+      bindFirstMcpServer(createdSessionId, request.mcpServers);
       if (antigravityProfile) {
-        yield* publishAntigravityCommands(sessionId);
+        yield* publishAntigravityCommands(createdSessionId);
       }
       return {
-        sessionId,
+        sessionId: createdSessionId,
         configOptions: configOptions(),
       };
     }),
@@ -361,6 +404,7 @@ const program = Effect.gen(function* () {
   yield* agent.handleResumeSession((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+      bindFirstMcpServer(request.sessionId, request.mcpServers);
       yield* agent.client.sessionUpdate({
         sessionId: request.sessionId,
         update: {
@@ -622,6 +666,38 @@ const program = Effect.gen(function* () {
 
       if (hangPromptForever) {
         return yield* Effect.never;
+      }
+
+      const own = mcpServerBySession.get(requestedSessionId) ?? "";
+      const other = [...mcpServerBySession.values()].find((name) => name !== own) ?? "";
+      const named = <Value>(value: Value): Value =>
+        JSON.parse(JSON.stringify(value).replaceAll("{own}", own).replaceAll("{other}", other));
+      for (const call of antigravityMcpCalls ?? []) {
+        const { title, rawInput, rawOutput } = named(call);
+        const toolCall = { toolCallId: `${requestedSessionId}:${promptCount}:${call.id}`, title };
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...toolCall,
+          kind: "other",
+          status: "in_progress",
+          rawInput,
+        });
+        const { outcome } = yield* agent.client.requestPermission({
+          sessionId: requestedSessionId,
+          title,
+          subject: { type: "tool_call", toolCall: { ...toolCall, kind: "other", rawInput } },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: toolCall.toolCallId,
+          status:
+            outcome.outcome === "selected" && outcome.optionId === "allow" ? "completed" : "failed",
+          ...(rawOutput === undefined ? {} : { rawOutput }),
+        });
       }
 
       if (emitForeignSessionUpdates) {
