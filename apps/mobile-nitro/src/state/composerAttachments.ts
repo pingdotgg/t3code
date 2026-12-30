@@ -1040,7 +1040,10 @@ async function importPickedAttachments(
           : await picker.pickDocuments(options);
   } catch (error) {
     if (!readTarget()) return;
-    if (source === "camera") return showCameraError(title, error);
+    if (source === "camera") {
+      void showCameraError(title, error);
+      return;
+    }
     void showAlert(
       title,
       source === "media"

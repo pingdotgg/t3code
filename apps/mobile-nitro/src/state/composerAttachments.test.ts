@@ -521,23 +521,34 @@ it("offers Open Settings on Android when camera access is permanently denied, an
   const { environmentId } = environment("android-camera-permission", "connected", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   });
+  const key = "android-camera-draft";
   const pickFromCamera = () =>
     pickDraftAttachments({
-      key: "android-camera-draft",
+      key,
       environmentId,
       source: "camera",
       readExistingCount: () => 0,
     });
+  const drainMicrotasks = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
 
   platform.OS = "android";
   try {
-    // Permanent denial: prompt to open Android App Settings and open them when confirmed.
-    showNativeAlert.mockReset().mockResolvedValueOnce(1);
+    // Permanent denial: settle the pick before the alert closes so Activity recreation cannot
+    // strand the draft's pending import, then open App Settings if the user confirms.
+    const confirmOpen = Promise.withResolvers<number>();
+    showNativeAlert.mockReset().mockReturnValueOnce(confirmOpen.promise);
     openAppSettings.mockReset();
     cameraPermission.mockReturnValue("denied");
     takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
 
-    await pickFromCamera();
+    const confirmPick = pickFromCamera();
+    await drainMicrotasks();
+    expect(draftImportsPending(key)).toBe(false);
+    await confirmPick;
 
     expect(showNativeAlert).toHaveBeenCalledWith(
       "Camera access needed",
@@ -547,17 +558,27 @@ it("offers Open Settings on Android when camera access is permanently denied, an
         { title: "Open Settings", style: "default" },
       ],
     );
+    expect(openAppSettings).not.toHaveBeenCalled();
+
+    confirmOpen.resolve(1);
+    await drainMicrotasks();
     expect(openAppSettings).toHaveBeenCalledTimes(1);
 
     // Permanent denial dismissed via Cancel: do not open settings.
-    showNativeAlert.mockReset().mockResolvedValueOnce(0);
+    const cancelOpen = Promise.withResolvers<number>();
+    showNativeAlert.mockReset().mockReturnValueOnce(cancelOpen.promise);
     openAppSettings.mockReset();
     cameraPermission.mockReturnValue("denied");
     takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
 
-    await pickFromCamera();
+    const cancelPick = pickFromCamera();
+    await drainMicrotasks();
+    expect(draftImportsPending(key)).toBe(false);
+    await cancelPick;
 
     expect(showNativeAlert).toHaveBeenCalledTimes(1);
+    cancelOpen.resolve(0);
+    await drainMicrotasks();
     expect(openAppSettings).not.toHaveBeenCalled();
 
     // First-time denial (Android can still ask again): stay quiet instead of showing an error alert.
@@ -568,6 +589,7 @@ it("offers Open Settings on Android when camera access is permanently denied, an
 
     await pickFromCamera();
 
+    expect(draftImportsPending(key)).toBe(false);
     expect(showNativeAlert).not.toHaveBeenCalled();
     expect(openAppSettings).not.toHaveBeenCalled();
 
@@ -579,6 +601,7 @@ it("offers Open Settings on Android when camera access is permanently denied, an
 
     await pickFromCamera();
 
+    expect(draftImportsPending(key)).toBe(false);
     expect(showNativeAlert).toHaveBeenCalledWith(
       "Could not attach photo or video",
       "Could not open the camera.",
