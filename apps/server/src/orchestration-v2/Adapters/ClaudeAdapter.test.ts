@@ -7795,6 +7795,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       );
       const passing = yield* failureOf("API Error: Connection error.", "stop_sequence");
       assert.notDeepEqual(refused, passing);
+      assert.equal(refused.code, "refusal");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
