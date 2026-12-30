@@ -17,6 +17,7 @@ import type {
   OrchestrationV2ThreadDetailSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +41,7 @@ const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
+const decodeServerConfig = Schema.decodeUnknownEffect(ServerConfig);
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -293,7 +295,7 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
-function storedServerConfig(cwd: string) {
+function storedServerConfig(cwd: string, providers: unknown = []) {
   return JSON.stringify({
     schemaVersion: 1,
     environmentId: ENVIRONMENT_ID,
@@ -315,7 +317,7 @@ function storedServerConfig(cwd: string) {
       keybindingsConfigPath: "/tmp/keybindings.json",
       keybindings: [],
       issues: [],
-      providers: [],
+      providers,
       availableEditors: [],
       observability: {
         logsDirectoryPath: "/tmp/logs",
@@ -355,6 +357,73 @@ describe("mobile SQLite environment cache store", () => {
       // Settings clears the database directly, without going through this store.
       yield* memory.database.clearAllCaches;
       expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("loads stored providers as the server config contract reads them", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const model = {
+        slug: "gpt-5.4",
+        name: " GPT-5.4 ",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        },
+      };
+      // Omits slashCommands and skills, which rows from older versions lack.
+      const provider = {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-07-29T12:00:00.000Z",
+        models: [model],
+      };
+      const raw = storedServerConfig("/repo", [
+        { ...provider, status: "added-by-a-newer-server" },
+        provider,
+        null,
+        { ...provider, models: [model, { ...model, name: 1 }] },
+        {
+          ...provider,
+          instanceId: "claude",
+          skills: [{ name: "review", path: "/skills/review", enabled: true }],
+        },
+        "unreadable",
+      ]);
+      memory.values.set(id, raw);
+
+      const config = Option.getOrThrow(yield* store.loadServerConfig(ENVIRONMENT_ID));
+      expect(config).toStrictEqual(yield* decodeServerConfig(JSON.parse(raw).config));
+      expect(
+        config.providers.map(({ instanceId, models, slashCommands, skills }) => [
+          instanceId,
+          models.map(({ name }) => name),
+          slashCommands,
+          skills.map(({ name }) => name),
+        ]),
+      ).toEqual([
+        ["codex", ["GPT-5.4"], [], []],
+        ["claude", ["GPT-5.4"], [], ["review"]],
+      ]);
+      expect(memory.removed).toEqual([]);
+
+      const other = EnvironmentId.make("environment-2");
+      memory.values.set(cacheId(other, "server-config", "config"), raw);
+      expect(yield* store.loadServerConfig(other)).toEqual(Option.none());
+      expect(memory.removed).toEqual([]);
+
+      memory.values.set(id, storedServerConfig("/repo", "unreadable"));
+      expect(yield* store.loadServerConfig(ENVIRONMENT_ID)).toEqual(Option.none());
+      expect(memory.removed).toEqual([id]);
     }),
   );
 

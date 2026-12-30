@@ -13,7 +13,7 @@ import {
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
-import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
+import { ServerConfig, ServerProvider, ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -44,8 +44,19 @@ const StoredVcsRefs = Schema.Struct({
   refs: VcsListRefsResult,
 });
 
+// ServerProviders also drops unreadable providers, but validates every readable one a second time.
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
+  Schema.fromJsonString(
+    StoredServerConfig.mapFields((fields) => ({
+      ...fields,
+      config: fields.config.mapFields((config) => ({
+        ...config,
+        providers: Schema.Array(
+          Schema.NullOr(ServerProvider).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
+        ),
+      })),
+    })),
+  ),
 );
 const encodeProvider = Schema.encodeEffect(ServerProviders);
 type EncodedProviders = typeof ServerProviders.Encoded;
@@ -295,7 +306,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
           serverConfigReuse.load(environmentId, raw, (text) =>
             decodeStoredServerConfig(text).pipe(
               Effect.map((stored) =>
-                stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
+                stored.environmentId === environmentId
+                  ? Option.some({
+                      ...stored.config,
+                      providers: stored.config.providers.filter((provider) => provider !== null),
+                    })
+                  : Option.none(),
               ),
             ),
           ),
