@@ -411,7 +411,7 @@ it.effect("a request nobody could decide on brings the thread the news of Stop",
   Effect.gen(function* () {
     const made = yield* withPill;
     yield* made.session.stop;
-    yield* made.says("u1", "yes");
+    yield* made.says("u1", "yes send the notes");
     const output = yield* made.session.outputs.pipe(
       Stream.filter(({ kind }) => kind === "last-resort"),
       Stream.runHead,
