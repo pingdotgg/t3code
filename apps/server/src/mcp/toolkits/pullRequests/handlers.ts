@@ -1805,7 +1805,7 @@ const make = Effect.gen(function* () {
         if (landsStack && input.settleThread !== undefined) {
           const implicit = yield* pullRequests
             .stack(ref, { bypassCache: true, includeDetails: false })
-            .pipe(Effect.orElseSucceed(() => null));
+            .pipe(Effect.mapError(forgeFailure));
           const end = implicit?.layers.findIndex((layer) => layer.number === target.number) ?? -1;
           if (implicit && end > 0) {
             layers = [
