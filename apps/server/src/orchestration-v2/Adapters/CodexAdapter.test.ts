@@ -3504,7 +3504,18 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   // regression: #68019 Codex resends earlier clips, and only "OpenAI" drops old ones to fit
   it.effect.each([
     { name: "custom provider", provider: "Gateway", between: "nothing", native: [1, 0] },
-    { name: "after an unload", provider: "Gateway", between: "unload", native: [1, 0] },
+    {
+      name: "same message in live and legacy history",
+      provider: "Gateway",
+      between: "overlap",
+      native: [1, 1],
+    },
+    {
+      name: "after an unload with a changed default",
+      provider: "Gateway",
+      between: "unload",
+      native: [1, 0],
+    },
     { name: "after a compaction", provider: "Gateway", between: "compaction", native: [1, 1] },
     { name: "OpenAI alongside Gateway", provider: "OpenAI", between: "workspace", native: [1, 1] },
     {
@@ -3553,8 +3564,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         });
         const turns: Array<{ id: string; status: string; items: Array<Record<string, unknown>> }> =
           [];
-        const unload =
-          between === "unload" || between === "compactLoading" || between === "messageLoading";
+        const unload = ["unload", "compactLoading", "messageLoading", "overlap"].includes(between);
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `codex-retained-audio-${provider}-${between}`,
           attachmentsDir,
@@ -3572,14 +3582,22 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               if (method === "config/read") {
                 const name = (params as { cwd?: string }).cwd === "/gateway" ? "Gateway" : provider;
                 return Effect.succeed({
-                  config: { model_provider: "hub", model_providers: { hub: { name } } },
+                  config: {
+                    model_provider: between === "unload" && turns.length > 0 ? "openai" : "hub",
+                    model_providers: { hub: { name } },
+                  },
                   origins: {},
                 });
+              }
+              if (method === "thread/start" || method === "thread/resume") {
+                return fallback().pipe(
+                  Effect.map((response) => ({ ...(response as object), modelProvider: "hub" })),
+                );
               }
               if (method !== "thread/turns/list") return fallback();
               return Effect.gen(function* () {
                 const first = turns[0]!;
-                if (between === "compactLoading" || between === "messageLoading") {
+                if (between !== "unload") {
                   yield* client.emitItem({
                     phase: "completed",
                     threadId: (params as { threadId: string }).threadId,
@@ -3587,7 +3605,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                     item:
                       between === "compactLoading"
                         ? { type: "contextCompaction", id: "compact" }
-                        : first.items[0]!,
+                        : { ...first.items[0]!, id: "live" },
                   });
                 }
                 return {
@@ -3613,7 +3631,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               }),
           },
         });
-        yield* thread.turn("", { attachments: [yield* recording("voice-earlier", 1_080)] });
+        yield* thread.turn("", {
+          attachments: [yield* recording("voice-earlier", between === "overlap" ? 600 : 1_080)],
+        });
         if (between === "workspace") {
           yield* harness.ensureThread({
             threadId: ThreadId.make("gateway"),
@@ -3621,7 +3641,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           });
         }
         if (unload) {
-          yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+          yield* harness.session.unloadThread!({
+            providerThread: thread.currentProviderThread(),
+          });
           yield* thread.resume();
         }
         yield* thread.turn("", { attachments: [yield* recording("voice-later", 402)] });

@@ -116,9 +116,9 @@ function codexRouteBaseUrl(config: unknown): string | null | undefined {
 }
 
 /** Codex drops older audio to fit its limit only for a provider named "OpenAI". */
-export function codexTrimsRetainedAudio(config: unknown): boolean {
+export function codexTrimsRetainedAudio(config: unknown, modelProvider?: string): boolean {
   const routing = Option.getOrUndefined(decodeCodexRoutingConfig(config));
-  const providerId = routing?.model_provider ?? "openai";
+  const providerId = modelProvider ?? routing?.model_provider ?? "openai";
   return providerId === "openai" || routing?.model_providers?.[providerId]?.name === "OpenAI";
 }
 

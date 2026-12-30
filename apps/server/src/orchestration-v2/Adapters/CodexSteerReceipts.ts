@@ -12,6 +12,7 @@ export interface CodexSteerState {
     string,
     {
       readonly update: CodexSteerUpdate;
+      readonly audioPaths?: ReadonlyArray<string>;
       readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
     }
   >;
