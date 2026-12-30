@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -8,6 +9,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -24,6 +26,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  splitSessionEnvironment,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -156,6 +159,34 @@ describe("Antigravity process environment", () => {
     });
     expect(personal.SSH_CONNECTION).toBe("127.0.0.1 0 127.0.0.1 0");
     expect(personal.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+  });
+
+  it("keeps every T3 Code variable of a thread out of a process its siblings share", () => {
+    const instance = { PATH: "/bin", T3CODE_HOME: "/home/t3", T3CODE_THREAD_ID: "outer" };
+    const split = (thread: string) =>
+      splitSessionEnvironment(
+        {
+          ...instance,
+          PROJECT_VARIABLE: "same for the project",
+          T3CODE_THREAD_ID: thread,
+          T3CODE_ADDED_LATER: `owner ${thread}`,
+          T3_ACP_MCP_AUTHORIZATION: `Bearer ${thread}`,
+        },
+        instance,
+      );
+    expect(split("one").process).toEqual(split("two").process);
+    expect(split("one")).toEqual({
+      session: {
+        T3CODE_THREAD_ID: "one",
+        T3CODE_ADDED_LATER: "owner one",
+        T3_ACP_MCP_AUTHORIZATION: "Bearer one",
+      },
+      process: {
+        PATH: "/bin",
+        T3CODE_HOME: "/home/t3",
+        PROJECT_VARIABLE: "same for the project",
+      },
+    });
   });
 });
 
@@ -395,6 +426,29 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       Effect.provideService(HostProcess.IsExecutable, true),
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
     ),
+  );
+
+  it.effect("keeps the OS error code when the browser helper cannot be launched", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawnError = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "ChildProcess",
+        method: "spawn",
+        cause: Object.assign(new Error("spawn node EAGAIN"), { code: "EAGAIN", syscall: "spawn" }),
+      });
+      const error = yield* prepareAntigravityProfile({
+        profileDirectory: yield* fs.makeTempDirectoryScoped(),
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.fail(spawnError)),
+        ),
+        Effect.flip,
+      );
+      // The trace renders failures this way.
+      expect(Cause.pretty(Cause.fail(error))).toContain("EAGAIN");
+    }),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>

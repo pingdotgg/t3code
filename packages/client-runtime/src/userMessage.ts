@@ -1,16 +1,18 @@
-import {
-  type ChatAttachment,
-  type ChatFileAttachment,
-  type ComposerContextRecord,
-  type GuestMessageAttribution,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2IdleCompaction,
-  type OrchestrationV2UserMessageInputIntent,
-  type ReviewCommentContextRecord,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2IdleCompaction,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
@@ -36,6 +38,8 @@ export const IDLE_COMPACTION_TITLES = {
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
+/** A message that moved here with its thread; see `importedMessageEvents` on the server. */
+const MOVED_MESSAGE_ID = /^thread:import:[0-9a-f]+:\d+$/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
 
 /** A recording shown as a player already has a visible attachment. Hide its inline file reference. */
@@ -167,7 +171,10 @@ export function resolveUserMessagePresentation(message: {
     return {
       text: message.text,
       attribution: "automation",
-      scheduledTaskId: message.scheduledTaskId,
+      // The task stayed on the other machine, so there is none here to look up or open.
+      scheduledTaskId: MOVED_MESSAGE_ID.test(message.id ?? "")
+        ? undefined
+        : message.scheduledTaskId,
     };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
@@ -198,6 +205,28 @@ type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0]
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
 
+function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
+  return intent === "steer" || intent === "promoted_queued_to_steer";
+}
+
+/** What the label on a user message says about its delivery, or null for no label. */
+export function resolveUserMessageDelivery(input: {
+  readonly intent: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly status: OrchestrationV2TurnItem["status"] | undefined;
+  readonly continuesSteer: boolean;
+}): {
+  readonly isSteer: boolean;
+  readonly state: "unread" | "cancelled" | "failed" | "delivered";
+} | null {
+  const isSteer = isSteerIntent(input.intent);
+  // A queued message whose turn could not start is failed.
+  if (input.status === "failed") return { isSteer, state: "failed" };
+  if (!isSteer) return null;
+  if (input.status === "cancelled") return { isSteer, state: "cancelled" };
+  if (input.continuesSteer) return null;
+  return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
+}
+
 export function resolveUserMessageGrouping(
   message: GroupableUserMessage | undefined,
   previous: GroupableUserMessage | undefined,
@@ -205,8 +234,7 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) =>
-    value?.inputIntent === "steer" || value?.inputIntent === "promoted_queued_to_steer";
+  const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
     groupedWithPrevious,

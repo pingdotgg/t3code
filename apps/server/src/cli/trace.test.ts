@@ -48,3 +48,40 @@ it("drops spans that ended outside the window and counts unreadable lines", () =
     ],
   );
 });
+
+it("counts interrupted and failed spans from exit, attributes, and status", () => {
+  const summarizer = makeTraceSpanSummary();
+  const endTimeUnixNano = "1000000";
+  [
+    span("work", 1, 1, "Interrupted"),
+    span("work", 1, 1, "Failure"),
+    JSON.stringify({
+      name: "work",
+      durationMs: 1,
+      endTimeUnixNano,
+      attributes: { "effect.fiber.interrupted": true },
+    }),
+    JSON.stringify({
+      name: "work",
+      durationMs: 1,
+      endTimeUnixNano,
+      status: { code: "1", message: "Interrupted" },
+    }),
+    JSON.stringify({ name: "work", durationMs: 1, endTimeUnixNano, status: { code: "2" } }),
+    JSON.stringify({ name: "work", durationMs: 1, endTimeUnixNano: "1500000.5" }),
+    JSON.stringify({ name: "work", durationMs: 1, endTimeUnixNano, status: { code: 2 } }),
+    JSON.stringify({ name: "work", durationMs: 1, endTimeUnixNano, exit: "Failure" }),
+  ].forEach(summarizer.addLine);
+  const summary = summarizer.finish();
+
+  assert.strictEqual(summary.skippedLineCount, 2);
+  assert.deepStrictEqual(
+    summary.spans.map(({ name, count, interrupted, failures }) => ({
+      name,
+      count,
+      interrupted,
+      failures,
+    })),
+    [{ name: "work", count: 6, interrupted: 3, failures: 2 }],
+  );
+});
