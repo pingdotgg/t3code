@@ -55,6 +55,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly modelFailure?: AcpError;
     readonly catalogLevel?: string | undefined;
   } = {},
 ) {
@@ -171,6 +172,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             }
             if (id === "model" && typeof value === "string") {
               state.selectedModels.push(value);
+              if (options.modelFailure) return yield* options.modelFailure;
               currentModel = value;
             }
             if (id === "thinking_level" && typeof value === "string") {
@@ -506,6 +508,30 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(Exit.isSuccess(result)).toBe(available);
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
       yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a refused model",
+      modelFailure: AcpRequestError.invalidParams("Unknown model ID: gemini-removed"),
+      modelRejected: true,
+    },
+    {
+      name: "another selection failure",
+      modelFailure: AcpRequestError.internalError("Backend unavailable"),
+      modelRejected: false,
+    },
+  ])("tells title retries about $name", ({ modelFailure, modelRejected }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({ modelFailure });
+      const error = yield* fixture.textGeneration
+        .generateThreadTitle({
+          ...fixture.titleInput,
+          modelSelection: { ...modelSelection, model: "gemini-removed" },
+        })
+        .pipe(Effect.flip);
+      expect(error.modelRejected).toBe(modelRejected);
     }),
   );
 

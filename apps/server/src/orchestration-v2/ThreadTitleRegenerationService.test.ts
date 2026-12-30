@@ -736,6 +736,8 @@ describe("ThreadTitleRegenerationService", () => {
           "Claude CLI command failed: There's an issue with the selected model (claude-haiku-5-5). It may not exist or you may not have access to it.",
           1,
         ],
+        ["http-404", "The model provider failed the request (HTTP 404).", 1],
+        ["marked", "Could not select the Antigravity model for text generation.", 1],
       ] as const) {
         const harness = makeHarness({
           generateTitle: () =>
@@ -743,6 +745,7 @@ describe("ThreadTitleRegenerationService", () => {
               new TextGenerationError({
                 operation: "generateThreadTitle",
                 detail,
+                modelRejected: key === "marked",
               }),
             ),
         });

@@ -63,6 +63,16 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
   );
 }
 
+// The SDK refuses a model by message only, when it creates the agent or when the run ends.
+const CURSOR_MODEL_REJECTION = /^(?:Cannot use this model\b|AI Model Not Found\b)/;
+
+export function isCursorModelRejection(cause: unknown): boolean {
+  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  if (typeof error !== "object" || error === null) return false;
+  const message = Reflect.get(error, "message");
+  return typeof message === "string" && CURSOR_MODEL_REJECTION.test(message);
+}
+
 // Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
 export function cursorSandboxUnsupported(cause: unknown): boolean {
   const seen = new Set<object>();

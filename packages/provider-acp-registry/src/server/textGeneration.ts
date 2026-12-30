@@ -1,4 +1,5 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
+import type { AcpError } from "effect-acp/errors";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import {
 } from "./probe.ts";
 
 const TIMEOUT = "3 minutes";
+const REQUEST_FAILED = "The ACP text generation request failed.";
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
@@ -60,6 +62,13 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           .pipe(Effect.interruptible, Effect.timeout("5 seconds"), Effect.ignore),
       );
       const model = request.modelSelection.model;
+      const selectionFailure = (cause: AcpError) =>
+        new TextGenerationError({
+          operation: request.operation,
+          detail: REQUEST_FAILED,
+          modelRejected: cause._tag === "AcpRequestError" && cause.code === -32602,
+          cause,
+        });
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
       if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
         const modelState = started.sessionSetupResult.models;
@@ -71,16 +80,16 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             isCustomModel ||
             flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
           ) {
-            yield* runtime.setConfigOption(modelOption.id, model, {
-              allowUnlistedValue: isCustomModel,
-            });
+            yield* runtime
+              .setConfigOption(modelOption.id, model, { allowUnlistedValue: isCustomModel })
+              .pipe(Effect.mapError(selectionFailure));
           }
         } else if (
           modelState != null &&
           modelState.currentModelId !== model &&
           (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
         ) {
-          yield* runtime.setSessionModel(model);
+          yield* runtime.setSessionModel(model).pipe(Effect.mapError(selectionFailure));
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
@@ -114,7 +123,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP text generation request failed.",
+                detail: REQUEST_FAILED,
                 cause,
               }),
         ),

@@ -46,6 +46,7 @@ const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
+const rejectModel = process.env.T3_ACP_REJECT_MODEL;
 const failDeleteSession = process.env.T3_ACP_FAIL_DELETE_SESSION === "1";
 const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
@@ -522,7 +523,10 @@ const program = Effect.gen(function* () {
   );
 
   yield* agent.handleSetSessionConfigOption((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      if (request.configId === "model" && request.value === rejectModel) {
+        return yield* AcpError.AcpRequestError.invalidParams(`Unknown model ID: ${rejectModel}`);
+      }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
       }
