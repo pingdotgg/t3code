@@ -265,8 +265,8 @@ before the handler):
   be of older words that are gone; before either, a first request may be misquoted. What a step
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
-  both sent without a question. It is never
-  dropped, and no list of words decides it, so it works in any language.
+  both sent without a question. A spoken yes answers what was asked for before it, so it uses up
+  everything said until that step. The question is never dropped, and no list of words decides it, so it works in any language.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused

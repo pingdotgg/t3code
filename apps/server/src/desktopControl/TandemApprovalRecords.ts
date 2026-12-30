@@ -280,9 +280,11 @@ export interface Grounds {
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by, seen, unsettled: words, stale = false }: Grounds,
+  { said, by: quoted, seen, unsettled: words, stale = false }: Grounds,
   step?: Step,
 ): Approved => {
+  // A yes answers what was asked for before it, so all of that is used up along with it.
+  const by = via === "spoken-yes" ? undefined : quoted;
   const record =
     via === "spoken-yes"
       ? asking(records)
