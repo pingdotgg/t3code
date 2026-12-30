@@ -30,11 +30,13 @@ export function BotRoutineProposals({
   environmentId,
   bot,
   refreshKey,
+  className = "mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pt-3",
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   /** Changes when the chat gets a new turn, which is how a new proposal arrives. */
   readonly refreshKey: string | null;
+  readonly className?: string;
 }) {
   const query = useEnvironmentQuery(
     botsEnvironment.routineProposals({ environmentId, input: { botId: bot.id } }),
@@ -47,7 +49,7 @@ export function BotRoutineProposals({
   const proposals = query.data?.proposals ?? [];
   if (proposals.length === 0) return null;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pt-3">
+    <div className={className}>
       {proposals.map((proposal) => (
         <ProposalCard key={proposal.id} environmentId={environmentId} proposal={proposal} />
       ))}

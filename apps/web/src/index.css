@@ -3082,6 +3082,16 @@ code {
       );
     }
   }
+  @container bot-pane (min-width: 46rem) {
+    .bot-composer-details-lane {
+      padding-inline-end: calc(var(--thread-details-panel-width) + 0.75rem);
+      padding-inline-start: clamp(
+        0px,
+        100cqi - var(--chat-content-max-width) - 6rem - var(--thread-details-panel-width) - 0.75rem,
+        calc(var(--thread-details-panel-width) + 0.75rem)
+      );
+    }
+  }
 }
 
 /* A workspace area with no control of its own takes F6 focus itself; keep that visible.
