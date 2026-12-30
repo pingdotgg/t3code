@@ -2602,6 +2602,8 @@
   "9bd3a944bac22f40": "Fucsia",
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosa palo",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Solicitudes de cambios en la pila", "mr": "Merge requests en la pila", "other": "Pull requests en la pila" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Solicitudes de cambios", "mr": "Merge requests", "other": "Pull requests" }], ": ", ["count"]],
   "7a50043b4414337b": "Ordenador",
   "196f10d90dcf0729": "Herramientas",
   "ae6274867c074936": "Cohete",
