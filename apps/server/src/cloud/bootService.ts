@@ -157,8 +157,8 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
   return [
     "[Unit]",
     "Description=T3 Code server",
-    "StartLimitIntervalSec=300",
-    "StartLimitBurst=5",
+    // Keep retrying after transient outages instead of staying permanently failed.
+    "StartLimitIntervalSec=0",
     "",
     "[Service]",
     "Type=simple",
@@ -176,6 +176,9 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     "OOMPolicy=continue",
     "Restart=always",
     "RestartSec=5",
+    // Exponential backoff to 30s on systemd >= 254; older versions ignore these keys and keep RestartSec=5.
+    "RestartSteps=4",
+    "RestartMaxDelaySec=30",
     // Weights favor the server over the sibling agents slice; IOWeight needs a delegated io controller.
     "CPUWeight=1000",
     "IOWeight=1000",
@@ -413,7 +416,7 @@ function systemdManager(input: {
   readonly unitDir: string;
 }): BootServiceManager {
   const unitPath = input.path.join(input.unitDir, BOOT_SERVICE_UNIT_FILE);
-  // Once StartLimitBurst trips, systemd refuses every start until the failed state is cleared.
+  // Older installed units and user drop-ins can still trip StartLimitBurst; clear failed before starting.
   const resetFailed = {
     step: "clearing the service's failed state",
     optional: true,

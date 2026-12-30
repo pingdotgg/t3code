@@ -2370,9 +2370,18 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       T3CODE_HOME: baseDir,
       ...(options.serviceUnit === undefined ? {} : { [SERVICE_UNIT_ENV]: options.serviceUnit }),
     };
+    const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
+    const logPath = await serviceLogPath(options, serviceUnit);
+    if (logPath !== undefined) {
+      // Before anything that can throw: a start that keeps failing must not grow the log unbounded.
+      await boundServiceLog(logPath);
+      logTimer = setInterval(
+        () => void boundServiceLog(logPath),
+        SERVICE_LOG_CHECK_INTERVAL_MS,
+      ).unref();
+    }
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
-    const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
     const contents =
       (await readStateContents(statePath)) ??
       (await recoverServiceState(baseDir, statePath, serviceUnit));
@@ -2383,14 +2392,6 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       if (!(await runtimeExists(baseDir, state.activeVersion))) {
         throw new Error(`Selected t3@${state.activeVersion} runtime is missing or incomplete.`);
       }
-    }
-    const logPath = await serviceLogPath(options, serviceUnit);
-    if (logPath !== undefined) {
-      await boundServiceLog(logPath);
-      logTimer = setInterval(
-        () => void boundServiceLog(logPath),
-        SERVICE_LOG_CHECK_INTERVAL_MS,
-      ).unref();
     }
     const launcher = new Launcher(baseDir, state, {
       environment,
