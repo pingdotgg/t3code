@@ -21,7 +21,7 @@ class T3SelectionScrollGuardModule : Module() {
  */
 class T3SelectionScrollGuardView(
   context: Context,
-  appContext: AppContext,
+  appContext: AppContext
 ) : ExpoView(context, appContext) {
   init {
     clipChildren = false
