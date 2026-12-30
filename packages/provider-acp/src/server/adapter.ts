@@ -2817,13 +2817,18 @@ function appendedText(before: string, after: string): string | undefined {
     : before;
   const head = tail.slice(0, 256);
   let at = seen.indexOf(head);
-  // Repetitive output can match in many places; giving up only stores the row.
-  for (let tries = 0; at !== -1 && tries < 4; tries++) {
-    const kept = seen.slice(at);
-    if (hasPrefix(tail, kept)) return tail.slice(kept.length);
+  let kept: string | undefined;
+  // Repetitive output can match in many places; only a single overlap is safe to hold.
+  for (let tries = 0; at !== -1; tries++) {
+    if (tries === 4) return undefined;
+    const suffix = seen.slice(at);
+    if (hasPrefix(tail, suffix)) {
+      if (kept !== undefined) return undefined;
+      kept = suffix;
+    }
     at = seen.indexOf(head, at + 1);
   }
-  return undefined;
+  return kept === undefined ? undefined : tail.slice(kept.length);
 }
 
 function blockText(entry: unknown): string | undefined {
@@ -2831,6 +2836,48 @@ function blockText(entry: unknown): string | undefined {
   const block = unknownRecord(entry);
   if (block?.type === "content") return blockText(block.content);
   return block?.type === "text" && typeof block.text === "string" ? block.text : undefined;
+}
+
+/** Deep equality for parsed JSON values, which have no cycles. */
+function sameJson(before: unknown, after: unknown): boolean {
+  if (before === after) return true;
+  if (Array.isArray(before) && Array.isArray(after)) {
+    return (
+      before.length === after.length &&
+      before.every((entry, index) => sameJson(entry, after[index]))
+    );
+  }
+  const from = unknownRecord(before);
+  const to = unknownRecord(after);
+  if (from === undefined || to === undefined) return false;
+  const keys = Object.keys(from);
+  return (
+    keys.length === Object.keys(to).length &&
+    keys.every((key) => key in to && sameJson(from[key], to[key]))
+  );
+}
+
+/** Whether two text blocks carry the same fields apart from their text. */
+function sameBlockMeta(before: unknown, after: unknown): boolean {
+  if (before === after) return true;
+  if (typeof before === "string" || typeof after === "string") {
+    return typeof before === typeof after;
+  }
+  const from = unknownRecord(before);
+  const to = unknownRecord(after);
+  if (from === undefined || to === undefined) return false;
+  const keys = Object.keys(from);
+  return (
+    keys.length === Object.keys(to).length &&
+    keys.every((key) => {
+      if (!(key in to)) return false;
+      // The text is compared once as one flattened string.
+      if (key === "text" && from.type === "text") return true;
+      return key === "content" && from.type === "content"
+        ? sameBlockMeta(from[key], to[key])
+        : sameJson(from[key], to[key]);
+    })
+  );
 }
 
 /** Characters the text in `after` gained, or undefined when anything else changed. */
@@ -2846,10 +2893,20 @@ function textGrowth(before: unknown, after: unknown): number | undefined {
     const text = (list: unknown[]) => list.flatMap((entry) => blockText(entry) ?? []).join("\n");
     const others = before.filter((entry) => blockText(entry) === undefined);
     const nextOthers = after.filter((entry) => blockText(entry) === undefined);
-    return others.length === nextOthers.length &&
-      others.every((entry, index) => textGrowth(entry, nextOthers[index]) === 0)
-      ? appendedText(text(before), text(after))?.length
-      : undefined;
+    if (
+      others.length !== nextOthers.length ||
+      !others.every((entry, index) => textGrowth(entry, nextOthers[index]) === 0)
+    )
+      return undefined;
+    const blocks = before.filter((entry) => blockText(entry) !== undefined);
+    const nextBlocks = after.filter((entry) => blockText(entry) !== undefined);
+    // Output grows at the end and truncation drops from the start; compare overlapping metadata.
+    const overlap = Math.min(blocks.length, nextBlocks.length);
+    const dropped = blocks.length - overlap;
+    for (let index = 0; index < overlap; index++) {
+      if (!sameBlockMeta(blocks[dropped + index], nextBlocks[index])) return undefined;
+    }
+    return appendedText(text(before), text(after))?.length;
   }
   const from = unknownRecord(before);
   const to = unknownRecord(after);

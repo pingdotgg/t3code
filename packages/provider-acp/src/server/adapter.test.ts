@@ -231,6 +231,56 @@ describe("ACP command snapshots", () => {
     }).pipe(Effect.provide(AdapterHarness.testLayer())),
   );
 
+  it.effect("stores a repeated-line truncated tail instead of holding an ambiguous overlap", () =>
+    Effect.gen(function* () {
+      const ticks = "tick\n".repeat(1800);
+      const full = ticks + "tick\nt";
+      const expected = full.slice(-8_000);
+      const { rows, frames } = yield* run((_p, _o, ctrl) =>
+        Effect.gen(function* () {
+          yield* ctrl.emitSessionUpdate(start);
+          yield* ctrl.emitSessionUpdate({ ...update, content: content(ticks) });
+          yield* ctrl.emitSessionUpdate({ ...update, content: content(full) });
+          yield* ctrl.emitSessionUpdate({ ...update, status: "completed" });
+          return { stopReason: "end_turn" as const };
+        }),
+      );
+      expect(frames.at(-1)?.replace).toBe(true);
+      expect(frames.at(-1)?.chunk).toContain(expected);
+      expect(rows.filter((row) => row.status === "running").at(-1)?.output).toContain(expected);
+      expect(rows.at(-1)?.output).toContain(expected);
+    }).pipe(Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect("stores a text block's metadata change without waiting for output growth", () =>
+    Effect.gen(function* () {
+      const block = (priority: number) => [
+        { type: "text", text: "log", annotations: { priority } },
+      ];
+      const { tools } = yield* run((_p, _o, ctrl) =>
+        Effect.gen(function* () {
+          yield* ctrl.emitSessionUpdate({
+            ...start,
+            toolCallId: "notes",
+            kind: "other",
+            rawInput: {},
+          });
+          yield* ctrl.emitSessionUpdate({ ...update, toolCallId: "notes", rawOutput: block(0) });
+          yield* ctrl.emitSessionUpdate({ ...update, toolCallId: "notes", rawOutput: block(1) });
+          yield* ctrl.emitSessionUpdate({ ...update, toolCallId: "notes", status: "completed" });
+          return { stopReason: "end_turn" as const };
+        }),
+      );
+      expect(
+        tools.filter(
+          (tool) =>
+            tool.status === "running" &&
+            JSON.stringify(tool.output ?? null).includes('"priority":1'),
+        ),
+      ).toHaveLength(1);
+    }).pipe(Effect.provide(AdapterHarness.testLayer())),
+  );
+
   it.effect("stores a new tool identity at once and a quiet tool's last lines", () =>
     Effect.gen(function* () {
       const text = output.slice(0, 4096);
