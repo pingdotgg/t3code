@@ -191,8 +191,11 @@ export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[numb
 type ThreadTasks = ReadonlyArray<
   Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
 >;
-type ThreadLineages = ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "lineage">>;
+type ThreadLineages = ReadonlyArray<
+  Pick<EnvironmentThreadShell["source"], "id" | "lineage" | "creationSource" | "activityRunStatus">
+>;
 type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
+  readonly archivedAt?: string | EnvironmentThreadShell["source"]["archivedAt"];
   readonly runningSubagentCount?: number | undefined;
   readonly subagents?: ThreadTasks | undefined;
   readonly environmentThreads?: () => ThreadLineages;
@@ -207,7 +210,7 @@ export function threadRemovalLookup(
   },
   details: {
     threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
-      projection: { thread: Pick<RemovalTarget, "lineage">; subagents: ThreadTasks };
+      projection: { thread: Pick<RemovalTarget, "lineage" | "archivedAt">; subagents: ThreadTasks };
     } | null>;
   },
 ) {
@@ -222,6 +225,7 @@ export function threadRemovalLookup(
     if (!target) return null;
     return {
       lineage: target.lineage,
+      archivedAt: target.archivedAt ?? null,
       runningSubagentCount: shell?.runningSubagentCount,
       subagents: cached?.subagents,
       environmentThreads: () => registry.get(shells.environmentThreadsAtom(environmentId)),
@@ -282,9 +286,24 @@ export function routesAfterThreadRemoval<
       const { lineage } = child;
       if (!lineage.parentThreadId) return false;
       if (action === "archive") {
-        if (!lineage.sideChat || lineage.parentThreadId !== thread.threadId) return false;
-        // The server skips side chats with active delegated tasks when archiving their parent.
-        if (!child.subagents) return !child.runningSubagentCount;
+        if (
+          child.archivedAt != null ||
+          !lineage.sideChat ||
+          lineage.parentThreadId !== thread.threadId
+        )
+          return false;
+        // Only app-owned tasks block Archive. Without details, keep unaccounted-for activity.
+        if (!child.subagents) {
+          if (!child.runningSubagentCount) return true;
+          let native = 0;
+          for (const agent of child.environmentThreads?.() ?? []) {
+            if (agent.lineage.parentThreadId !== current || !agent.activityRunStatus) continue;
+            if (agent.lineage.relationshipToParent !== "subagent") continue;
+            if (!isProviderNativeSubagentThread(agent)) return false;
+            native++;
+          }
+          return native === child.runningSubagentCount;
+        }
         return !child.subagents.some(
           (task) =>
             task.origin === "app_owned" &&

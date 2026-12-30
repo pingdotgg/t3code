@@ -152,7 +152,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
     { id: nested.params.threadId, lineage: { ...agent, parentThreadId: missing } },
   ];
   const shell = Atom.family((id: ThreadId) => Atom.make(rows.find((row) => row.id === id) ?? null));
-  const threads = Atom.make(rows);
+  const threads = Atom.make(rows.map((row) => ({ ...row, creationSource: "mobile" as const })));
   const owner = Atom.make(side);
   const detail = Atom.family((id: ThreadId) =>
     Atom.make((get) => ({
