@@ -10,7 +10,7 @@ import unavailableTemplate from "./frontendUnavailable.html?raw";
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE =
   "https://github.com/prnvtripathi/navcode/blob/main/docs/user/custom-frontends.md";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const TERMS = "https://github.com/prnvtripathi/navcode/blob/main/LICENSE";
 
 export function pickerHtml(source: string, error?: string) {
   return renderHtml(pickerTemplate, {
@@ -37,7 +37,7 @@ export function pickerHtml(source: string, error?: string) {
         ),
       ),
     ),
-    liability: escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited."))),
+    liability: escapeHtml(m(msg("Use at your own risk. This software comes with no warranty."))),
     termsLabel: escapeHtml(m(msg("Terms of Service"))),
     guideLabel: escapeHtml(m(msg("Custom frontend guide"))),
     cancel: escapeHtml(m(msg("Cancel"))),

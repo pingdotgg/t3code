@@ -53,7 +53,7 @@ describe("DesktopUpdates", () => {
 
       const listed = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/usr/share/doc/t3code\n/opt/T3 Code/t3code\n",
+        dpkgFileList: "/usr/share/doc/t3code\n/opt/T3 Code (Beta)/dume-desktop\n",
       });
       assert.equal(listed.state.status, "idle");
       assert.isTrue(listed.canInstallUpdates);

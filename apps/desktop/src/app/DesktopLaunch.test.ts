@@ -228,7 +228,7 @@ describe("DesktopLaunch", () => {
           revealed.resolve();
         }),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code/t3code" };
+    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code (Beta)/dume-desktop" };
 
     return Effect.gen(function* () {
       const launch = yield* DesktopLaunch.DesktopLaunch;

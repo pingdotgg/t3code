@@ -349,7 +349,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
     ),
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
-    Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/T3 Code/t3code")),
+    Layer.provide(
+      Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/T3 Code (Beta)/dume-desktop"),
+    ),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provide(

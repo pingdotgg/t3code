@@ -5,7 +5,7 @@ import "culori/css";
 import { converter, parse } from "culori/fn";
 
 import {
-  T3_CHAT_THEME,
+  BLOSSOM_THEME,
   T3_CODE_DARK_THEME_COLORS,
   T3_CODE_LIGHT_THEME_COLORS,
   THEME_COLOR_ROLES,
@@ -548,7 +548,7 @@ function standardMutedThemeText(
 }
 
 export function getDefaultThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return appearance === "dark" ? T3_CHAT_THEME.variants!.dark! : T3_CHAT_THEME.colors;
+  return appearance === "dark" ? BLOSSOM_THEME.variants!.dark! : BLOSSOM_THEME.colors;
 }
 
 export function updateThemeColorFamily(

@@ -6,7 +6,7 @@
   <name>T3 Code</name>
   <summary>Desktop GUI for coding agents</summary>
   <developer id="com.t3tools">
-    <name>T3 Tools Inc.</name>
+    <name>Dum-E</name>
   </developer>
   <description>
     <p>
@@ -15,13 +15,13 @@
       your projects.
     </p>
     <p>
-      Connect from desktop, web, or mobile to continue working remotely.
+      Connect from desktop or web to continue working remotely.
     </p>
   </description>
-  <launchable type="desktop-id">t3code.desktop</launchable>
-  <icon type="stock">t3code</icon>
+  <launchable type="desktop-id">dume-desktop.desktop</launchable>
+  <icon type="stock">dume-desktop</icon>
   <provides>
-    <binary>t3code</binary>
+    <binary>dume-desktop</binary>
   </provides>
   <categories>
     <category>Development</category>
