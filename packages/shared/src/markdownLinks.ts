@@ -74,7 +74,7 @@ const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 // Inline code with spaces is a file only when it is absolute and every word is a plain name:
 // `/Users/me/Mobile Documents/a - b.md` is, `/usr/bin/python3 -m venv .venv` (a flag) is not.
 // A space only in the last segment reads as a command (`/usr/local/bin/node server.js`), so it
-// must sit under a user root, and nothing after a bin folder counts.
+// must sit under a user root or name an app bundle. Nothing after a bin folder counts.
 const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/;
 const SPACED_PATH_BODY_PATTERN =
   /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
@@ -89,7 +89,9 @@ function isSpacedAbsoluteFilePath(text: string): boolean {
   if (foldersBeforeSpace.some((folder) => folder === "bin" || folder === "sbin")) return false;
   const spaceInFolder = PATH_SEPARATOR_PATTERN.test(body.slice(firstSpace));
   if (root === "\\\\" && foldersBeforeSpace.length < (spaceInFolder ? 1 : 2)) return false;
-  if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) return false;
+  if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) {
+    return body.startsWith("Applications/") && /\.app$/i.test(body);
+  }
   if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
   const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
   return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
@@ -224,9 +226,11 @@ const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][
   .map((tld) => [...tld].map((char) => `[${char}${char.toUpperCase()}]`).join(""))
   .join("|")})[:#])`;
 
+const INLINE_CODE_MAC_APP = String.raw`\/Applications\/[^\s\x60#?*]+\.[aA][pP][pP]\/?`;
+
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:${INLINE_CODE_MAC_APP}|(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?*]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?!\S*${VERSION_SUFFIX_PATTERN_SOURCE}$)(?:(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}))$`,
     "u",
   );
 
