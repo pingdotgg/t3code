@@ -113,6 +113,8 @@ export class ServerConfig extends Context.Service<
     readonly desktopAppUpdate?: boolean | undefined;
     readonly desktopBrowserFd?: number | undefined;
     readonly desktopBrowserControlFd?: number | undefined;
+    readonly desktopTandemFd?: number | undefined;
+    readonly desktopTandemControlFd?: number | undefined;
     readonly resourceMonitorPath?: string | undefined;
     readonly desktopControlHelperPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
@@ -277,6 +279,8 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     desktopTelemetryControlFd: undefined,
     desktopBrowserFd: undefined,
     desktopBrowserControlFd: undefined,
+    desktopTandemFd: undefined,
+    desktopTandemControlFd: undefined,
     resourceMonitorPath: undefined,
     desktopControlHelperPath: undefined,
     staticDir: undefined,

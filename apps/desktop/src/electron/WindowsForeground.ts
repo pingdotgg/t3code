@@ -25,7 +25,7 @@ export interface WindowsForegroundApi {
 
 const WINDOWS_SHELL_HOSTED_WINDOW_CLASSES = new Set(["ApplicationFrameWindow"]);
 
-function nativeWindowHandle(buffer: Buffer): bigint {
+export function nativeWindowHandle(buffer: Buffer): bigint {
   if (buffer.length === 8) return buffer.readBigUInt64LE();
   if (buffer.length === 4) return BigInt(buffer.readUInt32LE());
   throw new Error(`Unsupported Windows window handle size: ${String(buffer.length)} bytes.`);

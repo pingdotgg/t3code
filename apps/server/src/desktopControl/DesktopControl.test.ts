@@ -1752,29 +1752,43 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
-  it.effect("on Windows Kokoro speaks a reply with no pill, and silence fails as before", () =>
-    Effect.gen(function* () {
-      const kokoro = setup({ platform: "win32", voice: { engine: "kokoro", installed: true } });
-      yield* Effect.gen(function* () {
-        const desktop = yield* DesktopControl.DesktopControl;
-        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
-          spoken: true,
-          shown: false,
-        });
-        expect(kokoro.answered).toEqual([]);
-        expect(kokoro.played[0]?.first).toBe(true);
-      }).pipe(Effect.provide(kokoro.layer));
+  it.effect(
+    "on Windows Kokoro speaks a reply with no pill, silence fails, and the live session writes it",
+    () =>
+      Effect.gen(function* () {
+        const kokoro = setup({ platform: "win32", voice: { engine: "kokoro", installed: true } });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+            spoken: true,
+            shown: false,
+          });
+          expect(kokoro.answered).toEqual([]);
+          expect(kokoro.played[0]?.first).toBe(true);
+        }).pipe(Effect.provide(kokoro.layer));
 
-      const apple = setup({ platform: "win32" });
-      yield* Effect.gen(function* () {
-        const desktop = yield* DesktopControl.DesktopControl;
-        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
-          spoken: false,
-          shown: false,
-        });
-        expect(apple.answered).toEqual(["Done."]);
-      }).pipe(Effect.provide(apple.layer));
-    }),
+        const apple = setup({ platform: "win32" });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+            spoken: false,
+            shown: false,
+          });
+          expect(apple.answered).toEqual(["Done."]);
+        }).pipe(Effect.provide(apple.layer));
+
+        // The desktop app draws the live session's cards, so a reply that isn't spoken goes there.
+        const sessionCards = yield* Queue.unbounded<string>();
+        const session = setup({ platform: "win32", sessionCards });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Three are open." }, thread)).toEqual({
+            spoken: false,
+            shown: true,
+          });
+          expect(yield* Queue.take(sessionCards)).toBe("Three are open.");
+        }).pipe(Effect.provide(session.layer));
+      }),
   );
 
   it.effect(

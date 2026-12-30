@@ -108,6 +108,7 @@
     "./tandemCall": "./src/tandemCall.ts",
     "./tandemCoreTools": "./src/tandemCoreTools.ts",
     "./tandemSession": "./src/tandemSession.ts",
+    "./tandemSurface": "./src/tandemSurface.ts",
     "./tandemVoice": "./src/tandemVoice.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",

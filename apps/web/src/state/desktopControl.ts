@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createClickFinderStatusQuery } from "@t3tools/client-runtime/state/click-finder-status";
-import { createTandemBoardAtoms } from "@t3tools/client-runtime/tandem-board";
-import { hasTandemPill } from "@t3tools/client-runtime/tandem-settings";
+import { createTandemBoardAtoms, showsTandemPill } from "@t3tools/client-runtime/tandem-board";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -60,7 +59,7 @@ export const desktopTandemVoicePreview = createEnvironmentRpcCommand(connectionA
   tag: WS_METHODS.desktopTandemVoicePreview,
 });
 
-/** Opens desktop control's pill; null unless its server is a Mac with desktop control. */
+/** Opens desktop control's pill; null unless its server shows one. */
 export function useDesktopLauncher(): (() => void) | null {
   const environmentId = usePrimaryEnvironmentId();
   const config = useAtomValue(primaryServerConfigAtom);
@@ -68,14 +67,14 @@ export function useDesktopLauncher(): (() => void) | null {
   if (
     environmentId === null ||
     config?.featureFlags?.desktopControl !== true ||
-    !hasTandemPill(config)
+    !showsTandemPill(config)
   ) {
     return null;
   }
   return () => void open({ environmentId, input: {} });
 }
 
-/** Makes a thread the one the Tandem pill talks to; null unless it is on this Mac's own server. */
+/** Makes a thread the one the Tandem pill talks to; null unless it is on this machine's own server. */
 export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | null {
   const environmentId = usePrimaryEnvironmentId();
   const config = useAtomValue(primaryServerConfigAtom);
@@ -84,7 +83,7 @@ export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | 
     environmentId === null ||
     thread?.environmentId !== environmentId ||
     config?.featureFlags?.desktopControl !== true ||
-    !hasTandemPill(config)
+    !showsTandemPill(config)
   ) {
     return null;
   }

@@ -12,7 +12,7 @@ import type {
   TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
 
-import { type M, mSource, msg } from "gt-i18n";
+import { type M, type Msg, mSource, msg } from "gt-i18n";
 
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import { hasFeatureFlag } from "./state/server.ts";
@@ -31,17 +31,34 @@ export function isTandemEnabled(config: TandemConfigLike | null | undefined): bo
 }
 
 /**
- * The pill, its voice and the drawn cursor exist only on a Mac server; Tandem on Windows is the
- * agent's tools alone. Reads the server's platform, never the client's.
+ * The drawn cursor and today's pill with its voice exist only on a Mac server; on Windows the pill
+ * comes with the live session (`hasTandemLiveSession`). Reads the server's platform, never the
+ * client's.
  */
 export function hasTandemPill(
   config:
-    | { readonly environment: Pick<ServerConfig["environment"], "platform"> }
+    | { readonly environment: Pick<ServerConfig["environment"], "platform" | "capabilities"> }
     | null
     | undefined,
 ): boolean {
   return config?.environment.platform.os === "darwin";
 }
+
+/** Whether something can draw the live session's pill and cards on this server's screen. */
+export function hasTandemLiveSession(config: Parameters<typeof hasTandemPill>[0]): boolean {
+  return hasTandemPill(config) || drawsTandemInApp(config);
+}
+
+/** On Windows the desktop app draws them, so a server that runs without it has none. */
+export function drawsTandemInApp(config: Parameters<typeof hasTandemPill>[0]): boolean {
+  return config?.environment.capabilities.tandemSurface === true;
+}
+
+/** The live session setting's description on a Windows server, which has no microphone yet. */
+export const tandemLiveSessionOnWindows = (): string | Msg =>
+  msg(
+    "Tandem takes additions and corrections while it works, and runs several things at once. Click its pill at the top of the screen to type to it. It answers on cards near your pointer. What you type goes to a fast model on a subscription you're signed in to. Talking to it on Windows isn't available yet.",
+  );
 
 /** Careful voice and real-time voice are mutually exclusive. */
 export function tandemVoiceModePatch(
