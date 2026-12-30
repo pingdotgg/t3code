@@ -196,12 +196,23 @@ describe("server browser element refs", () => {
     </main>`);
     const ref = buttonLocator((await takeSnapshot()).accessibilityTree, "Continue");
     await cdp.send("Accessibility.enable");
-    // Two viewers of a desktop tab read through its one debugger.
-    const [first, second] = await Promise.all([
-      readPreviewAccessibility(cdp),
-      readPreviewAccessibility(cdp),
-    ]);
-    expect(second).toEqual(first);
+    // Two viewers of a desktop tab share its debugger. One finishes while the other is mid-read.
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const shared = {
+      send: async (...args: Parameters<CDPSession["send"]>) => {
+        if (args[0].startsWith("Accessibility.get")) {
+          reached.resolve();
+          await resume.promise;
+        }
+        return cdp.send(...args);
+      },
+    } as CDPSession;
+    const overlapped = readPreviewAccessibility(shared);
+    await reached.promise;
+    const first = await readPreviewAccessibility(cdp);
+    resume.resolve();
+    expect(await overlapped).toEqual(first);
     expect(first?.nodes).toContainEqual(
       expect.objectContaining({ role: "heading", level: 1, name: "Reading test" }),
     );
