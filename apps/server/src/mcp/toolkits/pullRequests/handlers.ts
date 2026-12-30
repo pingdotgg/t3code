@@ -627,7 +627,7 @@ const make = Effect.gen(function* () {
         Effect.map((result) =>
           result.state !== undefined
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
-            : result.checksState === "passing"
+            : result.checksState === "passing" && input.until !== "merged"
               ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
               : result.snoozedUntil !== undefined
                 ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }

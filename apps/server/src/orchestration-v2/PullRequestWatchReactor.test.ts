@@ -1415,7 +1415,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  const createWatchedThread = Effect.fnUntraced(function* (name: string, reopened = false) {
+  const createWatchedThread = Effect.fnUntraced(function* (
+    name: string,
+    options: { reopened?: boolean; until?: "merged"; checksPending?: boolean } = {},
+  ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make(`pr-wake-${name}`);
     yield* orchestrator.dispatch({
@@ -1439,14 +1442,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       threadId,
       ...key,
       watching: true,
+      until: options.until,
+      checksPending: options.checksPending,
       link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
     });
     let watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
     assert.isDefined(watch);
-    const snapshotSyncedAt = reopened
+    const snapshotSyncedAt = options.reopened
       ? DateTime.formatIso(yield* DateTime.now)
       : "2026-10-02T12:00:00.000Z";
-    if (reopened) {
+    if (options.reopened) {
       yield* orchestrator.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make(`${threadId}-end-watch`),
@@ -1800,21 +1805,31 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect.each(["left on", "turned off and on"] as const)(
-    "tells a busy thread of a failed check after its turn with the watch %s",
-    (mode) =>
+  it.effect.each([
+    { initial: "pending", rewatch: false },
+    { initial: "pending", rewatch: true },
+    { initial: "failure", rewatch: false },
+    { initial: "success", rewatch: false },
+  ] as const)(
+    "delivers one check result after the active turn (initial $initial, rewatch $rewatch)",
+    ({ initial, rewatch }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const { threadId, key } = yield* createWatchedThread(`failed-${mode.replaceAll(" ", "-")}`);
-        let status: "pending" | "failure" = "pending";
+        const { threadId, key } = yield* createWatchedThread(`checks-${initial}-${rewatch}`, {
+          until: "merged",
+          checksPending: initial === "pending",
+        });
+        let status = initial;
+        let revision = 0;
         const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
           Effect.provide(
             Layer.mergeAll(
               NodeServices.layer,
               NodeCrypto.layer,
               layerWatchSource({
-                watchFingerprint: () => Effect.succeed({ status, remarks: "" }),
+                watchFingerprint: () =>
+                  Effect.succeed({ status: `${status}-${revision}`, remarks: "" }),
                 detail: () =>
                   Effect.sync(() => ({
                     ...watchedPullRequestDetail({
@@ -1841,12 +1856,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             modelSelection,
             dispatchMode: { type: "queue_after_active" },
           });
-        const lintNotices = Effect.map(
+        const summary = initial === "success" ? "#7: checks passed" : "#7: checks failed";
+        const notices = Effect.map(
           orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
           ({ runs, messages }) =>
             runs
-              .filter((run) =>
-                messages.find((message) => message.id === run.userMessageId)?.text.includes("lint"),
+              .filter(
+                (run) =>
+                  messages.find((message) => message.id === run.userMessageId)?.notification
+                    ?.summary === summary,
               )
               .map((run) => run.status)
               .filter((runStatus) => runStatus !== "cancelled"),
@@ -1854,11 +1872,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
         yield* send("work");
         yield* reactor.sweep;
-        status = "failure";
-        yield* reactor.sweep;
-        assert.deepEqual(yield* lintNotices, ["queued"]);
+        if (initial === "pending") {
+          assert.deepEqual(yield* notices, []);
+          status = "failure";
+          yield* reactor.sweep;
+        }
+        assert.deepEqual(yield* notices, ["queued"]);
         yield* send("later");
-        if (mode === "turned off and on") {
+        if (rewatch) {
           for (const watching of [false, true]) {
             yield* TestClock.adjust("1 millis");
             yield* orchestrator.dispatch({
@@ -1898,8 +1919,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           Stream.take(1),
           Stream.runDrain,
         );
+        // Force a second detail read even though the checks have not changed.
+        revision++;
         yield* reactor.sweep;
-        assert.lengthOf(yield* lintNotices, 1);
+        if (rewatch) assert.lengthOf(yield* notices, 1);
+        else assert.deepEqual(yield* notices, ["starting"]);
       }),
   );
 
@@ -1971,7 +1995,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const { threadId, key, watch, snapshotSyncedAt } = yield* createWatchedThread(
           `idle-${mode}`,
-          mode === "reopened",
+          { reopened: mode === "reopened" },
         );
         yield* orchestrator.dispatch({
           type: "thread.pull-request-link.sync",

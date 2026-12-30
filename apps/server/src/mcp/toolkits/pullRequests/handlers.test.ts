@@ -166,6 +166,7 @@ interface HarnessOptions {
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
+  readonly setWatching?: PullRequestWatchService.PullRequestWatchService["Service"]["setWatching"];
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
@@ -224,7 +225,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       PullRequestWatchService.PullRequestWatchService,
       PullRequestWatchService.PullRequestWatchService.of({
-        setWatching: () => Effect.die("unused"),
+        setWatching: options.setWatching ?? (() => Effect.die("unused")),
       }),
     ),
     Layer.succeed(
@@ -391,6 +392,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(threaded.message).toBe(
           "Pass threadId: this MCP client is not running inside a T3 thread.",
         );
+      }),
+    );
+
+    it.effect("only tells a checks-only watcher to act immediately on passing checks", () =>
+      Effect.gen(function* () {
+        const url = "https://github.com/t3tools/t3code/pull/7";
+        const harness = yield* makeHarness({
+          setWatching: () =>
+            Effect.succeed({
+              host: "github.com",
+              repository: "t3tools/t3code",
+              number: 7,
+              url,
+              watching: true,
+              wasWatching: false,
+              checksState: "passing",
+            }),
+        });
+        const merge = yield* harness.call("watch_pull_request", { url, until: "merged" });
+        expect(merge.checksState).toBe("passing");
+        expect(merge.next).toBeUndefined();
+        const checks = yield* harness.call("watch_pull_request", { url });
+        expect(checks.next).toContain("no wake");
       }),
     );
 

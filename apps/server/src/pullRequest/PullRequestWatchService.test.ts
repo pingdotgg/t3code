@@ -262,7 +262,7 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
-  it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
+  it.effect("reports already passing checks to the caller starting a checks-only watch", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({ readChecksState: "passing" });

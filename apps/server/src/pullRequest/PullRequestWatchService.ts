@@ -73,7 +73,7 @@ export class PullRequestWatchService extends Context.Service<
         readonly wasWatching: boolean;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
-        /** CI as the start read saw it. Checks that already passed never wake the watch. */
+        /** CI as the start read saw it. A merge watch also reports the first settled result. */
         readonly checksState?: PullRequestChecksState;
         /** Set when a stop leaves the thread snoozed, so it does not return to the inbox yet. */
         readonly snoozedUntil?: string;
