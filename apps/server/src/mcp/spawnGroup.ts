@@ -10,7 +10,6 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 
 import {
   canShareGroup,
@@ -19,7 +18,7 @@ import {
   releaseLaunchGroup,
 } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import type { LaunchGroup, LaunchGroupStep } from "../peer/PeerMcpClient.ts";
+import type { LaunchGroup, LaunchGroupAnswer } from "../peer/PeerMcpClient.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
@@ -139,7 +138,7 @@ const claimGroup = (
   parentId: ThreadId,
   group: ThreadGroup,
   expected: ThreadGroup | null,
-  key: string,
+  key: string = NodeCrypto.randomUUID(),
 ) =>
   threads
     .dispatch({
@@ -165,22 +164,17 @@ const claimGroup = (
       Effect.uninterruptible,
     );
 
-const groupOfParent = (threads: Threads, parentId: ThreadId) =>
-  threads.getThreadShell(parentId).pipe(
-    Effect.map((parent) => parent?.group ?? undefined),
-    Effect.orElseSucceed(() => undefined),
-  );
+const readParent = (threads: Threads, parentId: ThreadId) =>
+  threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
 
 /** The group a launch sends with its request, given the parent as the launch just read it. */
-export type GroupFor = (
-  parent: OrchestrationV2ThreadShell,
-) => ((retryKey: string | undefined) => LaunchGroup) | undefined;
+export type GroupFor = (parent: OrchestrationV2ThreadShell) => LaunchGroup | undefined;
 
 /**
  * Starts a thread on a linked machine in its parent's group: `launch` sends the group with its
- * request. An ungrouped parent joins a new one as the request leaves, never before, and racing
- * launches share it. `regroup` is `t3_thread_group` there (null ungroups), for an older machine
- * that ignores the group it was sent; `once` keys that per thread, as a retry looks like a launch.
+ * request. The parent is written only once the machine there answers that the thread is in it,
+ * so a launch that fails or is refused changes nothing. `regroup` is `t3_thread_group` there
+ * (null ungroups); `once` keys it per thread for an older machine, which ignores the group sent.
  */
 export const launchLinked = <A, E, R, E2, R2>(
   threads: Threads,
@@ -204,73 +198,45 @@ const launchInBatch = Effect.fnUntraced(function* <A, E, R, E2, R2>(
   once: (launched: A) => string,
 ) {
   if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
-  const sent: {
-    group?: ThreadGroup;
-    step?: LaunchGroupStep;
-    claim?: Fiber.Fiber<"claimed" | "seen" | "lost">;
-  } = {};
+  const sent: { group?: ThreadGroup; made?: boolean; answer?: LaunchGroupAnswer } = {};
   const groupFor: GroupFor = (parent) => {
     // A subagent made before subagents stopped inheriting groups still carries its parent's.
     if (!canShareGroup(parent)) return undefined;
-    const made = parent.group ? undefined : newGroupFor(parent);
-    const group = parent.group ?? made;
+    const group = parent.group ?? newGroupFor(parent);
     if (group === undefined) return undefined;
-    return (retryKey) => ({
-      group,
-      progress: (step) =>
-        Effect.suspend(() => {
-          const leaving = sent.step === undefined;
-          sent.group = group;
-          sent.step = step;
-          if (!leaving || made === undefined) return Effect.void;
-          return claimGroup(
-            batch,
-            threads,
-            parentId,
-            made,
-            null,
-            retryKey ?? NodeCrypto.randomUUID(),
-          ).pipe(
-            Effect.forkDetach,
-            Effect.map((claim) => {
-              sent.claim = claim;
-            }),
-          );
-        }),
-    });
+    sent.group = group;
+    sent.made = !parent.group;
+    return { group, answered: (answer) => Effect.sync(() => void (sent.answer = answer)) };
   };
-  const launched = yield* launch(groupFor).pipe(
-    Effect.onExit(() =>
-      Effect.suspend(() => {
-        // No answer to a request that left: the thread may be there, in the group.
-        if (sent.group !== undefined && sent.step === "sent") batch.joined.add(sent.group.id);
-        return sent.claim === undefined ? Effect.void : Fiber.await(sent.claim);
-      }),
-    ),
-  );
-  const { group, step } = sent;
-  if (group === undefined) return launched;
-  if (step === "older") {
+  const launched = yield* launch(groupFor);
+  const { group, made, answer } = sent;
+  if (group === undefined || answer === undefined || answer === "notJoined") return launched;
+  if (answer === "older") {
     yield* groupInBatch(batch, threads, parentId, (to) => regroup(launched, to), once(launched));
     return launched;
   }
-  if (step !== "joined") return launched;
-  let claim = sent.claim === undefined ? "claimed" : yield* Fiber.join(sent.claim);
-  // A retry whose first try never started the thread: this one did, so the parent joins now.
-  if (claim === "seen")
-    claim = yield* claimGroup(batch, threads, parentId, group, null, NodeCrypto.randomUUID());
-  const current = claim === "lost" ? yield* groupOfParent(threads, parentId) : group;
+  // The thread there is in the group, so an ungrouped parent joins it now.
+  const claimed =
+    made === true && (yield* claimGroup(batch, threads, parentId, group, null)) === "claimed";
+  const parent = claimed ? null : yield* readParent(threads, parentId);
+  let current = claimed ? group : (parent?.group ?? undefined);
   if (current?.id === group.id) {
     batch.joined.add(group.id);
     return launched;
   }
-  // Another launch or the user changed the parent's group as the request left. The new thread
-  // follows it, and leaves the group when the parent has none.
+  // The parent's group changed while the request was on its way, so the new thread follows it.
+  // A parent the user took out of its group joins a new one with the thread, as for any launch.
+  if (current === undefined && made !== true && parent !== null) {
+    const fresh = newGroupFor(parent);
+    if (fresh && (yield* claimGroup(batch, threads, parentId, fresh, null)) === "claimed")
+      current = fresh;
+  }
+  const followed = current;
   yield* regroup(launched, null).pipe(
-    Effect.andThen(current === undefined ? Effect.void : regroup(launched, current)),
+    Effect.andThen(followed === undefined ? Effect.void : regroup(launched, followed)),
     Effect.tap(() =>
       Effect.sync(() => {
-        if (current !== undefined) batch.joined.add(current.id);
+        if (followed !== undefined) batch.joined.add(followed.id);
       }),
     ),
     Effect.ignore,
@@ -287,7 +253,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   once: string,
 ) {
   if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
-  const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
+  const parent = yield* readParent(threads, parentId);
   if (parent === null || !canShareGroup(parent)) return;
   const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
@@ -297,7 +263,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   if (claim === "lost") {
     // Another launch or the user changed the parent's group first. The new thread follows it.
     // An unchanged group was refused for another reason, such as Thread groups turned off.
-    const current = yield* groupOfParent(threads, parentId);
+    const current = (yield* readParent(threads, parentId))?.group ?? undefined;
     if (sameThreadGroup(current, parent.group)) return;
     group = current;
   }

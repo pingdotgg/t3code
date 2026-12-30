@@ -33,17 +33,16 @@ export interface PeerCallLimits {
 }
 
 /**
- * How far a launch that names a group got. `sent` comes as the tool request leaves: before it the
- * peer cannot have started the thread, and with nothing after it the outcome is unknown. Then the
- * peer's answer: the thread is in the group (`joined`) or is not (`notJoined`), or an older peer
- * started it without reading the group (`older`).
+ * The peer's answer to a launch that names a group: the thread is in the group (`joined`) or is
+ * not (`notJoined`), or an older peer started it without reading the group (`older`).
  */
-export type LaunchGroupStep = "sent" | "joined" | "notJoined" | "older";
+export type LaunchGroupAnswer = "joined" | "notJoined" | "older";
 
 /** The group a `t3_thread_launch` starts its thread in, sent as `T3-Launch-Group`. */
 export interface LaunchGroup {
   readonly group: ThreadGroup;
-  readonly progress: (step: LaunchGroupStep) => Effect.Effect<void>;
+  /** Called once the peer answers. A call that fails before that reports nothing. */
+  readonly answered: (answer: LaunchGroupAnswer) => Effect.Effect<void>;
 }
 
 /**
@@ -377,19 +376,12 @@ const make = Effect.gen(function* () {
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
-      const progress = input.launchGroup?.progress ?? (() => Effect.void);
-      yield* progress("sent");
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
-        // The first request met no session, so nothing ran; without a new one nothing will.
-        const renewed = yield* openSession(resolved, limitHeader).pipe(
-          Effect.onError(() => progress("notJoined")),
-        );
+        const renewed = yield* openSession(resolved, limitHeader);
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
-      // Any other answer below 500 is this peer refusing before a tool ran.
-      if (response.status !== 200 && response.status < 500) yield* progress("notJoined");
       if (response.status === 401) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
@@ -419,7 +411,6 @@ const make = Effect.gen(function* () {
         ),
       );
       if (body.error !== undefined) {
-        yield* progress("notJoined");
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
@@ -431,14 +422,16 @@ const make = Effect.gen(function* () {
         );
       }
       const text = body.result.content.map((part) => part.text ?? "").join("");
-      const joined = body.result._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER];
-      yield* progress(
-        joined === true
-          ? "joined"
-          : joined === false || body.result.isError === true
-            ? "notJoined"
-            : "older",
-      );
+      if (input.launchGroup !== undefined) {
+        const joined = body.result._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER];
+        yield* input.launchGroup.answered(
+          joined === true
+            ? "joined"
+            : joined === false || body.result.isError === true
+              ? "notJoined"
+              : "older",
+        );
+      }
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);

@@ -223,15 +223,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
-      ...(launchGroup === undefined
-        ? {}
-        : {
-            launchGroup: launchGroup(
-              typeof args.clientRequestId === "string"
-                ? `${environmentId}:${args.clientRequestId}`
-                : undefined,
-            ),
-          }),
+      ...(launchGroup === undefined ? {} : { launchGroup }),
       success: success as Schema.Decoder<A>,
     });
   });

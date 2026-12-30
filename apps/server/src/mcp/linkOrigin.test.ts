@@ -28,6 +28,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as FileSystem from "effect/FileSystem";
@@ -649,7 +650,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         answer: "joined" | "notJoined" | "older",
         options: {
           readonly threads?: typeof threads;
-          readonly retryKey?: string;
           readonly once?: string;
           readonly beforeSend?: Effect.Effect<unknown>;
           readonly beforeAnswer?: Effect.Effect<unknown>;
@@ -664,13 +664,12 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           (groupFor) =>
             Effect.gen(function* () {
               const shell = yield* using.getThreadShell(parent);
-              const launchGroup = groupFor(shell!)?.(options.retryKey);
+              const launchGroup = groupFor(shell!);
               yield* options.beforeSend ?? Effect.void;
               if (launchGroup === undefined) return;
               sent = launchGroup.group;
-              yield* launchGroup.progress("sent");
               yield* options.beforeAnswer ?? Effect.void;
-              yield* launchGroup.progress(answer);
+              yield* launchGroup.answered(answer);
             }),
           (_, group) =>
             Effect.suspend(() => {
@@ -739,39 +738,38 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(besideLinked), sentBeside);
       assert.deepEqual(yield* groupOf(parent), sentBeside);
       assert.deepEqual(regroups, []);
-      // A machine with Thread groups off starts the thread ungrouped, so the parent leaves again.
+      // The parent joins only once the machine there says the thread is in the group. One with
+      // Thread groups off, or that refuses the launch, never moves the parent in and out again.
       yield* setGroup(parent, null);
+      const untouched = yield* parentChanges;
       yield* linked("notJoined");
-      assert.equal(yield* groupOf(parent), null);
-      // A launch cancelled before its request leaves changes nothing: nothing can have started.
-      const waiting = yield* Deferred.make<void>();
-      const unsent = yield* linked("joined", {
-        beforeSend: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
-      }).pipe(Effect.forkChild);
-      yield* Deferred.await(waiting);
-      const before = yield* parentChanges;
-      yield* Fiber.interrupt(unsent);
-      assert.equal(yield* groupOf(parent), null);
-      assert.equal(yield* parentChanges, before);
-      // One cancelled after it left may have started the thread, so the parent stays with it.
+      assert.equal(yield* parentChanges, untouched);
+      // Nor does a launch that fails or is cancelled before an answer, whether or not it left.
+      const failed = yield* linked("joined", {
+        beforeAnswer: Effect.die("connection refused"),
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failed));
       const left = yield* Deferred.make<void>();
       const unanswered = yield* linked("joined", {
         beforeAnswer: Deferred.succeed(left, undefined).pipe(Effect.andThen(Effect.never)),
       }).pipe(Effect.forkChild);
       yield* Deferred.await(left);
       yield* Fiber.interrupt(unanswered);
-      assert.isNotNull(yield* groupOf(parent));
-      // A retry of a launch whose thread the user has since left alone does not move the parent.
-      yield* setGroup(parent, null);
-      const retried = yield* linked("joined", { retryKey: "laptop:retried" });
-      assert.deepEqual(yield* groupOf(parent), retried);
-      yield* setGroup(parent, null);
-      const settled = yield* parentChanges;
-      yield* linked("notJoined", { retryKey: "laptop:retried" });
-      assert.equal(yield* parentChanges, settled);
-      // The parent's group changed as the request left: the new thread follows the parent.
+      assert.equal(yield* parentChanges, untouched);
+      // The parent's group changed while the request was on its way: the new thread follows it,
+      // from an ungrouped parent and from one that was moved out of the group that was sent.
       yield* linked("joined", { beforeSend: setGroup(parent, moved).pipe(Effect.orDie) });
       assert.deepEqual(regroups.splice(0), [null, moved]);
+      const movedAgain = { id: "moved-again", name: "Moved again" };
+      const sentBeforeMove = yield* linked("joined", {
+        beforeSend: setGroup(parent, null).pipe(
+          Effect.andThen(setGroup(parent, movedAgain)),
+          Effect.orDie,
+        ),
+      });
+      assert.deepEqual(sentBeforeMove, moved);
+      assert.deepEqual(regroups.splice(0), [null, movedAgain]);
+      assert.deepEqual(yield* groupOf(parent), movedAgain);
 
       // An older machine that cannot group the new thread leaves an ungrouped parent ungrouped.
       yield* setGroup(parent, null);
