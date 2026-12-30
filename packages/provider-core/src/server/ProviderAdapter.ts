@@ -1093,6 +1093,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
+  /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1147,6 +1149,8 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /** Identifies a loaded native thread when multiple loads share the same app thread and session. */
+  readonly listenerLoadId?: (thread: OrchestrationV2ProviderThread) => string | undefined;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */
@@ -1226,6 +1230,18 @@ export class ProviderAdapter extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * The steers the provider's own record shows it read. A server that stopped before it stored
+     * the acknowledgement would otherwise send them again.
+     */
+    readonly readSteers?: (input: {
+      readonly cwd: string | null;
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly steers: ReadonlyArray<{
+        readonly providerTurnId: ProviderTurnId;
+        readonly messageId: MessageId;
+      }>;
+    }) => Effect.Effect<ReadonlyArray<MessageId>>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;
