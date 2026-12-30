@@ -1276,7 +1276,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "run_scheduled_task_now",
 ]);
 
-/** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
+/** Tool actions that hand work over with a result that names no thread; the input does. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   t3_queue: new Set(["edit", "promote_to_steer"]),
   t3_pending_request: new Set(["respond"]),
@@ -1391,17 +1391,18 @@ const withToolAnalytics =
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
-          declared: string | undefined,
+          failure: ToolFailures.ToolCallFailure,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result, declared);
+          const outcome = toolOutcome(result, failure.code);
           // Client credentials (no calling thread) report an unknown caller.
-          const invocation = Option.getOrUndefined(
+          const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-          )?.thread;
+          );
+          const invocation = scope?.thread;
           if (
             invocation !== undefined &&
             "errorCode" in outcome &&
@@ -1413,6 +1414,11 @@ const withToolAnalytics =
               outcome.errorCode,
               yield* Clock.currentTimeMillis,
             );
+          }
+          // Keep feedback deduplication stable. Only the invocation event gets the finer code.
+          if (failure.stage !== undefined && outcome.errorCode === "orchestration_error") {
+            const route = failure.linked || scope?.client?.linked ? "linked" : "local";
+            outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
@@ -1456,7 +1462,7 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs, _declared) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1467,20 +1473,18 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
-              const failure: { code?: string } = {};
+              const failure: ToolFailures.ToolCallFailure = {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
                   if (isInputRequired(result)) return Effect.void;
-                  const declared =
-                    failure.code ??
-                    (exit._tag === "Failure" ? exitFailureCode(exit.cause) : undefined);
+                  if (exit._tag === "Failure") failure.code ??= exitFailureCode(exit.cause);
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt, declared),
+                      record(options.tool.name, payload, result, endedAt - startedAt, failure),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,
