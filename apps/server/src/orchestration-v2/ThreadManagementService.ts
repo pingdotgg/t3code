@@ -158,6 +158,7 @@ export function withCreationProvenance(
         initialMessage: _initialMessage,
         reviewPullRequest: _reviewPullRequest,
         workflowRun: _workflowRun,
+        kind: _kind,
         ...rest
       } = command;
       return { ...rest, ...provenance };
@@ -576,12 +577,16 @@ export interface ThreadManagementServiceShape {
     >,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>;
   readonly listActiveSubagentThreadIds: Orchestrator.OrchestratorV2["Service"]["listActiveSubagentThreadIds"];
+  readonly listBubbleThreadIds: Orchestrator.OrchestratorV2["Service"]["listBubbleThreadIds"];
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
-    options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
+    options?: Pick<
+      ShellSnapshotOptions,
+      "location" | "familyOf" | "worktreePath" | "threadIds" | "omitBubbles"
+    >,
   ) => Effect.Effect<
     Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>,
     Orchestrator.OrchestratorV2Error
@@ -636,7 +641,11 @@ export interface ThreadManagementServiceShape {
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
-  readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  readonly hasAcceptedReceipt: (
+    commandId: CommandId,
+    /** Only when this thread took it: another may have, under the same id. */
+    by?: ThreadId,
+  ) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -841,9 +850,13 @@ const make = Effect.gen(function* () {
       Effect.map(Option.isSome),
     );
 
-  const hasAcceptedReceipt: ThreadManagementServiceShape["hasAcceptedReceipt"] = (commandId) =>
+  const hasAcceptedReceipt: ThreadManagementServiceShape["hasAcceptedReceipt"] = (commandId, by) =>
     receipts.getByCommandId(commandId).pipe(
-      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+      Effect.map(
+        Option.exists(
+          ({ status, threadId }) => status === "accepted" && (by === undefined || threadId === by),
+        ),
+      ),
       Effect.orElseSucceed(() => false),
     );
 
@@ -2993,6 +3006,7 @@ const make = Effect.gen(function* () {
     getAgentAwarenessSnapshot: orchestrator.getAgentAwarenessSnapshot,
     getShellSnapshot: orchestrator.getShellSnapshot,
     listActiveSubagentThreadIds: orchestrator.listActiveSubagentThreadIds,
+    listBubbleThreadIds: orchestrator.listBubbleThreadIds,
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     listActiveThreadPage: orchestrator.listActiveThreadPage,

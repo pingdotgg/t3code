@@ -8,10 +8,13 @@ import {
 } from "@t3tools/contracts/desktopControl";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as Actor from "./Actor.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
+import * as TandemSession from "./TandemSession.ts";
+import * as TandemTurns from "./TandemTurns.ts";
 
 const CLICKS = new Set<DesktopStep["action"]>(["click", "double-click", "right-click"]);
 // Gives the screen a moment to change before the actor checks `expect`.
@@ -82,7 +85,8 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
   let escalation: DesktopStepResult["escalation"];
   let stopped: string | undefined;
 
-  for (const [index, step] of input.steps.entries()) {
+  /** False when the steps after this one must not run. */
+  const runStep = Effect.fnUntraced(function* (index: number, step: DesktopStep) {
     const started = yield* Clock.currentTimeMillis;
     const seconds = Effect.map(
       Clock.currentTimeMillis,
@@ -118,12 +122,12 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
       );
       if (located._tag === "Failure") {
         yield* fail(located.failure.message);
-        break;
+        return false;
       }
       const answer = located.success;
       if (answer.kind === "escalate") {
         yield* handBack(answer.reason, answer.detail);
-        break;
+        return false;
       }
       found = { x: answer.x, y: answer.y };
     }
@@ -131,7 +135,7 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     const lines = linesOf(step, found, describeClicks);
     if (typeof lines === "string") {
       yield* fail(lines);
-      break;
+      return false;
     }
     const line = lines.join("\n");
     const shown = found === undefined ? { line } : { line, found };
@@ -139,23 +143,23 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     const acted = yield* desktop.act({ display, commands }, caller).pipe(Effect.result);
     if (acted._tag === "Failure") {
       yield* fail(acted.failure.message, shown);
-      break;
+      return false;
     }
     tandemRules = acted.success.tandemRules ?? tandemRules;
     const failed = acted.success.results.find((result) => result.status === "failed");
     if (acted.success.stopped !== undefined) {
       stopped = acted.success.stopped;
       yield* fail("Stopped.", shown);
-      break;
+      return false;
     }
     if (failed !== undefined) {
       yield* fail(failed.detail ?? `${failed.line} failed.`, shown);
-      break;
+      return false;
     }
 
     if (step.expect === undefined) {
       outcomes.push({ step: index, status: "done", ...shown, seconds: yield* seconds });
-      continue;
+      return true;
     }
     const expect = step.expect;
     const checked = yield* look.pipe(
@@ -164,15 +168,23 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     );
     if (checked._tag === "Failure") {
       yield* fail(checked.failure.message, shown);
-      break;
+      return false;
     }
     const { met, observed } = checked.success;
     if (!met) {
       yield* handBack("unexpected", observed, { ...shown, observed });
-      break;
+      return false;
     }
     outcomes.push({ step: index, status: "done", ...shown, observed, seconds: yield* seconds });
-  }
+    return true;
+  });
+  const session = yield* Effect.serviceOption(TandemSession.TandemSession);
+  const shared = Option.isSome(session) ? session.value.on : Effect.succeed(false);
+  yield* TandemTurns.wholeSteps(
+    caller.threadId,
+    shared,
+    input.steps.map((step, index) => runStep(index, step)),
+  );
 
   const steps = input.steps.map(
     (_, index): DesktopStepOutcome =>

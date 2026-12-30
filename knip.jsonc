@@ -39,6 +39,8 @@
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
+        // desktop-update-path.yml runs these through mac.sh and win.ps1, by path.
+        "desktop-update-path/*.mjs",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",

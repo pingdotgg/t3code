@@ -38,6 +38,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { promoteIfBubble } from "../orchestration-v2/bubbleThreads.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -742,6 +743,9 @@ const make = Effect.gen(function* () {
         const s = yield* session;
         const groupId = threadGroupId(s.connection.pubkey, threadId);
         if (s.threads.has(groupId)) return groupId;
+        yield* promoteIfBubble(orchestrator, threadId).pipe(
+          Effect.mapError(failed("The bubble could not be made a thread to share.")),
+        );
         const shell = yield* orchestrator
           .getThreadShell(threadId)
           .pipe(Effect.mapError(failed("The thread could not be read.")));

@@ -368,6 +368,30 @@ it.effect(
     }).pipe(Effect.provide(layerDatabase)),
 );
 
+it.effect("deletes a project that holds nothing but bubbles without force", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:bubbles-only");
+    const threadId = ThreadId.make("thread:bubbles-only");
+    yield* seedProject(projectId);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent(
+            `created:${threadId}`,
+            makeThread(threadId, now, { projectId, title: "Goal", kind: "bubble" }),
+          ),
+        ],
+      });
+      const service = yield* ProjectService.make;
+      yield* service.delete({ commandId: CommandId.make("command:bubbles-only"), projectId });
+      assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
 it.effect("deletes a project without force once its imported threads were deleted in V2", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

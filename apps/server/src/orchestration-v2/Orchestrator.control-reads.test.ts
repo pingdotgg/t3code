@@ -2722,6 +2722,87 @@ it.effect(
     }),
 );
 
+it.effect("a bubble ignores list state and becomes a thread when it is given lasting work", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const createBubble = Effect.fnUntraced(function* (name: string) {
+      const threadId = ThreadId.make(`thread:${name}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${name}`),
+        threadId,
+        projectId: ProjectId.make("project:bubbles"),
+        title: "Find the invoice",
+        kind: "bubble",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/scratch/bubble",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      return threadId;
+    });
+
+    const linked = yield* createBubble("bubble-linked");
+    const before = yield* projections.getThread(linked);
+    yield* orchestrator.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make("pin-bubble"),
+      threadId: linked,
+    });
+    assert.deepEqual(yield* projections.getThread(linked), before);
+    // Its launch records the scratch folder it was created with again.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("launch-bubble:workspace"),
+      threadId: linked,
+      branch: null,
+      worktreePath: before.worktreePath,
+    });
+    assert.equal((yield* projections.getThread(linked)).kind, "bubble");
+
+    const link = {
+      type: "thread.metadata.update",
+      commandId: CommandId.make("worktree-for-bubble"),
+      threadId: linked,
+      worktreePath: "/repo/.t3/worktrees/bubble",
+    } as const;
+    yield* orchestrator.dispatch(link);
+    const promoted = yield* projections.getThread(linked);
+    assert.equal(promoted.kind, "thread");
+    assert.equal(promoted.worktreePath, link.worktreePath);
+    assert.isNotNull(promoted.titleRegeneration ?? null);
+    const sequence = yield* orchestrator.getThreadEventSequence(linked);
+    yield* orchestrator.dispatch(link);
+    yield* orchestrator.dispatch({
+      type: "thread.promote",
+      commandId: CommandId.make("promote-again"),
+      threadId: linked,
+    });
+    assert.equal(yield* orchestrator.getThreadEventSequence(linked), sequence);
+
+    // A popped bubble is archived. Nothing but promotion could show it again.
+    const popped = yield* createBubble("bubble-popped");
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("pop-bubble"),
+      threadId: popped,
+    });
+    assert.equal((yield* projections.getThread(popped)).kind, "bubble");
+    yield* orchestrator.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("reopen-bubble"),
+      threadId: popped,
+    });
+    const reopened = yield* projections.getThread(popped);
+    assert.equal(reopened.kind, "thread");
+    assert.isNull(reopened.archivedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("rejects thread.create for an existing id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

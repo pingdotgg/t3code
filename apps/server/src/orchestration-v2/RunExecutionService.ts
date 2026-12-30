@@ -17,6 +17,7 @@ import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   type OrchestrationV2AppThread,
+  isBubbleThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ConversationMessage,
@@ -1517,6 +1518,7 @@ export const layer: Layer.Layer<
           runtimeMode: input.runtimePolicy.runtimeMode,
           interactionMode: input.runtimePolicy.interactionMode,
           origin: rootTurnOrigin,
+          ...(isBubbleThread(input.appThread) ? { threadKind: "bubble" as const } : {}),
           ...(input.run.restartContinuationOfRunId === undefined
             ? {}
             : { restartContinuation: true }),

@@ -284,6 +284,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         yield* Queue.take(catalogReads);
         expect(restored.auth.email).toBe("account@example.test");
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
+        expect(instance.homePaths).toEqual([sharedHome, restored.runtimePaths?.shadowHomePath]);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           path.join("providers", "codex", instanceId, "shadow"),
         );

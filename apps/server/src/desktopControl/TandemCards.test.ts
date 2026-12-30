@@ -35,6 +35,17 @@ const boardOf = (revision: number, bubbles: ReadonlyArray<TandemBubble>): Tandem
   driving: null,
 });
 
+const APPROVAL = {
+  id: "a1",
+  bubbleId: "b1",
+  version: 1,
+  action: "send",
+  what: "Running late",
+  to: "Sam",
+} as const;
+
+const ready = { state: "landed", status: "Done" } as const;
+
 type Op = TandemCard | { readonly cleared: string };
 
 /** One working bubble, and what reaches the helper. */
@@ -43,6 +54,8 @@ const makeCards = Effect.gen(function* () {
   const events = yield* Queue.unbounded<TandemSessionHelperEvent>();
   const board = yield* SubscriptionRef.make(boardOf(1, [bubble()]));
   const news: Array<string> = [];
+  const seen: Array<string> = [];
+  const declined = yield* Queue.unbounded<string>();
   const cards = yield* TandemCards.make({
     surface: {
       show: (card) => Queue.offer(sent, card).pipe(Effect.asVoid),
@@ -55,12 +68,20 @@ const makeCards = Effect.gen(function* () {
       boards: SubscriptionRef.changes(board),
       noted: (line) => Effect.sync(() => void news.push(line)),
     },
+    shown: (id, version) => Effect.sync(() => void seen.push(`${id} v${version}`)),
+    declined: (id) => Queue.offer(declined, id).pipe(Effect.asVoid),
     reader: () => Effect.void,
   });
   const target = (cardId: string, state: "covered" | "visible" | "closed" | "crashed") =>
     Queue.offer(events, { event: "card-target", cardId, state, app: "Slack", at: 1 });
-  const shown = (cardId: string) => Queue.offer(events, { event: "card-shown", cardId, at: 1 });
-  return { cards, sent, board, news, target, shown, next: Queue.take(sent) };
+  const shown = (cardId: string, version?: number) =>
+    Queue.offer(events, {
+      event: "card-shown",
+      cardId,
+      at: 1,
+      ...(version === undefined ? {} : { approvalVersion: version }),
+    });
+  return { cards, sent, board, news, seen, declined, target, shown, next: Queue.take(sent) };
 });
 
 const pressedSend = {
@@ -165,22 +186,8 @@ it.effect("offers to reopen an app that crashed under a bubble's work, once", ()
 
 it.effect("says where a covered approval waits, until it can be seen again", () =>
   Effect.gen(function* () {
-    const { cards, target, next } = yield* makeCards;
-    yield* cards.show({
-      id: "approval:b1",
-      kind: "approval",
-      bubbleId: "b1",
-      text: "",
-      anchor: { kind: "window", windowId: 40 },
-      approval: {
-        id: "a1",
-        bubbleId: "b1",
-        version: 1,
-        action: "send",
-        what: "Running late",
-        to: "Sam",
-      },
-    });
+    const { board, target, next } = yield* makeCards;
+    yield* SubscriptionRef.set(board, boardOf(2, [bubble({ approval: APPROVAL })]));
     yield* next;
     yield* target("approval:b1", "covered");
     const waiting = yield* next;
@@ -190,5 +197,44 @@ it.effect("says where a covered approval waits, until it can be seen again", () 
     );
     yield* target("approval:b1", "visible");
     assert.deepStrictEqual(yield* next, { cleared: "waiting:approval:b1" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks beside what the bubble works on, until the user said yes", () =>
+  Effect.gen(function* () {
+    const { cards, board, target, shown, seen, next } = yield* makeCards;
+    const approval = APPROVAL;
+    const card = { id: "approval:b1", kind: "approval", bubbleId: "b1", text: "" } as const;
+    yield* SubscriptionRef.set(board, boardOf(2, [bubble({ ...ready, approval })]));
+    assert.deepStrictEqual(yield* next, { ...card, approval, anchor: { kind: "cursor" } });
+    yield* cards.used(THREAD, "act_element", pressedSend);
+    const beside = { kind: "element", elementId: "e-3", windowId: 40, rect: SEND } as const;
+    assert.deepStrictEqual(yield* next, { ...card, approval, anchor: beside });
+    yield* shown("approval:b1", 1);
+    yield* target("approval:b1", "crashed");
+    assert.deepStrictEqual(yield* next, { ...card, approval, anchor: { kind: "cursor" } });
+    assert.deepStrictEqual(seen, ["a1 v1"]);
+    const approved = { ...approval, approved: { version: 1, via: "spoken-yes" as const } };
+    yield* SubscriptionRef.set(board, boardOf(3, [bubble({ ...ready, approval: approved })]));
+    assert.deepStrictEqual(yield* next, { cleared: "approval:b1" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("takes closing the window an approval stands beside as a no", () =>
+  Effect.gen(function* () {
+    const { cards, board, declined, target, next } = yield* makeCards;
+    yield* SubscriptionRef.set(board, boardOf(2, [bubble({ ...ready, approval: APPROVAL })]));
+    yield* next;
+    yield* cards.used(THREAD, "act_element", pressedSend);
+    yield* next;
+    yield* target("approval:b1", "closed");
+    assert.strictEqual(yield* Queue.take(declined), "a1");
+    // The next card is a later one, so the approval was not put back.
+    yield* SubscriptionRef.set(
+      board,
+      boardOf(3, [bubble({ ...ready, approval: { ...APPROVAL, id: "a2" } })]),
+    );
+    const card = yield* next;
+    assert.isTrue("approval" in card && card.approval?.id === "a2");
   }).pipe(Effect.scoped),
 );

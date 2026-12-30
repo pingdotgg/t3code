@@ -44,7 +44,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { isBubbleThread, OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -65,6 +65,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -133,6 +134,7 @@ import {
   TandemWriteToolkit,
 } from "./toolkits/desktop/tandemTools.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
@@ -221,6 +223,7 @@ import {
   SLACK_SEND_MESSAGE_TOOL,
 } from "./toolkits/personalSlack/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import { withBubbleTools } from "./BubbleTools.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { BOT_ROUTINES_TOOL, BotRoutinesToolkit } from "./toolkits/botRoutines/tools.ts";
@@ -481,6 +484,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools: settings.tandemExtendedToolsEnabled,
       tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
+      tandemLiveSession: settings.enableDesktopControl && settings.tandemLiveSession,
       studio: settings.studioEnabled,
       designCatalog: settings.designCatalogEnabled,
     })),
@@ -494,12 +498,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools: false,
       tandemRoutines: false,
       tandemActor: false,
+      tandemLiveSession: false,
       studio: false,
       designCatalog: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const isBubble = (threadId: ThreadId) =>
+    Option.isNone(projections)
+      ? Effect.succeed(false)
+      : projections.value.getThreadShell(threadId).pipe(
+          Effect.map((thread) => thread !== null && isBubbleThread(thread)),
+          Effect.orElseSucceed(() => false),
+        );
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   // The descriptor reads files, and every forwarded call passes here.
@@ -665,6 +677,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools,
       tandemRoutines,
       tandemActor,
+      tandemLiveSession,
       studio,
       designCatalog,
     } = yield* settingsFlags;
@@ -691,6 +704,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       tandemExtendedTools,
       tandemRoutines,
       tandemActor,
+      tandemLiveSession,
       studio,
       designCatalog,
       origin,
@@ -706,6 +720,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
+    const { thread, tandemLiveSession } = admitted;
+    const markTools =
+      tandemLiveSession && thread !== undefined
+        ? withBubbleTools(isBubble(thread.threadId))
+        : Effect.succeed<HttpServerResponse.HttpServerResponse>;
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     const requestScope = yield* Effect.scope;
     const pending = new Set<McpSchema.RequestId>();
@@ -736,6 +755,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             });
           }),
       }),
+      Effect.flatMap(markTools),
       Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -1909,6 +1929,72 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, askingServer));
 });
 
+/**
+ * A Tandem bubble's call of a tool that sends, deletes or changes access runs only with an approval
+ * on record, checked before the tool's handler.
+ */
+const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const found = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
+  if (Option.isNone(found)) return yield* registration;
+  const approvals = found.value;
+  const currentSettings = Option.match(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    {
+      onNone: () => Effect.undefined,
+      onSome: ({ getSettings }) => Effect.orElseSucceed(getSettings, () => undefined),
+    },
+  );
+  const askingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      const tool = options.tool.name;
+      return server.addTool({
+        ...options,
+        handle: Effect.fnUntraced(function* (payload) {
+          const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+          const scope = Option.getOrUndefined(invocation);
+          const action = TandemApprovals.irreversibleAction(
+            tool,
+            payload,
+            scope !== undefined &&
+              PeerForwarding.remoteTarget(scope, payload?.environmentId) !== undefined,
+            tool === TandemApprovals.SETTINGS_UPDATE ? yield* currentSettings : undefined,
+          );
+          if (scope?.thread !== undefined && action !== undefined) {
+            const step = { threadId: scope.thread.threadId, action, tool, input: payload };
+            const verdict = yield* approvals.check(step);
+            const refused = TandemApprovals.refusal(verdict);
+            if (refused !== undefined) {
+              return new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: refused }],
+              });
+            }
+            if (verdict === "approved") {
+              const failure = (yield* ToolFailures.ToolCallFailure) ?? {};
+              const failed = Effect.suspend(() =>
+                TandemApprovals.neverHappened(tool, failure) ? approvals.undone(step) : Effect.void,
+              );
+              return yield* options.handle(payload).pipe(
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
+                Effect.tap((result) =>
+                  "isError" in result && result.isError ? failed : Effect.void,
+                ),
+                Effect.tapError(() => failed),
+              );
+            }
+          }
+          return yield* options.handle(payload);
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, askingServer));
+});
+
 /** `McpServer.registerToolkit` advertises the full codec schema; agents get the compact one. */
 const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(function* <
   Tools extends Record<string, Tool.Any>,
@@ -1963,8 +2049,13 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+          withTandemApproval(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),

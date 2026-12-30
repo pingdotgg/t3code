@@ -15,6 +15,9 @@ const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(req
 const REPLACES_LAST =
   "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]";
 
+const alreadyDone = (lines: string) =>
+  `[Bubbles, which are other Tandem agents, already acted on a part of this request:\n${lines}\nWhat is done or at work there is theirs: don't do it again, and do only what is left.]`;
+
 const utteranceMarker = (utterance: UtteranceRevision) =>
   utterance.final
     ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
@@ -28,11 +31,13 @@ export const pillMessage = (input: {
   readonly text: string;
   readonly utterance?: UtteranceRevision | undefined;
   readonly revises?: boolean | undefined;
+  /** What Tandem's bubbles already did from the same words, or are doing: one line each. */
+  readonly already?: string | undefined;
   /** Sent with a thread's first message; they already hold its open tasks. */
   readonly rules?: string | undefined;
   readonly tasks?: string | undefined;
 }) => {
-  const { text, utterance, rules, tasks } = input;
+  const { text, utterance, rules, tasks, already } = input;
   const marker = requestMarker(text);
   const note = [
     ...(tasks === undefined ? [] : [openTasks(tasks)]),
@@ -44,6 +49,7 @@ export const pillMessage = (input: {
           ...(input.revises === true ? [REPLACES_LAST] : []),
         ]
       : [`${utteranceMarker(utterance)} ${marker}`]),
+    ...(already === undefined ? [] : [alreadyDone(already)]),
   ];
   return { text, context: { version: 1 as const, records: [], agentNote: note.join("\n\n") } };
 };

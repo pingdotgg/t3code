@@ -2021,7 +2021,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       if sessionVoice {
         guard caughtUp(at: now) else { return }
         joinInPause(at: now)
-        sendTranscript()
+        sendTranscript(at: now)
       }
       if let action = realtimeEndpointer.tick(at: now) { performRealtime(action) }
       return
@@ -2029,11 +2029,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if let action = endpointer.tick(at: now) { perform(action) }
   }
 
-  private func sendTranscript() {
+  private func sendTranscript(at now: TimeInterval) {
     let text = realtimeEndpointer.shown
     guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
     sentTranscript = text
-    reply(["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text])
+    var event: [String: Any] = ["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text]
+    if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
+    reply(event)
   }
 
   private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
@@ -2042,7 +2044,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listener.finalize()
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
-      sendUtterance(utterance)
+      let said = sessionVoice ? utterance.voiceEnd : nil
+      let quiet = said.map { ProcessInfo.processInfo.systemUptime - $0 }
+      sendUtterance(utterance, heard: quiet.map { ["quietMs": Int($0 * 1000)] } ?? [:])
     }
   }
 
