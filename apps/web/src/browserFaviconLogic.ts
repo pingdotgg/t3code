@@ -125,7 +125,7 @@ export function faviconStorageLocation(
     return {
       aliases:
         isLocalLoopbackHost(normalizedEnvironmentHostname) ||
-        normalizedEnvironmentHostname === "0.0.0.0"
+        isWildcardHost(normalizedEnvironmentHostname)
           ? []
           : [normalizedEnvironmentHostname],
       key: canonicalKey,
