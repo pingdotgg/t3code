@@ -300,3 +300,9 @@ id = "windows-payload"
 summary = "Keep the Windows desktop under its loose file limit by caching server bytecode at runtime"
 paths = ["scripts/prepare-server-compile-cache.cjs", "scripts/lib/server-compile-cache.test.ts"]
 tests = ["scripts/lib/server-compile-cache.test.ts"]
+
+[[patch]]
+id = "wsl-bootstrap-stdin"
+summary = "Read the Windows desktop launch envelope from Node's buffered stdin inside WSL"
+paths = ["apps/server/src/bootstrap.ts", "apps/server/src/bootstrap.test.ts"]
+tests = ["apps/server/src/bootstrap.test.ts"]

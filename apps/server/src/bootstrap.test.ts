@@ -1,7 +1,8 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- opens real file descriptors to hand to the bootstrap reader
+// oxlint-disable effecttsgo/node-builtin-import -- exercise the inherited stdin and file descriptors in a real Node process
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -48,4 +49,26 @@ it.layer(NodeServices.layer)("readBootstrapEnvelope", (it) => {
       });
     }),
   );
+});
+
+it("reads the WSL bootstrap from nonblocking stdin while the writer is still open", async () => {
+  const script = `
+    import { once } from "node:events";
+    import { Effect, Option, Schema } from "effect";
+    import { readBootstrapEnvelope } from "./bootstrap.ts";
+
+    await once(process.stdin, "readable");
+    const envelope = await Effect.runPromise(readBootstrapEnvelope(Schema.Struct({ mode: Schema.String }), 0));
+    process.stdout.write(Option.getOrThrow(envelope).mode);
+  `;
+  const mode = await new Promise<string>((resolve, reject) => {
+    const child = NodeChildProcess.execFile(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: import.meta.dirname },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+    child.stdin?.write('{"mode":"desktop"}\n');
+  });
+  expect(mode).toBe("desktop");
 });
