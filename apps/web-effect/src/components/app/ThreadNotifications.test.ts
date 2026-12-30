@@ -74,6 +74,60 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
   }),
 );
 
+it.effect("threads in an environment the sidebar hides stay quiet, as apps/web (#68989)", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
+    const done = (at: string) => ({
+      ...SHELL_STATE,
+      threads: [{ ...base, latestRunCompletedAt: at }],
+    });
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: null,
+      scopedProjects: null,
+      excludedEnvironmentIds: [LOCAL_ENVIRONMENT_ID],
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    // Its environment hidden: the completed run is no news here.
+    s.loaded("shells", env, done("2026-11-25T22:05:00.000Z"));
+    s.props((props) => ({ ...props, excludedEnvironmentIds: [] }));
+    s.loaded("shells", env, done("2026-11-25T22:10:00.000Z")).resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `completion|${threadKey(thread)}`,
+        variant: "success",
+        title: "Thread completed",
+        description: base.title,
+      }),
+    );
+    // Hiding its environment closes the toast.
+    s.props((props) => ({ ...props, excludedEnvironmentIds: [LOCAL_ENVIRONMENT_ID] }));
+    s.subscription(
+      `left-scope::${threadKey(thread)}`,
+      ThreadNotificationsMessage.LeftProjectScope({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    assert.deepStrictEqual(s.current.model.toasted, []);
+  }),
+);
+
 it.effect("a run that ended on blocked tool calls asks for the user, as apps/web (#64565)", () =>
   Effect.gen(function* () {
     const env = { environmentId: LOCAL_ENVIRONMENT_ID };

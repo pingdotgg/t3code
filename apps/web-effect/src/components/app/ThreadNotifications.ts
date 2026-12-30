@@ -330,6 +330,8 @@ const ThreadNotificationsDef = Html.component({
     poppedOut: Schema.optional(Schema.Array(ScopedThreadRef)),
     /** The sidebar filter's projects, as apps/web: other projects' threads stay quiet. */
     scopedProjects: Schema.NullOr(Schema.Array(ScopedProjectRef)),
+    /** The environments the sidebar hides, whose threads stay quiet too, as apps/web. */
+    excludedEnvironmentIds: Schema.optional(Schema.Array(EnvironmentId)),
     inAppNotifications: Schema.Boolean,
     notificationMode: NotificationMode,
     /** Sounds and system notifications skip finished turns; toasts are their own setting. */
@@ -366,14 +368,19 @@ const ThreadNotificationsDef = Html.component({
   },
 });
 
+/** apps/web's inSidebarScope: the sidebar shows the thread's environment and project. */
 const inScope = (
-  scopedProjects: ReadonlyArray<ScopedProjectRef> | null,
+  props: {
+    readonly scopedProjects: ReadonlyArray<ScopedProjectRef> | null;
+    readonly excludedEnvironmentIds?: ReadonlyArray<EnvironmentId> | undefined;
+  },
   thread: Pick<ThreadItem, "environmentId" | "projectId">,
 ) =>
-  scopedProjects === null ||
-  scopedProjects.some(
-    (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
-  );
+  !(props.excludedEnvironmentIds ?? []).includes(thread.environmentId) &&
+  (props.scopedProjects === null ||
+    props.scopedProjects.some(
+      (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+    ));
 
 /** The sound and system notification mode for one alert: off for a finished turn when only needed. */
 const alertModeFor = (
@@ -467,7 +474,7 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           (sameThreadRef(ref, $.props.activeThread) ||
             sameThreadRef(ref, $.props.shownSideChat ?? null)) &&
           !($.props.poppedOut ?? []).some((popped) => sameThreadRef(popped, ref));
-        if (shownHere || !inScope($.props.scopedProjects, thread)) {
+        if (shownHere || !inScope($.props, thread)) {
           return [];
         }
         const prev = $.model.seen[threadKey(ref)];
@@ -560,11 +567,11 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
     HidThreadByTag: ($, { thread }) => $.combine(closeThreadToasts(thread)),
   },
   subscriptions: ({ props, model }) => [
-    // A toast whose project the sidebar filter leaves closes, as apps/web.
+    // A toast whose project or environment the sidebar filter leaves closes, as apps/web.
     ...model.toasted
       .filter(
         ({ thread, projectId }) =>
-          !inScope(props.scopedProjects, { environmentId: thread.environmentId, projectId }),
+          !inScope(props, { environmentId: thread.environmentId, projectId }),
       )
       .map(({ thread }) =>
         Subscription.make(

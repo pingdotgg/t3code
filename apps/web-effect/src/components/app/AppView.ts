@@ -1165,6 +1165,7 @@ export function AppView(
             shownSideChat: shownSideChatOf(model, activeThread),
             poppedOut: model.threadPopouts.map((item) => item.thread),
             scopedProjects: scopedProjectMembers(model.projectScopeKeys, rows.projects),
+            excludedEnvironmentIds: model.excludedEnvironmentIds,
             inAppNotifications: model.inAppNotifications,
             notificationMode: model.notificationMode,
             notificationsOnlyWhenNeeded: model.notificationsOnlyWhenNeeded,
