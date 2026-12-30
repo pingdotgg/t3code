@@ -1,3 +1,4 @@
+import { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -482,7 +483,7 @@ function markdownServerConfigFields(config: ServerConfig | null, serverBrowser: 
     pullRequestsEnabled: config !== null,
     issuesEnabled: config?.environment.capabilities.issues === true,
     serverBrowser,
-    isMacOS: config?.environment.platform.os === "darwin",
+    hostOS: config?.environment.platform.os,
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
     homeDirectory: config?.homeDirectory,
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
@@ -501,7 +502,7 @@ function markdownServerConfigFieldsEqual(
     previous.pullRequestsEnabled === next.pullRequestsEnabled &&
     previous.issuesEnabled === next.issuesEnabled &&
     previous.serverBrowser === next.serverBrowser &&
-    previous.isMacOS === next.isMacOS &&
+    previous.hostOS === next.hostOS &&
     previous.windowsDrivePaths === next.windowsDrivePaths &&
     previous.homeDirectory === next.homeDirectory &&
     previous.revealInFileManager === next.revealInFileManager &&
@@ -830,7 +831,7 @@ function useChatMarkdownState(
     issuesEnabled,
     availableEditors,
     revealInFileManager,
-    isMacOS,
+    hostOS,
     serverBrowser,
     windowsDrivePaths,
     homeDirectory,
@@ -1170,7 +1171,8 @@ function useChatMarkdownState(
         cwd,
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
-    const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
+    const appIcon = appLinkIcon(fileLinkMeta.filePath, hostOS);
+    const isAppBundle = hostOS === "darwin" && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
       isAppBundle &&
@@ -1195,11 +1197,11 @@ function useChatMarkdownState(
         href={fileLinkMeta.targetPath}
         targetPath={fileLinkMeta.targetPath}
         iconPath={
-          isAppBundle && cwd
+          appIcon && cwd
             ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
             : fileLinkMeta.filePath
         }
-        isAppBundle={isAppBundle}
+        appIcon={appIcon}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         label={fileLinkLabel(

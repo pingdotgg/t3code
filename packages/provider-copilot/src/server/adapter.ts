@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -668,6 +669,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         ...workspaceEnvironment(input.runtimePolicy, options.environment),
         // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
         T3CODE_THREAD_ID: input.threadId,
+        [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
       };
       const client = yield* sdk
         .open({ binaryPath: options.binaryPath, environment, cwd, threadId: input.threadId })
@@ -1710,7 +1712,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   : {}),
               }
             : null,
-          failed ? yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) : undefined,
+          failed
+            ? { settings: yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) }
+            : undefined,
         );
       });
 

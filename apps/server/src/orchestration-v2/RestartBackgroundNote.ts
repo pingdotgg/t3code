@@ -859,7 +859,10 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn, or
+ * `restartNoteRead` on a cut one, proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -878,6 +881,7 @@ function continuationNote(
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
+    current.restartNoteRead !== true &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
@@ -890,6 +894,51 @@ function continuationNote(
   return {
     work: mergeRestartCancelledBackgroundWork(...work.reverse()),
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
+  };
+}
+
+/**
+ * A note the agent read in a request the provider then dropped is lost with it. `restored` is the
+ * work to record on those runs, so later restarts still owe it; `missing` is what the message of
+ * `run`, written before the drop was known, leaves out.
+ */
+export function restoreDroppedRestartNotes(input: {
+  readonly run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly droppedRunIds: ReadonlySet<RunId>;
+  readonly providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>;
+  readonly attempts: ReadonlyArray<Attempt>;
+}): {
+  readonly restored: ReadonlyArray<{
+    readonly run: OrchestrationV2Run;
+    readonly work: ReadonlyArray<Work>;
+  }>;
+  readonly missing: ReadonlyArray<Work>;
+} {
+  const isLost = (run: OrchestrationV2Run) =>
+    run.restartNoteRead === true && input.droppedRunIds.has(run.id);
+  if (!input.runs.some(isLost)) return { restored: [], missing: [] };
+  const unreadRuns = input.runs.map((run) =>
+    isLost(run) ? { ...run, restartNoteRead: undefined } : run,
+  );
+  const owedBy = (id: RunId | undefined, runs: ReadonlyArray<OrchestrationV2Run>) => {
+    const source = runs.find((run) => run.id === id);
+    return source === undefined
+      ? []
+      : restartContinuationNote(source, runs, input.providerTurns, input.attempts).work;
+  };
+  const sourceId = input.run.restartContinuationOfRunId;
+  const told = owedBy(sourceId, input.runs);
+  return {
+    restored: input.runs.filter(isLost).flatMap((run) => {
+      const work = owedBy(run.id, unreadRuns);
+      return work.length === (run.restartCancelledBackgroundWork?.length ?? 0)
+        ? []
+        : [{ run, work }];
+    }),
+    missing: mergeRestartCancelledBackgroundWork(told, owedBy(sourceId, unreadRuns)).slice(
+      told.length,
+    ),
   };
 }
 
@@ -972,7 +1021,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (candidate.restartNoteRead === true ||
+        deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(

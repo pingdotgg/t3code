@@ -20,6 +20,7 @@ const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effe
   Effect.gen(function* () {
     const terminals = yield* makeAcpClientTerminals({
       defaultCwd: process.cwd(),
+      providerSessionId: "provider/session",
     });
     return yield* use(terminals).pipe(Effect.ensuring(terminals.disposeAll));
   }).pipe(Effect.provide(NodeServices.layer));
@@ -59,6 +60,7 @@ describe("AcpClientTerminals", () => {
       const inheritedEnvironment = yield* HostProcess.Environment;
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
+        providerSessionId: "provider/session",
         environmentForSession: (sessionId) =>
           sessionId === "unknown"
             ? undefined
@@ -71,21 +73,31 @@ describe("AcpClientTerminals", () => {
       inheritedEnvironment.T3_TEST_INHERITED = "refreshed";
 
       for (const [sessionId, expected] of [
-        ["session-a", "token-a||session-a|refreshed|T3_TEST_OVERRIDE=request"],
-        ["session-b", "token-b||session-b|refreshed|T3_TEST_OVERRIDE=request"],
-        ["unknown", "|||refreshed|T3_TEST_OVERRIDE=inherited"],
+        [
+          "session-a",
+          "token-a||session-a|refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=request",
+        ],
+        [
+          "session-b",
+          "token-b||session-b|refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=request",
+        ],
+        [
+          "unknown",
+          "|||refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=inherited",
+        ],
       ] as const) {
         const created = yield* terminals.create({
           sessionId,
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.T3_ACP_MCP_AUTHORIZATION ?? '', env.t3_Acp_Mcp_Endpoint ?? '', env.T3CODE_THREAD_ID ?? '', env.T3_TEST_INHERITED, ...Object.keys(env).filter((name) => name.toUpperCase() === 'T3_TEST_OVERRIDE').map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.T3_ACP_MCP_AUTHORIZATION ?? '', env.t3_Acp_Mcp_Endpoint ?? '', env.T3CODE_THREAD_ID ?? '', env.T3_TEST_INHERITED, ...Object.keys(env).filter((name) => ['T3_TEST_OVERRIDE', 'T3CODE_LISTENER_OWNER'].includes(name.toUpperCase())).map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
             : {
                 env: [
+                  { name: "T3Code_Listener_Owner", value: "request-owner" },
                   { name: "T3_TEST_OVERRIDE", value: "first" },
                   { name: "t3_Test_Override", value: "second" },
                   { name: "T3_TEST_OVERRIDE", value: "request" },
@@ -102,6 +114,7 @@ describe("AcpClientTerminals", () => {
         T3_ACP_MCP_AUTHORIZATION: "launching-thread-token",
         t3_Acp_Mcp_Endpoint: "launching-thread-endpoint",
         T3CODE_THREAD_ID: "launching-thread",
+        T3CODE_LISTENER_OWNER: "launching-session",
         T3_TEST_INHERITED: "kept",
         T3_TEST_OVERRIDE: "inherited",
       }),
@@ -115,6 +128,7 @@ describe("AcpClientTerminals", () => {
     Effect.gen(function* () {
       const terminals = yield* makeAcpClientTerminals({
         defaultCwd: process.cwd(),
+        providerSessionId: "provider/session",
         shellCommands: true,
         environmentForSession: () => ({ T3_ACP_MCP_NODE: "mailbox-probe" }),
       });
@@ -239,7 +253,10 @@ describe("AcpClientTerminals", () => {
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
       });
-      const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
+      const terminals = yield* makeAcpClientTerminals({
+        defaultCwd: process.cwd(),
+        providerSessionId: "provider/session",
+      }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.succeed(child)),
@@ -292,6 +309,7 @@ describe("AcpClientTerminals", () => {
         });
         const terminals = yield* makeAcpClientTerminals({
           defaultCwd: process.cwd(),
+          providerSessionId: "provider/session",
           ...(forceKillAfter === undefined ? {} : { forceKillAfter }),
         }).pipe(
           Effect.provideService(

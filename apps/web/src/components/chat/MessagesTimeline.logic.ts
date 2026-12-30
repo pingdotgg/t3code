@@ -52,6 +52,7 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
+  collapseWorkEntryWhitespace,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -132,7 +133,7 @@ function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
 // Undefined leaves the label to the row, which knows the workspace root to shorten paths with.
 function singleToolCallLabel(entry: WorkLogEntry, resolve: MessageResolver): string | undefined {
   if (entry.itemType === "reasoning") {
-    return entry.detail?.trim().replace(/\s+/g, " ") || resolve(msg("Thought"));
+    return collapseWorkEntryWhitespace(entry.detail ?? "") || resolve(msg("Thought"));
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, "completed", resolve);
   if (toolPresentation) return toolPresentation.displayName;
@@ -179,7 +180,7 @@ export function workEntryDisplayLabel(
 ) {
   if (entry.itemType === "system_notice") return entry.label;
   if (entry.itemType === "reasoning" || entry.tone === "thinking") {
-    const thought = entry.detail?.trim().replace(/\s+/g, " ");
+    const thought = collapseWorkEntryWhitespace(entry.detail ?? "");
     return thought || entry.label;
   }
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
@@ -282,7 +283,7 @@ export function liveWorkEntryLabel(
   const status = liveActivityToolStatus(entry.toolLifecycleStatus, active);
   if (entry.itemType === "reasoning") {
     return (
-      entry.detail?.trim().replace(/\s+/g, " ") ||
+      collapseWorkEntryWhitespace(entry.detail ?? "") ||
       (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought")))
     );
   }
@@ -784,6 +785,19 @@ type MessagesTimelineRowContent =
 export interface StableMessagesTimelineRowsState {
   byId: ReadonlyMap<string, number>;
   result: MessagesTimelineRow[];
+}
+
+// Rows between the selected ones are covered too, even if not mounted right now.
+export function timelineRowSpanIndices(
+  rows: ReadonlyArray<{ readonly id: string }>,
+  rowIds: ReadonlyArray<string>,
+): number[] {
+  if (rowIds.length === 0) return [];
+  const selected = new Set(rowIds);
+  const first = rows.findIndex((row) => selected.has(row.id));
+  const last = rows.findLastIndex((row) => selected.has(row.id));
+  if (first < 0) return [];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
 function workGroupId(timelineEntryId: string): string {
