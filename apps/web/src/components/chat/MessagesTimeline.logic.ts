@@ -3497,8 +3497,10 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bc.createdAt &&
         a.label === bc.label &&
+        shallow(a.tokenCounts, bc.tokenCounts) &&
         a.active === bc.active &&
         a.title === bc.title &&
+        a.compacted === bc.compacted &&
         a.failed === bc.failed &&
         a.failure === bc.failure
       );

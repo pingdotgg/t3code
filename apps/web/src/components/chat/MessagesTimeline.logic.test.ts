@@ -364,6 +364,56 @@ describe("deriveMessagesTimelineRows", () => {
     });
   });
 
+  it("updates stable compaction tokenCounts after a locale switch without reusing the prior row", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const last = fixture.visibleTurnItems.at(-1)!;
+    if (last.item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+    const compact = {
+      ...last,
+      item: {
+        ...last.item,
+        type: "compaction" as const,
+        status: "completed" as const,
+        driver: null,
+        beforeTokenCount: 45_600,
+        afterTokenCount: 12_500,
+      },
+    };
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [...fixture.visibleTurnItems.slice(0, -1), compact],
+      optimisticMessages: [],
+      locale: "en",
+    });
+    const baseInput = {
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+
+    const enRows = deriveMessagesTimelineRows({ ...baseInput, locale: "en" });
+    const enStable = computeStableMessagesTimelineRows(enRows, { result: [], byId: new Map() });
+    const enCompaction = enStable.result.find((row) => row.kind === "context-compaction");
+    expect(enCompaction).toMatchObject({
+      tokenCounts: { before: "45.6K", after: "12.5K" },
+    });
+
+    const deRows = deriveMessagesTimelineRows({ ...baseInput, locale: "de" });
+    const deStable = computeStableMessagesTimelineRows(deRows, enStable);
+    const deCompaction = deStable.result.find((row) => row.kind === "context-compaction");
+    expect(deCompaction).not.toBe(enCompaction);
+    expect(deCompaction).toMatchObject({
+      tokenCounts: { before: "45,6K", after: "12,5K" },
+    });
+
+    const deRowsAgain = deriveMessagesTimelineRows({ ...baseInput, locale: "de" });
+    const deStableAgain = computeStableMessagesTimelineRows(deRowsAgain, deStable);
+    expect(deStableAgain.result.find((row) => row.kind === "context-compaction")).toBe(
+      deCompaction,
+    );
+  });
+
   it("collapses adjacent non-failed compaction rows in the same active run", () => {
     const fixture = makeStreamingTimelineFixture();
     const last = fixture.visibleTurnItems.at(-1)!;
