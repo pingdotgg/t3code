@@ -181,8 +181,9 @@ Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has st
 Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
 steps, not on the fallback. There is one exception, decided by Braden on 2026-12-30: **a spoken yes
 to a waiting approval counts only once the sentence it is in is finished,** as "Yes honey, dinner at
-six is fine" answers someone else. A clear instruction is its own approval and still starts as the
-user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed,
+six is fine" answers someone else. That goes for every approval of a step that already waited,
+whatever the orchestrator calls it. A clear instruction for a step that nobody was asked about is
+its own approval and still starts as the user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed,
 and how often the orchestrator decides is a tuning detail for the spike. The only other place that
 detects the end of speech is the last-resort path, today's Tandem thread, which is kept unchanged.
 The pill leaves that path once a signed-in provider offers such a model or the pill is opened again,
@@ -314,11 +315,15 @@ before the handler):
   sentence and still gave the approval, so a sentence that ends with words the model has read costs
   no other question. Until then every answer has to give it again, and one that leaves it out takes
   it back; the fallback is then asked once more as the sentence ends. An answer that can't be read
-  takes it back too, and leaves its words free to approve the step later. The question stays open
+  takes it back too, and leaves its words free to approve the step later. So does a rewrite of its
+  words. The words of the yes before it stay used up. The question stays open
   meanwhile, and is all that is left when the end is never heard, the answer can't be read, or
-  Tandem falls asleep. A typed yes is finished already. "Yes", a pause long enough to end the
+  Tandem falls asleep. An approval that the model calls an instruction follows this rule too when
+  its step already waited for an answer: a "yes" is sometimes called one. A typed yes is finished
+  already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
-- **An instruction on tentative words waits** until those settle, and is dropped if they change. It
+- **An instruction on tentative words waits** until those settle, and is dropped if they change.
+  This one brings its own step, so nobody was asked about it. It
   rests on everything the model had read, and while the user goes on it also waits for the model to
   read on, so it is approved as it ended. When an answer can't be read, an instruction the user had
   gone on about goes back to being a question at once, and the next question to a model holds those
@@ -1075,8 +1080,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Main path:** a phone-call-style session on our cluster (self-hosted speech-to-text and
   orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
   about once a second while words change; bubbles run on the user's subscription.
-- **Nothing waits for the user to stop talking,** except a spoken yes, which counts once its sentence
-  is finished (Braden, 2026-12-30); decisions are live, newer words replace older
+- **Nothing waits for the user to stop talking,** except the approval of a step that already waited,
+  which counts once its sentence is finished (Braden, 2026-12-30); decisions are live, newer words replace older
   actions; the Decision Engine decides conflicts and the orchestrator acts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show

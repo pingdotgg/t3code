@@ -30,6 +30,8 @@ export interface ApprovalRecord {
     readonly read: number;
     readonly said: number;
     readonly by?: By;
+    /** The step waited for an answer already, so this one is a yes, whatever the model calls it. */
+    readonly answers?: true;
   };
   /** Once approved: when the words for it were said, so one from before Stop is known. */
   readonly said?: number;
@@ -52,6 +54,11 @@ export interface Use {
 }
 
 type Records = ReadonlyArray<ApprovalRecord>;
+type Held = ApprovalRecord["held"];
+
+/** It counts once its sentence has ended, where an instruction that brings its own step starts. */
+export const isAnswer = (held: Held) => held?.via === "spoken-yes" || held?.answers === true;
+export const isBeingSaid = ({ held }: ApprovalRecord) => held !== undefined && !isAnswer(held);
 
 export const isPending = ({ approval }: ApprovalRecord) => approval.approved === undefined;
 const stepOf = ({ action, what, to }: Step): Step => ({ action, what, to });
@@ -96,7 +103,7 @@ export const ask = (
   const changed: ApprovalRecord = {
     ...asked,
     // A yes is for the version they saw; an instruction being said is for what it ends up as.
-    ...(held?.via === "spoken-yes" ? { held } : {}),
+    ...(held !== undefined && isAnswer(held) ? { held } : {}),
     approval: { ...known.approval, ...stepOf(step), version: known.approval.version + 1 },
     versions: [...known.versions, stepOf(step)],
   };
@@ -105,7 +112,13 @@ export const ask = (
 
 /** The one the user is asked about now: the oldest, so a yes never reaches past what was shown. */
 export const asking = (records: Records) =>
-  records.find((record) => isPending(record) && record.held?.via !== "instruction");
+  records.find((record) => isPending(record) && !isBeingSaid(record));
+
+/** The steps that wait for the user's answer, or for the end of the sentence with it. */
+export const waiting = (records: Records) =>
+  records.flatMap((record) =>
+    isPending(record) && !isBeingSaid(record) ? [record.approval.id] : [],
+  );
 
 /** What clients see: the question that is open, or else what was last approved. */
 export const onBoard = (records: Records): TandemApproval | undefined =>
@@ -259,9 +272,7 @@ export const untake = (
 export const withoutReplaced = (records: Records, step: Step): Records => {
   const left = records.filter(
     (record) =>
-      record.held?.via !== "instruction" ||
-      record.approval.action !== step.action ||
-      isFor(step)(record),
+      !isBeingSaid(record) || record.approval.action !== step.action || isFor(step)(record),
   );
   return left.length === records.length ? records : left;
 };
@@ -279,13 +290,17 @@ export interface Grounds {
   readonly read?: number | undefined;
   /** They were rewritten since, so it was none. */
   readonly stale?: boolean | undefined;
+  /** For an instruction: the steps that waited already, and what it rests on as an answer to one. */
+  readonly waited?:
+    | (Pick<Grounds, "unsettled" | "read" | "stale"> & { readonly ids: ReadonlySet<string> })
+    | undefined;
 }
 
 /** An approval was given; an instruction may name the step it is for. */
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by: quoted, seen, unsettled: words, read = words, stale = false }: Grounds,
+  { said, by: quoted, seen, waited, ...rest }: Grounds,
   step?: Step,
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
@@ -294,12 +309,12 @@ export const approve = (
     via === "spoken-yes"
       ? asking(records)
       : records.findLast((one) => isPending(one) && (step === undefined || isFor(step)(one)));
-  if (record === undefined || record.held?.via === "instruction") {
-    return { records, told: undefined };
-  }
+  if (record === undefined || isBeingSaid(record)) return { records, told: undefined };
+  const answer = via === "instruction" && waited?.ids.has(record.approval.id) ? waited : undefined;
+  const { unsettled: words, read = words, stale = false } = answer ?? rest;
   if (stale) {
     return {
-      records: via === "instruction" ? records.filter((one) => one !== record) : records,
+      records: via === "instruction" && !answer ? records.filter((one) => one !== record) : records,
       told: undefined,
     };
   }
@@ -308,17 +323,16 @@ export const approve = (
   if (words === undefined || read === undefined) {
     return count(records, record, via, version, { said, by });
   }
+  const held = { via, version, words, read, said, by, ...(answer && { answers: true as const }) };
   return {
-    records: records.map((one) =>
-      one === record ? { ...record, held: { via, version, words, read, said, by } } : one,
-    ),
+    records: records.map((one) => (one === record ? { ...record, held } : one)),
     told: undefined,
   };
 };
 
 /** An instruction that was none leaves nothing to ask about; a yes that was none leaves its question. */
 const dropped = ({ held, ...asked }: ApprovalRecord): Records =>
-  held?.via === "instruction" ? [] : [asked];
+  held === undefined || isAnswer(held) ? [asked] : [];
 
 /** Nobody could read how the user went on, so what they were still saying is theirs to confirm. */
 export const unreadable = (records: Records): Records =>
@@ -338,9 +352,11 @@ export const rewritten = (records: Records, from: number): Records =>
 
 /** The model read on this far, so a yes that waits for the end counts only if it gives it again. */
 export const takeYesBack = (records: Records, read: number): Records =>
-  records.some(({ held }) => held?.via === "spoken-yes" && held.read <= read)
+  records.some(({ held }) => held !== undefined && isAnswer(held) && held.read <= read)
     ? records.flatMap((record) =>
-        record.held?.via === "spoken-yes" && record.held.read <= read ? dropped(record) : [record],
+        record.held !== undefined && isAnswer(record.held) && record.held.read <= read
+          ? dropped(record)
+          : [record],
       )
     : records;
 
@@ -365,7 +381,7 @@ export const settle = (
   for (const record of records) {
     if (record.held === undefined) continue;
     const { via, version, words, read } = record.held;
-    const end = via === "spoken-yes" ? endOf(words - 1) : undefined;
+    const end = isAnswer(record.held) ? endOf(words - 1) : undefined;
     // More may belong to an instruction, until the model read on and left it as it was.
     const whole = end !== undefined || readTo === undefined || readTo > words;
     if (typeof end === "number" ? end <= read : end === undefined && settled >= words && whole) {

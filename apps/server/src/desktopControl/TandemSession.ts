@@ -475,6 +475,12 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(worth, { id: last?.source ?? "", rev: words.rev });
       return yield* source.changed(true);
     }
+    yield* noteLeftOut(before);
+  });
+
+  /** No answer holds this yes any more, so somebody is asked about it as its sentence ends. */
+  const noteLeftOut = Effect.fnUntraced(function* (before: TandemBoardLogic.SessionState) {
+    const words = yield* Ref.get(transcript);
     const [was] = TandemBoardLogic.heldYesEnds(before);
     if (was === undefined || TandemTranscript.endOf(words, was - 1) !== "open") return;
     yield* Ref.set(leftOut, words.words[was - 1 - words.dropped]?.source);
@@ -869,7 +875,9 @@ export const make = Effect.gen(function* () {
       // Nobody is deciding on these words now, so a call may, which is told them as it joins.
       const words = yield* Ref.get(transcript);
       yield* Ref.update(unread, (all) => TandemUnread.unreadable(all, words));
-      yield* edit(TandemBoardLogic.unreadable).pipe(
+      yield* SubscriptionRef.get(state).pipe(
+        Effect.tap(edit(TandemBoardLogic.unreadable)),
+        Effect.flatMap(noteLeftOut),
         Effect.andThen(settleHeld),
         lock.withPermits(1),
       );
