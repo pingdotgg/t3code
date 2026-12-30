@@ -1657,6 +1657,49 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #68776 a child announced while the parent is idle stayed hidden until the next prompt
+  it.effect("shows a v2 child announced after a failed turn without failing its continuation", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/qoder-acp" },
+        runtime: {
+          onPrompt: emitPrompt(
+            ...claudeAccept(1),
+            u.child("build", "running", { title: "Build" }),
+            ["build", u.msg("build-work", ROOT, "build")],
+            u.idle("error", {
+              error: { message: "Earlier turn failed" },
+              background: [{ type: "session", sessionId: "build" }],
+            }),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "failed");
+      yield* emit(
+        reg.controller(),
+        u.child("late", "running", { title: "Late" }),
+        ["late", u.msg("late-work", ROOT, "late")],
+        ["late", u.read("read-late")],
+      );
+      yield* Queue.take(reg.offered);
+      const { terminal } = yield* reg.thread.turn("test prompt", reg.continuation);
+      assert.equal(terminal.status, "completed");
+      const late = reg.harness.subagents().find((s) => s.title === "Late");
+      assert.equal(late?.status, "running");
+      const awaitLateTool = (status: "running" | "completed") =>
+        reg.harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem }) =>
+            turnItem.type === "dynamic_tool" &&
+            turnItem.threadId === late?.childThreadId &&
+            turnItem.status === status,
+        );
+      yield* awaitLateTool("running");
+      yield* emit(reg.controller(), ["late", u.tool("read-late", { status: "completed" })]);
+      yield* awaitLateTool("completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #52414 claude-agent-acp 0.116 publishes each session_message on both sessions
   it.effect("completes a v2 subagent whose reply is also published on the parent session", () =>
     Effect.gen(function* () {
