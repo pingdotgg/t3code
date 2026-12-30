@@ -569,12 +569,19 @@ it.live("a load that cannot find a helper counts it among the files it imports",
 it.effect("with no engine up, a change still keeps a version a waiting run needs", () =>
   Effect.gen(function* () {
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
-    let failing = false;
+    let failing: false | "every build" | "the replacement" = false;
+    let failures = 0;
+    const emptyEngine = yield* Deferred.make<void>();
     const store = Layer.effect(
       WorkflowStore.WorkflowStore,
-      Effect.suspend(() =>
-        failing ? Effect.die(new Error("database temporarily unavailable")) : WorkflowStore.make,
-      ),
+      Effect.suspend(() => {
+        if (failing === false) return WorkflowStore.make;
+        // A failed start builds twice: the replacement, then what ran before.
+        const restoring = failures++ % 2 === 1;
+        return failing === "the replacement" && restoring
+          ? Effect.tap(WorkflowStore.make, () => Deferred.succeed(emptyEngine, undefined))
+          : Effect.die(new Error("database temporarily unavailable"));
+      }),
     );
     const { fileSystem, at, runtime } = yield* setup({
       wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
@@ -585,10 +592,20 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
       const held = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
       yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
       // The replacement and the restore both fail, so no engine is left to ask about runs.
-      failing = true;
+      failing = "every build";
       yield* fileSystem.writeFileString(at("greet.ts"), greet("hello"));
       yield* Queue.offer(changed, { _tag: "Create", path: at("greet.ts") });
       yield* waitForProblem(workflows, (text) => text?.includes("engine did not start") === true);
+      const refused = Effect.map(
+        Effect.flip(workflows.start("hold", {}, { idempotencyKey: "h2" })),
+        (error) => error.message,
+      );
+      const reason = "The workflow engine did not start: database temporarily unavailable";
+      assert.equal(yield* refused, reason);
+      // A retry has nothing to bring back, so its restore starts an engine with no workflows.
+      failing = "the replacement";
+      yield* Deferred.await(emptyEngine);
+      assert.equal(yield* refused, reason);
       yield* fileSystem.writeFileString(at("hold.ts"), greet("bye").replace('"greet"', '"bye"'));
       yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
       failing = false;
