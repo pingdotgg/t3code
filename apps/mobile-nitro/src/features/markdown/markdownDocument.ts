@@ -40,6 +40,7 @@ export interface MarkdownLinkEntry {
   readonly fontFamily?: string;
   readonly icon?: string;
   readonly iconTint?: string;
+  readonly appLink?: true;
   readonly pill?: {
     readonly label: string;
     readonly radius: number;
@@ -286,20 +287,23 @@ export const markdownLinkUrls = cached(linkUrls);
 const MAX_CACHED_LINK_ENTRIES = 2048;
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
+export function markdownAppLink(url: string, color: string, icon?: string): MarkdownLinkEntry {
+  return {
+    url,
+    color,
+    appLink: true,
+    icon: icon ?? "context-chip-icons/app-window.png",
+    ...(icon ? {} : { iconTint: color }),
+  };
+}
+
 /** One `linksJson` entry, or "" when `url` is not a file link. */
 function fileLinkEntryJson(url: string, fileColor: string): string {
   const href = normalizeMarkdownLinkDestination(url);
   const target =
     SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href) ? null : parseMarkdownFileLink(href);
   if (target === null) return "";
-  if (appLinkIcon(target.path)) {
-    return JSON.stringify({
-      url,
-      color: fileColor,
-      icon: "context-chip-icons/app-window.png",
-      iconTint: fileColor,
-    } satisfies MarkdownLinkEntry);
-  }
+  if (appLinkIcon(target.path)) return JSON.stringify(markdownAppLink(url, fileColor));
   const entry: MarkdownLinkEntry = {
     url,
     color: fileColor,

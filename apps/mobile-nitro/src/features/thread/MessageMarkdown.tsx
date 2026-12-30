@@ -103,6 +103,7 @@ import {
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   joinLinksJson,
+  markdownAppLink,
   markdownLinkUrls,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
@@ -1026,7 +1027,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       : joinLinksJson(
           props.linksJson ?? "",
           JSON.stringify(
-            Array.from(appIcons, ([url, icon]) => ({ url, icon, color: fileLinkColor(theme) })),
+            Array.from(appIcons, ([url, icon]) => markdownAppLink(url, fileLinkColor(theme), icon)),
           ),
         );
 
