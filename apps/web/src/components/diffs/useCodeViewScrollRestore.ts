@@ -42,8 +42,7 @@ const positionByScopeKey = new Map<string, SavedPosition>();
 
 // The first line under the sticky file header, from the viewer's layout: a closing sheet has
 // already removed the rows from the document.
-function topLine(viewer: Viewer): TopLine | null {
-  const scrollTop = viewer.getScrollTop();
+function topLine(viewer: Viewer, scrollTop: number): TopLine | null {
   for (const { id, instance } of viewer.getRenderedItems()) {
     const fileTop = viewer.getTopForItem(id);
     if (fileTop === undefined) return null;
@@ -111,7 +110,8 @@ export function createCodeViewScrollRestore() {
     // Development mounts detach once mid-restore, before any scroll. The offsets can differ after a
     // scroll too: the viewer corrects its own once it has measured new rows.
     if (viewerScopeKey === null || !saved || !viewer || !scrolled) return;
-    const line = topLine(viewer);
+    // Once its rows are gone, a viewer that has to read its offset again gets 0.
+    const line = topLine(viewer, viewer.getScrollTop() || saved.scrollTop);
     if (line !== null) positionByScopeKey.set(viewerScopeKey, { ...saved, line });
   };
   return {
