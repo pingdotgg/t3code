@@ -1,3 +1,4 @@
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -30,7 +32,12 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  ThreadId,
+  type ProjectId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
@@ -195,8 +202,45 @@ type McpAuthMiddleware = (
 ) => Effect.Effect<
   HttpServerResponse.HttpServerResponse,
   Types.unhandled,
-  HttpServerRequest.HttpServerRequest
+  HttpServerRequest.HttpServerRequest | Scope.Scope
 >;
+
+const isToolReply = Schema.is(
+  Schema.Struct({
+    id: McpSchema.RequestId,
+    result: Schema.Struct({ isError: Schema.optional(Schema.Literal(false)) }),
+  }),
+);
+
+// Effect omits cancelled calls from a batch and can finish a cancelled POST with an
+// empty 200 event stream. Its HTTP transport emits whole JSON-RPC messages per chunk.
+const trackToolReplies = (
+  response: HttpServerResponse.HttpServerResponse,
+  pending: Set<McpSchema.RequestId>,
+) => {
+  const record = (chunk: Uint8Array) => {
+    if (pending.size === 0) return;
+    for (const line of new TextDecoder().decode(chunk).split("\n")) {
+      if (!line) continue;
+      const data = decodeJsonText(line.startsWith("data:") ? line.slice(5) : line);
+      if (Option.isNone(data)) continue;
+      for (const reply of Array.isArray(data.value) ? data.value : [data.value]) {
+        if (isToolReply(reply)) pending.delete(reply.id);
+      }
+    }
+  };
+  const body = response.body;
+  if (body._tag === "Uint8Array") record(body.body);
+  if (body._tag !== "Stream") return response;
+  return HttpServerResponse.setBody(
+    response,
+    HttpBody.stream(
+      Stream.tap(body.stream, (chunk) => Effect.sync(() => record(chunk))),
+      body.contentType,
+      body.contentLength,
+    ),
+  );
+};
 
 const normalizeMcpHttpResponse = (
   response: HttpServerResponse.HttpServerResponse,
@@ -400,18 +444,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
+  // Sibling threads can connect together. Share the running project check, never its
+  // completed answer. Retire the shared handle after one wait so a hung CLI cannot
+  // strand every new thread in that project.
+  const projectChecks = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: FORGE_LOOKUP_WAIT,
+    lookup: (projectId: ProjectId) =>
+      Effect.cachedWithTTL(
+        Option.isSome(pullRequests)
+          ? pullRequests.value.servesProject(projectId)
+          : Effect.undefined,
+        Duration.zero,
+      ),
+  });
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
     lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
+      Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
             Effect.flatMap((thread) =>
               thread === null
                 ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
+                : Cache.get(projectChecks, thread.projectId).pipe(Effect.flatten),
             ),
             Effect.orElseSucceed(() => undefined),
           ),
@@ -527,8 +585,36 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
+    const requestScope = yield* Effect.scope;
+    const pending = new Set<McpSchema.RequestId>();
     return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...admitted,
+        afterResponseSent: (work) =>
+          Effect.withFiber((fiber) => {
+            const id = Context.getOrUndefined(
+              fiber.context,
+              McpSchema.McpRequestContext,
+            )?.requestId;
+            if (id === undefined) return Effect.void;
+            pending.add(id);
+            return Scope.addFinalizerExit(requestScope, (exit) => {
+              if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
+              const response = NodeHttpServerRequest.toServerResponse(request);
+              if (response.statusCode !== 200 || !response.writableEnded) {
+                return Effect.void;
+              }
+              // Node can still be flushing a small response when the HTTP request scope closes.
+              if (response.writableFinished) return work;
+              if (response.destroyed) return Effect.void;
+              return Effect.callback<void>((resume) => {
+                response.once("finish", () => resume(work));
+                response.once("close", () => resume(Effect.void));
+              });
+            });
+          }),
+      }),
+      Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
@@ -1305,17 +1391,18 @@ const withToolAnalytics =
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
-          declared: string | undefined,
+          failure: ToolFailures.ToolCallFailure,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result, declared);
+          const outcome = toolOutcome(result, failure.code);
           // Client credentials (no calling thread) report an unknown caller.
-          const invocation = Option.getOrUndefined(
+          const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-          )?.thread;
+          );
+          const invocation = scope?.thread;
           if (
             invocation !== undefined &&
             "errorCode" in outcome &&
@@ -1327,6 +1414,11 @@ const withToolAnalytics =
               outcome.errorCode,
               yield* Clock.currentTimeMillis,
             );
+          }
+          // Keep feedback deduplication stable. Only the invocation event gets the finer code.
+          if (failure.stage !== undefined && outcome.errorCode === "orchestration_error") {
+            const route = failure.linked || scope?.client?.linked ? "linked" : "local";
+            outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
@@ -1370,7 +1462,7 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs, _declared) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1381,20 +1473,18 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
-              const failure: { code?: string } = {};
+              const failure: ToolFailures.ToolCallFailure = {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
                   if (isInputRequired(result)) return Effect.void;
-                  const declared =
-                    failure.code ??
-                    (exit._tag === "Failure" ? exitFailureCode(exit.cause) : undefined);
+                  if (exit._tag === "Failure") failure.code ??= exitFailureCode(exit.cause);
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt, declared),
+                      record(options.tool.name, payload, result, endedAt - startedAt, failure),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,
