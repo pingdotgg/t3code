@@ -6303,6 +6303,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("keeps a fork checkout's branch off the parent when opening the parent's own PR", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const forkDir = yield* createBareRemote();
+      const parentDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", forkDir]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", parentDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["push", "upstream", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "develop"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Shared develop work"]);
+      yield* runGit(repoDir, ["push", "upstream", "develop"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "develop"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Private work, not pushed"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          pullRequest: {
+            number: 95,
+            title: "Release develop",
+            url: "https://github.com/pingdotgg/codething-mvp/pull/95",
+            baseRefName: "main",
+            headRefName: "develop",
+            state: "open",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
+            headRepositoryOwnerLogin: "pingdotgg",
+          },
+          repositoryCloneUrls: {
+            "pingdotgg/codething-mvp": { url: parentDir, sshUrl: parentDir },
+          },
+        },
+      });
+
+      const result = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "95",
+        mode: "worktree",
+      });
+      const worktreePath = result.worktreePath ?? "";
+      expect
+        .soft(
+          (yield* runGit(repoDir, [
+            "rev-parse",
+            "--abbrev-ref",
+            "develop@{upstream}",
+          ])).stdout.trim(),
+        )
+        .toBe("origin/develop");
+
+      yield* runGit(worktreePath, ["commit", "--allow-empty", "-m", "Next change"]);
+      yield* runStackedAction(manager, { cwd: worktreePath, action: "push" });
+      expect(
+        (yield* runGit(repoDir, ["--git-dir", parentDir, "log", "--format=%s", "develop"])).stdout,
+      ).not.toContain("Private work, not pushed");
+    }),
+  );
+
   it.effect("reuses an existing PR worktree and restores fork upstream tracking", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
