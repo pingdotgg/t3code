@@ -1,4 +1,10 @@
-import { SonyControlInput, SonyAudioState, SonyControlError } from "./sonyHomeTheater.ts";
+import {
+  SonyControlInput,
+  SonyAudioState,
+  SonyControlError,
+  SonyDevices,
+  SonySetupInput,
+} from "./sonyHomeTheater.ts";
 import * as AiMemory from "./aiMemory.ts";
 import {
   DoctorRunInput,
@@ -511,6 +517,7 @@ import {
 } from "./providerUsageLimits.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { TokenmaxxingInput, TokenmaxxingResult } from "./tokenmaxxing.ts";
 import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
@@ -780,6 +787,7 @@ export const WS_METHODS = {
   serverAnalyzeStorage: "server.analyzeStorage",
   portsList: "ports.list",
   portsKill: "ports.kill",
+  serverSetupSony: "server.setupSony",
   serverControlSony: "server.controlSony",
   serverManageStorage: "server.manageStorage",
   serverGetMigrationStatus: "server.getMigrationStatus",
@@ -804,6 +812,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetWrappedHistory: "server.getWrappedHistory",
+  serverTokenmaxxing: "server.tokenmaxxing",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1558,6 +1567,12 @@ const WsPortsKillRpc = Rpc.make(WS_METHODS.portsKill, {
   error: Schema.Union([ListeningPortsError, EnvironmentAuthorizationError]),
 });
 
+const WsServerSetupSonyRpc = Rpc.make(WS_METHODS.serverSetupSony, {
+  payload: SonySetupInput,
+  success: Schema.NullOr(SonyDevices),
+  error: Schema.Union([SonyControlError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
 const WsServerControlSonyRpc = Rpc.make(WS_METHODS.serverControlSony, {
   payload: SonyControlInput,
   success: SonyAudioState,
@@ -1699,6 +1714,12 @@ const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory
   payload: Schema.Struct({}),
   success: WrappedHistory,
   error: Schema.Union([EnvironmentAuthorizationError, WrappedReadError]),
+});
+
+const WsServerTokenmaxxingRpc = Rpc.make(WS_METHODS.serverTokenmaxxing, {
+  payload: TokenmaxxingInput,
+  success: TokenmaxxingResult,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -3335,6 +3356,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerAnalyzeStorageRpc,
   WsPortsListRpc,
   WsPortsKillRpc,
+  WsServerSetupSonyRpc,
   WsServerControlSonyRpc,
   WsServerManageStorageRpc,
   WsServerGetMigrationStatusRpc,
@@ -3357,6 +3379,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetWrappedHistoryRpc,
+  WsServerTokenmaxxingRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,

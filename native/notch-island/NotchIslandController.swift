@@ -30,6 +30,8 @@ final class NotchIslandController {
     private var notificationTokens: [(NotificationCenter, NSObjectProtocol)] = []
     private var eventMonitors: [Any] = []
     private var pointerPoll: Timer?
+    private var alertWork: DispatchWorkItem?
+    private var pendingAlerts: [String] = []
     private var openWork: DispatchWorkItem?
     private var closeWork: DispatchWorkItem?
     private var relayoutWork: DispatchWorkItem?
@@ -59,12 +61,23 @@ final class NotchIslandController {
             self?.closeChat()
             self?.collapse()
         }
-        model.onSony = { [weak self] sony, action in
-            guard let self, self.model.snapshot.sony == sony, !sony.busy else { return }
-            self.emitter.emit([
-                "type": "sony", "action": action,
-                "environmentId": sony.environmentId, "expectedAddress": sony.expectedAddress,
-            ])
+        model.onMediaMode = { [weak self] mode in self?.setMediaMode(mode) }
+        model.onSony = { [weak self] sony, action, address in
+            guard let self, self.model.snapshot.sony == sony, !sony.busy || action == "mac" else { return }
+            var message: [String: Any] = [
+                "type": "sony", "action": action, "environmentId": sony.environmentId,
+                "expectedAddress": sony.expectedAddress as Any? ?? NSNull(),
+            ]
+            if let address {
+                guard let setup = sony.setup else { return }
+                if action == "select" {
+                    guard setup.devices.contains(where: { $0.address == address }) else { return }
+                } else {
+                    guard action == "manual", NotchIslandSony.isPrivateAddress(address) else { return }
+                }
+                message["address"] = address
+            }
+            self.emitter.emit(message)
         }
         model.onOpenApp = { [weak self] in
             self?.emitter.emit(["type": "island-open-app"])
@@ -91,6 +104,18 @@ final class NotchIslandController {
             guard let id = draft.beginSend() else { return }
             event["requestId"] = id
             self.emitter.emit(event)
+        }
+        model.onAnswer = { [weak self] threadId, request, selections, attemptId in
+            guard let self, let current = self.model.chat, current.canOperate,
+                  current.threadId == threadId, self.model.chatThreadId == threadId,
+                  current.userInput == request, !self.model.isSuppressed else { return }
+            let answers: [[String: Any]] = request.questions.map { question in
+                ["questionId": question.id, "values": selections[question.id] ?? []]
+            }
+            self.emitter.emit([
+                "type": "island-chat-answer", "threadId": threadId,
+                "requestId": request.requestId, "attemptId": attemptId, "selections": answers,
+            ])
         }
         model.onResolveApproval = { [weak self] requestId, allow in
             guard let self, let threadId = self.model.chatThreadId else { return }
@@ -158,7 +183,12 @@ final class NotchIslandController {
         if let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return event }
             let handled = MainActor.assumeIsolated {
-                guard let self, self.model.isChatDocked else { return false }
+                guard let self else { return false }
+                if self.model.mediaMode == .address {
+                    self.setMediaMode(.automatic)
+                    return true
+                }
+                guard self.model.isChatDocked else { return false }
                 self.closeChat()
                 return true
             }
@@ -166,14 +196,15 @@ final class NotchIslandController {
         }) {
             eventMonitors.append(escape)
         }
-        // A press anywhere else closes a docked chat, as it would a menu. Presses
+        // A press anywhere else closes the active editor, as it would a menu. Presses
         // in the helper's own panels never reach a global monitor.
         if let outside = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown],
             handler: { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.model.isChatDocked else { return }
-                    self.closeChat()
+                    guard let self else { return }
+                    if self.model.isChatDocked { self.closeChat() }
+                    else if self.model.mediaMode == .address { self.collapse() }
                 }
             }
         ) {
@@ -185,6 +216,7 @@ final class NotchIslandController {
     }
 
     func stop() {
+        clearAlert()
         openWork?.cancel()
         closeWork?.cancel()
         relayoutWork?.cancel()
@@ -209,6 +241,8 @@ final class NotchIslandController {
     // MARK: - Chat
 
     private func openChat(threadId: String) {
+        clearAlert()
+        if model.mediaMode == .address { setMediaMode(.automatic) }
         if model.chatThreadId != threadId { model.chat = nil }
         model.chatThreadId = threadId
         emitter.emit(["type": "island-chat-open", "threadId": threadId])
@@ -265,15 +299,79 @@ final class NotchIslandController {
         refreshInteraction()
     }
 
+    private func setMediaMode(_ mode: NotchIslandModel.MediaMode) {
+        guard mode != model.mediaMode else { return }
+        model.mediaMode = mode
+        if mode == .address {
+            closeWork?.cancel()
+            closeWork = nil
+            panel?.allowsKey = true
+            panel?.makeKey()
+        } else if !model.isChatDocked {
+            releaseIslandKeyboard()
+        }
+        refreshInteraction()
+    }
+
     private func releaseIslandKeyboard() {
         guard let panel, panel.allowsKey else { return }
         panel.allowsKey = false
         panel.resignKey()
     }
 
+    private func clearAlert() {
+        pendingAlerts.removeAll()
+        alertWork?.cancel()
+        alertWork = nil
+        if model.alertThreadId != nil { model.alertThreadId = nil }
+    }
+
+    private func updateAlert(previous: [NotchIslandSnapshot.Row]) {
+        guard !model.isExpanded, !model.isSuppressed else { return }
+        let rows = model.snapshot.attentionRows
+        pendingAlerts.removeAll { id in !rows.contains { $0.id == id } }
+        let incoming = rows.filter { row in
+            !previous.contains { $0.id == row.id && $0.state == row.state && $0.attentionId == row.attentionId }
+        }
+        // A second request must not swap the click target under the pointer.
+        for row in incoming where !pendingAlerts.contains(row.id) {
+            pendingAlerts.append(row.id)
+        }
+        if model.alertRow != nil, !incoming.contains(where: { $0.id == model.alertThreadId }) { return }
+        showNextAlert()
+    }
+
+    private func showNextAlert() {
+        alertWork?.cancel()
+        guard let next = pendingAlerts.first else { clearAlert(); return }
+        openWork?.cancel()
+        openWork = nil
+        model.alertThreadId = next
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.pendingAlerts.first == next else { return }
+                self.pendingAlerts.removeFirst()
+                self.showNextAlert()
+                self.refreshInteraction()
+            }
+        }
+        alertWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
     func apply(snapshot: NotchIslandSnapshot) {
         guard snapshot != model.snapshot else { return }
+        if model.snapshot.mediaControls == false, snapshot.mediaControls == true {
+            IslandMediaAccess.request()
+        }
+        let previous = model.snapshot.attentionRows
+        let targetChanged = model.snapshot.sony?.expectedAddress != snapshot.sony?.expectedAddress
+        if model.snapshot.sony?.environmentId != snapshot.sony?.environmentId ||
+            (model.mediaMode != .mac && (targetChanged || snapshot.sony?.setup == nil)) {
+            setMediaMode(.automatic)
+        }
         model.snapshot = snapshot
+        updateAlert(previous: previous)
         if model.expandedParentId != nil && model.expandedParent == nil {
             model.expandedParentId = nil
         }
@@ -392,7 +490,10 @@ final class NotchIslandController {
         model.isSuppressed = suppressed
         // A hidden island cannot hold a chat.
         if suppressed, model.isChatDocked { closeChat() }
-        if suppressed { collapse() }
+        if suppressed {
+            clearAlert()
+            collapse()
+        }
         refreshInteraction()
     }
 
@@ -430,9 +531,9 @@ final class NotchIslandController {
         adjustPointerPolling()
         guard panel?.isVisible == true else { return }
         let point = NSEvent.mouseLocation
-        // A docked chat stays open while the pointer is elsewhere, so there is
+        // An editor stays open while the pointer is elsewhere, so there is
         // time to read and type; it closes on Escape or a press outside.
-        if model.isChatDocked {
+        if model.isChatDocked || model.mediaMode == .address {
             openWork?.cancel()
             openWork = nil
             closeWork?.cancel()
@@ -474,6 +575,7 @@ final class NotchIslandController {
     }
 
     private func showList() {
+        clearAlert()
         openWork = nil
         model.isExpanded = true
         // A light tick on the trackpad, so opening feels physical.
@@ -485,7 +587,9 @@ final class NotchIslandController {
     private func collapse() {
         openWork?.cancel()
         openWork = nil
+        closeWork?.cancel()
         closeWork = nil
+        if model.mediaMode == .address { setMediaMode(.automatic) }
         guard model.isExpanded else { return }
         model.expandedParentId = nil
         model.isExpanded = false

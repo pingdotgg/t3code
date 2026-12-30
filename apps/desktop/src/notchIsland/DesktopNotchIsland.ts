@@ -56,7 +56,8 @@ function labels() {
     steer: m(msg("Steer")),
     sendFailed: m(msg("Failed to send message.")),
     mediaIdle: m(msg("Now Playing")),
-    mediaPermission: m(msg("Allow media keys in Privacy & Security → Accessibility")),
+    mediaPosition: m(msg("Playback position")),
+    mediaPermission: m(msg("Allow AK Code in Accessibility")),
     mediaPrevious: m(msg("Previous track")),
     mediaNext: m(msg("Next track")),
     mediaPlay: m(msg("Play")),
@@ -166,7 +167,7 @@ export const layer = Layer.effect(
         Stream.splitLines,
         Stream.runForEach((line) =>
           Effect.gen(function* () {
-            const command = parseIslandCommand(line, active);
+            const command = parseIslandCommand(line, active, snapshot?.sony);
             if (!command) return;
             if (command.type === "ready") {
               delay = 1000;
@@ -178,13 +179,6 @@ export const layer = Layer.effect(
             }
             if (command.type === "open") active = command.threadId;
             if (command.type === "close" || command.type === "popout") active = null;
-            if (
-              command.type === "sony" &&
-              (snapshot?.sony?.environmentId !== command.environmentId ||
-                snapshot.sony.expectedAddress !== command.expectedAddress ||
-                snapshot.sony.busy)
-            )
-              return;
             if ("threadId" in command || command.type === "close" || command.type === "sony")
               yield* notify(command);
           }),

@@ -1,9 +1,32 @@
-import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { mSource } from "gt-i18n";
-import { buildNotchIslandSnapshot, islandItems } from "./notchIsland.ts";
+import {
+  buildNotchIslandSnapshot,
+  islandAnswer,
+  islandItems,
+  islandUserInput,
+  sonyIslandEnvironment,
+} from "./notchIsland.ts";
 import { presentThreadShell } from "./state/models.ts";
 import { v2Now, v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
+
+it("offers local Sony setup while a pinned remote is offline and restores it on reconnect", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const live = new Set([local]);
+  expect(sonyIslandEnvironment(remote, local, live)).toBe(local);
+  expect(sonyIslandEnvironment(remote, null, live)).toBeNull();
+  live.add(remote);
+  expect(sonyIslandEnvironment(remote, local, live)).toBe(remote);
+  expect(sonyIslandEnvironment(null, local, live)).toBe(local);
+});
 
 it("counts work beyond the island's four rows and routes approvals by environment", () => {
   const local = EnvironmentId.make("local");
@@ -53,6 +76,11 @@ it("keeps a delegated agent's approval under its idle parent and preserves each 
   const reviewer = presentThreadShell(remote, {
     ...v2ThreadShell,
     id: ThreadId.make("reviewer"),
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("approval"),
+      kind: "command",
+      createdAt: v2Now,
+    },
     lineage: { rootThreadId: id, parentThreadId: id, relationshipToParent: "subagent" },
   });
   const snapshot = buildNotchIslandSnapshot(
@@ -71,7 +99,7 @@ it("keeps a delegated agent's approval under its idle parent and preserves each 
         subagentState: "approval",
         subagents: [
           { threadId: "remote:same", depth: 1, state: "idle" },
-          { threadId: "remote:reviewer", depth: 2, state: "approval" },
+          { threadId: "remote:reviewer", depth: 2, state: "approval", attentionId: "approval" },
         ],
       },
     ],
@@ -116,6 +144,71 @@ it("keeps settled families, cached hosts and quota stops out of the active rows 
   expect(current).toMatchObject({ working: 1, failed: 1, lead: "working" });
   expect(current.rows.map((row) => row.threadId)).toEqual(["local:current", "local:failure"]);
   expect(snapshot("2026-06-21T12:00:00.000Z").working).toBe(2);
+});
+
+it("answers only the current option questions and preserves provider values and selection order", () => {
+  const options = [
+    { label: "First", description: "Default", value: " a " },
+    { label: "Second", description: "Alternate" },
+  ];
+  const question = {
+    id: "mode",
+    header: "Mode",
+    question: "Which mode?",
+    multiSelect: false,
+    options,
+  };
+  const request = {
+    requestId: RuntimeRequestId.make("choose"),
+    responseCapability: "message" as const,
+    dismissible: true,
+    createdAt: "2026-06-20T12:00:00.000Z",
+    questions: [
+      question,
+      { ...question, id: "targets", multiSelect: true, required: true, minSelections: 2 },
+      { ...question, id: "extra", required: false },
+    ],
+  };
+  const command = {
+    type: "answer" as const,
+    requestId: request.requestId,
+    threadId: "local:child",
+    attemptId: "attempt",
+    selections: [
+      { questionId: "mode", values: [" a "] },
+      { questionId: "targets", values: ["Second", " a "] },
+      { questionId: "extra", values: [] },
+    ],
+  };
+  expect(islandUserInput(request)?.questions).toMatchObject([
+    { allowsEmpty: false, options: [{ value: " a " }, { value: "Second" }] },
+    { allowsEmpty: false, minSelections: 2 },
+    { allowsEmpty: true },
+  ]);
+  expect(islandAnswer(request, command)).toEqual({
+    requestId: "choose",
+    answers: { mode: " a ", targets: ["Second", " a "] },
+  });
+  expect(islandAnswer(request, { ...command, requestId: "expired" })).toBeNull();
+  expect(islandAnswer(undefined, command)).toBeNull();
+  expect(islandAnswer({ ...request, responseCapability: "not_resumable" }, command)).toBeNull();
+  expect(islandUserInput({ ...request, questions: [{ ...question, options: [] }] })).toBeNull();
+  for (const [index, selection] of [
+    [0, { questionId: "mode", values: ["First"] }],
+    [0, { questionId: "mode", values: [" a ", "Second"] }],
+    [0, { questionId: "mode", values: [] }],
+    [1, { questionId: "targets", values: ["Second"] }],
+    [1, { questionId: "targets", values: ["Second", "Second"] }],
+    [2, { questionId: "extra", values: ["unknown"] }],
+    [2, { questionId: "mode", values: [] }],
+  ] as const) {
+    expect(
+      islandAnswer(request, {
+        ...command,
+        selections: command.selections.map((current, i) => (i === index ? selection : current)),
+      }),
+    ).toBeNull();
+  }
 });
 
 it("shows a tool target and reveals readable output without the transport payload", () => {

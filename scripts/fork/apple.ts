@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import islandSources from "../../native/notch-island/sources.json" with { type: "json" };
 import { ReleaseError, run } from "./run.ts";
 
 type Arch = "arm64" | "x64";
@@ -159,9 +160,6 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
       [`CARGO_TARGET_${target.toUpperCase()}_RUSTFLAGS`]: `-Clink-arg=--target=${cpu}-apple-macos${deployment} -Clink-arg=-fuse-ld=lld`,
     },
   };
-  const islandSources = (yield* fs.readDirectory(path.join(root, "native/notch-island")))
-    .filter((name) => name.endsWith(".swift"))
-    .map((name) => path.join(root, "native/notch-island", name));
   for (const [binary, deploymentTarget, sources] of [
     [
       "t3-apple-speech",
@@ -172,7 +170,11 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
         "native/apple-speech/AppleSpeechEngine.swift",
       ],
     ],
-    ["ak-notch-island", "13.0", islandSources],
+    [
+      "ak-notch-island",
+      "13.0",
+      islandSources.map((name) => path.join(root, "native/notch-island", name)),
+    ],
   ] as const) {
     yield* run(
       "swiftc",

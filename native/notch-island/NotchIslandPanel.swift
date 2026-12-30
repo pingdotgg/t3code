@@ -3,7 +3,7 @@
 import AppKit
 import SwiftUI
 
-/// A borderless, never-key panel above the menu bar on every Space, including
+/// A borderless, nonactivating panel above the menu bar on every Space, including
 /// beside fullscreen apps. It starts click-through; the controller lets the
 /// pointer in only while it is over the island itself.
 final class NotchIslandPanel: NSPanel {
@@ -32,7 +32,7 @@ final class NotchIslandPanel: NSPanel {
         animationBehavior = .none
     }
 
-    /// True only while a chat is docked: its composer needs the keyboard.
+    /// Only a docked chat or an explicitly opened address editor needs the keyboard.
     /// The panel is nonactivating, so typing never brings AK Code forward.
     var allowsKey = false
 

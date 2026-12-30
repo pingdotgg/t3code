@@ -23,7 +23,16 @@ struct NotchIslandChatView: View {
                     toggle: model.onToggleItem
                 )
                 .id(chat.threadId)
-                if let approval = chat.approval {
+                if chat.canOperate, let request = chat.userInput {
+                    NotchIslandQuestionCard(
+                        request: request,
+                        labels: model.labels,
+                        result: chat.answerResult,
+                        reduceMotion: model.reduceMotion,
+                        submit: { model.onAnswer(chat.threadId, request, $0, $1) }
+                    )
+                    .id(request.requestId)
+                } else if chat.canOperate, let approval = chat.approval {
                     NotchIslandApprovalCard(
                         approval: approval,
                         labels: model.labels,
@@ -726,6 +735,139 @@ private struct NotchIslandShimmer: ViewModifier {
                 }
             )
             .task(id: active) { swept = active }
+    }
+}
+
+@available(macOS 13.0, *)
+private struct NotchIslandQuestionCard: View {
+    typealias Question = NotchIslandChat.UserInput.Question
+
+    let request: NotchIslandChat.UserInput
+    let labels: NotchIslandLabels
+    let result: NotchIslandChat.SendResult?
+    let reduceMotion: Bool
+    let submit: ([String: [String]], String) -> Void
+    @State private var selections: [String: [String]] = [:]
+    @State private var attempt: String?
+    @State private var failed = false
+
+    private var pendingAttempt: String? {
+        attempt == result?.requestId ? nil : attempt
+    }
+
+    private var complete: Bool {
+        request.questions.allSatisfy { question in
+            let count = selections[question.id]?.count ?? 0
+            return count == 0 ? question.allowsEmpty : count >= question.minSelections
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(request.questions) { question in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(verbatim: question.question)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(NotchIslandPalette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                if question.minSelections > 1 {
+                                    Text("\(selections[question.id]?.count ?? 0) / \(question.minSelections)+")
+                                        .font(.system(size: 12).monospacedDigit())
+                                        .foregroundStyle(NotchIslandPalette.muted)
+                                }
+                            }
+                            ForEach(question.options, id: \.value) { choice in
+                                option(choice, for: question)
+                            }
+                        }
+                    }
+                }
+                .padding(.trailing, 6)
+            }
+            .disabled(attempt != nil)
+            HStack(spacing: 8) {
+                if failed {
+                    Text(labels.sendFailed)
+                        .font(.system(size: 12))
+                        .foregroundStyle(NotchIslandPalette.status(.failed))
+                }
+                Spacer(minLength: 0)
+                if let attempt {
+                    if result?.requestId == attempt && result?.accepted == true {
+                        Image(systemName: "checkmark").foregroundStyle(NotchIslandPalette.success)
+                    } else {
+                        NotchIslandSpinner(size: 13, reduceMotion: reduceMotion)
+                    }
+                }
+                Button(labels.send) {
+                    guard attempt == nil, complete else { return }
+                    let id = UUID().uuidString
+                    attempt = id
+                    failed = false
+                    submit(selections, id)
+                }
+                .buttonStyle(NotchIslandPrimaryButtonStyle())
+                .disabled(attempt != nil || !complete)
+                .opacity(attempt != nil || !complete ? 0.5 : 1)
+            }
+        }
+        .onChange(of: result) { receipt in
+            guard let receipt, receipt.requestId == attempt, !receipt.accepted else { return }
+            attempt = nil
+            failed = true
+        }
+        .task(id: pendingAttempt) {
+            guard let id = pendingAttempt else { return }
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, attempt == id else { return }
+            attempt = nil
+            failed = true
+        }
+        .padding(10)
+        .frame(height: 218)
+        .background(RoundedRectangle(cornerRadius: 12).fill(NotchIslandPalette.wash))
+    }
+
+    private func option(_ choice: Question.Choice, for question: Question) -> some View {
+        let values = selections[question.id] ?? []
+        let selected = values.contains(choice.value)
+        let symbol = question.multiSelect
+            ? (selected ? "checkmark.square.fill" : "square")
+            : (selected ? "largecircle.fill.circle" : "circle")
+        return Button {
+            failed = false
+            if selected && (question.multiSelect || question.allowsEmpty) {
+                selections[question.id] = values.filter { $0 != choice.value }
+            } else {
+                selections[question.id] = question.multiSelect ? values + [choice.value] : [choice.value]
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol)
+                    .foregroundStyle(selected ? NotchIslandPalette.status(.input) : NotchIslandPalette.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: choice.label).foregroundStyle(NotchIslandPalette.ink)
+                    if !choice.description.isEmpty && choice.description != choice.label {
+                        Text(verbatim: choice.description).foregroundStyle(NotchIslandPalette.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 12))
+            .padding(7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(
+                selected ? NotchIslandPalette.info.opacity(0.18) : NotchIslandPalette.wash
+            ))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchIslandPressStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

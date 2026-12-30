@@ -1,7 +1,9 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopNotchIslandChat,
+  DesktopNotchIslandChatCommand,
   DesktopNotchIslandRow,
   DesktopNotchIslandSnapshot,
 } from "@t3tools/contracts/ipc";
@@ -16,9 +18,27 @@ import { visibilityParentKey } from "./state/threadTagFilter.ts";
 import type { EnvironmentThreadShell, EnvironmentProject } from "./state/models.ts";
 import { effectiveSnoozed } from "./state/threadSettled.ts";
 import { resolveThreadListRowStatus, hasUnseenCompletion } from "./state/threadStatus.ts";
-import { approvalTextParts, type ThreadPendingApproval } from "./state/threadRequests.ts";
+import {
+  approvalTextParts,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+} from "./state/threadRequests.ts";
+import {
+  buildPendingUserInputAnswers,
+  normalizeSelectedOptionValues,
+  resolvePendingUserInputAnswer,
+} from "./state/pendingUserInput.ts";
 
 type RowState = DesktopNotchIslandRow["state"];
+
+export function sonyIslandEnvironment(
+  selected: EnvironmentId | null,
+  local: EnvironmentId | null,
+  live: ReadonlySet<EnvironmentId>,
+) {
+  if (selected && live.has(selected)) return selected;
+  return local && live.has(local) ? local : null;
+}
 
 function rowState(thread: EnvironmentThreadShell): RowState {
   // The sidebar rolls these up. The notch shows the actual child that needs attention.
@@ -148,6 +168,9 @@ export function buildNotchIslandSnapshot(
   }
   const row = ({ thread, state }: IslandThread) => ({
     threadId: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    ...(thread.source.pendingRuntimeRequest
+      ? { attentionId: thread.source.pendingRuntimeRequest.id }
+      : {}),
     title: thread.title.slice(0, 240),
     project:
       projects
@@ -287,6 +310,75 @@ export function islandItems(
     }
   }
   return result.slice(-24);
+}
+
+// Mirror only complete option cards. Text drafts and rich previews need the full chat.
+export function islandUserInput(
+  request: ThreadPendingUserInput | undefined,
+): DesktopNotchIslandChat["userInput"] {
+  if (!request || request.responseCapability === "not_resumable") return null;
+  const { questions, requestId } = request;
+  if (questions.length === 0 || questions.length > 8) return null;
+  const ids = new Set<string>();
+  const result = [];
+  let remaining = 12000;
+  for (const question of questions) {
+    const { id, options, multiSelect } = question;
+    if (
+      ids.has(id) ||
+      question.initialAnswer !== undefined ||
+      !options.length ||
+      options.length > 32 ||
+      options.some((option) => option.preview)
+    )
+      return null;
+    ids.add(id);
+    remaining -= id.length + question.question.length;
+    const choices = options.map(({ label, description, value }) => ({
+      label,
+      description,
+      value: value ?? label.trim(),
+    }));
+    for (const choice of choices) {
+      remaining -= choice.label.length + choice.description.length + choice.value.length;
+    }
+    if (remaining < 0 || new Set(choices.map((choice) => choice.value)).size !== choices.length)
+      return null;
+    result.push({
+      id,
+      question: question.question,
+      multiSelect,
+      allowsEmpty:
+        question.required === false || resolvePendingUserInputAnswer(question, {}) !== null,
+      minSelections: multiSelect ? (question.minSelections ?? 1) : 1,
+      options: choices,
+    });
+  }
+  return { requestId, questions: result };
+}
+
+export function islandAnswer(
+  request: ThreadPendingUserInput | undefined,
+  command: Extract<DesktopNotchIslandChatCommand, { type: "answer" }>,
+) {
+  if (!request || command.requestId !== request.requestId || !islandUserInput(request)) return null;
+  if (command.selections.length !== request.questions.length) return null;
+  const drafts = [];
+  for (const [index, question] of request.questions.entries()) {
+    const selection = command.selections[index];
+    if (!selection || selection.questionId !== question.id) return null;
+    const values = normalizeSelectedOptionValues(question, selection.values);
+    if (
+      values.length !== selection.values.length ||
+      values.some((value, i) => value !== selection.values[i]) ||
+      (!question.multiSelect && values.length > 1) ||
+      (values.length > 0 && values.length < (question.minSelections ?? 1))
+    )
+      return null;
+    drafts.push([question.id, { selectedOptionValues: values }] as const);
+  }
+  const answers = buildPendingUserInputAnswers(request.questions, Object.fromEntries(drafts));
+  return answers && { requestId: request.requestId, answers };
 }
 
 // Leave decisions with special options or details too large for the card in the full chat.

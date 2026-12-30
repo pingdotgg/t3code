@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
+import islandSources from "../../../native/notch-island/sources.json" with { type: "json" };
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The Swift compiler targets the actual host; this script has no Effect runtime.
 const hostArch = process.arch;
@@ -21,9 +22,7 @@ if (hostPlatform === "darwin") {
   ];
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
   const root = NodeURL.fileURLToPath(new URL("../../../native/notch-island/", import.meta.url));
-  const sources = NodeFS.readdirSync(root)
-    .filter((file) => file.endsWith(".swift"))
-    .map((file) => NodePath.resolve(root, file));
+  const sources = islandSources.map((file) => NodePath.resolve(root, file));
   const output = values.output ?? NodePath.resolve(root, "build", values.arch, "ak-notch-island");
   let current = false;
   try {
@@ -31,6 +30,7 @@ if (hostPlatform === "darwin") {
       NodeFS.statSync(output).mtimeMs >=
       Math.max(
         ...sources.map((source) => NodeFS.statSync(source).mtimeMs),
+        NodeFS.statSync(NodePath.join(root, "sources.json")).mtimeMs,
         NodeFS.statSync(NodeURL.fileURLToPath(import.meta.url)).mtimeMs,
       );
   } catch {}

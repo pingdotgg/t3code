@@ -122,9 +122,25 @@ On **Usage → Tokens** or **Cost**, web and desktop default to **Lines** for co
 
 ### Sony home theater
 
-In **Settings → System → Performance**, enter the speaker’s private IPv4 address and enable control on a trusted network. The selected host connects over unencrypted HTTP. Refresh to see the controls your speaker supports. On a Mac, you can also show these controls in the notch. Disable the integration to forget the address.
+Open the Mac notch and choose **Find speakers**. Select a speaker on the same trusted network. AK Code remembers it. If the speaker is missing, choose **IPv4** to enter its private address directly. You can change the address or choose **Disable** there to forget it.
 
-![Sony home theater](./docs/screenshots/ak-dark-sony.png)
+Switch between **Mac** and **Sony** above the thread list. Playback, mute, volume, subwoofer and rear speaker controls appear when the current speaker and input support them.
+
+The same setup is available in **Settings → System → Performance** on desktop, web and mobile. The selected AK Code host talks to the speaker over unencrypted HTTP. Only connect on trusted networks.
+
+![Sony playback and volume controls for a discovered speaker](./docs/screenshots/ak-dark-sony-playback.png)
+
+### Tokenmaxxing
+
+To share your own usage with [Tokenmaxxing](https://github.com/851-labs/tokenmaxxing), sign in with `tokenmaxxing login` on **one** AK Code host. An existing CLI login works. The other machines only need to be connected to AK Code and allow usage access.
+
+1. In **Usage → Tokens** or **Cost**, select the machines, providers and whole days to include.
+2. Expand **Tokenmaxxing**, choose the signed-in machine and select **Link CLI account**. This requires permission to maintain that host.
+3. Check the account, date range, totals and model names. **Sync now** publishes the combined daily token counts and costs by agent and model to Tokenmaxxing. AK Code skips unsupported providers and counts shared log folders once.
+
+Use the same reporting machine and include all your sources each time. Turn off overlapping CLI syncs. A second device can double-count usage, and a local sync can replace combined totals. The CLI credential stays on the reporting host. AK Code sends no prompts, chat logs, file paths or source machine names to Tokenmaxxing. **Unlink** removes the connection in AK Code and leaves the CLI session and any published data in place.
+
+![Preview of combined usage from three machines before syncing to Tokenmaxxing](./docs/screenshots/ak-dark-tokenmaxxing.png)
 
 ### Storage analysis
 
@@ -366,7 +382,11 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 
 Enable **Notch island** in **Settings → General → Desktop**. Click a thread to read and reply inside the notch. Expand **Subagents** to open a child chat. Choose **Open in AK Code** or **Pop out** for a larger view. Settled and snoozed chats stay out of the list, and quota limits no longer appear as failures. **Queue** sends a follow-up after the current run. **Steer** gives the active run new instructions when the provider supports it. Provider-managed subagents are read-only.
 
-Turn on **Notch media controls** to control Music, Spotify and the system output volume from the expanded notch. This option is off by default. If macOS asks, allow playback control under **Privacy & Security → Automation**.
+When a thread needs an answer or approval, a short alert appears at the notch. Click it to open the thread. You can select a suggested answer and send it directly from the notch, or open the full thread for more context.
+
+Choose **Mac** in the notch or turn on **Notch media controls** in Settings. The player uses controls adapted from [Boring Notch](https://github.com/TheBoredTeam/boring.notch). Adjust system volume, play or pause, and skip tracks. Album art and the timeline depend on what the current player shares with macOS.
+
+If macOS needs permission to send media keys, approve the Accessibility request. **Allow AK Code in Accessibility** opens the correct pane in System Settings. You can still adjust system volume while playback permission is pending.
 
 ![Desktop settings with the optional media controls enabled in a simulated Mac profile](./docs/screenshots/ak-notch-settings.png)
 
@@ -500,7 +520,9 @@ node scripts/fork/rebrand-akcode.ts --resolve-conflicts
 
 ## Upstream Attribution & License
 
-AK Code is built on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, Inc. Source code is licensed under the [MIT License](./LICENSE).
+AK Code is built on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, Inc. The original T3 Code source is covered by the [MIT License](./LICENSE).
+
+The separate macOS notch helper includes [Boring Notch media controls](https://github.com/TheBoredTeam/boring.notch/tree/b7611bbf32c627a3427408fc142486900d71a23f) and is distributed under [GPLv3](./native/notch-island/COPYING). The helper’s source, [credits and rebuild instructions](./native/notch-island/LICENSE) ship in the macOS app under `Contents/Resources/notch-island/source`.
 
 Additional features are adapted under the MIT License with attribution from:
 

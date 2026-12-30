@@ -2,7 +2,12 @@
 
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { islandItems, islandApproval } from "@t3tools/client-runtime/notch-island";
+import {
+  islandAnswer,
+  islandApproval,
+  islandItems,
+  islandUserInput,
+} from "@t3tools/client-runtime/notch-island";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
@@ -20,6 +25,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
+import { getClientSettings, isClientSettingsHydrated } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -134,11 +140,18 @@ function OpenChat({
     selectSteerRunId,
   );
   const approval = canOperate ? islandApproval(requests?.approvals[0]) : null;
+  const userInput =
+    canOperate && !approval && !shell.source.pendingRuntimeRequest?.userOnly
+      ? islandUserInput(requests?.userInputs[0])
+      : null;
+  const [answerResult, setAnswerResult] = useState<SendResult | null>(null);
+  const answering = useRef(new Set<string>());
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const start = useAtomCommand(threadEnvironment.startTurn);
   const stop = useAtomCommand(threadEnvironment.interruptTurn);
   const respond = useAtomCommand(threadEnvironment.respondToApproval);
-  const send = async (command: Extract<DesktopNotchIslandChatCommand, { type: "send" }>) => {
+  const answer = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
+  const readOperableThread = () => {
     const current = readThreadShell(thread);
     if (
       !current ||
@@ -147,10 +160,15 @@ function OpenChat({
       isProviderNativeSubagentThread(current.source) ||
       appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom).has(threadKey(thread)) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      !command.text.trim()
-    ) {
-      return false;
-    }
+      !isClientSettingsHydrated() ||
+      getClientSettings().broadcastMode
+    )
+      return null;
+    return current;
+  };
+  const send = async (command: Extract<DesktopNotchIslandChatCommand, { type: "send" }>) => {
+    const current = readOperableThread();
+    if (!current || !command.text.trim()) return false;
     const expectsActiveTurn = command.dispatchMode !== "start";
     if (expectsActiveTurn !== threadRuntimeIsActive(current.runtime)) return false;
     if (command.dispatchMode === "steer") {
@@ -191,10 +209,41 @@ function OpenChat({
       );
       return;
     }
-    if (!canOperate || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    if (command.type === "stop") void stop({ environmentId, input: { threadId } });
-    const pending = requests?.approvals[0];
-    if (command.type === "approval" && pending && command.requestId === approval?.requestId) {
+    const current = readOperableThread();
+    if (!canOperate || !current) return;
+    if (command.type === "stop") {
+      void stop({ environmentId, input: { threadId } });
+      return;
+    }
+    if (command.type !== "answer" && command.type !== "approval") return;
+    const latestRequests = appAtomRegistry.get(
+      environmentThreadDetails.pendingRequestsAtom(thread),
+    );
+    const pending = latestRequests?.approvals[0];
+    if (command.type === "answer") {
+      const { requestId, attemptId } = command;
+      const response =
+        userInput?.requestId === requestId &&
+        !current.source.pendingRuntimeRequest?.userOnly &&
+        !islandApproval(pending)
+          ? islandAnswer(latestRequests?.userInputs[0], command)
+          : null;
+      if (!response || answering.current.has(requestId)) {
+        setAnswerResult({ requestId: attemptId, accepted: false });
+        return;
+      }
+      answering.current.add(requestId);
+      void answer({ environmentId, input: { threadId, ...response } }).then((result) => {
+        answering.current.delete(requestId);
+        setAnswerResult({ requestId: attemptId, accepted: result._tag === "Success" });
+      });
+      return;
+    }
+    if (
+      pending &&
+      command.requestId === approval?.requestId &&
+      command.requestId === islandApproval(pending)?.requestId
+    ) {
       void respond({
         environmentId,
         input: { threadId, requestId: pending.requestId, decision: command.decision },
@@ -213,6 +262,8 @@ function OpenChat({
       working,
       steerRunId: steerRunId === shell.runtime?.activeRunId ? steerRunId : null,
       sendResult,
+      answerResult,
+      userInput,
       items: islandItems(items, expanded, m, working),
       approval,
       canOperate,

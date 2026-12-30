@@ -1580,7 +1580,22 @@ export function createServerEnvironmentAtoms<R, E>(
       ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere")),
   );
 
+  const tokenmaxxing = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:tokenmaxxing",
+    tag: WS_METHODS.serverTokenmaxxing,
+  });
+  const tokenmaxxingReporters = Atom.family(
+    (hosts: readonly { environmentId: EnvironmentId; label: string; isConnected: boolean }[]) =>
+      Atom.make((get) =>
+        hosts.filter(
+          (host) => host.isConnected && get(tokenmaxxing.permissionAtom(host.environmentId)),
+        ),
+      ),
+  );
+
   return {
+    tokenmaxxing,
+    tokenmaxxingReporters,
     configValueAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -1863,6 +1878,10 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshIntervalMs: 2_000,
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverListProgressTasks>) =>
         request(WS_METHODS.serverListProgressTasks, input).pipe(Effect.timeout("4 seconds")),
+    }),
+    setupSony: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:setup-sony",
+      tag: WS_METHODS.serverSetupSony,
     }),
     controlSony: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:control-sony",

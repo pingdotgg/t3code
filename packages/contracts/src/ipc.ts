@@ -1,5 +1,10 @@
 import * as Schema from "effect/Schema";
-import { SonyAction, SonySpeakerAddress } from "./sonyHomeTheater.ts";
+import {
+  SonyAction,
+  SonySpeakerAddress,
+  SonyDevices,
+  SonyPlaybackAction,
+} from "./sonyHomeTheater.ts";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1215,6 +1220,7 @@ const NotchRowState = Schema.Literals([
 ]);
 const notchRowFields = {
   threadId: Schema.NonEmptyString,
+  attentionId: Schema.optionalKey(Schema.NonEmptyString),
   title: Schema.String,
   project: Schema.NullOr(Schema.String),
   state: NotchRowState,
@@ -1242,7 +1248,23 @@ export const DesktopNotchIslandSnapshot = Schema.Struct({
   sony: Schema.optionalKey(
     Schema.Struct({
       environmentId: EnvironmentId,
-      expectedAddress: SonySpeakerAddress,
+      expectedAddress: Schema.NullOr(SonySpeakerAddress),
+      pinned: Schema.Boolean,
+      setup: Schema.NullOr(
+        Schema.Struct({
+          find: Schema.String,
+          devices: SonyDevices,
+          empty: Schema.NullOr(Schema.String),
+          field: Schema.String,
+          hint: Schema.String,
+          invalid: Schema.String,
+          enable: Schema.String,
+          disable: Schema.String,
+        }),
+      ),
+      playback: Schema.Array(
+        Schema.Struct({ action: SonyPlaybackAction, label: Schema.String }),
+      ).check(Schema.isMaxLength(4)),
       title: Schema.String,
       refresh: Schema.String,
       busy: Schema.Boolean,
@@ -1266,14 +1288,43 @@ export const DesktopNotchIslandSnapshot = Schema.Struct({
   ),
 });
 export type DesktopNotchIslandSnapshot = typeof DesktopNotchIslandSnapshot.Type;
+const NotchChatReceipt = Schema.NullOr(
+  Schema.Struct({ requestId: Schema.NonEmptyString, accepted: Schema.Boolean }),
+);
+export const DesktopNotchIslandSelections = Schema.Array(
+  Schema.Struct({
+    questionId: Schema.NonEmptyString,
+    values: Schema.Array(Schema.String).check(Schema.isMaxLength(32)),
+  }),
+).check(Schema.isMinLength(1), Schema.isMaxLength(8));
 export const DesktopNotchIslandChat = Schema.Struct({
   threadId: Schema.NonEmptyString,
   title: Schema.String,
   working: Schema.Boolean,
   canOperate: Schema.Boolean,
   steerRunId: Schema.NullOr(Schema.NonEmptyString),
-  sendResult: Schema.NullOr(
-    Schema.Struct({ requestId: Schema.NonEmptyString, accepted: Schema.Boolean }),
+  sendResult: NotchChatReceipt,
+  answerResult: NotchChatReceipt,
+  userInput: Schema.NullOr(
+    Schema.Struct({
+      requestId: Schema.NonEmptyString,
+      questions: Schema.Array(
+        Schema.Struct({
+          id: Schema.NonEmptyString,
+          question: Schema.NonEmptyString,
+          multiSelect: Schema.Boolean,
+          allowsEmpty: Schema.Boolean,
+          minSelections: Schema.Int,
+          options: Schema.Array(
+            Schema.Struct({
+              label: Schema.NonEmptyString,
+              description: Schema.String,
+              value: Schema.String,
+            }),
+          ).check(Schema.isMinLength(1), Schema.isMaxLength(32)),
+        }),
+      ).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+    }),
   ),
   items: Schema.Array(
     Schema.Struct({
@@ -1294,12 +1345,21 @@ export const DesktopNotchIslandChat = Schema.Struct({
   ),
 });
 export type DesktopNotchIslandChat = typeof DesktopNotchIslandChat.Type;
+const sonyIslandTarget = {
+  type: Schema.Literal("sony"),
+  environmentId: EnvironmentId,
+  expectedAddress: Schema.NullOr(SonySpeakerAddress),
+};
 export const DesktopNotchIslandChatCommand = Schema.Union([
   Schema.Struct({
-    type: Schema.Literal("sony"),
-    environmentId: EnvironmentId,
-    expectedAddress: SonySpeakerAddress,
-    action: SonyAction,
+    ...sonyIslandTarget,
+    action: Schema.Literals(["select", "manual"]),
+    address: SonySpeakerAddress,
+  }),
+  Schema.Struct({
+    ...sonyIslandTarget,
+    action: Schema.Union([SonyAction, Schema.Literals(["discover", "disable", "mac", "activate"])]),
+    address: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({ type: Schema.Literal("close") }),
   Schema.Struct({
@@ -1321,6 +1381,13 @@ export const DesktopNotchIslandChatCommand = Schema.Union([
     open: Schema.Boolean,
   }),
   Schema.Struct({
+    type: Schema.Literal("answer"),
+    threadId: Schema.NonEmptyString,
+    requestId: Schema.NonEmptyString,
+    attemptId: Schema.NonEmptyString,
+    selections: DesktopNotchIslandSelections,
+  }),
+  Schema.Struct({
     type: Schema.Literal("approval"),
     threadId: Schema.NonEmptyString,
     requestId: Schema.NonEmptyString,
@@ -1328,6 +1395,33 @@ export const DesktopNotchIslandChatCommand = Schema.Union([
   }),
 ]);
 export type DesktopNotchIslandChatCommand = typeof DesktopNotchIslandChatCommand.Type;
+
+export function acceptsSonyIslandCommand(
+  sony: DesktopNotchIslandSnapshot["sony"],
+  command: Extract<DesktopNotchIslandChatCommand, { type: "sony" }>,
+) {
+  if (
+    !sony ||
+    command.environmentId !== sony.environmentId ||
+    command.expectedAddress !== sony.expectedAddress
+  )
+    return false;
+  const { action } = command;
+  if (action === "mac") return true;
+  if (sony.busy) return false;
+  if (action === "discover" || action === "manual") return sony.setup !== null;
+  if (action === "select")
+    return sony.setup?.devices.some(({ address }) => address === command.address) ?? false;
+  if (!sony.expectedAddress) return false;
+  if (action === "disable") return sony.setup !== null;
+  return (
+    action === "activate" ||
+    action === "refresh" ||
+    action === sony.mute?.action ||
+    sony.playback.some((control) => action === control.action) ||
+    sony.levels.some((level) => action === level.down || action === level.up)
+  );
+}
 
 export const DesktopThreadNotificationTarget = Schema.Struct({
   id: Schema.String.check(Schema.isUUID(4)),

@@ -50,6 +50,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverClearStorageAnalysis]: AuthSettingsWriteScope,
   [WS_METHODS.serverAnalyzeStorage]: AuthFilesystemReadScope,
   [WS_METHODS.portsKill]: AuthTerminalOperateScope,
+  [WS_METHODS.serverSetupSony]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverControlSony]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverManageStorage]: AuthTerminalOperateScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,
@@ -60,6 +61,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverInstallLinuxDesktopLauncher]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverInstallHeadlessRuntime]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverConfigureShellProgress]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverTokenmaxxing]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverDismissProgressTask]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
@@ -183,6 +185,8 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.serverCancelStorageAnalysis
   )
     return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  if (method === WS_METHODS.serverSetupSony)
+    return [AuthEnvironmentMaintainScope, AuthSettingsWriteScope];
   if (method === WS_METHODS.serverClearStorageAnalysis)
     return [AuthSettingsWriteScope, AuthFilesystemReadScope, AuthOrchestrationReadScope];
   if (method === WS_METHODS.sessionImportImport)

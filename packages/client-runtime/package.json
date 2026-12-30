@@ -245,6 +245,7 @@
     "./state/limitHistory": "./src/state/limitHistory.ts",
     "./state/usageRange": "./src/state/usageRange.ts",
     "./state/usage": "./src/state/usage.ts",
+    "./state/tokenmaxxing": "./src/state/tokenmaxxing.ts",
     "./state/usage-selection": "./src/state/usageSelection.ts",
     "./state/usage-progress": "./src/state/usageProgress.ts",
     "./state/server": "./src/state/server.ts",

@@ -57,6 +57,7 @@ import {
   useRefreshLimits,
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
+import { Tokenmaxxing } from "./Tokenmaxxing.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
@@ -461,6 +462,16 @@ export function UsageScreen() {
         );
       }
     }
+    if (canReadDiagnostics)
+      add(
+        "tokenmaxxing",
+        <Tokenmaxxing
+          environments={environments}
+          selectedEnvironments={selectedEnvironments}
+          hiddenProviders={hiddenProviders}
+          window={window}
+        />,
+      );
   }
 
   const [rows] = useState(

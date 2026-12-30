@@ -67,6 +67,7 @@ import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { Tokenmaxxing } from "./Tokenmaxxing";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -499,6 +500,14 @@ function UsageScreen(props: {
                         ) : null}
                       </UsageUpdating>
                     </>
+                  )}
+                  {canReadDiagnostics && (
+                    <Tokenmaxxing
+                      environments={environments}
+                      selectedEnvironments={selectedEnvironments}
+                      hiddenProviders={hiddenProviders}
+                      window={window}
+                    />
                   )}
                 </>
               )}

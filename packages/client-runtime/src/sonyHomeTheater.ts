@@ -4,6 +4,8 @@ import {
   sonyLevels,
   type SonyAction,
   type SonyAudioState,
+  type SonyDevices,
+  type SonySetupInput,
 } from "@t3tools/contracts/sonyHomeTheater";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -13,19 +15,27 @@ import type { createServerEnvironmentAtoms } from "./state/server.ts";
 
 type Server = Pick<
   ReturnType<typeof createServerEnvironmentAtoms>,
-  "controlSony" | "updateSettings"
+  "controlSony" | "setupSony" | "settingsValueAtom"
 >;
 interface PanelState {
   address: string | null;
   audio: SonyAudioState | null;
   error: string | null;
   busy: boolean;
+  devices: SonyDevices | null;
 }
 
-const idle = { address: null, audio: null, error: null, busy: false };
+const idle = { devices: null, address: null, audio: null, error: null, busy: false };
 export const sonyPanelAtom = Atom.family((_id: EnvironmentId | null) =>
   Atom.make<PanelState>(idle),
 );
+
+const playbackLabels = {
+  previous: msg("Previous track"),
+  play: msg("Play"),
+  pause: msg("Pause"),
+  next: msg("Next track"),
+};
 
 const channels = {
   subwoofer: msg("Subwoofer"),
@@ -42,50 +52,96 @@ export function sonyPanel(
   m: M,
 ) {
   const atom = sonyPanelAtom(environmentId);
-  const { audio, error, busy } = current.address === address ? current : idle;
-  const begin = () => {
-    if (registry.get(atom).busy || !registry.get(server.controlSony.permissionAtom(environmentId)))
-      return false;
-    registry.set(atom, { address, audio, error: null, busy: true });
-    return true;
-  };
-  async function configure(value: string | null) {
-    const next = value?.trim() ?? null;
-    if ((next !== null && !isSonySpeakerAddress(next)) || !begin()) return;
-    const result = await runAtomCommand(
-      registry,
-      server.updateSettings,
-      {
-        environmentId,
-        input: { patch: { sonySpeakerAddress: next } },
-      },
-      { reportFailure: false },
-    );
-    registry.set(
-      atom,
-      result._tag === "Success"
-        ? idle
-        : { address, audio, busy: false, error: atomCommandFailureMessage(result, m) },
-    );
+  const state = current.address === address ? current : idle;
+  const { audio, error, busy, devices } = state;
+  const configured = () =>
+    registry.get(server.settingsValueAtom(environmentId))?.sonySpeakerAddress;
+  const allowed = () => registry.get(server.controlSony.permissionAtom(environmentId));
+  const canSetup = () => registry.get(server.setupSony.permissionAtom(environmentId));
+
+  function begin() {
+    if (registry.get(atom) !== current || busy || configured() !== address || !allowed()) return;
+    const pending = { ...state, address, error: null, busy: true };
+    registry.set(atom, pending);
+    return pending;
   }
-  async function run(action: SonyAction | null) {
-    if (!action || !address || !begin()) return;
+
+  async function control(action: SonyAction, target: string, pending: PanelState) {
     const result = await runAtomCommand(
       registry,
       server.controlSony,
-      {
-        environmentId,
-        input: { expectedAddress: address, action },
-      },
+      { environmentId, input: { expectedAddress: target, action } },
       { reportFailure: false },
     );
+    if (registry.get(atom) !== pending) return;
+    const base = { ...pending, address: target, busy: false };
     registry.set(
       atom,
-      result._tag === "Success"
-        ? { address, audio: result.value, busy: false, error: null }
-        : { address, audio: null, busy: false, error: atomCommandFailureMessage(result, m) },
+      !allowed()
+        ? idle
+        : result._tag === "Success"
+          ? { ...base, audio: result.value }
+          : { ...base, audio: null, error: atomCommandFailureMessage(result, m) },
     );
   }
+
+  function run(action: SonyAction | null) {
+    if (!action || !address) return;
+    const pending = begin();
+    if (pending) return control(action, address, pending);
+  }
+
+  async function setup(input: SonySetupInput, onConfigured?: () => void) {
+    if (!canSetup()) return;
+    const pending = begin();
+    if (!pending) return;
+    const result = await runAtomCommand(
+      registry,
+      server.setupSony,
+      { environmentId, input },
+      { reportFailure: false },
+    );
+    if (registry.get(atom) !== pending) return;
+    if (!canSetup() || !allowed()) {
+      registry.set(atom, idle);
+      return;
+    }
+    if (result._tag !== "Success") {
+      registry.set(atom, { ...state, address, error: atomCommandFailureMessage(result, m) });
+      return;
+    }
+    if (input.action === "discover") {
+      registry.set(
+        atom,
+        configured() === address ? { ...state, address, devices: result.value, error: null } : idle,
+      );
+      return;
+    }
+    const next = input.address;
+    // The settings subscription may publish before or after the write acknowledgement.
+    if (configured() !== address && configured() !== next) {
+      registry.set(atom, idle);
+      return;
+    }
+    onConfigured?.();
+    if (next) {
+      const refreshing = { ...idle, address: next, busy: true };
+      registry.set(atom, refreshing);
+      await control("refresh", next, refreshing);
+    } else {
+      registry.set(atom, idle);
+    }
+  }
+
+  function configure(value: string | null, onConfigured?: () => void) {
+    const next = value?.trim() ?? null;
+    if (next !== null && !isSonySpeakerAddress(next)) return;
+    return setup({ action: "configure", expectedAddress: address, address: next }, onConfigured);
+  }
+  const playback = (audio?.playback ?? []).map((action) => ({
+    action,
+    label: m(playbackLabels[action]),
+  }));
   const levels = audio
     ? sonyLevels(audio).map(({ channel, ...level }) => ({
         ...level,
@@ -113,7 +169,12 @@ export function sonyPanel(
     enable: m(msg("Enable")),
     disable: m(msg("Disable")),
     refresh: m(msg("Refresh")),
-    status: audio?.standby ? m(msg("Standby")) : null,
+    status: audio?.standby ? m(msg("Standby")) : (audio?.track ?? null),
+    playback,
+    find: m(msg("Find speakers")),
+    empty: devices?.length === 0 ? m(msg("No speakers found")) : null,
+    devices: devices ?? [],
+    discover: () => setup({ action: "discover", expectedAddress: address }),
     levels,
     mute,
     error,

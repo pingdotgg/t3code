@@ -34,6 +34,8 @@ enum NotchIslandPresence: Equatable {
     /// The notch plus an ear either side: the AK Code mark, and the status icon
     /// and count. A notch shows it at rest too, with a count of 0.
     case compact
+    /// A temporary, clickable request below the camera housing.
+    case alert
     /// Open under the pointer.
     case expanded
     /// One chat, open in the island until it is closed.
@@ -71,6 +73,8 @@ enum NotchIslandGeometry {
     /// Room either side of the notch for the closed island's icon and count.
     static let earWidth: CGFloat = 40
     static let expandedWidth: CGFloat = 440
+    static let alertWidth: CGFloat = 346
+    static let alertHeight: CGFloat = 56
     /// A chat docked in the island: wider than the list so lines of text read well.
     static let chatWidth: CGFloat = 500
     static let chatContentHeight: CGFloat = 440
@@ -83,8 +87,8 @@ enum NotchIslandGeometry {
     static let emptyHeight: CGFloat = 44
     static let rowHeight: CGFloat = 46
     static let sectionLabelHeight: CGFloat = 26
-    static let mediaHeight: CGFloat = 56
-    static let sonyHeight: CGFloat = 64
+    static let mediaHeight: CGFloat = 112
+    static let sonyHeight: CGFloat = 32
     static let maxListHeight: CGFloat = 356
     /// Outline radii. The ears flare outward past the body into the bezel.
     static let closedEarRadius: CGFloat = 6
@@ -166,11 +170,13 @@ enum NotchIslandGeometry {
         hasActivity: Bool,
         isExpanded: Bool,
         isSuppressed: Bool,
-        isChatDocked: Bool = false
+        isChatDocked: Bool = false,
+        hasAlert: Bool = false
     ) -> NotchIslandPresence {
         if isSuppressed { return .hidden }
         if isChatDocked { return .chat }
         if isExpanded { return .expanded }
+        if hasAlert { return .alert }
         // A notch always shows its ears, so the count is there to glance at
         // even at 0; a pill with nothing to say stays out of the menu bar.
         return hasActivity || kind == .notch ? .compact : .hidden
@@ -178,7 +184,7 @@ enum NotchIslandGeometry {
 
     static func listHeight(_ list: NotchIslandListShape) -> CGFloat {
         let rows = max(0, min(list.rows, maxRows))
-        guard rows > 0 else { return emptyHeight }
+        guard rows > 0 else { return list.mediaControls || list.sonyControls ? 0 : emptyHeight }
         let labels = CGFloat(max(1, min(list.sections, rows))) * sectionLabelHeight
         return min(maxListHeight, labels + CGFloat(rows + list.subagents) * rowHeight)
     }
@@ -199,6 +205,8 @@ enum NotchIslandGeometry {
             return notch
         case .compact:
             return CGSize(width: notch.width + earWidth * 2, height: notch.height)
+        case .alert:
+            return CGSize(width: max(alertWidth, notch.width + earWidth * 2), height: notch.height + alertHeight)
         case .expanded:
             return CGSize(
                 width: max(expandedWidth, notch.width + earWidth * 2),
@@ -216,7 +224,8 @@ enum NotchIslandGeometry {
     /// has none, so an idle pill never opens on its own.
     static func hoverZone(presence: NotchIslandPresence, island: CGRect) -> CGRect {
         switch presence {
-        case .hidden:
+        case .hidden, .alert:
+            // An alert must stay under the pointer until clicked or timed out.
             return .null
         case .compact:
             return island.insetBy(dx: -6, dy: -4)

@@ -87,8 +87,7 @@ struct NotchIslandView: View {
         let presence = model.presence
         let size = model.islandSize
         let chat = presence == .chat
-        // Open in either form: the list under the pointer, or one chat.
-        let expanded = presence == .expanded || chat
+        let expanded = presence == .expanded || presence == .alert || chat
         let reduceMotion = model.reduceMotion
         let shape = NotchIslandShape(
             earRadius: expanded ? NotchIslandGeometry.openEarRadius : NotchIslandGeometry.closedEarRadius,
@@ -106,7 +105,7 @@ struct NotchIslandView: View {
                     .frame(width: compactWidth)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                    .opacity(presence == .compact ? 1 : 0)
+                    .opacity(presence == .compact || presence == .alert ? 1 : 0)
                     .animation(
                         NotchIslandMotion.respectingReduceMotion(
                             expanded ? NotchIslandMotion.earsOut : NotchIslandMotion.earsIn,
@@ -115,7 +114,11 @@ struct NotchIslandView: View {
                         value: presence
                     )
 
-                if chat {
+                if presence == .alert, let row = model.alertRow {
+                    NotchIslandAlert(model: model, row: row)
+                        .frame(width: size.width, height: size.height)
+                        .transition(.identity)
+                } else if chat {
                     VStack(spacing: 0) {
                         NotchIslandChatTopRow(model: model)
                             .notchStagger(0, reduceMotion: reduceMotion)
@@ -142,18 +145,21 @@ struct NotchIslandView: View {
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                             .notchStagger(0, reduceMotion: reduceMotion)
-                        NotchIslandSidebarContent(model: model)
-                            .frame(height: NotchIslandGeometry.listHeight(model.listShape))
-                            .padding(.top, NotchIslandGeometry.contentTop)
+                            .padding(.bottom, NotchIslandGeometry.contentTop)
+                        // Keep playback buttons under the pointer as chats arrive or finish.
                         if let sony = model.snapshot.sony {
-                            NotchIslandSonyView(sony: sony, send: model.onSony)
-                                .frame(height: NotchIslandGeometry.sonyHeight)
-                                .notchStagger(2, reduceMotion: reduceMotion)
-                        }
-                        if model.snapshot.mediaControls == true {
+                            NotchIslandSonyView(model: model, sony: sony, reduceMotion: reduceMotion)
+                                .id(sony.environmentId)
+                                .notchStagger(1, reduceMotion: reduceMotion)
+                        } else if model.snapshot.mediaControls == true {
                             NotchIslandMediaView(labels: model.labels, reduceMotion: reduceMotion)
                                 .frame(height: NotchIslandGeometry.mediaHeight)
-                                .notchStagger(2, reduceMotion: reduceMotion)
+                                .notchStagger(1, reduceMotion: reduceMotion)
+                        }
+                        let listHeight = NotchIslandGeometry.listHeight(model.listShape)
+                        if listHeight > 0 {
+                            NotchIslandSidebarContent(model: model)
+                                .frame(height: listHeight)
                         }
                     }
                     .padding(.bottom, NotchIslandGeometry.bottomPadding)
@@ -180,13 +186,21 @@ struct NotchIslandView: View {
                         Color.clear.frame(height: model.notchSize.height).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(model.leadRow?.title ?? model.labels.chats)
+                    .accessibilityLabel(model.leadRow?.title ?? model.idleAudioLabel ?? model.labels.chats)
                 }
             }
             .clipShape(shape)
             // A tight, dark shadow only when open: a wide soft one reads as a grey
             // haze and makes the black look washed out.
             .shadow(color: .black.opacity(expanded ? 0.45 : 0), radius: 12, y: 4)
+            .overlay {
+                if (presence == .alert || presence == .compact), model.snapshot.lead == .needsYou {
+                    NotchIslandGlow(shape: shape, pulse: presence == .alert && !reduceMotion)
+                        .id(model.alertThreadId)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .opacity(presence == .hidden ? 0 : 1)
             Spacer(minLength: 0)
         }

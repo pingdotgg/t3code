@@ -25,6 +25,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
+import islandSources from "../native/notch-island/sources.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import {
@@ -1032,6 +1033,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/resources/notch-island",
+  "!apps/desktop/resources/notch-island/**/*",
   "!apps/desktop/prod-resources/notch-island",
   "!apps/desktop/prod-resources/notch-island/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -1169,9 +1172,22 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   "hyprland-capture/t3-hyprland-snap-shot",
   "browser-secret/t3-browser-secret",
 ] as const;
+const notchIslandSourceFiles = [
+  "LICENSE",
+  "NOTICE",
+  "apps/desktop/scripts/build-notch-island.mjs",
+  "scripts/fork/apple.ts",
+  ...["COPYING", "LICENSE", "sources.json", ...islandSources].map(
+    (file) => `native/notch-island/${file}`,
+  ),
+];
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
-  { from: "apps/desktop/prod-resources/notch-island", to: "notch-island" },
+  {
+    from: "apps/desktop/prod-resources/notch-island",
+    to: "notch-island",
+    filter: ["ak-notch-island", ...notchIslandSourceFiles.map((file) => `source/${file}`)],
+  },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2690,6 +2706,49 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
       ),
       { label: `build macOS ${directory} helper`, verbose: input.verbose },
     );
+  }
+});
+
+class InvalidNotchIslandSourceError extends Schema.TaggedError<InvalidNotchIslandSourceError>()(
+  "InvalidNotchIslandSourceError",
+  { path: Schema.String },
+) {
+  override get message() {
+    return `Expected a regular, non-symlinked notch island file at ${this.path}`;
+  }
+}
+
+export const stageNotchIslandSource = Effect.fn("stageNotchIslandSource")(function* (
+  repoRoot: string,
+  stageProdResourcesDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const island = path.join(yield* fs.realPath(stageProdResourcesDir), "notch-island");
+  const executable = path.join(island, "ak-notch-island");
+  // Legacy fork builds omit this executable. Never merge a prebuilt source tree into ours.
+  if (!(yield* fs.exists(executable))) return;
+  if (
+    (yield* fs.realPath(executable)) !== executable ||
+    (yield* fs.stat(executable)).type !== "File"
+  ) {
+    return yield* new InvalidNotchIslandSourceError({ path: executable });
+  }
+  for (const name of islandSources) {
+    if (!/^[\w-]+\.swift$/.test(name))
+      return yield* new InvalidNotchIslandSourceError({ path: name });
+  }
+  const source = path.join(island, "source");
+  yield* fs.makeDirectory(source);
+  const root = yield* fs.realPath(repoRoot);
+  for (const file of notchIslandSourceFiles) {
+    const input = path.join(root, file);
+    if ((yield* fs.realPath(input)) !== input || (yield* fs.stat(input)).type !== "File") {
+      return yield* new InvalidNotchIslandSourceError({ path: input });
+    }
+    const output = path.join(source, file);
+    yield* fs.makeDirectory(path.dirname(output), { recursive: true });
+    yield* fs.copyFile(input, output);
   }
 });
 
@@ -4423,6 +4482,7 @@ export const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnloc
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  if (options.platform === "mac") yield* stageNotchIslandSource(repoRoot, stageProdResourcesDir);
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed

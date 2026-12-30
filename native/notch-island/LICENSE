@@ -1,3 +1,46 @@
+AK Code Notch Island
+
+The combined ak-notch-island executable is free software. You can redistribute
+it and modify it under the GNU General Public License version 3 as published
+by the Free Software Foundation. See COPYING for the full terms.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See sections 15 and 16 of COPYING for details.
+
+Media controls
+
+On 2026-12-30, AK Code adapted the Boring Notch SwiftUI media controls in
+BoringMediaControls.swift for Mac playback and Sony speakers, adding macOS 13
+support, Reduce Motion, accessible sliders and local artwork. The original
+GPLv3 sources at revision
+b7611bbf32c627a3427408fc142486900d71a23f are available here.
+
+  NotchHomeView.swift, created by Hugo Persson on 2024-08-18 and modified
+  by Harsh Vardhan Goswami, Richard Kunkli and Mustafa Ramadan
+  https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/components/Notch/NotchHomeView.swift
+
+  HoverButton.swift, created by Kraigo on 2024-09-04
+  https://github.com/TheBoredTeam/boring.notch/blob/b7611bbf32c627a3427408fc142486900d71a23f/boringNotch/components/HoverButton.swift
+
+Rebuilding the standalone helper
+
+The macOS app includes the source tree in Contents/Resources/notch-island/source.
+Copy that directory to a writable location. From the root of the copy or the
+repository, run this command on macOS with Node.js 24 and Xcode installed.
+
+  node apps/desktop/scripts/build-notch-island.mjs --arch universal --output ./ak-notch-island
+
+For a single architecture, replace universal with arm64 or x64. The script
+uses xcrun, swiftc and lipo and targets macOS 13 or later. No Electron build
+or npm install is required. The fork's cross-compiler flags are also included
+in scripts/fork/apple.ts for reference.
+
+Original MIT-licensed portions
+
+The following terms apply to the original T3 Code and Synara portions
+(https://github.com/Emanuele-web04/synara).
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

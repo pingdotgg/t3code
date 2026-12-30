@@ -353,6 +353,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as Tokenmaxxing from "./Tokenmaxxing.ts";
 import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -3550,6 +3551,7 @@ const layerWsRpc = (
               );
         const usage = yield* UsageService.UsageService;
         const wrapped = yield* WrappedService.WrappedService;
+        const tokenmaxxing = yield* Tokenmaxxing.Tokenmaxxing;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
@@ -4570,6 +4572,7 @@ const layerWsRpc = (
           [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),
           [WS_METHODS.portsList]: (input) => ports.list(input),
           [WS_METHODS.portsKill]: (input) => ports.killPort(input),
+          [WS_METHODS.serverSetupSony]: (input) => sony.setup(input),
           [WS_METHODS.serverControlSony]: (input) => sony.control(input),
           [WS_METHODS.serverManageStorage]: (input) => hostStorage.manage(input),
           [WS_METHODS.serverGetMigrationStatus]: () => migration.getStatus,
@@ -4598,6 +4601,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
+          [WS_METHODS.serverTokenmaxxing]: (input) => tokenmaxxing.run(input),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
@@ -5422,6 +5426,7 @@ export const layer = Layer.unwrap(
     const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
+    const tokenmaxxing = yield* Tokenmaxxing.Tokenmaxxing;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issueAutoFix = yield* IssueAutoFixService.IssueAutoFixService;
     const issues = yield* IssueService.IssueService;
@@ -5463,7 +5468,12 @@ export const layer = Layer.unwrap(
                   providerMaintenanceRunner,
                 ),
               ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(NpmRelease.NpmRelease, npmRelease),
+                  Layer.succeed(Tokenmaxxing.Tokenmaxxing, tokenmaxxing),
+                ),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               Layer.provide(Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
@@ -5512,4 +5522,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(Layer.merge(NpmRelease.layer, Tokenmaxxing.layer)));

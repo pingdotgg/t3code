@@ -19,7 +19,31 @@ export const SonySpeakerAddress = Schema.String.check(
 );
 export const isSonySpeakerAddress = Schema.is(SonySpeakerAddress);
 
+export const SonyDevices = Schema.Array(
+  Schema.Struct({
+    address: SonySpeakerAddress,
+    name: Schema.NonEmptyString.check(Schema.isMaxLength(64)),
+  }),
+).check(Schema.isMaxLength(16));
+export type SonyDevices = typeof SonyDevices.Type;
+export const SonySetupInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("discover"),
+    expectedAddress: Schema.NullOr(SonySpeakerAddress),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("configure"),
+    expectedAddress: Schema.NullOr(SonySpeakerAddress),
+    address: Schema.NullOr(SonySpeakerAddress),
+  }),
+]);
+export type SonySetupInput = typeof SonySetupInput.Type;
+
+const playbackActions = ["previous", "play", "pause", "next"] as const;
+export const SonyPlaybackAction = Schema.Literals(playbackActions);
+export const isSonyPlaybackAction = Schema.is(SonyPlaybackAction);
 export const SonyAction = Schema.Literals([
+  ...playbackActions,
   "refresh",
   "subwooferDown",
   "subwooferUp",
@@ -41,6 +65,8 @@ const Level = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
 const Volume = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 export const SonyAudioState = Schema.Struct({
   standby: Schema.Boolean,
+  track: Schema.optionalKey(Schema.NullOr(Schema.String.check(Schema.isMaxLength(160)))),
+  playback: Schema.optionalKey(Schema.Array(SonyPlaybackAction).check(Schema.isMaxLength(4))),
   subwoofer: Schema.NullOr(Level),
   rear: Schema.NullOr(Level),
   volume: Schema.NullOr(Volume),

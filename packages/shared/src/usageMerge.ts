@@ -328,6 +328,25 @@ function ownedContribution(
   };
 }
 
+/** Kept separate from totals so daily exports and the dashboard pick the same scan. */
+export function usageContributions(current: readonly EnvironmentUsage[]) {
+  const sourceKey = sourceIdentity(
+    current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
+  );
+  const claims = claimSources(current, sourceKey);
+  return {
+    duplicates: claims.duplicates,
+    forEnvironment: (environment: EnvironmentUsage) =>
+      ownedContribution(
+        environment,
+        claims.ownerScanByFingerprint,
+        claims.supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+        claims.sessionsByFingerprint,
+        sourceKey,
+      ),
+  };
+}
+
 function bucketTokens(bucket: UsageBucket): number {
   // reasoningTokens is a subset of outputTokens and must not be added again.
   return (
@@ -471,17 +490,7 @@ export function mergeUsage(
     }
   }
 
-  const sourceKey = sourceIdentity(
-    current.flatMap((environment) =>
-      environment.summary.sources.map((source) => source.fingerprint),
-    ),
-  );
-  const {
-    ownerScanByFingerprint,
-    supplementalBucketsByEnvironment,
-    sessionsByFingerprint,
-    duplicates,
-  } = claimSources(current, sourceKey);
+  const { forEnvironment, duplicates } = usageContributions(current);
 
   let costUsd = 0;
   let uncachedInputTokens = 0;
@@ -534,13 +543,7 @@ export function mergeUsage(
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
-      environment,
-      ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
-      sessionsByFingerprint,
-      sourceKey,
-    );
+    const { buckets, sessionsByProvider } = forEnvironment(environment);
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {

@@ -1,0 +1,17 @@
+[
+  "BoringMediaControls.swift",
+  "NotchIslandAlert.swift",
+  "NotchIslandChatView.swift",
+  "NotchIslandCommandListener.swift",
+  "NotchIslandContent.swift",
+  "NotchIslandController.swift",
+  "NotchIslandGeometry.swift",
+  "NotchIslandMediaView.swift",
+  "NotchIslandModel.swift",
+  "NotchIslandPanel.swift",
+  "NotchIslandShape.swift",
+  "NotchIslandSonyView.swift",
+  "NotchIslandView.swift",
+  "ParentProcessMonitor.swift",
+  "main.swift"
+]

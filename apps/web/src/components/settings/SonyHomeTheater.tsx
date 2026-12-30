@@ -1,20 +1,33 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { sonyPanel, sonyPanelAtom } from "@t3tools/client-runtime/sony-home-theater";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isSonySpeakerAddress } from "@t3tools/contracts/sonyHomeTheater";
 import { useGT, useMessages } from "gt-react";
-import { MinusIcon, PlusIcon, SpeakerIcon } from "lucide-react";
+import {
+  MinusIcon,
+  PlusIcon,
+  SpeakerIcon,
+  PauseIcon,
+  PlayIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+} from "lucide-react";
 import { useContext, useState } from "react";
 import { useDesktopTools } from "../../desktopTools";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+
+const transportIcons = {
+  previous: SkipBackIcon,
+  next: SkipForwardIcon,
+  play: PlayIcon,
+  pause: PauseIcon,
+};
 
 export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentId }) {
   const m = useMessages();
@@ -26,7 +39,7 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
     (s) => s?.sonySpeakerAddress,
   );
   const canControl = useAtomValue(serverEnvironment.controlSony.permissionAtom(environmentId));
-  const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canConfigure = useAtomValue(serverEnvironment.setupSony.permissionAtom(environmentId));
   const state = useAtomValue(sonyPanelAtom(environmentId));
   const [draft, setDraft] = useState("");
   const { island } = useDesktopTools();
@@ -39,12 +52,62 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
   const notchTitle = gt`Show Sony controls in the notch`;
   return (
     <SettingsSection {...setting("sony-home-theater")} icon={<SpeakerIcon className="size-4" />}>
+      {canConfigure && (
+        <>
+          <SettingsRow
+            title={gt`Devices`}
+            description={panel.empty}
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={panel.busy}
+                onClick={() => void panel.discover()}
+              >
+                {panel.find}
+              </Button>
+            }
+          />
+          {panel.devices.map((device) => (
+            <SettingsRow
+              key={device.address}
+              title={device.name}
+              description={device.address}
+              control={
+                <Button
+                  size="sm"
+                  disabled={panel.busy || device.address === address}
+                  onClick={() => void panel.configure(device.address)}
+                >
+                  {panel.enable}
+                </Button>
+              }
+            />
+          ))}
+        </>
+      )}
       {address ? (
         <SettingsRow
           title={address}
           description={panel.status}
           control={
             <div className="flex flex-wrap items-center gap-2">
+              {panel.playback.map(({ action, label }) => {
+                const Icon = transportIcons[action];
+                return (
+                  <Button
+                    key={action}
+                    size="sm"
+                    variant="outline"
+                    aria-label={label}
+                    title={label}
+                    disabled={panel.busy}
+                    onClick={() => void panel.run(action)}
+                  >
+                    <Icon />
+                  </Button>
+                );
+              })}
               {mute && (
                 <Button
                   size="sm"
@@ -128,7 +191,7 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
           }
         />
       ))}
-      {island?.supported && (address || shown) ? (
+      {island?.supported ? (
         <SettingsRow
           title={notchTitle}
           description={

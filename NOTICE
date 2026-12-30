@@ -1,0 +1,5 @@
+The root LICENSE covers the original MIT-licensed T3 Code source.
+The separate macOS executable ak-notch-island is distributed under the
+GNU General Public License version 3. See native/notch-island/LICENSE
+for credits and build instructions and native/notch-island/COPYING
+for the license terms.

@@ -1,8 +1,30 @@
 import AppKit
+import ApplicationServices
 import AudioToolbox
 import CoreAudio
 import IOKit.hidsystem
 import SwiftUI
+
+@MainActor
+enum IslandMediaAccess {
+    private(set) static var requested = false
+
+    static func request() {
+        guard !CGPreflightPostEventAccess(), !requested else { return }
+        requested = true
+        // The process that posts the media keys must ask macOS for permission.
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        if AXIsProcessTrustedWithOptions([key: true] as CFDictionary) {
+            _ = CGRequestPostEventAccess()
+        }
+    }
+
+    static func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
 
 @available(macOS 13.0, *)
 struct NotchIslandMediaView: View {
@@ -13,57 +35,91 @@ struct NotchIslandMediaView: View {
     var body: some View {
         let track = player.track
         let playing = track?.playing
-        let title = player.denied ? labels.mediaPermission : (track?.title ?? player.source ?? labels.mediaIdle)
-        HStack(spacing: 10) {
-            Image(systemName: player.denied ? "lock.fill" : (playing == true ? "waveform" : "music.note"))
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .foregroundStyle(.white)
-                .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: player.denied ? 11 : 13, weight: .medium))
-                    .lineLimit(player.denied ? 2 : 1)
-                if !player.denied, let artist = track?.artist, !artist.isEmpty {
-                    Text(artist).font(.system(size: 11)).lineLimit(1)
-                        .foregroundStyle(NotchIslandPalette.muted)
+        let title = track?.title ?? player.source ?? labels.mediaIdle
+        Group {
+            if player.denied {
+                VStack(spacing: 5) {
+                    Button {
+                        player.checkAccess()
+                        if player.denied { IslandMediaAccess.openSettings() }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "lock.fill")
+                            Text(labels.mediaPermission)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.9)
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.forward")
+                        }
+                        .font(.system(size: 14, weight: .medium))
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Color.indigo.opacity(0.4), in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(NotchIslandPressStyle())
+                    .help(labels.mediaPermission)
+                    HStack(spacing: 12) {
+                        Text(title).lineLimit(1).font(.system(size: 13, weight: .medium))
+                        Spacer(minLength: 0)
+                        IslandVolumeView(labels: labels)
+                    }
+                }
+            } else {
+                HStack(spacing: 14) {
+                    IslandAlbumArt(artwork: track?.artwork, playing: playing != false)
+                        .frame(width: 84, height: 84)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .help(title)
+                        if let artist = track?.artist, !artist.isEmpty {
+                            Text(artist)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(NotchIslandPalette.muted)
+                                .help(artist)
+                        }
+                        if let track, let elapsed = track.elapsed, let duration = track.duration {
+                            IslandMusicSlider(
+                                label: labels.mediaPosition, elapsed: elapsed, duration: duration,
+                                timestamp: track.timestamp, rate: track.rate ?? 0,
+                                seek: player.canSeek ? { player.seek(to: $0, in: track) } : nil
+                            )
+                            .id(track.title)
+                        }
+                        HStack(spacing: 3) {
+                            button(.previous, "backward.fill", labels.mediaPrevious)
+                            button(.toggle, playing.map { $0 ? "pause.fill" : "play.fill" } ?? "playpause.fill",
+                                   playing.map { $0 ? labels.mediaPause : labels.mediaPlay } ?? labels.mediaToggle)
+                            button(.next, "forward.fill", labels.mediaNext)
+                            Spacer(minLength: 0)
+                            IslandVolumeView(labels: labels)
+                        }
+                        .frame(height: 40)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .help(player.denied ? title : [title, track?.artist].compactMap { $0 }.joined(separator: " · "))
-
-            HStack(spacing: 0) {
-                button(.previous, "backward.fill", labels.mediaPrevious)
-                button(.toggle, playing.map { $0 ? "pause.fill" : "play.fill" } ?? "playpause.fill",
-                       playing.map { $0 ? labels.mediaPause : labels.mediaPlay } ?? labels.mediaToggle)
-                button(.next, "forward.fill", labels.mediaNext)
-            }
-            IslandVolumeView(labels: labels)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .frame(height: NotchIslandGeometry.mediaHeight - 8)
         .foregroundStyle(NotchIslandPalette.ink)
-        .background(NotchIslandPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(NotchIslandPalette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .padding(.vertical, 4)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: track)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: title)
         .onAppear { player.start() }
         .onDisappear { player.stop() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+            if player.denied { player.checkAccess() }
+        }
     }
 
     private func button(_ action: IslandPlayer.Command, _ icon: String, _ label: String) -> some View {
-        Button {
+        IslandHoverButton(icon: icon, label: label, scale: action == .toggle ? .large : .medium) {
             player.send(action)
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: action == .toggle ? 16 : 12, weight: .semibold))
-                .frame(width: 28, height: 32)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(NotchIslandPressStyle())
-        .accessibilityLabel(label)
-        .help(label)
     }
 }
 
@@ -72,14 +128,29 @@ private final class IslandPlayer: ObservableObject {
     struct Track: Equatable {
         let title: String
         let artist: String?
-        let playing: Bool?
+        let artwork: Data?
+        let rate: Double?
+        let duration: Double?
+        var elapsed: Double?
+        var timestamp: Date
+        var playing: Bool? { rate.map { $0 != 0 } }
 
         init?(_ info: NSDictionary?) {
             guard let title = info?["kMRMediaRemoteNowPlayingInfoTitle"] as? String,
                   !title.isEmpty else { return nil }
             self.title = title
             artist = info?["kMRMediaRemoteNowPlayingInfoArtist"] as? String
-            playing = (info?["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber).map { $0.doubleValue != 0 }
+            let data = info?["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
+            artwork = data.flatMap { $0.count <= 4_194_304 ? $0 : nil }
+            func number(_ key: String) -> Double? {
+                guard let n = (info?["kMRMediaRemoteNowPlayingInfo" + key] as? NSNumber)?.doubleValue,
+                      n.isFinite else { return nil }
+                return n
+            }
+            rate = number("PlaybackRate")
+            duration = number("Duration").flatMap { $0 > 0 && $0 <= 604800 ? $0 : nil }
+            elapsed = number("ElapsedTime")
+            timestamp = (info?["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date) ?? Date()
         }
     }
 
@@ -99,10 +170,16 @@ private final class IslandPlayer: ObservableObject {
     @Published private(set) var source: String?
     private var audioWatch: Task<Void, Never>?
     @Published private(set) var denied = false
+    private var needsMediaKeys = false
     private var observers: [NSObjectProtocol] = []
     private var revision = 0
 
+    func checkAccess() {
+        denied = IslandMediaAccess.requested && (track == nil || needsMediaKeys) && !CGPreflightPostEventAccess()
+    }
+
     func start() {
+        checkAccess()
         if #available(macOS 14.2, *), audioWatch == nil {
             audioWatch = Task { [weak self] in
                 for await name in AudioSources.names() {
@@ -143,18 +220,35 @@ private final class IslandPlayer: ObservableObject {
         MediaRemote.shared?.read(.main) { [weak self] info in
             guard let self, self.revision == request else { return }
             let current = Track(info)
-            if self.track != current { self.track = current }
+            if self.track != current {
+                self.track = current
+                self.checkAccess()
+            }
         }
+    }
+
+    var canSeek: Bool { MediaRemote.shared?.seek != nil }
+
+    func seek(to seconds: Double, in current: Track) {
+        guard var track, track == current, let duration = track.duration,
+              (0...duration).contains(seconds), let seek = MediaRemote.shared?.seek else { return }
+        seek(seconds)
+        track.timestamp = Date()
+        track.elapsed = seconds
+        self.track = track
     }
 
     func send(_ command: Command) {
         // Restricted MediaRemote can acknowledge a command without delivering it.
         // Use it only after receiving metadata, otherwise send one hardware-key pair.
         if track != nil, MediaRemote.shared?.send(command.rawValue, nil) == true {
+            needsMediaKeys = false
             denied = false
             return
         }
-        guard CGPreflightPostEventAccess() || CGRequestPostEventAccess() else {
+        guard CGPreflightPostEventAccess() else {
+            IslandMediaAccess.request()
+            needsMediaKeys = true
             denied = true
             return
         }
@@ -183,7 +277,9 @@ private struct MediaRemote {
     let read: Read
     let register: Register
     let unregister: Unregister
+    typealias Seek = @convention(c) (Double) -> Void
     let send: Send
+    let seek: Seek?
 
     static let shared: MediaRemote? = {
         guard let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
@@ -194,7 +290,10 @@ private struct MediaRemote {
         return MediaRemote(read: unsafeBitCast(read, to: Read.self),
                            register: unsafeBitCast(register, to: Register.self),
                            unregister: unsafeBitCast(unregister, to: Unregister.self),
-                           send: unsafeBitCast(send, to: Send.self))
+                           send: unsafeBitCast(send, to: Send.self),
+                           seek: dlsym(handle, "MRMediaRemoteSetElapsedTime").map {
+                               unsafeBitCast($0, to: Seek.self)
+                           })
     }()
 }
 
@@ -202,7 +301,7 @@ private struct MediaRemote {
 private struct IslandVolumeView: View {
     let labels: NotchIslandLabels
     @State private var output: IslandVolume.Output?
-    @State private var editing = false
+    @State private var lastVolumeUpdate = Date.distantPast
     @State private var pending: Task<Void, Never>?
     @State private var revision = 0
 
@@ -212,47 +311,49 @@ private struct IslandVolumeView: View {
             : (muted ? labels.mediaUnmute : labels.mediaMute)
         let volumeLabel = output?.level == nil ? labels.mediaFixedVolume : labels.mediaVolume
         HStack(spacing: 4) {
-            Button {
+            IslandHoverButton(
+                icon: muted || output?.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                label: muteLabel
+            ) {
                 guard let output, let current = output.muted else { return }
                 self.output?.muted = !current
                 change(.mute(!current), on: output.device)
-            } label: {
-                Image(systemName: muted || output?.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 12))
-                    .frame(width: 24, height: 32)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(NotchIslandPressStyle())
             .disabled(output?.muted == nil)
             .opacity(output?.muted == nil ? 0.45 : 1)
-            .accessibilityLabel(muteLabel)
-            .help(muteLabel)
 
-            Slider(value: Binding(
-                get: { output?.level ?? 0 },
-                set: { level in
-                    guard let device = output?.device, output?.level != nil else { return }
-                    output?.level = level
-                    change(.volume(level), on: device)
+            let device = output?.device
+            IslandCustomSlider(value: Double(output?.level ?? 0), range: 0...1, label: volumeLabel,
+                               voiceValue: { $0.formatted(.percent.precision(.fractionLength(0))) },
+                               step: 0.05, onDragChange: { level in
+                let now = Date()
+                if now.timeIntervalSince(lastVolumeUpdate) > 0.1 {
+                    lastVolumeUpdate = now
+                    setLevel(level, on: device)
                 }
-            ), in: 0...1, onEditingChanged: { editing = $0 })
-            .controlSize(.small)
-            .tint(NotchIslandPalette.ink)
+            }) { level in
+                setLevel(level, on: device)
+            }
+            .frame(height: 24)
+            .id(device)
             .disabled(output?.level == nil)
-            .accessibilityLabel(volumeLabel)
-            .help(volumeLabel)
         }
-        .frame(width: 108)
-        .task(id: editing ? nil : output?.device) {
-            guard !editing else { return }
+        .frame(width: 123)
+        .task(id: output?.device) {
             let changes = await IslandVolume.shared.changes(on: output?.device)
             for await _ in changes {
                 let before = revision
                 let current = await IslandVolume.shared.read()
                 guard !Task.isCancelled else { return }
-                if !editing, pending == nil, revision == before, current != output { output = current }
+                if pending == nil, revision == before, current != output { output = current }
             }
         }
+    }
+
+    private func setLevel(_ level: Double, on device: AudioDeviceID?) {
+        guard let device, device == output?.device, output?.level != nil else { return }
+        output?.level = Float(level)
+        change(.volume(Float(level)), on: device)
     }
 
     // Keep drag samples in order and discard stale readbacks.
@@ -267,7 +368,7 @@ private struct IslandVolumeView: View {
             let current = await IslandVolume.shared.read()
             guard revision == request else { return }
             pending = nil
-            if !editing { output = current }
+            output = current
         }
     }
 }

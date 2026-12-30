@@ -13,6 +13,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { tokenmaxxingDays } from "./tokenmaxxing.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
 
 const input = {
@@ -153,4 +154,90 @@ describe("limits refresh cooldown", () => {
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
   });
+});
+
+it("reports only daily totals through one host, counting each physical source and output token once", () => {
+  const host = (id: string, physicalSourceId: string) => ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    isPending: false,
+    isConnected: true,
+    canReadDiagnostics: true,
+    accessRequests: [],
+    error: null,
+    summary: {
+      ...summary,
+      sources: [
+        {
+          fingerprint: {
+            hostId: id,
+            provider: "codex" as const,
+            volumeId: id,
+            resolvedHomePath: "/private/logs/" + id,
+            physicalSourceId,
+          },
+          status: "ok" as const,
+          scannedFiles: 1,
+          skippedFiles: 0,
+          malformedRecords: 0,
+          distinctSessions: 1,
+          message: null,
+        },
+      ],
+      buckets: [
+        {
+          day: input.sinceDay,
+          provider: "codex" as const,
+          model: "gpt-5",
+          sourcePath: "/private/logs/" + id,
+          totals: {
+            uncachedInputTokens: 100,
+            cachedInputTokens: 50,
+            cacheCreationTokens: 1,
+            outputTokens: 20,
+            reasoningTokens: 12,
+          },
+          costUsd: 0.15,
+          cacheSavingsUsd: 0,
+          costSource: "modelPriced" as const,
+          records: 1,
+          unpricedRecords: 0,
+          sessions: 1,
+        },
+      ],
+    },
+  });
+  const laptop = host("laptop", "a");
+  const desktop = host("desktop", "b");
+  const usage = {
+    window: input,
+    selectedEnvironments: [laptop, desktop, host("wsl", "b")],
+    hiddenProviders: new Set<never>(),
+  };
+  expect(tokenmaxxingDays(usage)).toEqual([
+    {
+      date: input.sinceDay,
+      source: "codex",
+      model: "gpt-5",
+      inputTokens: 200,
+      cacheReadTokens: 100,
+      cacheCreationTokens: 2,
+      outputTokens: 40,
+      totalTokens: 342,
+      costUsd: 0.3,
+    },
+  ]);
+  expect(tokenmaxxingDays({ ...usage, hiddenProviders: new Set(["codex"]) })).toEqual([]);
+  expect(
+    tokenmaxxingDays({
+      ...usage,
+      selectedEnvironments: [laptop, { ...desktop, isConnected: false }],
+    }),
+  ).toBe("incomplete");
+  expect(
+    tokenmaxxingDays({
+      ...usage,
+      window: { ...input, sinceDay: UsageDay.make("2026-09-04"), resolution: "hour" },
+    }),
+  ).toBe("hourly");
 });

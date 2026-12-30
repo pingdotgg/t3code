@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sonyPanel, sonyPanelAtom } from "@t3tools/client-runtime/sony-home-theater";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isSonySpeakerAddress } from "@t3tools/contracts/sonyHomeTheater";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -21,7 +20,7 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
     (s) => s?.sonySpeakerAddress,
   );
   const canControl = useAtomValue(serverEnvironment.controlSony.permissionAtom(environmentId));
-  const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canConfigure = useAtomValue(serverEnvironment.setupSony.permissionAtom(environmentId));
   const state = useAtomValue(sonyPanelAtom(environmentId));
   const [draft, setDraft] = useState("");
   if (!canControl || address === undefined || (!address && !canConfigure)) return null;
@@ -53,6 +52,30 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
           <Text fontSize={14} color={theme.secondary}>
             {panel.status}
           </Text>
+        )}
+        {canConfigure && (
+          <>
+            <Button
+              compact
+              label={panel.find}
+              disabled={panel.busy}
+              onPress={() => void panel.discover()}
+            />
+            {panel.empty && (
+              <Text fontSize={14} color={theme.secondary}>
+                {panel.empty}
+              </Text>
+            )}
+            {panel.devices.map((device) => (
+              <Button
+                key={device.address}
+                compact
+                label={`${device.name} · ${device.address}`}
+                disabled={panel.busy || device.address === address}
+                onPress={() => void panel.configure(device.address)}
+              />
+            ))}
+          </>
         )}
         {panel.levels.map((row) => (
           <View key={row.channel} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -91,6 +114,15 @@ export function SonyHomeTheater({ environmentId }: { environmentId: EnvironmentI
                 disabled={panel.busy}
                 onPress={() => void panel.run("refresh")}
               />
+              {panel.playback.map(({ action, label }) => (
+                <Button
+                  key={action}
+                  compact
+                  label={label}
+                  disabled={panel.busy}
+                  onPress={() => void panel.run(action)}
+                />
+              ))}
               {mute && (
                 <Button
                   compact

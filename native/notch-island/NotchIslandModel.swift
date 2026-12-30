@@ -42,6 +42,7 @@ struct NotchIslandSnapshot: Decodable, Equatable {
 
     struct Row: Decodable, Equatable, Identifiable {
         let threadId: String
+        let attentionId: String?
         let title: String
         let project: String?
         let provider: String?
@@ -53,6 +54,11 @@ struct NotchIslandSnapshot: Decodable, Equatable {
 
         var id: String { threadId }
         var group: Int { min(state.group, subagentState?.group ?? state.group) }
+    }
+
+    var attentionRows: [Row] {
+        guard needsYou > 0 else { return [] }
+        return rows.flatMap { [$0] + ($0.subagents ?? []) }.filter { $0.state.needsYou }
     }
 
     let lead: Lead
@@ -162,6 +168,26 @@ struct NotchIslandChat: Decodable, Equatable {
         var warning: String? = nil
     }
 
+    struct UserInput: Decodable, Equatable {
+        struct Question: Decodable, Equatable, Identifiable {
+            struct Choice: Decodable, Equatable {
+                let label: String
+                let description: String
+                let value: String
+            }
+
+            let id: String
+            let question: String
+            let multiSelect: Bool
+            let allowsEmpty: Bool
+            let minSelections: Int
+            let options: [Choice]
+        }
+
+        let requestId: String
+        let questions: [Question]
+    }
+
     /// What the agent is waiting on, answered with Allow or Deny.
     struct Approval: Decodable, Equatable {
         let requestId: String
@@ -178,6 +204,8 @@ struct NotchIslandChat: Decodable, Equatable {
     let canOperate: Bool
     let steerRunId: String?
     let sendResult: SendResult?
+    let answerResult: SendResult?
+    let userInput: UserInput?
     let items: [Item]
     let approval: Approval?
 }
@@ -246,7 +274,8 @@ struct NotchIslandLabels: Decodable, Equatable {
     var send = "Send"
     var stop = "Stop"
     var mediaIdle = "Now Playing"
-    var mediaPermission = "Allow media keys in Privacy & Security → Accessibility"
+    var mediaPosition = "Playback position"
+    var mediaPermission = "Allow AK Code in Accessibility"
     var mediaPrevious = "Previous track"
     var mediaNext = "Next track"
     var mediaPlay = "Play"
@@ -263,7 +292,7 @@ struct NotchIslandLabels: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case mediaMute, mediaUnmute
-        case mediaIdle, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaToggle, mediaVolume, mediaFixedVolume
+        case mediaIdle, mediaPosition, mediaPermission, mediaPrevious, mediaNext, mediaPlay, mediaPause, mediaToggle, mediaVolume, mediaFixedVolume
         case empty, openApp, needYou, working, approval, input, plan
         case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
         case chats, reply, queue, steer, sendFailed, allow, deny, popOut, loadingChat, send, stop
@@ -303,6 +332,7 @@ struct NotchIslandLabels: Decodable, Equatable {
         send = try read(.send, base.send)
         stop = try read(.stop, base.stop)
         mediaIdle = try read(.mediaIdle, base.mediaIdle)
+        mediaPosition = try read(.mediaPosition, base.mediaPosition)
         mediaPermission = try read(.mediaPermission, base.mediaPermission)
         mediaPrevious = try read(.mediaPrevious, base.mediaPrevious)
         mediaNext = try read(.mediaNext, base.mediaNext)
@@ -357,6 +387,12 @@ final class NotchIslandModel: ObservableObject {
         return draft
     }
 
+    @Published var alertThreadId: String?
+    var alertRow: NotchIslandSnapshot.Row? {
+        guard let alertThreadId else { return nil }
+        return snapshot.attentionRows.first { $0.id == alertThreadId }
+    }
+
     @Published var expandedParentId: String?
     /// The open chat's transcript; nil until the host sends it.
     @Published var chat: NotchIslandChat?
@@ -367,6 +403,13 @@ final class NotchIslandModel: ObservableObject {
         guard let first = snapshot.rows.first else { return nil }
         if first.state.group == first.group { return first }
         return first.subagents?.first { $0.state.group == first.group } ?? first
+    }
+
+    var idleAudioLabel: String? {
+        guard snapshot.lead == .idle, snapshot.rows.isEmpty else { return nil }
+        if showingSony { return snapshot.sony?.title }
+        if snapshot.mediaControls == true { return labels.mediaIdle }
+        return snapshot.sony?.setup?.find
     }
 
     func openLead() {
@@ -380,11 +423,23 @@ final class NotchIslandModel: ObservableObject {
     var onOpenChat: (String) -> Void = { _ in }
     var onToggleSubagents: (String) -> Void = { _ in }
     var onOpenApp: () -> Void = {}
-    var onSony: (NotchIslandSony, String) -> Void = { _, _ in }
+    enum MediaMode { case automatic, mac, picker, address }
+    @Published var mediaMode: MediaMode = .automatic
+    var onMediaMode: (MediaMode) -> Void = { _ in }
+    var showingSony: Bool {
+        guard let sony = snapshot.sony else { return false }
+        switch mediaMode {
+        case .picker, .address: return sony.setup != nil
+        case .automatic, .mac:
+            return sony.pinned && sony.expectedAddress != nil && (mediaMode != .mac || snapshot.mediaControls != true)
+        }
+    }
+    var onSony: (NotchIslandSony, String, String?) -> Void = { _, _, _ in }
     var onCloseChat: () -> Void = {}
     var onShowChatList: () -> Void = {}
     var onPopOutChat: () -> Void = {}
     var onSendChat: (NotchIslandChat, NotchIslandChat.DispatchMode) -> Void = { _, _ in }
+    var onAnswer: (String, NotchIslandChat.UserInput, [String: [String]], String) -> Void = { _, _, _, _ in }
     var onResolveApproval: (_ requestId: String, _ allow: Bool) -> Void = { _, _ in }
     var onStopChat: (String) -> Void = { _ in }
     var onToggleItem: (_ itemId: String, _ open: Bool) -> Void = { _, _ in }
@@ -415,7 +470,8 @@ final class NotchIslandModel: ObservableObject {
             hasActivity: snapshot.lead != .idle || snapshot.mediaControls == true || snapshot.sony != nil,
             isExpanded: isExpanded,
             isSuppressed: isSuppressed,
-            isChatDocked: isChatDocked
+            isChatDocked: isChatDocked,
+            hasAlert: alertThreadId != nil
         )
     }
 
@@ -429,7 +485,7 @@ final class NotchIslandModel: ObservableObject {
             rows: rows.count,
             sections: Set(rows.map(\.group)).count,
             subagents: expandedParent?.subagents?.count ?? 0,
-            mediaControls: snapshot.mediaControls == true,
+            mediaControls: snapshot.mediaControls == true || showingSony,
             sonyControls: snapshot.sony != nil
         )
     }

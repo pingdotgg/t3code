@@ -63,6 +63,7 @@ import {
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import { Tokenmaxxing } from "./Tokenmaxxing";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
@@ -525,6 +526,14 @@ export function UsagePage() {
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
                 onSelectModel={selectUsageModel}
+              />
+            )}
+            {!showingLimits && canReadDiagnostics && !showingKept && accessPrompts.length === 0 && (
+              <Tokenmaxxing
+                environments={environments}
+                selectedEnvironments={selectedEnvironments}
+                hiddenProviders={hiddenProviders}
+                window={window}
               />
             )}
           </WorkspacePageContainer>
