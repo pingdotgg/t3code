@@ -181,7 +181,9 @@ export const dispatchFailure = (
               code: "orchestration_error",
               message: Array.from(error.detail).slice(0, 1000).join(""),
             })
-          : unavailable();
+          : error._tag === "OrchestratorMessageTooLongError"
+            ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message })
+            : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;

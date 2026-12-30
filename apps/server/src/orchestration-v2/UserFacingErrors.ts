@@ -3,9 +3,7 @@ import { ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE } from "@t3tools/contract
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
-import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 const GENERIC_ERROR_PREFIXES = [
@@ -171,76 +169,38 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
   return messages.at(-1);
 }
 
-// A uuid, an id with a prefix such as `thread:`, a drive letter, or a folder between slashes.
-const ID_OR_PATH = /[0-9a-f]{8}-[0-9a-f]{4}-|\w:[\w\\]|[/\\][\w.-]+[/\\]/i;
-
-const TOKEN_CHARACTER = /[\p{L}\p{N}_]/u;
-
-/** Whole tokens only, so a short id does not match inside an ordinary word. */
-function containsId(message: string, id: string): boolean {
-  if (id.length === 0) return false;
-  for (let start = message.indexOf(id); start !== -1; start = message.indexOf(id, start + 1)) {
-    const before = message[start - 1] ?? "";
-    const after = message[start + id.length] ?? "";
-    if (!TOKEN_CHARACTER.test(before) && !TOKEN_CHARACTER.test(after)) return true;
-  }
-  return false;
-}
-
+// Each builds its message from its own attributes, never from its cause, an id or a path.
 const SAFE_LAUNCH_ERROR_TAGS: ReadonlySet<string> = new Set([
   "OrchestrationDispatchCommandError",
+  "OrchestratorMessageTooLongError",
   "OrchestratorRuntimeModeAboveCeilingError",
   "OrchestratorSubagentThreadReadOnlyError",
   "OrchestratorThreadMovedError",
-  "ProjectInvalidError",
   "ScratchFolderError",
-  "ScratchProjectError",
-  "ScratchUnavailableError",
 ]);
 
 /**
- * The deepest safe reason a launch failed that names no id and no server path. Accepts only known
- * user-facing errors, string causes, and database recovery messages; stops at untyped defects.
+ * The deepest reason in a launch failure that was written for users: a listed error, a provider
+ * capability refusal, or a database recovery message. A string cause is never one, as nothing
+ * says who wrote it.
  */
-export function userFacingLaunchErrorMessage(error: {
-  readonly cause: unknown;
-  readonly commandId?: string | undefined;
-  readonly projectId?: string | undefined;
-  readonly threadId?: string | undefined;
-}): string | undefined {
-  // Callers choose these ids, so they can have any shape.
-  const ids = [error.commandId, error.projectId, error.threadId].filter(Predicate.isNotUndefined);
-  const isSafe = (message: string) =>
-    !isGenericErrorMessage(message) &&
-    !ID_OR_PATH.test(message) &&
-    !ids.some((id) => containsId(message, id));
-
+export function userFacingLaunchErrorMessage(error: unknown): string | undefined {
   let reason: string | undefined;
-  let value = error.cause;
+  let value = error;
   const seen = new Set<unknown>();
-  while (value !== undefined && value !== null && !seen.has(value)) {
+  while (Predicate.isObject(value) && !seen.has(value)) {
     seen.add(value);
     if (Cause.isCause(value)) {
       value = Option.getOrUndefined(Cause.findErrorOption(value));
       continue;
     }
-
-    const final =
-      typeof value === "string"
-        ? textValue(value)
-        : (databaseErrorMessage(value) ?? policyRejectionMessage(value));
-    if (final !== undefined) return isSafe(final) ? final : reason;
-
-    if (
-      !Predicate.isObject(value) ||
-      typeof value._tag !== "string" ||
-      Schema.isSchemaError(value) ||
-      PlatformError.isPlatformError(value)
-    ) {
-      return reason;
-    }
-    const message = SAFE_LAUNCH_ERROR_TAGS.has(value._tag) ? messageFrom(value) : undefined;
-    if (message !== undefined && isSafe(message)) reason = message;
+    reason =
+      databaseErrorMessage(value) ??
+      policyRejectionMessage(value) ??
+      (typeof value._tag === "string" && SAFE_LAUNCH_ERROR_TAGS.has(value._tag)
+        ? messageFrom(value)
+        : undefined) ??
+      reason;
     value = value.cause;
   }
   return reason;

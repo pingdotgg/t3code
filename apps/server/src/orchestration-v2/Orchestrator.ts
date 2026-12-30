@@ -382,6 +382,15 @@ export class OrchestratorCommandRejectedError extends Schema.TaggedError<Orchest
   }
 }
 
+export class OrchestratorMessageTooLongError extends Schema.TaggedError<OrchestratorMessageTooLongError>()(
+  "OrchestratorMessageTooLongError",
+  { commandId: CommandId, length: Schema.Number, maxLength: Schema.Number },
+) {
+  override get message(): string {
+    return `Message exceeds ${this.maxLength.toLocaleString("en-US")} characters after expanding quotes (it has ${this.length.toLocaleString("en-US")}). Shorten it and try again.`;
+  }
+}
+
 export class OrchestratorProjectionError extends Schema.TaggedError<OrchestratorProjectionError>()(
   "OrchestratorProjectionError",
   {
@@ -549,6 +558,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
   OrchestratorCommandRejectedError,
+  OrchestratorMessageTooLongError,
   OrchestratorProjectionError,
   OrchestratorDomainEventStreamError,
   OrchestratorProviderAdapterError,
@@ -8264,10 +8274,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const length = expandAssistantCitationsForProvider(text).length;
       if (length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
-        return yield* new OrchestratorCommandRejectedError({
+        return yield* new OrchestratorMessageTooLongError({
           commandId: command.commandId,
-          commandType: command.type,
-          cause: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes (it has ${length.toLocaleString("en-US")}). Shorten it and try again.`,
+          length,
+          maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
         });
       }
     },
