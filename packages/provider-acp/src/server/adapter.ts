@@ -7094,6 +7094,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.commandHoldWake !== undefined &&
             previousStatus !== "running" &&
             toolStatus(toolCall.status) === "running" &&
+            !context.unawaitedToolCallIds.has(toolCall.toolCallId) &&
             flavor.postSettleCommandHold?.isCommand(toolCall) === true
           ) {
             yield* Queue.offer(context.commandHoldWake, undefined);
@@ -12070,7 +12071,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!context.promptSettled || context.finalized || context.interrupted) return;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
-              toolStatus(tool.status) === "running" && hold.isCommand(tool);
+              toolStatus(tool.status) === "running" &&
+              !context.unawaitedToolCallIds.has(tool.toolCallId) &&
+              hold.isCommand(tool);
             const initialQuietSince = yield* Clock.currentTimeMillis;
             const promptSequence = context.promptSequence;
             const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -12112,6 +12115,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const wasBaselined = lastProgress.has(toolCallId);
                   const sample = yield* readHeldCommandProgress(context.nativeThreadId, toolCallId);
                   if (!stillSettledHold()) return false;
+                  if (context.unawaitedToolCallIds.has(toolCallId)) {
+                    lastProgress.delete(toolCallId);
+                    continue;
+                  }
                   if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
                     advanced = true;
                   }
@@ -14518,8 +14525,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   );
                   if (awaited) {
                     if (runningOutliving.length === 0) return { matched: matchedDetached };
+                    let restored = false;
                     for (const tool of runningOutliving) {
-                      context.unawaitedToolCallIds.delete(tool.toolCallId);
+                      if (context.unawaitedToolCallIds.delete(tool.toolCallId)) {
+                        restored = true;
+                      }
+                    }
+                    if (restored && context.commandHoldWake !== undefined) {
+                      yield* Queue.offer(context.commandHoldWake, undefined);
                     }
                     return { matched: requested };
                   }

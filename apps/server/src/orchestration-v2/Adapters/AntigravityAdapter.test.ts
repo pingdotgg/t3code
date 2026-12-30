@@ -2073,9 +2073,92 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       reason: "a manage_task cancel is recorded more than 512 tool steps later",
       mode: "canceled-after-512" as const,
     },
+    {
+      reason: "only an explicitly unawaited command's task log grows",
+      mode: "unawaited-other" as const,
+    },
   ])("still expires a post-settle hold at 30 minutes when $reason", ({ mode }) =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile(`t3-agy-post-settle-${mode}-`);
+      if (mode === "unawaited-other") {
+        const unawaitedCmd = {
+          toolCallId: "call_unawaited",
+          kind: "execute",
+          title: "watch logs",
+          rawInput: { CommandLine: "tail -f app.log", WaitMsBeforeAsync: 10000 },
+        } as const;
+        const silentCmd = {
+          toolCallId: "call_silent",
+          kind: "execute",
+          title: "silent command",
+          rawInput: { CommandLine: "sleep 9999", WaitMsBeforeAsync: 10000 },
+        } as const;
+        const releasePrompt = yield* Deferred.make<void>();
+        const unawaitedStarted = yield* Deferred.make<void>();
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          runtime: {
+            onPrompt: Effect.fn("postSettleUnawaited.onPrompt")(function* (_p, _o, ctrl) {
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              yield* emit(
+                u.tc(
+                  unawaitedCmd.toolCallId,
+                  unawaitedCmd.title,
+                  unawaitedCmd.kind,
+                  "in_progress",
+                  unawaitedCmd.rawInput,
+                ),
+              );
+              yield* Deferred.succeed(unawaitedStarted, undefined);
+              yield* Deferred.await(releasePrompt);
+              yield* emit(
+                u.tc(
+                  silentCmd.toolCallId,
+                  silentCmd.title,
+                  silentCmd.kind,
+                  "in_progress",
+                  silentCmd.rawInput,
+                ),
+              );
+              yield* emit(u.msg("Running commands."));
+              yield* emit(AGY_USAGE);
+              return END_TURN;
+            }),
+          },
+        });
+        yield* profile.writeCommandStep(2, unawaitedCmd.toolCallId);
+        yield* profile.writeCommandStep(3, silentCmd.toolCallId);
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "noisy 1\n");
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-3.log", "quiet 1\n");
+
+        const turn = yield* agy.thread.startTurn("long suite");
+        yield* Deferred.await(unawaitedStarted);
+        yield* agy.harness.session.awaitBackgroundTasks!({
+          providerThread: agy.thread.currentProviderThread(),
+          taskIds: [`${SESSION_ID}/task-2`],
+          awaited: false,
+        });
+        yield* Deferred.succeed(releasePrompt, undefined);
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.commandHoldAsleep.await;
+
+        // Released command keeps writing while the awaited command stays silent.
+        yield* TestClock.adjust("10 minutes");
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "noisy 1\nnoisy 2\n");
+        yield* TestClock.adjust("20 minutes");
+        assert.equal(yield* Queue.take(agy.commandHoldChecks), "released");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [],
+          [],
+        );
+        return;
+      }
+
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 10000 },
         { profileDirectory: profile.dir },
