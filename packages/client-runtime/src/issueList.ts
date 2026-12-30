@@ -446,3 +446,17 @@ export function issueSearchQuery(typed: string): string {
   const trimmed = typed.trim();
   return trimmed.slice(0, splitsSurrogatePair(trimmed, 200) ? 199 : 200).trim();
 }
+
+/** Whether a list row matches a detail Issue route; hostless links match any host on that project. */
+export function isSelectedIssueEntry(
+  params: Readonly<Record<string, unknown>> | null | undefined,
+  entry: Pick<EnvironmentIssueEntry, "environmentId" | "projectId" | "host" | "scope" | "key">,
+): boolean {
+  const { environmentId, projectId, host, scope, issueKey } = params ?? {};
+  if (environmentId !== entry.environmentId || projectId !== entry.projectId) return false;
+  if (issueKey !== entry.key || typeof scope !== "string") return false;
+  if (scope.toLowerCase() !== entry.scope.toLowerCase()) return false;
+  return host === undefined || host === ""
+    ? true
+    : typeof host === "string" && host.toLowerCase() === entry.host.toLowerCase();
+}

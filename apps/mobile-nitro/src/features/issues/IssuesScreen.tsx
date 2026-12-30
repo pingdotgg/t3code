@@ -5,6 +5,7 @@ import {
   groupIssues,
   type HeldIssuePage,
   holdIssuePages,
+  isSelectedIssueEntry,
   issueFilterScopes,
   issueOrder,
   issueProjectChoiceKey,
@@ -607,14 +608,8 @@ export function IssuesScreen() {
   const selectedSplitDetail = useSelectedSplitDetail(
     route.name === "IssueList" ? "IssuesTab" : "PullRequests",
   );
-  const selectedIssueKey =
-    splitRole === "sidebar" &&
-    selectedSplitDetail?.name === "Issue" &&
-    typeof selectedSplitDetail.params.environmentId === "string" &&
-    typeof selectedSplitDetail.params.scope === "string" &&
-    typeof selectedSplitDetail.params.issueKey === "string"
-      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
-      : null;
+  const selected =
+    splitRole === "sidebar" && selectedSplitDetail?.name === "Issue" ? selectedSplitDetail : null;
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -631,7 +626,7 @@ export function IssuesScreen() {
             key: rowKey(entry),
             data: {
               entry,
-              selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
+              selected: isSelectedIssueEntry(selected?.params, entry),
             },
           }))
         : model.loadingFirst
