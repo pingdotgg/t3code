@@ -7154,6 +7154,7 @@
   "7972b771c0723991": "No es un repositorio Git",
   "807d91669205d59a": [["branch"], " · Limpio"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "one": [["count"], " archivo"], "other": [["count"], " archivos"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · Archivos nuevos sin contar"],
   "dc702d4d869058ac": ["No se pudo añadir ", ["name"]],
   "649cf2b56d20bc6c": "Los repositorios aparecen aquí cuando este hilo los modifica.",
   "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",

@@ -419,6 +419,7 @@ export function createVcsEnvironmentAtoms<R, E>(
         cwd: target.input.cwd,
         ...(includeRemote ? {} : { includeRemote: false }),
         ...(includeFiles ? { omitWorkingTreeFiles: false } : {}),
+        ...(target.input.countUntrackedLines ? { countUntrackedLines: true } : {}),
       };
       return statusReader(JSON.stringify([reader]));
     },

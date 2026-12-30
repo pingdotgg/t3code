@@ -48,7 +48,7 @@ function repositoryRowDescription(
   if (!summary.isRepository) return resolve(msg("Not a Git repository"));
   const branch = summary.branch ?? resolve(msg("Detached HEAD"));
   if (summary.changedFiles === 0) return resolve(msg`${{ branch }} · Clean`);
-  return resolve(
+  const changes = resolve(
     msg`${{ branch }} · ${plural(
       { count: summary.changedFiles },
       {
@@ -57,6 +57,7 @@ function repositoryRowDescription(
       },
     )} · +${{ insertions: formatDiffCount(summary.insertions) }} −${{ deletions: formatDiffCount(summary.deletions) }}`,
   );
+  return summary.countsIncomplete ? resolve(msg`${{ changes }} · New files not counted`) : changes;
 }
 
 const RepositoryRow = memo(function RepositoryRow(props: {
@@ -69,7 +70,7 @@ const RepositoryRow = memo(function RepositoryRow(props: {
   const status = useEnvironmentQuery(
     vcsEnvironment.status({
       environmentId: props.environmentId,
-      input: { cwd: props.section.cwd, includeRemote: false },
+      input: { cwd: props.section.cwd, includeRemote: false, countUntrackedLines: true },
     }),
   );
   const summary = repositorySectionSummary(status.data);

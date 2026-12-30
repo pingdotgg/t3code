@@ -7220,6 +7220,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("counts untracked lines in working tree totals only when asked", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature/rows"]);
+        yield* writeTextFile(cwd, "README.md", "# test\ncommitted\n");
+        yield* git(cwd, ["commit", "-am", "commit edit"]);
+        yield* writeTextFile(cwd, "README.md", "# test\ncommitted\nextra\n");
+        yield* writeTextFile(cwd, "new.txt", "one\ntwo\nthree\n");
+
+        const unasked = yield* driver.statusDetailsLocal(cwd);
+        const asked = yield* driver.statusDetailsLocal(cwd, {
+          countUntrackedLines: true,
+          includeBranchChanges: true,
+        });
+
+        assert.strictEqual(unasked.workingTree.insertions, 1);
+        assert.strictEqual(asked.workingTree.insertions, 4);
+        assert.strictEqual(asked.workingTree.deletions, 0);
+        assert.strictEqual(asked.branchChanges?.insertions, 5);
+      }),
+    );
+
     it.effect("reads Changes totals with untracked files when requested", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -13037,6 +13062,9 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* read;
       assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
       assert.strictEqual(mergeBases, 1, "the retry delay also skips merge-base resolution");
+      const counted = yield* driver.statusDetailsLocal(cwd, { countUntrackedLines: true });
+      assert.isTrue(counted.workingTree.untrackedLinesUncounted, "the row can say so meanwhile");
+      assert.strictEqual(listings, 1);
 
       yield* TestClock.adjust("1 minute");
       yield* read;

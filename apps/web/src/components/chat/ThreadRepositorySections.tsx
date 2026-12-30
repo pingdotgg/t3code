@@ -85,7 +85,7 @@ const RepositorySection = memo(function RepositorySection(props: {
   const status = useEnvironmentQuery(
     vcsEnvironment.status({
       environmentId: props.threadRef.environmentId,
-      input: { cwd: props.cwd, includeRemote: false },
+      input: { cwd: props.cwd, includeRemote: false, countUntrackedLines: true },
     }),
   );
   const summary = repositorySectionSummary(status.data);
@@ -101,6 +101,8 @@ const RepositorySection = memo(function RepositorySection(props: {
       : !summary.isRepository
         ? gt`Not a Git repository`
         : (summary.branch ?? gt`Detached HEAD`);
+  const countsIncomplete =
+    summary?.isRepository === true && summary.changedFiles > 0 && summary.countsIncomplete;
   const detailDir = summary?.isRepository && summary.branch !== null ? "ltr" : "auto";
 
   return (
@@ -145,6 +147,11 @@ const RepositorySection = memo(function RepositorySection(props: {
                 {detail}
               </span>
             ) : null}
+            {countsIncomplete ? (
+              <span className="text-muted-foreground">
+                <T>* Lines in new files not counted</T>
+              </span>
+            ) : null}
           </div>
         }
       >
@@ -172,11 +179,16 @@ const RepositorySection = memo(function RepositorySection(props: {
               {summary.changedFiles > 0 ? (
                 <span
                   role="group"
-                  aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
+                  aria-label={
+                    countsIncomplete
+                      ? gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions, lines in new files not counted`
+                      : gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`
+                  }
                   className="flex items-baseline gap-2"
                 >
                   <span aria-hidden="true" className="text-diff-addition-foreground">
                     +{formatDiffTotal(summary.insertions)}
+                    {countsIncomplete ? "*" : null}
                   </span>
                   <span aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffTotal(summary.deletions)}

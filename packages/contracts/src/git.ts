@@ -127,6 +127,8 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   includeRemote: Schema.optional(Schema.Boolean),
   /** Omit `workingTree.files` from stream payloads; summary counts and digest remain. */
   omitWorkingTreeFiles: Schema.optional(Schema.Boolean),
+  /** Include untracked files' lines in the working-tree totals, at the cost of an extra diff. */
+  countUntrackedLines: Schema.optional(Schema.Boolean),
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
@@ -254,6 +256,8 @@ const VcsStatusLocalShape = {
     filesDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
+    /** The totals were asked to include untracked lines, but those could not be counted. */
+    untrackedLinesUncounted: Schema.optional(Schema.Literal(true)),
   }),
   branchChanges: Schema.optional(
     Schema.Struct({

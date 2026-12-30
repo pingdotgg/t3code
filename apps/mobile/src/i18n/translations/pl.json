@@ -7669,6 +7669,7 @@
   "7972b771c0723991": "To nie jest repozytorium Git",
   "807d91669205d59a": [["branch"], " · Czysta"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "few": [["count"], " pliki"], "many": [["count"], " plików"], "one": [["count"], " plik"], "other": [["count"], " plików"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · Nie policzono nowych plików"],
   "dc702d4d869058ac": ["Nie udało się dodać ", ["name"]],
   "649cf2b56d20bc6c": "Repozytoria pojawią się tutaj, gdy ten wątek je zmieni.",
   "712008dc3d24f18f": "Ten wątek nie ma jeszcze worktree repozytoriów.",

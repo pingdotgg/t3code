@@ -1680,6 +1680,10 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
+type HeadTotalsRead = Effect.Effect<
+  { readonly insertions: number; readonly deletions: number } | undefined
+>;
+
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3578,7 +3582,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const roots = new Set(rootsKey.length === 0 ? [] : rootsKey.split("\0"));
     return scannedRootsKey.split("\0").every((root) => roots.has(root));
   };
-  // Keyed by cwd: the HEAD and merge base whose totals diff failed, retried after a backoff.
+  // Keyed by cwd and base: the HEAD and merge base whose totals diff failed, retried after a backoff.
   const branchTotalsDiffFailures = new Map<
     string,
     {
@@ -5920,9 +5924,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
     const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const currentFailedTotals = options?.includeBranchChanges
-      ? untrackedTotalsFailures.get(totalsCwd)
-      : undefined;
+    const countUntrackedLines = options?.countUntrackedLines === true && untrackedRoots.length > 0;
+    const currentFailedTotals =
+      options?.includeBranchChanges || countUntrackedLines
+        ? untrackedTotalsFailures.get(totalsCwd)
+        : undefined;
     const untrackedTotalsBackingOff =
       currentFailedTotals !== undefined &&
       untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
@@ -5937,28 +5943,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    // Without a branch the totals compare with HEAD, which is what the working tree shows.
+    const readTotals = (branch: string | null, headTotals?: HeadTotalsRead) =>
+      withPrivateLfs((env) =>
+        readBranchChangeTotals(totalsCwd, branch, {
+          untrackedRoots,
+          stagedDeletions,
+          untrackedRootsGeneration: rootsGeneration.generation,
+          headOid,
+          ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+            ? { workingTreeTotals: { insertions, deletions } }
+            : {}),
+          ...(index ? { indexPath: index } : {}),
+          ...(env ? { env } : {}),
+          relaxStatCheck,
+          gitConfigArgs: totalsConfig,
+          ...(headTotals ? { headTotals } : {}),
+        }),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+    // Shared, so Changes totals on the base branch do not run the same diff again.
+    const headTotals =
+      countUntrackedLines && !untrackedTotalsBackingOff
+        ? yield* Effect.cached(readTotals(null))
+        : undefined;
+    const [baseAheadCount, branchChanges, totalsWithUntracked] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         options?.includeBranchChanges && !untrackedTotalsBackingOff
-          ? withPrivateLfs((env) =>
-              readBranchChangeTotals(totalsCwd, refName, {
-                untrackedRoots,
-                stagedDeletions,
-                untrackedRootsGeneration: rootsGeneration.generation,
-                headOid,
-                ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
-                  ? { workingTreeTotals: { insertions, deletions } }
-                  : {}),
-                ...(index ? { indexPath: index } : {}),
-                ...(env ? { env } : {}),
-                relaxStatCheck,
-                gitConfigArgs: totalsConfig,
-              }),
-            ).pipe(Effect.orElseSucceed(() => undefined))
+          ? readTotals(refName, headTotals)
           : Effect.undefined,
+        headTotals ?? Effect.undefined,
       ],
       { concurrency: "unbounded" },
     );
@@ -5988,8 +6004,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
         files,
-        insertions,
-        deletions,
+        insertions: totalsWithUntracked?.insertions ?? insertions,
+        deletions: totalsWithUntracked?.deletions ?? deletions,
+        ...(countUntrackedLines && !totalsWithUntracked
+          ? { untrackedLinesUncounted: true as const }
+          : {}),
       },
       ...(branchChanges ? { branchChanges } : {}),
       hasUpstream: upstreamRef !== null,
@@ -8346,6 +8365,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly env?: NodeJS.ProcessEnv;
       readonly relaxStatCheck?: boolean;
       readonly gitConfigArgs?: Effect.Effect<readonly string[]>;
+      /** Totals against HEAD that this status read already computes. */
+      readonly headTotals?: HeadTotalsRead;
     },
   ) {
     const resolved = yield* resolveReviewMergeBase(cwd, branch);
@@ -8362,9 +8383,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return { baseRef, ...options.workingTreeTotals };
     }
+    if (options?.headTotals && (mergeBase === "HEAD" || mergeBase === options.headOid)) {
+      const totals = yield* options.headTotals;
+      if (totals) return { baseRef, insertions: totals.insertions, deletions: totals.deletions };
+    }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
-    const diffFailure = branchTotalsDiffFailures.get(cwd);
+    // One status read can diff both HEAD and the merge base, and each keeps its own backoff.
+    const diffFailureKey = branch === null ? `${cwd}\0HEAD` : cwd;
+    const diffFailure = branchTotalsDiffFailures.get(diffFailureKey);
     if (
       diffFailure !== undefined &&
       diffFailure.key === diffKey &&
@@ -8464,14 +8491,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env: { ...options?.env, ...untracked.env },
         },
       );
-    let base = mergeBase;
+    // The commit status saw, so totals shared within one read keep one base if HEAD moves.
+    let base = mergeBase === "HEAD" ? (options?.headOid ?? mergeBase) : mergeBase;
     let result = yield* readNumstat(base).pipe(
       Effect.tapError((error) =>
         Effect.gen(function* () {
           if (diffKey === null) return;
           const count = diffFailure?.key === diffKey ? diffFailure.count + 1 : 1;
-          branchTotalsDiffFailures.delete(cwd);
-          branchTotalsDiffFailures.set(cwd, {
+          branchTotalsDiffFailures.delete(diffFailureKey);
+          branchTotalsDiffFailures.set(diffFailureKey, {
             key: diffKey,
             count,
             retryAt:
@@ -8489,7 +8517,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       ),
     );
-    branchTotalsDiffFailures.delete(cwd);
+    branchTotalsDiffFailures.delete(diffFailureKey);
     if (result.exitCode !== 0 && mergeBase === "HEAD" && isUnbornHeadStderr(result.stderr)) {
       base = yield* readEmptyTreeHash(cwd);
       result = yield* readNumstat(base);

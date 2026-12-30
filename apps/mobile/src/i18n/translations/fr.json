@@ -7178,6 +7178,7 @@
   "7972b771c0723991": "Pas un dépôt Git",
   "807d91669205d59a": [["branch"], " · Propre"],
   "208c7decf40ae86b": [["branch"], " · ", ["count", "plural", { "one": [["count"], " fichier"], "other": [["count"], " fichiers"] }], " · +", ["insertions"], " −", ["deletions"]],
+  "ffa11564d01cb6e7": [["changes"], " · Nouveaux fichiers non comptés"],
   "dc702d4d869058ac": ["Impossible d’ajouter ", ["name"]],
   "649cf2b56d20bc6c": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",

@@ -125,6 +125,8 @@ export interface GitRunStackedActionOptions {
 export interface GitLocalStatusOptions {
   /** Defaults to true. The branch-wide totals cost about half of a local status read. */
   readonly includeBranchChanges?: boolean;
+  /** Adds untracked files' lines to the working-tree totals. */
+  readonly countUntrackedLines?: boolean;
 }
 
 export interface GitRemoteStatusOptions extends GitVcsDriver.GitRemoteStatusOptions {
@@ -1648,9 +1650,14 @@ export const make = Effect.gen(function* () {
   const readLocalStatus = Effect.fn("readLocalStatus")(function* (
     cwd: string,
     includeBranchChanges: boolean,
+    countUntrackedLines: boolean,
   ) {
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges,
+        countUntrackedLines,
+      })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
@@ -1670,21 +1677,32 @@ export const make = Effect.gen(function* () {
       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
     } satisfies VcsStatusLocalResult;
   });
-  const makeLocalStatusResultCache = (includeBranchChanges: boolean) =>
-    Cache.makeWith((cwd: string) => readLocalStatus(cwd, includeBranchChanges), {
-      capacity: STATUS_RESULT_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? STATUS_RESULT_CACHE_TTL : Duration.zero),
-    });
-  // Separate entries, so a read without totals is never served to a caller that shows them.
-  const localStatusResultCache = yield* makeLocalStatusResultCache(true);
-  const localStatusWithoutBranchChangesCache = yield* makeLocalStatusResultCache(false);
+  const makeLocalStatusResultCache = (
+    includeBranchChanges: boolean,
+    countUntrackedLines: boolean,
+  ) =>
+    Cache.makeWith(
+      (cwd: string) => readLocalStatus(cwd, includeBranchChanges, countUntrackedLines),
+      {
+        capacity: STATUS_RESULT_CACHE_CAPACITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? STATUS_RESULT_CACHE_TTL : Duration.zero),
+      },
+    );
+  // Separate entries, so a read missing a count is never served to a caller that shows it.
+  const localStatusResultCaches = {
+    totals: yield* makeLocalStatusResultCache(true, false),
+    totalsAndUntracked: yield* makeLocalStatusResultCache(true, true),
+    plain: yield* makeLocalStatusResultCache(false, false),
+    untracked: yield* makeLocalStatusResultCache(false, true),
+  };
   const invalidateLocalStatusResultCache = (cwd: string) =>
     normalizeStatusCacheKey(cwd).pipe(
       Effect.flatMap((cacheKey) =>
-        Effect.all([
-          Cache.invalidate(localStatusResultCache, cacheKey),
-          Cache.invalidate(localStatusWithoutBranchChangesCache, cacheKey),
-        ]),
+        Effect.forEach(
+          Object.values(localStatusResultCaches),
+          (cache) => Cache.invalidate(cache, cacheKey),
+          { discard: true },
+        ),
       ),
     );
   const prLookupEpochByCwd = new Map<string, number>();
@@ -3890,12 +3908,16 @@ export const make = Effect.gen(function* () {
   const localStatus: GitManager["Service"]["localStatus"] = Effect.fn("localStatus")(
     function* (input, options) {
       const cacheKey = yield* normalizeStatusCacheKey(input.cwd);
-      return yield* Cache.get(
+      const { totals, totalsAndUntracked, plain, untracked } = localStatusResultCaches;
+      const cache =
         options?.includeBranchChanges === false
-          ? localStatusWithoutBranchChangesCache
-          : localStatusResultCache,
-        cacheKey,
-      );
+          ? options.countUntrackedLines
+            ? untracked
+            : plain
+          : options?.countUntrackedLines
+            ? totalsAndUntracked
+            : totals;
+      return yield* Cache.get(cache, cacheKey);
     },
   );
   const remoteStatus: GitManager["Service"]["remoteStatus"] = Effect.fn("remoteStatus")(
