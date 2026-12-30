@@ -473,6 +473,14 @@ export const make = Effect.gen(function* () {
         repository: input.repository.trim(),
         visibility: input.visibility,
       });
+      const invite = Effect.gen(function* () {
+        const collaborators = input.collaborators ?? [];
+        if (!collaborators.length) return {};
+        const failedInvitations = provider.inviteCollaborators
+          ? yield* provider.inviteCollaborators({ repository: urls.url, collaborators })
+          : collaborators;
+        return { failedInvitations };
+      });
       const remoteUrl = selectRemoteUrl(urls, input.protocol);
       const remoteName = yield* git.ensureRemote({
         cwd: input.cwd,
@@ -499,6 +507,7 @@ export const make = Effect.gen(function* () {
           remoteUrl,
           branch: details?.branch ?? "main",
           status: "remote_added" as const,
+          ...(yield* invite),
         };
       }
 
@@ -547,6 +556,7 @@ export const make = Effect.gen(function* () {
         remoteUrl: pushed.remoteUrl,
         branch: pushed.branch,
         status: "pushed" as const,
+        ...(yield* invite),
       };
     },
   );

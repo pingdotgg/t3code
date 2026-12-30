@@ -24,6 +24,8 @@ import {
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
   getNewProjectRepository,
+  parseCollaborators,
+  invitationWarning,
   githubIncompleteOwnerRepositoryMessage,
   defaultHostCloneUrl,
   normalizePastedCloneUrl,
@@ -1060,6 +1062,9 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   const [publishes, setPublishes] = useState(false);
   const [publishKind, setPublishKind] = useState<SourceControlProviderKind | null>(null);
   const publishTarget = getNewProjectPublishTarget(publishTargets, publishKind);
+  const [collaboratorText, setCollaboratorText] = useState("");
+  const showCollaborators = publishes && publishTarget?.definition.kind === "github";
+  const collaborators = parseCollaborators(showCollaborators ? collaboratorText : "");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
@@ -1098,7 +1103,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                 />
               ) : null
             }
-            onPress={() => setSelectedEnvironmentId(option.environmentId)}
+            onPress={() => {
+              setCollaboratorText("");
+              setSelectedEnvironmentId(option.environmentId);
+            }}
           />
         );
       })}
@@ -1108,7 +1116,8 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
   const submit = async () => {
-    if (!environment || trimmedName.length === 0 || submittingRef.current) return;
+    if (!environment || collaborators === null || trimmedName.length === 0 || submittingRef.current)
+      return;
     const originRoute = getActiveRoute(navigation);
     submittingRef.current = true;
     setError(null);
@@ -1135,6 +1144,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           provider: publishTarget.definition.kind,
           repository: getNewProjectRepository(publishTarget, workspaceRoot),
           visibility: "private",
+          ...(collaborators.length ? { collaborators } : {}),
         },
       }).then((publishResult) => {
         if (AsyncResult.isFailure(publishResult)) {
@@ -1143,6 +1153,8 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             errorMessage(Cause.squash(publishResult.cause)),
           );
         } else {
+          const warning = invitationWarning(publishResult.value.failedInvitations);
+          if (warning) Dialog.alert("Repository created", warning);
           void suggestAppAccessForRemote(
             checkPublishedAppAccess,
             environment.environmentId,
@@ -1259,9 +1271,31 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                 : null}
             </ListSection>
           ) : null}
+          {showCollaborators ? (
+            <>
+              <Text className="px-1 text-sm text-foreground">Collaborators (optional)</Text>
+              <TextInput
+                className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
+                accessibilityLabel="Collaborators"
+                value={collaboratorText}
+                onChangeText={setCollaboratorText}
+                autoCorrect={false}
+                autoCapitalize="none"
+                editable={!isSubmitting}
+                placeholder="@alex, @sam"
+                returnKeyType="done"
+                onSubmitEditing={() => void submit()}
+              />
+              <Text className="px-1 text-sm text-foreground-muted">
+                {collaborators === null
+                  ? "Enter up to 50 valid GitHub usernames, separated by commas."
+                  : "Invite GitHub users with write access. Separate usernames with commas."}
+              </Text>
+            </>
+          ) : null}
           <PrimaryActionButton
             label="Create project"
-            disabled={isSubmitting || trimmedName.length === 0}
+            disabled={isSubmitting || collaborators === null || trimmedName.length === 0}
             onPress={() => void submit()}
             loading={isSubmitting}
           />

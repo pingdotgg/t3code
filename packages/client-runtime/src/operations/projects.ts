@@ -8,7 +8,8 @@ import type {
   SourceControlDiscoveryResult,
   SourceControlRepositoryInfo,
 } from "@t3tools/contracts";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { RepositoryCollaborators, SourceControlProviderKind } from "@t3tools/contracts";
 import { cloneUrlRepositoryPath } from "@t3tools/shared/cloneUrl";
 import { newProjectFolderName } from "@t3tools/shared/path";
 import * as Arr from "effect/Array";
@@ -271,6 +272,24 @@ export function getNewProjectPublishTarget(
   kind: SourceControlProviderKind | null,
 ): NewProjectPublishTarget | null {
   return targets.find((target) => target.definition.kind === kind) ?? targets[0] ?? null;
+}
+
+const isCollaboratorList = Schema.is(RepositoryCollaborators);
+
+export function parseCollaborators(value: string) {
+  if (!value) return [];
+  const names = value
+    .split(/[,\s]+/)
+    .filter(Boolean)
+    .map((name) => name.replace(/^@/, "").toLowerCase());
+  const collaborators = [...new Set(names)];
+  return isCollaboratorList(collaborators) ? collaborators : null;
+}
+
+export function invitationWarning(failed: ReadonlyArray<string> | undefined) {
+  return failed?.length
+    ? `Could not invite ${failed.map((name) => "@" + name).join(", ")}. Try again in the repository’s GitHub settings.`
+    : null;
 }
 
 export function getNewProjectRepository(

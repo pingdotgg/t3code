@@ -14,7 +14,7 @@ function claimFocusInOpenDialog(input: HTMLInputElement) {
   if (
     active === null ||
     active === input.ownerDocument.body ||
-    input.closest('[role="dialog"]')?.contains(active)
+    (!active.matches("input, textarea") && input.closest('[role="dialog"]')?.contains(active))
   ) {
     input.focus();
   }

@@ -1,3 +1,5 @@
+import { RepositoryCollaboratorsField } from "./RepositoryCollaboratorsField";
+import { parseCollaborators, invitationWarning } from "@t3tools/client-runtime/operations/projects";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -442,6 +444,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   );
   const [selectedPublishProvider, setSelectedPublishProvider] =
     useState<SourceControlProviderKind | null>(null);
+  const [collaboratorText, setCollaboratorText] = useState("");
   const [publishRepositoryOverride, setPublishRepositoryOverride] = useState<string | null>(null);
   const [publishVisibility, setPublishVisibility] =
     useState<SourceControlRepositoryVisibility>("private");
@@ -518,7 +521,10 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const publishRepositoryParts = publishRepository.trim().split("/");
   const publishRepositoryOwner = publishRepositoryParts[0]?.trim() ?? "";
   const publishRepositoryName = publishRepositoryParts.slice(1).join("/").trim();
+  const collaborators = parseCollaborators(publishProvider === "github" ? collaboratorText : "");
+  const warning = invitationWarning(publishResult?.failedInvitations);
   const canSubmitPublishRepository =
+    collaborators !== null &&
     publishRepositoryAction.isAllowed &&
     selectedPublishProviderReadiness.ready &&
     !publishRepositoryAction.isPending &&
@@ -537,6 +543,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         provider: publishProvider,
         repository: publishRepository.trim(),
         visibility: publishVisibility,
+        ...(collaborators?.length ? { collaborators } : {}),
         remoteName: publishRemoteName.trim() || "origin",
         protocol: publishProtocol,
       });
@@ -557,6 +564,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   };
 
   const resetState = () => {
+    setCollaboratorText("");
     setPublishRemoteName("origin");
     setPublishRepositoryOverride(null);
     setPublishWizardStep(0);
@@ -763,6 +771,15 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
               </RadioGroup>
             </div>
 
+            {publishProvider === "github" ? (
+              <RepositoryCollaboratorsField
+                value={collaboratorText}
+                onChange={setCollaboratorText}
+                invalid={collaborators === null}
+                disabled={publishRepositoryAction.isPending}
+                onSubmit={submitPublishRepository}
+              />
+            ) : null}
             <div>
               <button
                 type="button"
@@ -855,6 +872,11 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       : `Remote "${publishResult.remoteName}" is set up. Make a commit and push it to share your code.`}
                   </p>
                 </div>
+                {warning ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {warning}
+                  </p>
+                ) : null}
                 <div className="flex items-center gap-2 rounded-lg border border-input bg-muted/40 px-3 py-2 dark:border-transparent dark:bg-white/[0.035]">
                   <currentPublishProvider.Icon className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">

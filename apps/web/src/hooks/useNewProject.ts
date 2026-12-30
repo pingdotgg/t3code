@@ -1,6 +1,7 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   getNewProjectRepository,
+  invitationWarning,
   type NewProjectPublishTarget,
 } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -33,6 +34,7 @@ export function useNewProject() {
   const publishNewRepository = async (input: {
     readonly environmentId: EnvironmentId;
     readonly workspaceRoot: string;
+    readonly collaborators: ReadonlyArray<string>;
     readonly target: NewProjectPublishTarget;
   }) => {
     const { label } = input.target.definition;
@@ -43,6 +45,7 @@ export function useNewProject() {
         provider: input.target.definition.kind,
         repository: getNewProjectRepository(input.target, input.workspaceRoot),
         visibility: "private",
+        ...(input.collaborators.length ? { collaborators: input.collaborators } : {}),
       },
     });
     if (result._tag === "Failure") {
@@ -57,11 +60,12 @@ export function useNewProject() {
       }
       return;
     }
+    const warning = invitationWarning(result.value.failedInvitations);
     toastManager.add(
       stackedThreadToast({
-        type: "success",
+        type: warning ? "warning" : "success",
         title: `Published to ${label}`,
-        description: result.value.repository.nameWithOwner,
+        description: warning ?? result.value.repository.nameWithOwner,
       }),
     );
     void suggestAppAccessForRemote(input.environmentId, result.value.remoteUrl);
@@ -70,6 +74,7 @@ export function useNewProject() {
   return async (input: {
     readonly environmentId: EnvironmentId;
     readonly name: string;
+    readonly collaborators: ReadonlyArray<string>;
     readonly publishTo: NewProjectPublishTarget | null;
   }): Promise<boolean> => {
     const result = await createNew({
@@ -106,6 +111,7 @@ export function useNewProject() {
         environmentId: input.environmentId,
         workspaceRoot,
         target: input.publishTo,
+        collaborators: input.collaborators,
       });
     }
 

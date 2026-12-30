@@ -11,10 +11,22 @@ import {
   getDefaultCloneUrl,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  parseCollaborators,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
 describe("add project shared logic", () => {
+  it("normalizes GitHub handles and rejects invalid invitations before creating a project", () => {
+    expect(parseCollaborators(" @Alex, alex, @sam-dev  Pat ")).toEqual(["alex", "sam-dev", "pat"]);
+    expect(parseCollaborators(" ")).toEqual([]);
+    expect(parseCollaborators("alex, name@example.com")).toBeNull();
+    expect(parseCollaborators("alex--dev")).toBeNull();
+    expect(parseCollaborators("owner/repo")).toBeNull();
+    expect(
+      parseCollaborators(Array.from({ length: 51 }, (_, index) => "user" + index).join(",")),
+    ).toBeNull();
+  });
+
   it("asks for a repository name when GitHub input is only an owner path", () => {
     const github = SourceControlProviderKind.make("github");
     expect(githubIncompleteOwnerRepositoryMessage(github, "pingdotgg/")).toBe(

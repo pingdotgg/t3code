@@ -586,6 +586,41 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("invites collaborators with write access and continues after a failed invite", () =>
+    Effect.gen(function* () {
+      const requests: Array<unknown> = [];
+      const gh = yield* makeProvider({
+        rest: (input) => {
+          requests.push([input.host, input.method, input.path, input.body]);
+          return input.path.endsWith("/missing")
+            ? Effect.fail(
+                new GitHubRequestPolicy.GitHubApiRequestError({
+                  host: input.host,
+                  operation: input.operation,
+                  cause: "offline",
+                }),
+              )
+            : Effect.succeed(restResponse(undefined, 204));
+        },
+      });
+      assert.isDefined(gh.inviteCollaborators);
+      const failed = yield* gh.inviteCollaborators({
+        repository: "https://github.example.com/acme/new",
+        collaborators: ["missing", "pat"],
+      });
+      assert.deepStrictEqual(failed, ["missing"]);
+      assert.deepStrictEqual(requests, [
+        [
+          "github.example.com",
+          "PUT",
+          "repos/acme/new/collaborators/missing",
+          { permission: "push" },
+        ],
+        ["github.example.com", "PUT", "repos/acme/new/collaborators/pat", { permission: "push" }],
+      ]);
+    }),
+  );
+
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {

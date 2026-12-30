@@ -173,6 +173,10 @@ For a local Git repository without a remote, **Publish Repository** creates a ho
 adds it as `origin`, and pushes your commits. If there are no commits yet, it creates the remote;
 make your first commit before pushing.
 
+When creating a GitHub repository from **New project** or **Publish Repository**, enter GitHub
+usernames separated by commas in **Collaborators** to invite people with write access. If an
+invitation fails, the repository stays published and you can retry in its GitHub settings.
+
 ## Create a pull request
 
 Use a thread's Git actions to commit, push, and create a pull request. T3 Code can generate commit

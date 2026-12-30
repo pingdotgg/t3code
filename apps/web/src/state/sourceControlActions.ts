@@ -271,6 +271,7 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
     provider: SourceControlProviderKind;
     repository: string;
     visibility: SourceControlRepositoryVisibility;
+    collaborators?: ReadonlyArray<string>;
     remoteName: string;
     protocol: SourceControlCloneProtocol;
   }) => {

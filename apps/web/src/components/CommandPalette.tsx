@@ -1,3 +1,4 @@
+import { RepositoryCollaboratorsField } from "./RepositoryCollaboratorsField";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -14,6 +15,7 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryPath,
   getDefaultCloneUrl,
+  parseCollaborators,
   getNewProjectPathPreview,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
@@ -525,6 +527,7 @@ function OpenCommandPaletteDialog(props: {
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
   } | null>(null);
+  const [collaboratorText, setCollaboratorText] = useState("");
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -1011,6 +1014,7 @@ function OpenCommandPaletteDialog(props: {
     setAddProjectEnvironmentId(environmentId);
     setAddProjectCloneFlow(null);
     setNewProjectFlow({ environmentId, sourcesEnvironmentId });
+    setCollaboratorText("");
     setNewProjectPublishes(false);
     setNewProjectPublishKind(null);
     pushPaletteView({
@@ -2002,7 +2006,13 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
+  const showCollaborators =
+    newProjectFlow !== null &&
+    newProjectPublishes &&
+    newProjectPublishTarget?.definition.kind === "github";
+  const collaborators = parseCollaborators(showCollaborators ? collaboratorText : "");
   const canSubmitNewProject =
+    collaborators !== null &&
     newProjectFlow !== null &&
     newProjectName.length > 0 &&
     !isCreatingNewProject &&
@@ -2018,6 +2028,7 @@ function OpenCommandPaletteDialog(props: {
       createNewProject({
         environmentId: newProjectFlow.environmentId,
         name: newProjectName,
+        collaborators: collaborators ?? [],
         publishTo: newProjectPublishes ? newProjectPublishTarget : null,
       }),
     );
@@ -2310,6 +2321,7 @@ function OpenCommandPaletteDialog(props: {
     startAddProjectSourceSelection(environmentId);
   };
   const switchNewProjectEnvironment = (environmentId: EnvironmentId) => {
+    setCollaboratorText("");
     setNewProjectFlow((flow) => (flow === null ? flow : { ...flow, environmentId }));
     setAddProjectEnvironmentId(environmentId);
   };
@@ -2983,6 +2995,17 @@ function OpenCommandPaletteDialog(props: {
       ) : isBrowsePending && browseResult === null ? (
         <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
           Loading folders...
+        </div>
+      ) : null}
+      {showCollaborators ? (
+        <div className="shrink-0 px-4 py-2">
+          <RepositoryCollaboratorsField
+            value={collaboratorText}
+            onChange={setCollaboratorText}
+            invalid={collaborators === null}
+            disabled={isCreatingNewProject}
+            onSubmit={() => void submitNewProject()}
+          />
         </div>
       ) : null}
       <CommandPaletteVirtualizedResults

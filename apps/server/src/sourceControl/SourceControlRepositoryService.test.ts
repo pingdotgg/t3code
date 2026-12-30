@@ -724,6 +724,7 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
       provider: SourceControlProviderKind.make("github"),
       repository: "octocat/t3code",
       visibility: "private",
+      collaborators: ["pat", "missing"],
       remoteName: "origin",
       protocol: "ssh",
     });
@@ -734,11 +735,19 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
       remoteUrl: CLONE_URLS.sshUrl,
       branch: "main",
       status: "remote_added",
+      failedInvitations: ["missing"],
     });
     assert.strictEqual(pushCalls, 0);
   }).pipe(
     Effect.provide(
       layer({
+        provider: makeProvider({
+          inviteCollaborators: ({ repository, collaborators }) => {
+            assert.strictEqual(repository, CLONE_URLS.url);
+            assert.deepStrictEqual(collaborators, ["pat", "missing"]);
+            return Effect.succeed(["missing"]);
+          },
+        }),
         git: {
           execute: (input) =>
             input.args[0] === "rev-parse"

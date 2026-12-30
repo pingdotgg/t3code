@@ -1039,6 +1039,29 @@ export const make = Effect.gen(function* () {
           ),
         ),
     ),
+    inviteCollaborators: Effect.fn("GitHubSourceControlProvider.inviteCollaborators")(function* ({
+      repository,
+      collaborators,
+    }) {
+      const locator = parseGitHubRepositorySelector(repository, "github.com");
+      if (!locator) return collaborators;
+      const path = `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/collaborators`;
+      const failed: string[] = [];
+      for (const login of collaborators) {
+        const result = yield* Effect.result(
+          rest({
+            host: locator.host,
+            operation: "inviteCollaborator",
+            method: "PUT",
+            path: `${path}/${encodeURIComponent(login)}`,
+            body: { permission: "push" },
+            allowReserve: true,
+          }),
+        );
+        if (Result.isFailure(result)) failed.push(login);
+      }
+      return failed;
+    }),
     createRepository: Effect.fn("GitHubSourceControlProvider.createRepository")(
       function* (input) {
         const locator = parseGitHubRepositorySelector(

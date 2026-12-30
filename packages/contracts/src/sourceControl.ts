@@ -82,11 +82,16 @@ export const SourceControlCloneRepositoryResult = Schema.Struct({
 });
 export type SourceControlCloneRepositoryResult = typeof SourceControlCloneRepositoryResult.Type;
 
+export const RepositoryCollaborators = Schema.Array(
+  Schema.String.check(Schema.isMaxLength(39), Schema.isPattern(/^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/)),
+).check(Schema.isMaxLength(50));
+
 export const SourceControlPublishRepositoryInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,
+  collaborators: Schema.optional(RepositoryCollaborators),
   remoteName: Schema.optional(TrimmedNonEmptyString),
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
@@ -101,6 +106,7 @@ export const SourceControlPublishRepositoryResult = Schema.Struct({
   remoteUrl: TrimmedNonEmptyString,
   branch: TrimmedNonEmptyString,
   status: SourceControlPublishStatus,
+  failedInvitations: Schema.optional(RepositoryCollaborators),
 });
 export type SourceControlPublishRepositoryResult = typeof SourceControlPublishRepositoryResult.Type;
 
