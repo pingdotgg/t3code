@@ -185,6 +185,11 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     const list = listRef.current;
     const composerForm = props.composerFormRef.current;
     if ((list && path.includes(list)) || (composerForm && path.includes(composerForm))) return;
+    // Closing the menu moves the dictation pill, which would drop a press on its buttons.
+    const dictationPill = list
+      ?.closest('[data-composer-drawer-layer="true"]')
+      ?.querySelector('[data-chat-composer-dictation-pill="true"]');
+    if (dictationPill && path.includes(dictationPill)) return;
     props.onDismiss();
   });
 

@@ -86,7 +86,7 @@ type SpeechControlsProps = {
   size?: "default" | "compact" | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
-   * beside this control, so the control keeps one size in every state: the size of the Send
+   * above the composer, so the control keeps one size in every state: the size of the Send
    * button it sits next to.
    */
   floatingStatus?: boolean | undefined;
@@ -223,7 +223,7 @@ export function ComposerSpeechControls(
   );
 }
 
-/** A first-use model download, reported where the mic sits until dictation can start. */
+/** A first-use model download, reported above the composer until dictation can start. */
 function ComposerSpeechDownload(props: {
   progress: NonNullable<DownloadProgress>;
   onCancel(): void;
@@ -383,7 +383,7 @@ export function ComposerSpeechNotice(props: {
     ) : null;
   // The capsules are translucent; this backs them so text under the notice does not show through.
   return content ? (
-    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+    <div className="pointer-events-auto w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
       {content}
     </div>
   ) : null;
