@@ -15,6 +15,7 @@ import {
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
+  wrappedProviderFamilyOf,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,6 @@ function makeModels(providers: ServerConfig["providers"]) {
   const indexes = new Map<string, number>();
   return {
     models,
-    familyOf,
     // A retired provider is only listed while its settings are, and by default its id is its driver.
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
     indexOf: (driver: string, id: string) => {
@@ -119,7 +119,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
+  const { models, driverOf, indexOf } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -167,7 +167,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: familyOf(driver, run.modelSelection.model),
+        f: wrappedProviderFamilyOf(driver),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -198,6 +198,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(isComplete ? { namesRetired: 1 } : {}),
+    ...(isComplete ? { namesRetired: 1, providerFamilies: 1 } : {}),
   } satisfies WrappedHistory;
 });

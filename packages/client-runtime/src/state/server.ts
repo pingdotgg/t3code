@@ -1898,6 +1898,7 @@ export function createServerEnvironmentAtoms<R, E>(
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
         saved.value.namesRetired === 1 &&
+        saved.value.providerFamilies === 1 &&
         saved.value.countsPaths === 1 &&
         saved.value.spend?.byDay !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
@@ -1919,10 +1920,16 @@ export function createServerEnvironmentAtoms<R, E>(
                   );
                   if (Option.isNone(saved)) return rebuilt;
                   const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  if (
+                    old.fromThreads !== 1 ||
+                    (old.namesRetired === 1 && old.providerFamilies === 1)
+                  )
+                    return Effect.succeed(old);
                   // Threads that cannot be read now may have been when this year was saved.
                   return rebuilt.pipe(
-                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
+                    Effect.map((history) =>
+                      history.namesRetired === 1 && history.providerFamilies === 1 ? history : old,
+                    ),
                     Effect.catchCause(() => Effect.succeed(old)),
                   );
                 },

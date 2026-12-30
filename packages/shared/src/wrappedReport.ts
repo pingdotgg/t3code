@@ -42,13 +42,19 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
+/** The provider that ran a prompt, regardless of the model's vendor. */
+export function wrappedProviderFamilyOf(driver: string | null): WrappedFamily {
+  return driver !== null && Object.hasOwn(DRIVER_FAMILY, driver) ? DRIVER_FAMILY[driver]! : "other";
+}
+
+/** The model's family for model rankings and handoffs. */
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
   if (/gemini/i.test(model)) return "gemini";
   if (/gpt|codex/i.test(model)) return "codex";
   if (/grok/i.test(model)) return "cursor";
   if (/muse/i.test(model)) return "muse";
-  return (driver !== null && DRIVER_FAMILY[driver]) || "other";
+  return wrappedProviderFamilyOf(driver);
 }
 
 /**

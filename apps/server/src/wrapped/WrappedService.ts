@@ -6,7 +6,7 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
-import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
+import { wrappedFamilyOf, wrappedProviderFamilyOf } from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -171,7 +171,13 @@ const make = Effect.gen(function* () {
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
   ) {
-    const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
+    const providerList = yield* providers.getProviders;
+    const resolveModel = makeModelResolver(aliases, providerList);
+    const drivers = new Map<string, string>(
+      providerList.map(({ instanceId, driver }) => [instanceId, driver]),
+    );
+    const driverOf = (instanceId: string | null) =>
+      instanceId === null ? null : (drivers.get(instanceId) ?? instanceId);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
       readPrompts.pipe(readOnly, Effect.mapError(readFailed)),
       readSettledThreads.pipe(readOnly, Effect.mapError(readFailed)),
@@ -194,7 +200,9 @@ const make = Effect.gen(function* () {
       const known = modelIndexes.get(named.name);
       if (known !== undefined) return known;
       modelIndexes.set(named.name, models.length);
-      return models.push({ name: named.name, family: wrappedFamilyOf(driver, named.slug) }) - 1;
+      return (
+        models.push({ name: named.name, family: wrappedFamilyOf(driverOf(driver), named.slug) }) - 1
+      );
     };
 
     const rateCache = new Map<string, ReturnType<typeof lookupRate>>();
@@ -295,10 +303,7 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f:
-            named === undefined
-              ? wrappedFamilyOf(row.driver, row.model ?? "")
-              : models[named]!.family,
+          f: wrappedProviderFamilyOf(driverOf(row.driver)),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -325,6 +330,7 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
+      providerFamilies: 1,
       countsPaths: 1,
     } satisfies WrappedHistory;
   });
