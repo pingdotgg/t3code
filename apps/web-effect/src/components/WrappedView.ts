@@ -162,6 +162,8 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedConnectDevices: {},
   PressedStep: { delta: Schema.Number },
   PressedToggle: {},
+  /** A held Escape or Space in the story: claimed so it reaches nothing else, then dropped. */
+  HeldKey: {},
   ElapsedSlide: {},
   /** The slide's timer started or resumed at `at`. */
   PlayedFrom: { at: Schema.Number },
@@ -724,6 +726,7 @@ const WrappedViewBase = Html.component({
           });
     },
     PressedClose: ($) => $.emit(WrappedEvents.RequestedClose()),
+    HeldKey: ($) => $,
     PressedConnectDevices: ($) => $.emit(WrappedEvents.RequestedConnectDevices()),
     PressedStep: ($, { delta }) => {
       if ($.model.playing !== null && $.model.index === 0 && delta < 0) {
@@ -905,18 +908,23 @@ const WrappedViewBase = Html.component({
       HtmlSubscription.onDocument(
         "keydown",
         (press) => {
-          if (press.meta || press.ctrl || press.alt || press.modal || press.defaultPrevented) {
-            return undefined;
-          }
-          if (press.key === "Escape") return WrappedMessage.PressedClose();
+          if (press.defaultPrevented || press.composing || press.modal) return undefined;
+          if (press.meta || press.ctrl || press.alt || press.shift) return undefined;
+          // As apps/web, a held key starts and closes nothing; in the story arrows still step.
           if (playing === null) {
+            if (press.repeat) return undefined;
+            if (press.key === "Escape") return WrappedMessage.PressedClose();
             return press.key === "Enter" && !press.editable && !readingAny
               ? WrappedMessage.PressedStart()
               : undefined;
           }
+          if (press.key === "Escape") {
+            return press.repeat ? WrappedMessage.HeldKey() : WrappedMessage.PressedClose();
+          }
           if (press.key === "ArrowRight") return WrappedMessage.PressedStep({ delta: 1 });
           if (press.key === "ArrowLeft") return WrappedMessage.PressedStep({ delta: -1 });
-          return press.key === " " && !press.editable ? WrappedMessage.PressedToggle() : undefined;
+          if (press.key !== " " || press.editable) return undefined;
+          return press.repeat ? WrappedMessage.HeldKey() : WrappedMessage.PressedToggle();
         },
         { capture: true, preventDefault: true },
       ),

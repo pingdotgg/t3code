@@ -105,6 +105,15 @@ it.effect(
       yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.press("ArrowLeft");
       yield* play.expect(firstSlide).toExist();
+      // As apps/web, a held Space or Escape and a Shift-modified one leave the story playing.
+      yield* play.press(" ", { repeat: true });
+      yield* play.press(" ", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.press("Escape", { repeat: true });
+      yield* play.press("Escape", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.expect(button("Pause")).toExist();
+      yield* play.expect(firstSlide).toExist();
       yield* play.press("Escape");
       yield* play.expect(firstSlide).toBeAbsent();
     }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
