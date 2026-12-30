@@ -6,7 +6,8 @@ import type { SharedValue } from "react-native-reanimated";
 type ComposerPopoverHostValue = {
   readonly hostRef: RefObject<ViewInstance | null>;
   readonly setContent: (content: ReactNode) => void;
-  readonly layoutKey: string;
+  readonly layoutVersion: number;
+  readonly roomAbove: number;
   readonly popoverHeight: SharedValue<number>;
 };
 
@@ -28,10 +29,15 @@ export function ComposerPopoverHost(props: {
   const hostRef = useRef<ViewInstance>(null);
   const [content, setContent] = useState<ReactNode>(null);
   const roomAbove = props.roomAbove ?? 0;
-  // Anchors measure themselves again when this changes. An in-flow host grows with its children,
-  // which keep their place in it, so its own height is left out.
-  const [layoutKey, setLayoutKey] = useState("");
-  const value = { hostRef, setContent, layoutKey, popoverHeight: props.popoverHeight };
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  // Anchors measure themselves again when `layoutVersion` or `roomAbove` changes.
+  const value = {
+    hostRef,
+    setContent,
+    layoutVersion,
+    roomAbove,
+    popoverHeight: props.popoverHeight,
+  };
 
   return (
     <ComposerPopoverHostContext.Provider value={value}>
@@ -41,11 +47,11 @@ export function ComposerPopoverHost(props: {
         pointerEvents="box-none"
         className={props.inFlow ? undefined : "absolute inset-0"}
         style={props.inFlow ? { paddingTop: roomAbove } : undefined}
+        // An in-flow host grows with the composer, which keeps its place in it.
         onLayout={
-          props.hidden
+          props.hidden || props.inFlow
             ? undefined
-            : ({ nativeEvent: { layout } }) =>
-                setLayoutKey(`${layout.width}:${props.inFlow ? roomAbove : layout.height}`)
+            : () => setLayoutVersion((version) => version + 1)
         }
       >
         {props.children}

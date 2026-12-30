@@ -1,5 +1,9 @@
+import {
+  createDraftSizeMemory,
+  draftLineCount,
+} from "@t3tools/client-runtime/composer-editor/restored-draft-size";
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, useWindowDimensions, type ViewStyle } from "react-native";
+import { Dimensions, I18nManager, Platform, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -53,30 +57,28 @@ const UNMEASURED: EditorMeasurement = {
   contentSize: { width: 0, height: 0 },
   slot: { x: 0, width: 0 },
 };
-const MAX_REMEMBERED_DRAFTS = 50;
-const lastMeasurements = new Map<string, EditorMeasurement>();
+const measurements = createDraftSizeMemory<EditorMeasurement>();
 
-function rememberMeasurement(key: string, change: Partial<EditorMeasurement>) {
-  const measurement = { ...(lastMeasurements.get(key) ?? UNMEASURED), ...change };
-  lastMeasurements.delete(key);
-  lastMeasurements.set(key, measurement);
-  const oldest = lastMeasurements.keys().next();
-  if (lastMeasurements.size > MAX_REMEMBERED_DRAFTS && !oldest.done) {
-    lastMeasurements.delete(oldest.value);
-  }
-}
+// Lines wrap differently after a rotation or a font size change.
+const measurementKey = (draftKey: string, text: ScaledTextRole) =>
+  `${Dimensions.get("window").width}:${text.fontSize}:${draftKey}`;
 
 /**
  * The native editor reports its size after the first frames, so a restored draft opens at the size
  * it last had, or at its line breaks. The report then corrects what those miss.
  */
-function initialMeasurement(key: string, draftText: string, lineHeight: number) {
-  if (draftText === "") return UNMEASURED;
-  const lines = draftText.split("\n", 4).length;
+function initialMeasurement(
+  draft: { readonly key: string; readonly text: string },
+  text: ScaledTextRole,
+): EditorMeasurement {
+  if (draft.text === "") return UNMEASURED;
   return (
-    lastMeasurements.get(key) ?? {
+    measurements.get(measurementKey(draft.key, text)) ?? {
       ...UNMEASURED,
-      contentSize: { width: 0, height: Math.ceil(lines * lineHeight) },
+      contentSize: {
+        width: 0,
+        height: Math.ceil(draftLineCount(draft.text, 4) * text.lineHeight),
+      },
     }
   );
 }
@@ -88,15 +90,12 @@ export function useCompactComposerEditor(
   hasContent: boolean,
   animate: boolean,
 ) {
-  // Lines wrap differently after a rotation or a font size change.
-  const measurementKey = `${useWindowDimensions().width}:${text.fontSize}:${draft.key}`;
-  const [measurement, setMeasurement] = useState(() =>
-    initialMeasurement(measurementKey, draft.text, text.lineHeight),
-  );
+  const [measurement, setMeasurement] = useState(() => initialMeasurement(draft, text));
   const { contentSize, slot } = measurement;
   const compactWidth = Math.max(0, slot.width - 8);
   const updateMeasurement = (change: Partial<EditorMeasurement>) => {
-    rememberMeasurement(measurementKey, change);
+    const key = measurementKey(draft.key, text);
+    measurements.remember(key, { ...(measurements.get(key) ?? UNMEASURED), ...change });
     setMeasurement((current) => ({ ...current, ...change }));
   };
   const contentHeight = contentSize.height;
