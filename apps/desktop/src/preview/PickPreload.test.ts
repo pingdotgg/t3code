@@ -426,3 +426,164 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
 });
+
+it("disables the style-editor toggle when only regions or freehand strokes are annotated", () => {
+  const shadowRoot = startAnnotation();
+  const adjust = shadowRoot.querySelector<HTMLButtonElement>(
+    'button[aria-label="Expand annotation editor"]',
+  );
+  if (!adjust) throw new Error("adjust button not found");
+  expect(adjust.disabled).toBe(true);
+
+  // Switch to Region tool and draw a region on empty space (no DOM elements selected).
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  document.body.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 20, clientY: 30, bubbles: true }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { button: 0, clientX: 100, clientY: 70, bubbles: true }),
+  );
+  expect(adjust.disabled).toBe(true);
+  expect(adjust.getAttribute("aria-expanded")).toBe("false");
+
+  // Also add a freehand stroke without selecting any DOM element.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD" }));
+  document.body.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 120, clientY: 120, bubbles: true }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { clientX: 160, clientY: 150, bubbles: true }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { button: 0, clientX: 160, clientY: 150, bubbles: true }),
+  );
+  expect(adjust.disabled).toBe(true);
+  expect(adjust.getAttribute("aria-expanded")).toBe("false");
+
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("collapses and resets the style editor when the last selected element is removed while other targets remain", () => {
+  const layoutCallbacks: FrameRequestCallback[] = [];
+  using _raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    layoutCallbacks.push(cb);
+    return layoutCallbacks.length;
+  });
+  using _caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
+    layoutCallbacks.length = 0;
+  });
+
+  const element = document.body.appendChild(document.createElement("div"));
+  element.getBoundingClientRect = () => new DOMRect(200, 200, 100, 50);
+  document.elementsFromPoint = () => [element];
+
+  const shadowRoot = startAnnotation();
+  const adjust = shadowRoot.querySelector<HTMLButtonElement>(
+    'button[aria-label="Expand annotation editor"]',
+  );
+  const dragHandle = shadowRoot.querySelector<HTMLButtonElement>(
+    'button[title="Drag annotation editor"]',
+  );
+  const editor = adjust?.closest<HTMLDivElement>("[data-t3code-annotation-ui]");
+  const stylePanel = editor?.lastElementChild as HTMLDivElement | null;
+  if (!adjust || !dragHandle || !editor || !stylePanel)
+    throw new Error("annotation editor controls not found");
+
+  // Mock pointer capture methods (absent in jsdom) to verify active drag cleanup.
+  let capturedPointerId: number | null = null;
+  dragHandle.setPointerCapture = vi.fn((id: number) => {
+    capturedPointerId = id;
+  });
+  dragHandle.hasPointerCapture = vi.fn((id: number) => capturedPointerId === id);
+  dragHandle.releasePointerCapture = vi.fn((id: number) => {
+    if (capturedPointerId === id) capturedPointerId = null;
+  });
+
+  // Select an element and expand the style editor.
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 220, clientY: 220, bubbles: true }),
+  );
+  expect(adjust.disabled).toBe(false);
+  adjust.click();
+  expect(adjust.getAttribute("aria-expanded")).toBe("true");
+  expect(adjust.title).toBe("Collapse annotation editor");
+  expect(dragHandle.style.display).toBe("block");
+  expect(stylePanel.style.display).toBe("grid");
+
+  // Start dragging the expanded editor to a custom position (leaving drag active).
+  editor.getBoundingClientRect = () => new DOMRect(200, 200, 300, 200);
+  dragHandle.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      button: 0,
+      pointerId: 7,
+      clientX: 210,
+      clientY: 210,
+      bubbles: true,
+    }),
+  );
+  dragHandle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      pointerId: 7,
+      clientX: 510,
+      clientY: 410,
+      bubbles: true,
+    }),
+  );
+  expect(editor.style.left).toBe("500px");
+  expect(editor.style.top).toBe("400px");
+
+  // Add a region target so the editor stays open when the element is removed.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  document.body.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 20, clientY: 30, bubbles: true }),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", { button: 0, clientX: 100, clientY: 70, bubbles: true }),
+  );
+
+  // Erase the last selected element while the region remains.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  document.body.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 220, clientY: 220, bubbles: true }),
+  );
+
+  expect(editor.style.display).toBe("flex");
+  expect(adjust.disabled).toBe(true);
+  expect(adjust.getAttribute("aria-expanded")).toBe("false");
+  expect(adjust.title).toBe("Expand annotation editor");
+  expect(adjust.getAttribute("aria-label")).toBe("Expand annotation editor");
+  expect(dragHandle.style.display).toBe("none");
+  expect(stylePanel.style.display).toBe("none");
+  expect(capturedPointerId).toBeNull();
+  expect(dragHandle.style.cursor).toBe("grab");
+
+  // A subsequent move for the aborted drag must not reposition the collapsed editor.
+  dragHandle.dispatchEvent(
+    new PointerEvent("pointermove", {
+      pointerId: 7,
+      clientX: 650,
+      clientY: 450,
+      bubbles: true,
+    }),
+  );
+
+  // Flushing queued layout resumes compact auto-positioning next to the remaining region (20..100, 30..70).
+  editor.getBoundingClientRect = () => new DOMRect(500, 400, 300, 48);
+  const flushLayout = layoutCallbacks.at(-1);
+  if (!flushLayout) throw new Error("expected queued editor layout");
+  flushLayout(16);
+  expect(editor.style.left).toBe("108px");
+  expect(editor.style.top).toBe("30px");
+
+  // Re-selecting an element re-enables the toggle while keeping the editor collapsed until clicked.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV" }));
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 220, clientY: 220, bubbles: true }),
+  );
+  expect(adjust.disabled).toBe(false);
+  expect(adjust.getAttribute("aria-expanded")).toBe("false");
+  expect(stylePanel.style.display).toBe("none");
+
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  element.remove();
+});

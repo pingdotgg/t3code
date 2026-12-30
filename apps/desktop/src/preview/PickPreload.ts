@@ -1041,16 +1041,33 @@ function startAnnotation(
     sendVoice("sync");
   });
 
+  const collapseEditor = (): void => {
+    if (editorDrag) {
+      if (dragHandle.hasPointerCapture(editorDrag.pointerId))
+        dragHandle.releasePointerCapture(editorDrag.pointerId);
+      editorDrag = null;
+      dragHandle.style.cursor = "grab";
+    }
+    editorExpanded = false;
+    editorPosition = null;
+    stylePanel.style.display = "none";
+    dragHandle.style.display = "none";
+    adjust.setAttribute("aria-expanded", "false");
+    adjust.title = "Expand annotation editor";
+    adjust.setAttribute("aria-label", "Expand annotation editor");
+  };
+
   const updateStatus = (): void => {
     const hasTargets = selected.size > 0 || regions.length > 0 || strokes.length > 0;
     if (!hasTargets && voiceBusy) {
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
+    if (selected.size === 0 && editorExpanded) collapseEditor();
     editor.style.display = hasTargets ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
-    adjust.disabled = !hasTargets;
+    adjust.disabled = selected.size === 0;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
     queueEditorLayout();
     if (hasTargets && !editorWasShown) {
@@ -1508,13 +1525,7 @@ function startAnnotation(
       adjust.setAttribute("aria-label", "Collapse annotation editor");
       if (selected.size > 0) syncStyleControls();
     } else {
-      editorExpanded = false;
-      editorPosition = null;
-      stylePanel.style.display = "none";
-      dragHandle.style.display = "none";
-      adjust.setAttribute("aria-expanded", "false");
-      adjust.title = "Expand annotation editor";
-      adjust.setAttribute("aria-label", "Expand annotation editor");
+      collapseEditor();
     }
     queueEditorLayout();
   });
