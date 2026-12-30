@@ -78,6 +78,7 @@ import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemCards from "./TandemCards.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
+import * as TandemReading from "./TandemReading.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import { sendOnce } from "./SendOnce.ts";
@@ -681,12 +682,12 @@ const VOICE_PREVIEW = "Hi, this is how I'll sound when I read my replies to you.
 
 const utteranceMessageId = (utterance: UtteranceRevision) =>
   MessageId.make(
-    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
+    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.byCall === true ? "call-" : ""}${utterance.rev}`,
   );
 
 const utteranceCommandId = (utterance: UtteranceRevision) =>
   CommandId.make(
-    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
+    `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.byCall === true ? "call-" : ""}${utterance.rev}`,
   );
 
 const CLARIFY =
@@ -1246,9 +1247,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const utterances = yield* Ref.make(
     new Map<
       string,
-      { readonly threadId: ThreadId; readonly lastRev: number; readonly final: boolean }
+      {
+        readonly threadId: ThreadId;
+        readonly newest: TandemReading.Counted;
+        readonly final: boolean;
+      }
     >(),
   );
+  /** Whether the thread has this version, or a newer or the finished one of whoever counted it. */
+  const hasVersion = (event: UtteranceEvent) =>
+    Effect.map(Ref.get(utterances), (all) => {
+      const existing = all.get(event.id);
+      if (existing === undefined) return false;
+      const [is, { by }] = TandemReading.counted(existing.newest, event);
+      return is !== "newer" || (existing.final && by === existing.newest.by);
+    });
   const delivered = yield* Ref.make(
     new Map<
       ThreadId,
@@ -1838,7 +1851,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     event: UtteranceEvent,
   ) {
     const existing = (yield* Ref.get(utterances)).get(event.id);
-    if (existing !== undefined && (event.rev <= existing.lastRev || existing.final)) {
+    if (yield* hasVersion(event)) {
       yield* ackUtterance(event.id, event.rev, "duplicate");
       return;
     }
@@ -1852,7 +1865,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     }
     yield* Ref.set(title, pillTitle(event.text));
     if (target !== undefined) yield* setWait(target, () => undefined);
-    const revision: UtteranceRevision = { id: event.id, rev: event.rev, final: event.final };
+    const revision: UtteranceRevision = {
+      id: event.id,
+      rev: event.rev,
+      final: event.final,
+      ...(event.call === undefined ? {} : { byCall: true }),
+    };
     const sent =
       target === undefined
         ? undefined
@@ -1872,7 +1890,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
-      new Map(all).set(event.id, { threadId, lastRev: event.rev, final: event.final }),
+      new Map(all).set(event.id, {
+        threadId,
+        newest: TandemReading.counted(existing?.newest, event)[1],
+        final: event.final,
+      }),
     );
     yield* Ref.update(delivered, (all) =>
       new Map(all).set(threadId, { utteranceId: event.id, rev: event.rev, final: event.final }),
@@ -1896,8 +1918,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
 
   const onUtterance = Effect.fn("DesktopControl.onUtterance")(function* (event: UtteranceEvent) {
-    const existing = (yield* Ref.get(utterances)).get(event.id);
-    if (existing !== undefined && (event.rev <= existing.lastRev || existing.final)) {
+    if (yield* hasVersion(event)) {
       yield* ackUtterance(event.id, event.rev, "duplicate");
       return;
     }
@@ -1916,8 +1937,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         pendingUtterances,
         (all): readonly [ReplaceResult, Map<string, UtteranceEvent>] => {
           const previous = all.get(event.id);
-          if (previous !== undefined && event.rev <= previous.rev) {
-            return [{ kind: "duplicate" }, all];
+          if (previous !== undefined) {
+            const [, last] = TandemReading.counted(undefined, previous);
+            if (TandemReading.counted(last, event)[0] !== "newer") {
+              return [{ kind: "duplicate" }, all];
+            }
           }
           const next = new Map(all).set(event.id, event);
           return [{ kind: "replaced", previous }, next];

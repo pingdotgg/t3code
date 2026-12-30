@@ -671,6 +671,39 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect("takes the Mac's versions of an utterance from a call that ended", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { acks, launched, sentTo, layer } = setup({ prompts, realtimeVoice: true });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        const says = (rev: number, text: string, byCall = false) =>
+          Queue.offer(prompts, {
+            kind: "utterance",
+            id: "c1:1",
+            rev,
+            final: true,
+            continuation: false,
+            generation: 1,
+            text,
+            ...(byCall ? { call: { callId: "c1", rev, settled: 3, audioMs: 1400 } } : {}),
+          }).pipe(Effect.andThen(Effect.yieldNow));
+        yield* says(14, "send Kim the notes", true);
+        yield* says(1, "send Kim the notes no don't");
+        yield* says(14, "send Kim the notes", true);
+        expect(launched.map(({ utterance }) => utterance)).toEqual([
+          { id: "c1:1", rev: 14, final: true, byCall: true },
+        ]);
+        expect(sentTo.map(({ text }) => text)).toEqual(["send Kim the notes no don't"]);
+        expect(acks.map(({ rev, outcome }) => [rev, outcome])).toEqual([
+          [14, "dispatched"],
+          [1, "dispatched"],
+          [14, "duplicate"],
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("drops real-time drafts for non-steerable providers and delivers the final", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();

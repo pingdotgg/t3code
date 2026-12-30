@@ -123,6 +123,35 @@ export const without = <A extends Basis>(one: A, from: number): A => ({
   changedFrom: leastOf(one.changedFrom, from),
 });
 
+/** The newest version of an utterance, by who counted it: a call and the Mac each count their own. */
+export interface Counted {
+  readonly by: string;
+  readonly rev: number;
+  /** Who counted it before, and is done with it. */
+  readonly past: ReadonlyArray<string>;
+}
+
+type Numbered = Pick<Words, "rev"> & {
+  readonly call?: { readonly callId: string; readonly rev: number } | undefined;
+};
+
+export const revOf = ({ rev, call }: Numbered) => call?.rev ?? rev;
+
+/** How a version compares to the newest one so far, and which is the newest then. */
+export const counted = (
+  last: Counted | undefined,
+  words: Numbered,
+): readonly ["older" | "same" | "newer", Counted] => {
+  const [by, rev] = [words.call?.callId ?? "mac", revOf(words) ?? 0];
+  if (last === undefined) return ["newer", { by, rev, past: [] }];
+  if (last.by !== by) {
+    return last.past.includes(by)
+      ? ["older", last]
+      : ["newer", { by, rev, past: [...last.past, last.by] }];
+  }
+  return rev < last.rev ? ["older", last] : [rev === last.rev ? "same" : "newer", { ...last, rev }];
+};
+
 export interface Version {
   readonly key: string;
   readonly rev: number;
@@ -139,7 +168,7 @@ export const takeVersion = (
   /** The pill's thread sorts out the versions it is given itself. */
   toThread: boolean,
 ): readonly [old: boolean, versions: ReadonlyArray<Version>] => {
-  const rev = words.call?.rev ?? words.rev;
+  const rev = revOf(words);
   if (rev === undefined) return [false, all];
   const key = `${words.call?.callId ?? "mac"} ${words.id}`;
   const last = all.find((one) => one.key === key);

@@ -1215,17 +1215,40 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+const reply = (text: string) => ({ kind: "reply" as const, text });
+const repliesOf = Effect.fnUntraced(function* ({
+  session,
+}: Pick<Effect.Success<typeof makeSession>, "session">) {
+  const replies = yield* Queue.unbounded<string>();
+  yield* session.outputs.pipe(
+    Stream.runForEach((output) =>
+      output.kind === "reply" ? Queue.offer(replies, output.text) : Effect.void,
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return replies;
+});
+
+it.effect("what is typed during a call and what is said each get their reply", () =>
+  Effect.gen(function* () {
+    const made = yield* texting;
+    const { hears, decides, session, fallback } = made;
+    const replies = yield* repliesOf(made);
+    yield* hears("c1", 2, "what is seventeen times three", { utterance: 2 });
+    yield* session.hear({ id: "typed:1", text: "mute the music", final: true, typed: true });
+    yield* fallback({ actions: [reply("Muted.")] });
+    yield* decides("c1", "d2", 2, reply("It is 51."));
+    yield* hears("c1", 3, "what is seventeen times three", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 3, reply("That is 51."));
+    assert.deepStrictEqual(yield* Queue.takeAll(replies), ["Muted.", "It is 51."]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("the call replies once to the same words, and not while a bubble speaks", () =>
   Effect.gen(function* () {
-    const { hears, decides, session, report } = yield* texting;
-    const replies = yield* Queue.unbounded<string>();
-    yield* session.outputs.pipe(
-      Stream.runForEach((output) =>
-        output.kind === "reply" ? Queue.offer(replies, output.text) : Effect.void,
-      ),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-    const reply = (text: string) => ({ kind: "reply" as const, text });
+    const made = yield* texting;
+    const { hears, decides, session, report } = made;
+    const replies = yield* repliesOf(made);
     yield* hears("c1", 2, "what is seventeen times three", { utterance: 2 });
     yield* decides("c1", "d2", 2, reply("It is 51."));
     yield* hears("c1", 3, "what is seventeen times three", { utterance: 2, final: true });

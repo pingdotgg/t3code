@@ -275,6 +275,24 @@ it.effect("a later version of an answer stays in front of the thread's next ques
     const read = yield* readBy(made);
     assert.include(read, "They said (10 seconds ago): Yes.");
     assert.isBelow(read.indexOf("Yes."), read.indexOf("Also text Sam?"));
+    // It is only written differently.
+    assert.notInclude(read, "had been heard of it");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an answer that goes on after the thread's next question can be to that one", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    yield* Ref.set(made.free, false);
+    yield* made.says("u2", "yes send them to Kim", false);
+    yield* made.session.reported(PILL_THREAD, "Also text Sam?");
+    yield* made.says("u2", "yes send them to Kim um no don't do that one");
+    yield* Ref.set(made.free, true);
+    yield* made.says("u3", "yes I'm on my way down");
+    assert.match(
+      yield* readBy(made),
+      /Kim um no don't do that one \[Only this had been heard of it .*"yes send them to Kim"/,
+    );
   }).pipe(Effect.scoped),
 );
 
@@ -311,6 +329,38 @@ it.effect("an old draft sent again doesn't replace the finished request", () =>
     yield* Ref.set(made.free, true);
     yield* made.says("u2", "what's the weather");
     assert.include(yield* readBy(made), "mail Kim the notes no don't mail them");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the Mac goes on with an utterance of a call that ended, by its own count", () =>
+  Effect.gen(function* () {
+    const made = yield* onThread;
+    const byCall = {
+      ...made.utterance("c1:1", "mail Kim the notes"),
+      rev: 14,
+      call: { callId: "c1", rev: 14, settled: 4, audioMs: 1400 },
+    };
+    assert.isFalse(yield* made.pill.take(byCall));
+    const spans = "mail Kim the notes no don't mail them";
+    assert.isFalse(yield* made.pill.take({ ...made.utterance("c1:1", spans), rev: 1 }));
+    yield* made.pill.take(byCall);
+    yield* made.session.reported(PILL_THREAD, "I left them.");
+    yield* Ref.set(made.free, true);
+    yield* made.says("u2", "what's the weather");
+    assert.include(yield* readBy(made), spans);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an old draft sent again isn't among the words before Stop", () =>
+  Effect.gen(function* () {
+    const made = yield* onThread;
+    const draft = made.utterance("u1", "open the map open the map", false);
+    yield* made.pill.take(draft);
+    yield* made.says("u1", "open the map", false);
+    yield* made.pill.take(draft);
+    yield* made.session.stop;
+    const { note } = yield* passesOn(made, "u1", "open the map open the map");
+    assert.include(note, 'by then: "open the map"');
   }).pipe(Effect.scoped),
 );
 
@@ -497,6 +547,37 @@ it.effect("the thread learns of Stop with the user's next message, in each versi
     const typed = yield* made.pill.passOn({ kind: "prompt", text: "yes", generation: 3 });
     assert.include("sessionNote" in typed ? typed.sessionNote : "", "pressed Stop");
     assert.notInclude(yield* noteFor(made, "u4", "and Sam"), "pressed Stop");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("Stop in the middle of a message also ends what the thread asked before it", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    yield* Ref.set(made.free, false);
+    yield* made.says("u2", "and open", false);
+    yield* made.session.stop;
+    const note = yield* noteFor(made, "u2", "and open the map");
+    // The finished request reaches the session first.
+    yield* made.says("u2", "and open the map");
+    assert.include(note, "pressed Stop after your last answer");
+    assert.include(yield* noteFor(made, "u2", "and open the map"), "while saying this");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("what the thread asks in a turn from after Stop can be answered", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    const before = yield* Clock.currentTimeMillis;
+    yield* TestClock.adjust("1 second");
+    yield* made.session.stop;
+    yield* made.session.reported(PILL_THREAD, ASKED, before);
+    yield* TestClock.adjust("1 second");
+    // Its user wrote in the thread itself.
+    yield* made.session.reported(PILL_THREAD, "Also text Sam?", yield* Clock.currentTimeMillis);
+    assert.strictEqual(yield* noteFor(made, "u2", "yes"), "");
+    yield* made.session.stop;
+    yield* made.session.reported(PILL_THREAD, ASKED, before);
+    assert.include(yield* noteFor(made, "u3", "yes"), "pressed Stop");
   }).pipe(Effect.scoped),
 );
 

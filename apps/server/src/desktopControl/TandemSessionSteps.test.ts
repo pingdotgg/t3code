@@ -182,6 +182,38 @@ it.effect.each(["never", "unreadable", "asleep", "stopped", "declined", "typed"]
       if (then === "typed") return;
       yield* say("yes", true);
       assert.strictEqual(yield* step, gone ? "gone" : "asked");
+      if (then !== "unreadable") return;
+      // Their words approved nothing yet, so they still can.
+      yield* yes;
+      assert.strictEqual(yield* step, "sent");
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["news was answered", "the yes was read"] as const)(
+  "a yes is asked about again when its sentence ends after %s",
+  (when) =>
+    Effect.gen(function* () {
+      const { session, say, yes, keep, step, asks } = yield* asking;
+      yield* say("yes");
+      for (const _ of [1, 2, 3]) yield* say("yes");
+      if (when === "news was answered") {
+        yield* yes;
+        yield* session.reported(THREAD, "The text to Sam is ready.");
+        yield* keep;
+        yield* asks;
+        yield* say("yes", true);
+      } else {
+        yield* asks;
+        // "um" is worth no question, and the answer about "yes" is still on its way.
+        yield* say("yes um", true);
+        assert.strictEqual(yield* asks, 0);
+        yield* yes;
+      }
+      assert.strictEqual(yield* step, "asked");
+      assert.strictEqual(yield* asks, 1);
+      yield* yes;
+      assert.strictEqual(yield* step, "sent");
+      assert.strictEqual(yield* asks, 0);
     }).pipe(Effect.scoped),
 );
 
