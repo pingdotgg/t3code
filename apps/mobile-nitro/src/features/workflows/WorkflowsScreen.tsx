@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -30,6 +29,7 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
@@ -155,7 +155,7 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
+            <Text fontSize={12} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
@@ -170,9 +170,7 @@ function RunRow(props: {
           >
             {workflowRunNow(props.node, m)}
           </Text>
-          <Text fontSize={12} color={theme.muted}>
-            {formatCompactRelativeTime(run.updatedAt, m)}
-          </Text>
+          <RelativeTimeText timestamp={run.updatedAt} fontSize={12} color={theme.muted} />
         </View>
       </Pressable>
       <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />

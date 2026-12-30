@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import * as Haptics from "expo-haptics";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useGT } from "gt-react-native";
 import { memo, useState } from "react";
@@ -6,6 +7,7 @@ import { Pressable, type ColorValue } from "react-native";
 
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { isHeldPress } from "../../lib/heldPress";
 
 const COPY_FEEDBACK_DURATION_MS = 1200;
 
@@ -37,11 +39,17 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
       disabled={props.text.length === 0}
       hitSlop={8}
       onLongPress={props.onLongPress}
-      onPress={async () => {
+      onPress={async (event) => {
+        if (props.onLongPress && isHeldPress(event)) {
+          props.onLongPress();
+          return;
+        }
         props.onBeforeCopy?.();
         try {
-          if (props.onCopy) await props.onCopy();
-          else if (!(await tryCopyTextWithHaptic(props.text))) {
+          if (props.onCopy) {
+            await props.onCopy();
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          } else if (!(await tryCopyTextWithHaptic(props.text))) {
             Dialog.alert(gt`Could not copy`, gt`Try again.`);
             return;
           }
