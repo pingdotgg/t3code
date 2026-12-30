@@ -1482,6 +1482,8 @@ function removableIssueTarget(issue: ServerConfigIssue): ServerRemoveKeybindingI
   if (issue.kind !== "keybindings.invalid-entry") return null;
   const { key, command, when } = issue.entry ?? {};
   if (key === undefined || command === undefined) return null;
+  // A `when` that is not a string is left out, and without it the target names a valid shortcut.
+  if (issue.invalidField === "when" && when === undefined) return null;
   return { key, command, ...(when === undefined ? {} : { when }) };
 }
 

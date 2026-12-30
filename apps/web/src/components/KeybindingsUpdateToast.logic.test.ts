@@ -31,4 +31,7 @@ it("warns about new problems only, not while the user removes them one by one", 
   expect(tag([])).toBe("Close");
   expect(tag([])).toBeNull();
   expect(tag(["bad shortcut"])).toBe("Warn");
+  // Two entries can share a message.
+  expect(tag(["bad shortcut", "bad shortcut"])).toBe("Warn");
+  expect(tag(["bad shortcut"])).toBe("Close");
 });

@@ -636,12 +636,26 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         [0, 1],
       );
 
+      // Reads like the valid rule once its unusable `when` is left out, but is a separate entry.
+      const badWhen = { key: "mod+shift+r", command: "script.run-tests.run", when: 5 };
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([
+          futureCommand,
+          badShortcut,
+          badWhen,
+          { key: "mod+shift+r", command: "script.run-tests.run" },
+        ]),
+      );
+      yield* keybindings.removeKeybindingRule({
+        key: "mod+shift+r",
+        command: "script.run-tests.run",
+      });
+      assert.deepEqual(yield* persisted, [futureCommand, badShortcut, badWhen]);
+
       const withoutFuture = yield* keybindings.removeKeybindingRule(futureCommand);
-      assert.equal(withoutFuture.issues.length, 1);
-      assert.deepEqual(yield* persisted, [
-        badShortcut,
-        { key: "mod+shift+r", command: "script.run-tests.run" },
-      ]);
+      assert.equal(withoutFuture.issues.length, 2);
+      assert.deepEqual(yield* persisted, [badShortcut, badWhen]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

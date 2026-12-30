@@ -9,7 +9,7 @@ export type KeybindingsUpdateToastDecision =
   | { readonly _tag: "Warn"; readonly issues: ReadonlyArray<ServerConfigIssue> };
 
 export function createKeybindingsUpdateToastController() {
-  let known: ReadonlySet<string> = new Set();
+  let known: ReadonlyArray<string> = [];
 
   return {
     handle: (event: ServerConfigStreamEvent | null): KeybindingsUpdateToastDecision | null => {
@@ -25,9 +25,14 @@ export function createKeybindingsUpdateToastController() {
       // Reconnects, saves and the file watcher all resend the same issues, and removing one of
       // several leaves the rest, so only a problem not seen in the last event warns.
       const previous = known;
-      known = new Set(issues.map((issue) => issue.message));
-      if (issues.some((issue) => !previous.has(issue.message))) return { _tag: "Warn", issues };
-      return known.size === previous.size ? null : { _tag: "Close" };
+      // Without the index, which shifts when an earlier entry is removed.
+      known = issues.map((issue) =>
+        JSON.stringify([issue.message, "entry" in issue ? issue.entry : null]),
+      );
+      if (known.length > previous.length || known.some((key) => !previous.includes(key))) {
+        return { _tag: "Warn", issues };
+      }
+      return known.length === previous.length ? null : { _tag: "Close" };
     },
   };
 }

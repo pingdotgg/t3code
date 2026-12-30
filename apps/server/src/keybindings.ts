@@ -923,10 +923,16 @@ const make = Effect.gen(function* () {
             command: input.command,
             when: input.when,
           });
+          const validTarget =
+            target._tag === "Success" &&
+            decodeResolvedKeybindingFromConfigExit(target.value)._tag === "Success"
+              ? target.value
+              : null;
           const nextConfig = customConfig.filter(({ value, rule }) => {
-            if (rule) {
-              return target._tag === "Failure" || !isSameKeybindingRule(rule, target.value);
-            }
+            // A rejected entry whose `when` is not a string reads like a valid rule without one,
+            // so a target only ever removes entries of its own kind.
+            if (validTarget) return !rule || !isSameKeybindingRule(rule, validTarget);
+            if (rule) return true;
             const entry = rawEntryFields(value);
             return (
               entry.key !== input.key ||
