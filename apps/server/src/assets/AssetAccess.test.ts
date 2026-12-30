@@ -226,6 +226,22 @@ const layerTest = Layer.mergeAll(
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "extracts a Windows app icon from a literal executable path",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const executable = path.join(directory, "Player's [release] $build.EXE");
+      yield* fs.copyFile(yield* HostProcess.ExecutablePath, executable);
+      const resolver = yield* NativeAppIconResolver.NativeAppIconResolver;
+      const icon = yield* resolver.resolve({ _tag: "app-path", path: executable });
+      expect(icon).not.toBeNull();
+      expect((yield* fs.readFile(icon!)).slice(0, 8)).toEqual(screenshotPng.slice(0, 8));
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
   describe("readMcpAppHtml", () => {
     it.effect("rejects snapshots one byte past the limit and much larger files", () =>

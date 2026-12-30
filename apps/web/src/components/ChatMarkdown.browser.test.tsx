@@ -100,6 +100,7 @@ vi.mock(import("../state/server"), async (original) => {
       providers: [],
     });
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
+    "host-mac": hostConfig("darwin", false),
     "host-linux": hostConfig("linux", false),
     "host-windows": hostConfig("windows", true),
   };
@@ -1826,6 +1827,27 @@ describe("ChatMarkdown editor deep links", () => {
     expect(screen.container.innerHTML).not.toContain("://");
     expect(hrefs(screen.container).filter(Boolean)).toEqual([]);
   });
+});
+
+it("shows one app icon for each file link without replacing authored labels", async () => {
+  setup();
+  const path = "/build/mac/Wipeout%20XL.app";
+  const markdown = `Restart [Wipeout XL](${path}) to get the update. [**Try it**](${path}) [Wipeout XL.app](${path}) [Windows](/build/Game.EXE) [Linux](/build/Game.AppImage) [source](/src/app.ts) [site](https://example.app)`;
+  await using screen = await renderText(markdown, {
+    environmentId: EnvironmentId.make("host-mac"),
+  });
+  const links = [...screen.container.querySelectorAll("[data-app-bundle-icon]")].map(
+    (icon) => icon.parentElement,
+  );
+  expect(links.map((link) => link?.textContent)).toEqual([
+    "Wipeout XL",
+    "Try it",
+    "Wipeout XL.app",
+    "Windows",
+    "Linux",
+  ]);
+  expect(links[1]?.querySelector("strong")?.textContent).toBe("Try it");
+  expect(links[0]?.getAttribute("data-markdown-copy")).toBe(`[Wipeout XL](${path})`);
 });
 
 describe("ChatMarkdown Windows file links", () => {

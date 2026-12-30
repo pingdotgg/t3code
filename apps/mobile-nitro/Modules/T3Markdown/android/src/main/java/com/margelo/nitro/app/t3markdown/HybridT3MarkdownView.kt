@@ -845,6 +845,13 @@ private constructor(
       val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
       val awaited = HashSet<String>()
 
+      // One wait per image and render, however often the document shows it.
+      fun image(url: String): Bitmap? {
+        val bitmap = shownImages[url] ?: requestImage(url, if (awaited.add(url)) onImageLoaded else null)
+        if (bitmap == null) missingImages = true else images[url] = bitmap
+        return bitmap
+      }
+
       fun dp(value: Float): Int = (value * density).roundToInt()
 
       /** The document's own variant for `url`, else the first of the style's that matches it. */
@@ -1643,7 +1650,10 @@ private constructor(
       val style = context.style
       val start = sb.length
       val color = variant?.color ?: style.linkColor
-      val icon = loadIcon(variant?.icon)
+      val path = variant?.icon
+      val icon = if (path != null && (path.startsWith("https://") || path.startsWith("http://"))) {
+        context.image(path)
+      } else loadIcon(path)
       val pill = variant?.pill
       if (variant != null && pill != null) {
         val shown = pill.label.ifEmpty { label }
@@ -1780,10 +1790,7 @@ private constructor(
             }
           }
           imgUrl != null -> {
-            // One wait per image and render, however often the document shows it.
-            val bitmap = context.shownImages[imgUrl]
-              ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
-            if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
+            val bitmap = context.image(imgUrl)
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
