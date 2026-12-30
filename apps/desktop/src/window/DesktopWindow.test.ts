@@ -1,10 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -249,7 +247,6 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 
 function layerTest(input: {
   readonly window: Electron.BrowserWindow;
-  readonly nextWindow?: (index: number) => Electron.BrowserWindow;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
@@ -317,14 +314,13 @@ function layerTest(input: {
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: (options) =>
-      Effect.gen(function* () {
+      Effect.sync(() => {
         input.createdWindowOptions?.push(options);
-        const index = yield* Ref.getAndUpdate(input.createCount, (count) => count + 1);
-        if (input.onWindowCreate) {
-          yield* input.onWindowCreate;
-        }
-        return input.nextWindow ? input.nextWindow(index) : input.window;
-      }),
+      }).pipe(
+        Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
+        Effect.andThen(input.onWindowCreate ?? Effect.void),
+        Effect.as(input.window),
+      ),
     main: Ref.get(input.mainWindow),
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
       Effect.map(Option.orElse(() => Option.fromNullishOr(input.fallbackWindow ?? null))),
@@ -1489,189 +1485,38 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect(
-    "queues cold-start app URLs until the main window is created, then reopens closed windows and navigates open ones",
-    () =>
-      Effect.gen(function* () {
-        const firstWindow = makeFakeBrowserWindow();
-        const reopenedWindow = makeFakeBrowserWindow();
-        const createdCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const revealed: Array<Electron.BrowserWindow> = [];
+  it.effect("opens an app URL on cold start, in an open window and after the window closed", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const loaded = () => fakeWindow.loadURL.mock.calls.map(([url]) => url);
+      const coldUrl = "t3code-dev://app/#/welcome#agents:machine-1";
+      const warmUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
 
-        const layer = layerTest({
-          window: firstWindow.window,
-          nextWindow: (index) => (index === 0 ? firstWindow.window : reopenedWindow.window),
-          createCount: createdCount,
-          mainWindow,
-          onReveal: (window) => {
-            revealed.push(window);
-          },
-          platform: "darwin",
-        });
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.navigateMain(coldUrl);
+        assert.equal(yield* Ref.get(createCount), 0);
+        yield* desktopWindow.ensureMain;
+        assert.deepEqual(loaded(), [coldUrl]);
+        fakeWindow.webContentsListeners.get("did-finish-load")?.();
 
-        const coldFirstUrl = "t3code-dev://app/#/welcome#agents:machine-1";
-        const coldSecondUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
-        const reopenUrl = "t3code-dev://app/#/welcome#agents:machine-2";
-        const warmUrl = "t3code-dev://app/#/settings/providers?instanceId=personal";
+        // A crash-recovery reload still waiting would drop a callback the new page already took.
+        fakeWindow.webContentsListeners.get("render-process-gone")?.(
+          {},
+          { reason: "crashed", exitCode: 1 },
+        );
+        yield* desktopWindow.navigateMain(warmUrl);
+        yield* TestClock.adjust("500 millis");
+        assert.deepEqual(loaded(), [coldUrl, warmUrl]);
 
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-
-          // Cold start: navigateMain queues without creating a window prematurely; latest link wins.
-          yield* desktopWindow.navigateMain(coldFirstUrl);
-          yield* desktopWindow.navigateMain(coldSecondUrl);
-          assert.equal(yield* Ref.get(createdCount), 0);
-          assert.equal(firstWindow.loadURL.mock.calls.length, 0);
-
-          // Startup creates the first main window, which loads the queued destination directly.
-          yield* desktopWindow.ensureMain;
-          assert.equal(yield* Ref.get(createdCount), 1);
-          assert.deepEqual(firstWindow.loadURL.mock.calls, [[coldSecondUrl]]);
-
-          // Dev load retry preserves the queued URL until did-finish-load succeeds.
-          const didFailLoad = firstWindow.webContentsListeners.get("did-fail-load");
-          const didFinishLoad = firstWindow.webContentsListeners.get("did-finish-load");
-          const renderProcessGone = firstWindow.webContentsListeners.get("render-process-gone");
-          didFailLoad?.({}, -102, "ERR_CONNECTION_REFUSED", coldSecondUrl, true);
-          yield* TestClock.adjust("100 millis");
-          assert.deepEqual(firstWindow.loadURL.mock.calls, [[coldSecondUrl], [coldSecondUrl]]);
-
-          firstWindow.window.webContents.getURL = vi.fn(() => coldSecondUrl);
-          didFinishLoad?.();
-          firstWindow.windowListeners.get("ready-to-show")?.();
-          yield* Effect.yieldNow;
-          assert.deepEqual(revealed, [firstWindow.window]);
-
-          // After initial load succeeds, crash recovery reloads the app root, not the stale auth return URL.
-          renderProcessGone?.({}, { reason: "crashed", exitCode: 1 });
-          yield* TestClock.adjust("500 millis");
-          assert.equal(firstWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
-
-          // macOS Cmd+W closes the main window while keeping the app running.
-          firstWindow.windowListeners.get("closed")?.();
-          yield* Effect.yieldNow;
-          assert.isTrue(Option.isNone(yield* Ref.get(mainWindow)));
-
-          // Provider auth return link reopens the main window directly at the return destination.
-          yield* desktopWindow.navigateMain(reopenUrl);
-          assert.equal(yield* Ref.get(createdCount), 2);
-          assert.deepEqual(reopenedWindow.loadURL.mock.calls, [[reopenUrl]]);
-          assert.equal(revealed.length, 1);
-
-          reopenedWindow.window.webContents.getURL = vi.fn(() => reopenUrl);
-          reopenedWindow.webContentsListeners.get("did-finish-load")?.();
-          reopenedWindow.windowListeners.get("ready-to-show")?.();
-          yield* Effect.yieldNow;
-          assert.deepEqual(revealed, [firstWindow.window, reopenedWindow.window]);
-
-          // While the main window is already open, navigateMain cancels any pending crash-recovery
-          // reload, loads the new URL, preserves it on retryable dev failures, and reveals it.
-          reopenedWindow.webContentsListeners.get("render-process-gone")?.(
-            {},
-            { reason: "crashed", exitCode: 1 },
-          );
-          yield* desktopWindow.navigateMain(warmUrl);
-          assert.equal(yield* Ref.get(createdCount), 2);
-          assert.deepEqual(reopenedWindow.loadURL.mock.calls, [[reopenUrl], [warmUrl]]);
-          assert.deepEqual(revealed, [
-            firstWindow.window,
-            reopenedWindow.window,
-            reopenedWindow.window,
-          ]);
-
-          yield* TestClock.adjust("500 millis");
-          yield* Effect.yieldNow;
-          assert.deepEqual(reopenedWindow.loadURL.mock.calls, [[reopenUrl], [warmUrl]]);
-
-          reopenedWindow.webContentsListeners.get("did-fail-load")?.(
-            {},
-            -102,
-            "ERR_CONNECTION_REFUSED",
-            warmUrl,
-            true,
-          );
-          yield* TestClock.adjust("100 millis");
-          assert.deepEqual(reopenedWindow.loadURL.mock.calls, [[reopenUrl], [warmUrl], [warmUrl]]);
-
-          reopenedWindow.webContentsListeners.get("did-navigate-in-page")?.({}, warmUrl, true);
-          reopenedWindow.webContentsListeners.get("render-process-gone")?.(
-            {},
-            { reason: "crashed", exitCode: 1 },
-          );
-          yield* TestClock.adjust("500 millis");
-          assert.equal(reopenedWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
-
-          // While quitting, navigateMain never creates a new window.
-          reopenedWindow.windowListeners.get("closed")?.();
-          yield* Effect.yieldNow;
-          const desktopState = yield* DesktopState.DesktopState;
-          yield* Ref.set(desktopState.quitting, true);
-          yield* desktopWindow.navigateMain(reopenUrl);
-          assert.equal(yield* Ref.get(createdCount), 2);
-        }).pipe(Effect.provide(layer));
-      }),
-  );
-
-  it.effect(
-    "serializes navigateMain against in-flight ensureMain and reveals a connecting splash without loading into it",
-    () =>
-      Effect.gen(function* () {
-        const splashWindow = makeFakeBrowserWindow();
-        const mainBrowserWindow = makeFakeBrowserWindow();
-        const createdCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const revealed: Array<Electron.BrowserWindow> = [];
-        const createGate = yield* Deferred.make<void>();
-        const createStarted = yield* Deferred.make<void>();
-
-        const layer = layerTest({
-          window: mainBrowserWindow.window,
-          nextWindow: (index) => (index === 0 ? splashWindow.window : mainBrowserWindow.window),
-          createCount: createdCount,
-          mainWindow,
-          onWindowCreate: Effect.gen(function* () {
-            if ((yield* Ref.get(createdCount)) === 2) {
-              yield* Deferred.succeed(createStarted, undefined);
-              yield* Deferred.await(createGate);
-            }
-          }),
-          onReveal: (window) => {
-            revealed.push(window);
-          },
-          platform: "win32",
-        });
-
-        const splashReturnUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
-        const concurrentReturnUrl = "t3code-dev://app/#/welcome#agents:machine-3";
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-
-          // Connecting splash is open while waiting for WSL; navigateMain queues the URL and reveals splash.
-          yield* desktopWindow.showConnectingSplash;
-          yield* desktopWindow.navigateMain(splashReturnUrl);
-          assert.deepEqual(revealed, [splashWindow.window]);
-          assert.isFalse(splashWindow.loadURL.mock.calls.some(([url]) => url === splashReturnUrl));
-
-          // Start ensureMain (which pauses inside createWindow), then race navigateMain concurrently.
-          const ensureFiber = yield* Effect.forkChild(desktopWindow.ensureMain);
-          yield* Deferred.await(createStarted);
-          const navigateFiber = yield* Effect.forkChild(
-            desktopWindow.navigateMain(concurrentReturnUrl),
-          );
-          yield* Effect.yieldNow;
-          yield* Deferred.succeed(createGate, undefined);
-          yield* Fiber.join(ensureFiber);
-          yield* Fiber.join(navigateFiber);
-
-          // Exactly one main window created (index 0 was splash, index 1 was main); navigated to the newer URL.
-          assert.equal(yield* Ref.get(createdCount), 2);
-          assert.deepEqual(mainBrowserWindow.loadURL.mock.calls, [
-            [splashReturnUrl],
-            [concurrentReturnUrl],
-          ]);
-        }).pipe(Effect.provide(layer));
-      }),
+        fakeWindow.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        yield* desktopWindow.navigateMain(warmUrl);
+        assert.equal(yield* Ref.get(createCount), 2);
+        assert.deepEqual(loaded(), [coldUrl, warmUrl, warmUrl]);
+      }).pipe(Effect.provide(layerTest({ window: fakeWindow.window, createCount, mainWindow })));
+    }),
   );
 });

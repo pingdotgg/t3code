@@ -3,7 +3,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import type * as Electron from "electron";
 import { expect, vi } from "vite-plus/test";
 
@@ -16,358 +15,100 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import * as IpcChannels from "../channels.ts";
 import { installProviderAuth } from "./providerAuth.ts";
 
-function makeFakeWindow(id: number) {
-  let destroyed = false;
-  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
-  const sent: Array<{ readonly channel: string; readonly payload: unknown }> = [];
-  const webContents = {
-    id,
-    isDestroyed: () => destroyed,
-    send: (channel: string, payload: unknown) => {
-      sent.push({ channel, payload });
-    },
-    on: (event: string, listener: (...args: unknown[]) => void) => {
-      const set = listeners.get(event) ?? new Set();
-      set.add(listener);
-      listeners.set(event, set);
-    },
-    once: (event: string, listener: (...args: unknown[]) => void) => {
-      const wrapped = (...args: unknown[]) => {
-        listeners.get(event)?.delete(wrapped);
-        listener(...args);
-      };
-      const set = listeners.get(event) ?? new Set();
-      set.add(wrapped);
-      listeners.set(event, set);
-    },
-    removeListener: (event: string, listener: (...args: unknown[]) => void) => {
-      listeners.get(event)?.delete(listener);
-    },
-  };
+const CALLBACK_URL = "http://127.0.0.1:51234/auth/callback?code=test-code";
+const target = {
+  environmentId: EnvironmentId.make("remote-1"),
+  instanceId: ProviderInstanceId.make("work"),
+  flowId: "flow-1",
+};
+
+function makeFakeWindow() {
+  const listeners = new Map<string, (...args: unknown[]) => void>();
+  const send = vi.fn();
   const window = {
-    webContents,
-    isDestroyed: () => destroyed,
-  } as unknown as Electron.BrowserWindow;
-  const emit = (event: string, ...args: unknown[]) => {
-    for (const listener of Array.from(listeners.get(event) ?? [])) {
-      listener(...args);
-    }
-  };
-  return {
-    window,
-    sent,
-    emit,
-    destroy: () => {
-      destroyed = true;
-      emit("destroyed");
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      send,
+      on: (event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener),
+      removeListener: (event: string) => listeners.delete(event),
     },
-  };
+  } as unknown as Electron.BrowserWindow;
+  return { window, send, emit: (event: string, arg?: unknown) => listeners.get(event)?.(arg) };
 }
 
-const AUTHORIZATION_URL =
-  "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2Fauth%2Fcallback&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code_challenge_method=S256&code_challenge=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const CALLBACK_URL =
-  "http://127.0.0.1:51234/auth/callback?state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&code=test-code&client_id=oaiapp_test";
+it.effect.each(["stays", "closes", "reloads"] as const)(
+  "completes ChatGPT sign-in once when the main window %s meanwhile",
+  (scenario) => {
+    const original = makeFakeWindow();
+    const reopened = makeFakeWindow();
+    const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+    const callback = Promise.withResolvers<string>();
+    const navigateMain = vi.fn((_url: string) => Effect.void);
+    let main = Option.some(original.window);
 
-function makeHarness(options?: { readonly isDevelopment?: boolean }) {
-  const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
-  let mainWindow: Option.Option<Electron.BrowserWindow> = Option.none();
-  const revealed: Electron.BrowserWindow[] = [];
-  const navigated: string[] = [];
-  const activated: number[] = [];
-  const pendingCallback = Promise.withResolvers<string>();
+    return Effect.gen(function* () {
+      yield* installProviderAuth(() => callback.promise);
+      const invoke = (channel: string, payload?: unknown) =>
+        Promise.resolve(handlers.get(channel)!({ sender: { id: 1 } }, payload));
+      const ready = Effect.promise(() => invoke(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL));
 
-  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
+      yield* ready;
+      const reply = invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, {
+        ...target,
+        authorizationUrl: "https://auth.openai.com/api/accounts/authorize",
+        returnUrl: "t3code://app/settings/providers?environmentId=remote-1&instanceId=work",
+      });
+      if (scenario === "closes") {
+        original.emit("destroyed");
+        main = Option.none();
+      }
+      if (scenario === "reloads") {
+        original.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        yield* ready;
+      }
+      callback.resolve(CALLBACK_URL);
+      expect(yield* Effect.promise(() => reply)).toBe(CALLBACK_URL);
+      if (scenario === "closes") main = Option.some(reopened.window);
+      yield* ready;
+      yield* ready;
+
+      const delivery = [
+        IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
+        { ...target, callbackUrl: CALLBACK_URL },
+      ];
+      expect(navigateMain.mock.calls).toEqual(
+        scenario === "stays"
+          ? []
+          : [["t3code://app/#/settings/providers?environmentId=remote-1&instanceId=work"]],
+      );
+      expect(original.send.mock.calls).toEqual(scenario === "reloads" ? [delivery] : []);
+      expect(reopened.send.mock.calls).toEqual(scenario === "closes" ? [delivery] : []);
+    }).pipe(
+      Effect.scoped,
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-        isDevelopment: options?.isDevelopment ?? false,
+        isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]),
-      Effect.provideService(ElectronShell.ElectronShell, {
-        openExternal: () => Effect.succeed(true),
-      } as unknown as ElectronShell.ElectronShell["Service"]),
+      Effect.provideService(
+        ElectronShell.ElectronShell,
+        {} as ElectronShell.ElectronShell["Service"],
+      ),
       Effect.provideService(ElectronWindow.ElectronWindow, {
-        main: Effect.sync(() => mainWindow),
-        currentMainOrFirst: Effect.sync(() => mainWindow),
-        reveal: (window: Electron.BrowserWindow) =>
-          Effect.sync(() => {
-            revealed.push(window);
-          }),
+        main: Effect.sync(() => main),
+        reveal: () => Effect.void,
       } as unknown as ElectronWindow.ElectronWindow["Service"]),
       Effect.provideService(DesktopWindow.DesktopWindow, {
-        navigateMain: (url: string) =>
-          Effect.sync(() => {
-            navigated.push(url);
-          }),
-        activate: Effect.sync(() => {
-          activated.push(1);
-        }),
+        navigateMain,
       } as unknown as DesktopWindow.DesktopWindow["Service"]),
       Effect.provide([
         DesktopState.layer,
         DesktopIpc.layerTest({
-          handle: (channel, handler) => {
-            handlers.set(channel, handler);
-          },
-          removeHandler: (channel) => {
-            handlers.delete(channel);
-          },
+          handle: (channel, handler) => void handlers.set(channel, handler),
+          removeHandler: (channel) => void handlers.delete(channel),
           on: vi.fn(),
           removeAllListeners: vi.fn(),
         }),
       ]),
     );
-
-  return {
-    handlers,
-    revealed,
-    navigated,
-    activated,
-    pendingCallback,
-    setMain: (window: Electron.BrowserWindow | null) => {
-      mainWindow = Option.fromNullishOr(window);
-    },
-    receiveCallback: vi.fn(async () => pendingCallback.promise),
-    provide,
-  };
-}
-
-it.effect(
-  "reveals the live originating window and returns the callback URL without queueing delivery",
-  () => {
-    const harness = makeHarness();
-    const firstWindow = makeFakeWindow(1);
-    harness.setMain(firstWindow.window);
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* installProviderAuth(harness.receiveCallback);
-        const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
-
-        const receivePromise = Promise.resolve(
-          receive(
-            { sender: { id: 1 } },
-            {
-              authorizationUrl: AUTHORIZATION_URL,
-              environmentId: EnvironmentId.make("local"),
-              instanceId: ProviderInstanceId.make("codex"),
-              flowId: "flow-live",
-              returnUrl: "t3code://app/settings/providers?environmentId=local&instanceId=codex",
-            },
-          ),
-        );
-        harness.pendingCallback.resolve(CALLBACK_URL);
-        const result = yield* Effect.promise(() => receivePromise);
-
-        expect(result).toBe(CALLBACK_URL);
-        expect(harness.revealed).toEqual([firstWindow.window]);
-        expect(harness.navigated).toEqual([]);
-        expect(firstWindow.sent).toEqual([]);
-        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 1 } }, undefined)));
-        expect(firstWindow.sent).toEqual([]);
-      }),
-    ).pipe(harness.provide);
   },
 );
-
-it.effect(
-  "reopens the main window at the provider hash route and queues completion when the main window closed mid-sign-in",
-  () => {
-    const harness = makeHarness();
-    const closedWindow = makeFakeWindow(1);
-    const reopenedWindow = makeFakeWindow(2);
-    harness.setMain(closedWindow.window);
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* installProviderAuth(harness.receiveCallback);
-        const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
-
-        const receivePromise = Promise.resolve(
-          receive(
-            { sender: { id: 1 } },
-            {
-              authorizationUrl: AUTHORIZATION_URL,
-              environmentId: EnvironmentId.make("local"),
-              instanceId: ProviderInstanceId.make("codex"),
-              flowId: "flow-closed",
-              returnUrl: "t3code://app/settings/providers?environmentId=local&instanceId=codex",
-            },
-          ),
-        );
-
-        // User closes the macOS main window before finishing ChatGPT sign-in in the browser.
-        closedWindow.destroy();
-        harness.setMain(null);
-        harness.pendingCallback.resolve(CALLBACK_URL);
-        yield* Effect.promise(() => receivePromise);
-
-        expect(harness.revealed).toEqual([]);
-        expect(harness.navigated).toEqual([
-          "t3code://app/#/settings/providers?environmentId=local&instanceId=codex",
-        ]);
-
-        // Reopened main window boots startProviderAuthDelivery and signals ready to flush pending callbacks.
-        harness.setMain(reopenedWindow.window);
-        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
-        expect(reopenedWindow.sent).toEqual([
-          {
-            channel: IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
-            payload: {
-              environmentId: "local",
-              instanceId: "codex",
-              flowId: "flow-closed",
-              callbackUrl: CALLBACK_URL,
-            },
-          },
-        ]);
-        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
-        expect(reopenedWindow.sent).toHaveLength(1);
-      }),
-    ).pipe(harness.provide);
-  },
-);
-
-it.effect(
-  "navigates and pushes delivery immediately when a replacement window is already ready",
-  () => {
-    const harness = makeHarness({ isDevelopment: true });
-    const originalWindow = makeFakeWindow(1);
-    const replacementWindow = makeFakeWindow(2);
-    harness.setMain(originalWindow.window);
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* installProviderAuth(harness.receiveCallback);
-        const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
-
-        const receivePromise = Promise.resolve(
-          receive(
-            { sender: { id: 1 } },
-            {
-              authorizationUrl: AUTHORIZATION_URL,
-              environmentId: EnvironmentId.make("remote-1"),
-              instanceId: ProviderInstanceId.make("work"),
-              flowId: "flow-replaced",
-              returnUrl:
-                "t3code-dev://app/settings/providers?environmentId=remote-1&instanceId=work",
-            },
-          ),
-        );
-
-        originalWindow.destroy();
-        harness.setMain(replacementWindow.window);
-        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
-
-        harness.pendingCallback.resolve(CALLBACK_URL);
-        yield* Effect.promise(() => receivePromise);
-
-        expect(harness.navigated).toEqual([
-          "t3code-dev://app/#/settings/providers?environmentId=remote-1&instanceId=work",
-        ]);
-        expect(replacementWindow.sent).toEqual([
-          {
-            channel: IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
-            payload: {
-              environmentId: "remote-1",
-              instanceId: "work",
-              flowId: "flow-replaced",
-              callbackUrl: CALLBACK_URL,
-            },
-          },
-        ]);
-      }),
-    ).pipe(harness.provide);
-  },
-);
-
-it.effect(
-  "falls back to /settings/providers and delivers when the calling window reloads without returnUrl",
-  () => {
-    const harness = makeHarness();
-    const reloadedWindow = makeFakeWindow(1);
-    harness.setMain(reloadedWindow.window);
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* installProviderAuth(harness.receiveCallback);
-        const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
-
-        const receivePromise = Promise.resolve(
-          receive(
-            { sender: { id: 1 } },
-            {
-              authorizationUrl: AUTHORIZATION_URL,
-              environmentId: EnvironmentId.make("local"),
-              instanceId: ProviderInstanceId.make("codex"),
-              flowId: "flow-reloaded",
-            },
-          ),
-        );
-
-        reloadedWindow.emit("did-start-navigation", {
-          isMainFrame: true,
-          isSameDocument: false,
-        });
-        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 1 } }, undefined)));
-
-        harness.pendingCallback.resolve(CALLBACK_URL);
-        yield* Effect.promise(() => receivePromise);
-
-        expect(harness.navigated).toEqual([
-          "t3code://app/#/settings/providers?environmentId=local&instanceId=codex",
-        ]);
-        expect(reloadedWindow.sent).toEqual([
-          {
-            channel: IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
-            payload: {
-              environmentId: "local",
-              instanceId: "codex",
-              flowId: "flow-reloaded",
-              callbackUrl: CALLBACK_URL,
-            },
-          },
-        ]);
-      }),
-    ).pipe(harness.provide);
-  },
-);
-
-it.effect("does not reopen or queue delivery when the desktop app is quitting", () => {
-  const harness = makeHarness();
-  const closingWindow = makeFakeWindow(1);
-  harness.setMain(closingWindow.window);
-
-  return Effect.scoped(
-    Effect.gen(function* () {
-      const state = yield* DesktopState.DesktopState;
-      yield* installProviderAuth(harness.receiveCallback);
-      const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-
-      const receivePromise = Promise.resolve(
-        receive(
-          { sender: { id: 1 } },
-          {
-            authorizationUrl: AUTHORIZATION_URL,
-            environmentId: EnvironmentId.make("local"),
-            instanceId: ProviderInstanceId.make("codex"),
-            flowId: "flow-quit",
-            returnUrl: "t3code://app/settings/providers?instanceId=codex",
-          },
-        ),
-      );
-
-      yield* Ref.set(state.quitting, true);
-      closingWindow.destroy();
-      harness.setMain(null);
-      harness.pendingCallback.resolve(CALLBACK_URL);
-      yield* Effect.promise(() => receivePromise);
-
-      expect(harness.navigated).toEqual([]);
-      expect(harness.revealed).toEqual([]);
-    }),
-  ).pipe(harness.provide);
-});

@@ -1291,7 +1291,6 @@ export const make = Effect.gen(function* () {
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
     let rendererRecoveryFiber: Fiber.Fiber<void, never> | undefined;
-    let rendererRecoveryGeneration = 0;
     let rendererRecoveryTimestamps: number[] = [];
     const clearDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber === undefined) {
@@ -1302,7 +1301,6 @@ export const make = Effect.gen(function* () {
       runFork(Fiber.interrupt(retryFiber));
     };
     const clearRendererRecovery = () => {
-      rendererRecoveryGeneration += 1;
       if (rendererRecoveryFiber === undefined) {
         return;
       }
@@ -1420,8 +1418,7 @@ export const make = Effect.gen(function* () {
         details.reason === "abnormal-exit";
 
       clearRendererRecovery();
-      const recoveryGeneration = rendererRecoveryGeneration;
-      const recoveryFiber = runFork(
+      rendererRecoveryFiber = runFork(
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
@@ -1449,22 +1446,16 @@ export const make = Effect.gen(function* () {
             recovering: shouldRecover,
             ...(shouldRecover ? { reloadInMs } : {}),
           });
-          if (!shouldRecover || recoveryGeneration !== rendererRecoveryGeneration) {
+          if (!shouldRecover) {
             return;
           }
           rendererRecoveryTimestamps.push(now + reloadInMs);
           yield* Effect.sleep(reloadInMs);
-          if (!window.isDestroyed() && recoveryGeneration === rendererRecoveryGeneration) {
-            if (rendererRecoveryFiber === recoveryFiber) {
-              rendererRecoveryFiber = undefined;
-            }
+          if (!window.isDestroyed()) {
             loadApplication();
           }
         }),
       );
-      if (recoverable && recoveryGeneration === rendererRecoveryGeneration) {
-        rendererRecoveryFiber = recoveryFiber;
-      }
     });
 
     const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];

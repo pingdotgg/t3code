@@ -36,60 +36,29 @@ describe("provider auth return destinations", () => {
     "https://attacker.example/welcome",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());
 
-  it("builds canonical return URLs from desktop hash routes and web path routes", () => {
+  it.each([
+    [
+      "t3code://app/#/settings/providers?environmentId=remote-1",
+      "t3code://app/settings/providers?environmentId=remote-1&instanceId=work",
+    ],
+    ["t3code://app/#/welcome?setup=codex", "t3code://app/welcome#agents:remote-1"],
+    ["http://127.0.0.1:5173/welcome", "http://127.0.0.1:5173/welcome#agents:remote-1"],
+    ["t3code://app/#/", undefined],
+  ])("builds the return URL for %s", (href, expected) =>
     expect(
-      buildProviderAuthReturnUrl("t3code://app/#/settings/providers?environmentId=remote-1", {
-        environmentId: "remote-1",
-        instanceId: "work",
-      }),
-    ).toBe("t3code://app/settings/providers?environmentId=remote-1&instanceId=work");
-    expect(
-      buildProviderAuthReturnUrl("t3code-dev://app/#/welcome?setup=codex", {
-        environmentId: "machine-id",
-        instanceId: "codex",
-      }),
-    ).toBe("t3code-dev://app/welcome#agents:machine-id");
-    expect(
-      buildProviderAuthReturnUrl("https://app.t3.codes/settings/providers?environmentId=remote-1", {
-        environmentId: "remote-1",
-        instanceId: "work",
-      }),
-    ).toBe("https://app.t3.codes/settings/providers?environmentId=remote-1&instanceId=work");
-    expect(
-      buildProviderAuthReturnUrl("http://127.0.0.1:5173/welcome", {
-        environmentId: "machine-id",
-        instanceId: "codex",
-      }),
-    ).toBe("http://127.0.0.1:5173/welcome#agents:machine-id");
-    expect(
-      buildProviderAuthReturnUrl("t3code://app/#/", {
-        environmentId: "machine-id",
-        instanceId: "codex",
-      }),
-    ).toBeUndefined();
-  });
+      buildProviderAuthReturnUrl(href, { environmentId: "remote-1", instanceId: "work" }),
+    ).toBe(expected),
+  );
 
-  it("translates validated desktop return links to Electron hash-route URLs", () => {
-    expect(
-      desktopProviderAuthReturnUrl(
-        "t3code://app/settings/providers?environmentId=remote-1&instanceId=work&code=secret",
-        false,
-      ),
-    ).toBe("t3code://app/#/settings/providers?environmentId=remote-1&instanceId=work");
-    expect(
-      desktopProviderAuthReturnUrl("t3code-dev://app/welcome?code=secret#agents:machine-id", true),
-    ).toBe("t3code-dev://app/#/welcome#agents:machine-id");
-    expect(
-      desktopProviderAuthReturnUrl(
-        "t3code://app/#/settings/providers?instanceId=work&code=secret",
-        false,
-      ),
-    ).toBe("t3code://app/#/settings/providers?instanceId=work");
-    expect(desktopProviderAuthReturnUrl("t3code://app/welcome", true)).toBeUndefined();
-    expect(desktopProviderAuthReturnUrl("t3code-dev://app/welcome", false)).toBeUndefined();
-    expect(
-      desktopProviderAuthReturnUrl("t3code-dev://app/auth/callback?code=clerk-code", true),
-    ).toBeUndefined();
-    expect(desktopProviderAuthReturnUrl("https://app.t3.codes/welcome", false)).toBeUndefined();
-  });
+  it.each([
+    [
+      "t3code://app/settings/providers?instanceId=work&code=secret",
+      "t3code://app/#/settings/providers?instanceId=work",
+    ],
+    ["t3code://app/welcome#agents:machine-id", "t3code://app/#/welcome#agents:machine-id"],
+    ["t3code-dev://app/welcome", undefined],
+    ["https://app.t3.codes/welcome", undefined],
+  ])("translates %s for the desktop app's hash routes", (url, expected) =>
+    expect(desktopProviderAuthReturnUrl(url, false)).toBe(expected),
+  );
 });

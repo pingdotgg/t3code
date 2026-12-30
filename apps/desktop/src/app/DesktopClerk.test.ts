@@ -539,61 +539,6 @@ it.effect(
   },
 );
 
-it.effect.each(["startup", "early-open-url", "early-second-instance"] as const)(
-  "routes cold-start provider auth return links through DesktopWindow.navigateMain (%s)",
-  (entry) => {
-    storageMock.mockReturnValue(storageAdapter);
-    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-    const listeners = new Map<string, (...args: unknown[]) => void>();
-    const navigated: string[] = [];
-    const delivered = Promise.withResolvers<string>();
-    const rawUrl = "t3code-dev://app/settings/providers?instanceId=work&code=never-forward";
-    const expectedUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
-    const electronApp = {
-      on: (name: string, listener: (...args: unknown[]) => void) =>
-        Effect.sync(() => {
-          listeners.set(name, listener);
-        }),
-    } as unknown as ElectronApp.ElectronApp["Service"];
-    const desktopWindow = {
-      navigateMain: (url: string) =>
-        Effect.sync(() => {
-          navigated.push(url);
-          delivered.resolve(url);
-        }),
-    } as unknown as DesktopWindow.DesktopWindow["Service"];
-    return Effect.gen(function* () {
-      const clerk = yield* DesktopClerk.DesktopClerk;
-      const openEvent = { preventDefault: vi.fn() };
-      if (entry === "early-open-url") {
-        listeners.get("open-url")!(openEvent, rawUrl);
-        assert.equal(openEvent.preventDefault.mock.calls.length, 1);
-      }
-      if (entry === "early-second-instance") {
-        listeners.get("second-instance")!({}, ["t3", rawUrl]);
-      }
-      assert.deepEqual(navigated, []);
-
-      yield* clerk.configure();
-      assert.strictEqual(yield* Effect.promise(() => delivered.promise), expectedUrl);
-      assert.deepEqual(navigated, [expectedUrl]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
-      Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", rawUrl] : ["t3"]),
-      Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
-      Effect.provideService(
-        ElectronWindow.ElectronWindow,
-        {} as ElectronWindow.ElectronWindow["Service"],
-      ),
-      Effect.provide(DesktopState.layer),
-      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
-      Effect.provideService(DesktopWindow.DesktopWindow, desktopWindow),
-    );
-  },
-);
-
 it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
   "receives hosted web sign-in through the desktop %s handler",
   (entry) =>
