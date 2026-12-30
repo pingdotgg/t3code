@@ -9,9 +9,11 @@ import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp"
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
   resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
@@ -219,6 +221,28 @@ describe("remote environment authorization", () => {
       expect(url).toBe(
         "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
       );
+    }),
+  );
+
+  it.effect("puts a DPoP credential in the upgrade headers and keeps it out of the URL", () =>
+    Effect.gen(function* () {
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+      const result = yield* resolveDirectDpopWebSocketConnection({
+        url: yield* directWebSocketUrl({ wsBaseUrl: "ws://192.168.1.50:3773/" }),
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed("upgrade-proof");
+        },
+      });
+
+      expect(proofs).toEqual([
+        { method: "GET", url: "http://192.168.1.50:3773/ws", accessToken: "dpop-access-token" },
+      ]);
+      expect(result).toEqual({
+        socketUrl: "ws://192.168.1.50:3773/ws?connectionMethod=direct",
+        socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "upgrade-proof" },
+      });
     }),
   );
 
