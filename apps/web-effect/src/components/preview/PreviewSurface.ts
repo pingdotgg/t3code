@@ -1478,7 +1478,7 @@ export const PreviewSurfaceNoDeps = Html.component({
               !urlFocused && !blank
                 ? h.span
                     .class(
-                      "pointer-events-none flex shrink-0 pe-0.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100",
+                      "pointer-events-none flex shrink-0 pe-0.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
                     )
                     .children(
                       WithTooltip(h, tips, {
