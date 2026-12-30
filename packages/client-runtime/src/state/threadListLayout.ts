@@ -341,8 +341,9 @@ export function routesAfterThreadRemoval<
       const { threadId, conversationThreadId } = params;
       if (name === "McpApp" || name === "ThreadMcpApp") {
         // A fork can show an app whose stored tool call belongs to its ancestor.
-        if (removed(appConversation(threadId, conversationThreadId))) continue;
-        if (action === "delete" && removed(threadId)) continue;
+        const conversation = appConversation(threadId, conversationThreadId);
+        if (removed(conversation)) continue;
+        if (action === "delete" && conversation !== threadId && removed(threadId)) continue;
       } else if (
         name.startsWith("Thread") ||
         name.startsWith("Git") ||

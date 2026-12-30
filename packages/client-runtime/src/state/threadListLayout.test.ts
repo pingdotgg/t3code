@@ -152,9 +152,17 @@ it("leaves the removed thread and its pages without losing independent forks", (
     { id: side, lineage: sideChat, runningSubagentCount: 1 },
     { id: worker, lineage: agent },
     { id: nested.params.threadId, lineage: { ...agent, parentThreadId: missing } },
-  ];
-  const shell = Atom.family((id: ThreadId) => Atom.make(rows.find((row) => row.id === id) ?? null));
-  const threads = Atom.make(rows.map((row) => ({ ...row, creationSource: "mobile" as const })));
+  ].map((row) => ({ ...row, creationSource: "mobile" as const }));
+  const native = {
+    id: ThreadId.make("native"),
+    lineage: { ...agent, parentThreadId: side },
+    creationSource: "provider",
+    activityRunStatus: "running",
+  } as const;
+  const threads = Atom.make([...rows, native]);
+  const shell = Atom.family((id: ThreadId) =>
+    Atom.make((get) => get(threads).find((row) => row.id === id) ?? null),
+  );
   const owner = Atom.make(side);
   const origin = Atom.make<"app_owned" | "provider_native">("provider_native");
   const detail = Atom.family((id: ThreadId) =>
@@ -183,6 +191,8 @@ it("leaves the removed thread and its pages without losing independent forks", (
   );
   const archive = () =>
     routesAfterThreadRemoval([child, inherited, parent], parent.params, "archive", lookup);
+  expect(archive()).toEqual([]);
+  registry.set(threads, rows);
   expect(archive()).toEqual([child, inherited]);
   const release = registry.mount(detail(side));
   expect(archive()).toEqual([]);
