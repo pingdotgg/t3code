@@ -112,6 +112,8 @@ describe("publicProxy", () => {
         Effect.provideService(HostProcess.Environment, {
           T3CODE_PREVIEW_EGRESS_PROXY: `http://127.0.0.1:${address.port}`,
         }),
+        // The host may hold one of the documentation addresses used here.
+        Effect.provideService(HostProcess.NetworkInterfaces, () => ({})),
       );
       const targetWithData = Buffer.concat([domainTarget("dual.test", 443), Buffer.from("ping")]);
       const tunnel = yield* connectThrough(port, targetWithData, 9);
