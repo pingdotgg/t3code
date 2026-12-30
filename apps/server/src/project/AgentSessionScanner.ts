@@ -128,10 +128,33 @@ const TranscriptContentBlock = Schema.Struct({
   text: Schema.optional(Schema.String),
 });
 
+// A field that fails to decode drops its whole message, and the Claude API types these as nullable.
+const TranscriptTokenCount = Schema.optional(Schema.NullOr(Schema.Number));
+const TranscriptUsage = Schema.Struct({
+  input_tokens: TranscriptTokenCount,
+  cache_creation_input_tokens: TranscriptTokenCount,
+  cache_read_input_tokens: TranscriptTokenCount,
+  output_tokens: TranscriptTokenCount,
+});
+
 const TranscriptMessage = Schema.Struct({
   role: Schema.optional(Schema.String),
   content: Schema.optional(Schema.Union([Schema.String, Schema.Array(TranscriptContentBlock)])),
   model: Schema.optional(Schema.String),
+  usage: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        ...TranscriptUsage.fields,
+        iterations: Schema.optional(
+          Schema.NullOr(
+            Schema.Array(
+              Schema.Struct({ type: Schema.optional(Schema.String), ...TranscriptUsage.fields }),
+            ),
+          ),
+        ),
+      }),
+    ),
+  ),
 });
 
 const CodexTurnMetadata = Schema.Struct({
@@ -152,6 +175,7 @@ const TranscriptRecord = Schema.Struct({
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
+  compactMetadata: Schema.optional(Schema.Struct({ postTokens: Schema.optional(Schema.Number) })),
   message: Schema.optional(TranscriptMessage),
   attachment: Schema.optional(
     Schema.Struct({
@@ -283,6 +307,8 @@ export interface AgentSessionThread {
   readonly providerSessionId: string;
   readonly title: string;
   readonly model: string | null;
+  /** How full the context was after the last reply, or null when the transcript does not say. */
+  readonly contextTokens: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly messages: ReadonlyArray<AgentSessionThreadMessage>;
@@ -434,6 +460,7 @@ interface ClaudeFields {
   readonly title: string | undefined;
   readonly customTitle: string | null;
   readonly model: string | undefined;
+  readonly contextTokens: number | null;
 }
 
 const emptyClaudeFields: ClaudeFields = {
@@ -441,14 +468,29 @@ const emptyClaudeFields: ClaudeFields = {
   title: undefined,
   customTitle: null,
   model: undefined,
+  contextTokens: null,
 };
 
 // Claude Code's model name for its own local errors, such as "Invalid API key".
 const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
+function claudeContextTokens(record: DecodedTranscriptRecord): number | null | undefined {
+  if (record.compactMetadata !== undefined) return record.compactMetadata.postTokens ?? null;
+  const usage = record.message?.usage;
+  // After an advisor call, the response totals can count the same context twice.
+  const sample = usage?.iterations?.findLast((iteration) => iteration.type === "message") ?? usage;
+  const inputTokens =
+    (sample?.input_tokens ?? 0) +
+    (sample?.cache_creation_input_tokens ?? 0) +
+    (sample?.cache_read_input_tokens ?? 0);
+  // Claude Code's local errors report a usage of zero.
+  return inputTokens > 0 ? inputTokens + (sample?.output_tokens ?? 0) : undefined;
+}
+
 function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord): ClaudeFields {
   if (isHiddenClaudeRecord(record)) return fields;
   const model = record.message?.model?.trim();
+  const contextTokens = claudeContextTokens(record);
   return {
     sessionId: record.sessionId?.trim() || fields.sessionId,
     title: claudeTitle(record.aiTitle) ?? fields.title,
@@ -459,6 +501,7 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
         : (claudeTitle(record.customTitle) ?? null),
     // Not a model ID that can be selected when the imported session resumes.
     model: model && model !== CLAUDE_SYNTHETIC_MODEL ? model : fields.model,
+    contextTokens: contextTokens === undefined ? fields.contextTokens : contextTokens,
   };
 }
 
@@ -943,6 +986,7 @@ function parseAgentSessionRecords(
     title:
       claudeFields.customTitle ?? title ?? derivedTitle ?? bareCommandTitle ?? "Imported thread",
     model,
+    contextTokens: claudeFields.contextTokens,
     createdAt: retainedMessages[0]?.createdAt ?? fallbackTimestamp,
     updatedAt: fallbackTimestamp,
     messages: retainedMessages,

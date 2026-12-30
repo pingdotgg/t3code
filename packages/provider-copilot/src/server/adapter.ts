@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -300,7 +301,10 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
-  context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
+  /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
+  context:
+    | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
+    | undefined;
 }
 
 const protocolError = (
@@ -665,6 +669,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         ...workspaceEnvironment(input.runtimePolicy, options.environment),
         // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
         T3CODE_THREAD_ID: input.threadId,
+        [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
       };
       const client = yield* sdk
         .open({ binaryPath: options.binaryPath, environment, cwd, threadId: input.threadId })
@@ -776,9 +781,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             status,
             startedAt: turn.startedAt,
             completedAt: settled ? now : null,
-            ...(state.context === undefined
-              ? {}
-              : { tokenUsage: { ...state.context, updatedAt: DateTime.formatIso(now) } }),
+            ...(state.context === undefined ? {} : { tokenUsage: state.context }),
             ...(!settled || usage === undefined
               ? {}
               : {
@@ -1342,9 +1345,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           const finished = state.finishedAgents.get(agentId);
           if (event.type !== "user.message" || finished === undefined) return;
           state.finishedAgents.delete(agentId);
+          // The run that launched the agent may have stopped listening for its output.
+          if (state.turn !== null) {
+            state.turn.hasSubagents = true;
+            state.agentTurns.set(agentId, state.turn);
+          }
           state.agents.set(
             agentId,
-            yield* projection.reopenSubagent(finished, event.id, event.data.content),
+            yield* projection.reopenSubagent(
+              finished,
+              state.turn?.lane ?? finished.parent,
+              event.id,
+              event.data.content,
+            ),
           );
           // An answer already on its way can still list the agent as idle.
           return yield* readTasks(state);
@@ -1699,7 +1712,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   : {}),
               }
             : null,
-          failed ? yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) : undefined,
+          failed
+            ? { settings: yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) }
+            : undefined,
         );
       });
 
@@ -1778,6 +1793,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.context = {
             usedTokens: event.data.currentTokens,
             maxTokens: event.data.tokenLimit,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
           };
         }
         if (state.discarding) {

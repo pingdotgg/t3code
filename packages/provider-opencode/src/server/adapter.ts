@@ -241,7 +241,9 @@ function accumulateOpenCodeStepUsage(
   accumulator.cacheCreationTokens += part.tokens.cache.write;
   accumulator.outputTokens += part.tokens.output + part.tokens.reasoning;
   accumulator.reasoningTokens += part.tokens.reasoning;
-  accumulator.lastStep = part;
+  const { input, output, reasoning, cache } = part.tokens;
+  // A step without a model request reports zeros, which are not the context's size.
+  if (input + output + reasoning + cache.read + cache.write > 0) accumulator.lastStep = part;
 }
 
 // The last step's prompt plus output is the context the next request starts from.
@@ -3733,10 +3735,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             }
             case "session.error": {
+              const sessionId = event.properties.sessionID;
+              // OpenCode names no session when it could not load a skill, agent, command or plugin.
+              // It goes on without it, and so does every turn.
+              if (sessionId === undefined) {
+                yield* Effect.logWarning(
+                  "OpenCode reported an error outside of any session.",
+                  Cause.fail(openCodeErrorMessage(event)),
+                ).pipe(
+                  Effect.annotateLogs({
+                    provider: OPENCODE_PROVIDER,
+                    errorTag: event.properties.error?.name,
+                  }),
+                );
+                return;
+              }
+              const state = threads.get(sessionId);
               const overflowTurn =
-                event.properties.error?.name === "ContextOverflowError" &&
-                event.properties.sessionID !== undefined
-                  ? threads.get(event.properties.sessionID)?.activeTurn
+                event.properties.error?.name === "ContextOverflowError"
+                  ? state?.activeTurn
                   : undefined;
               if (overflowTurn !== undefined && overflowTurn !== null) {
                 // OpenCode stays busy and auto-compacts; the turn fails only if it idles uncompacted.
@@ -3747,18 +3764,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 });
                 return;
               }
-              if (event.properties.sessionID !== undefined) {
-                sessionErrorOutcomes.set(
-                  event.properties.sessionID,
-                  isMessageAbortedError(event) ? "interrupted" : "failed",
-                );
-              }
-              const states =
-                event.properties.sessionID === undefined
-                  ? Array.from(threads.values()).filter((state) => state.activeTurn !== null)
-                  : [threads.get(event.properties.sessionID)].filter(
-                      (state): state is OpenCodeThreadState => state !== undefined,
-                    );
+              sessionErrorOutcomes.set(
+                sessionId,
+                isMessageAbortedError(event) ? "interrupted" : "failed",
+              );
               const error = event.properties.error;
               const message = openCodeErrorMessage(event);
               const usageLimit =
@@ -3772,26 +3781,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 code: error?.name ?? null,
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
-              if (
-                !isMessageAbortedError(event) &&
-                (event.properties.sessionID === undefined ||
-                  states.some((state) => state.parentSubagent === null))
-              ) {
+              if (state === undefined) return;
+              if (!isMessageAbortedError(event) && state.parentSubagent === null) {
                 yield* updateProviderSession("error", failure.message);
               }
-              for (const state of states) {
-                if (state.activeTurn !== null) {
-                  yield* finalizeTurn(
-                    state,
-                    state.activeTurn,
-                    terminalStatusForError(event, state.activeTurn),
-                    {
-                      failure,
-                      threadDisposition:
-                        event.properties.sessionID === undefined ? "broken" : "reusable",
-                    },
-                  );
-                }
+              if (state.activeTurn !== null) {
+                yield* finalizeTurn(
+                  state,
+                  state.activeTurn,
+                  terminalStatusForError(event, state.activeTurn),
+                  { failure, threadDisposition: "reusable" },
+                );
               }
               return;
             }

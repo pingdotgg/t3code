@@ -16,10 +16,12 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { findBarStepFromKey } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import {
   FileSurfaceAction,
   FileSurfaceFailure,
@@ -82,6 +84,7 @@ function PdfPage(props: {
   document: PDFDocumentProxy;
   index: number;
   width: number;
+  pixelRatio: number;
   query: string;
   onSize: (index: number, ratio: number) => void;
   onError: (error: string) => void;
@@ -95,7 +98,7 @@ function PdfPage(props: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const painted = useRef<PDFDocumentProxy>(null);
-  const { document: pdf, index, width, onSize, onError } = props;
+  const { document: pdf, index, width, pixelRatio, onSize, onError } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
   useEffect(() => {
     let cancelled = false;
@@ -117,8 +120,7 @@ function PdfPage(props: {
       onSize(index, natural.height / natural.width);
       const viewport = page.getViewport({ scale: width / natural.width });
       const ratio = Math.min(
-        2,
-        window.devicePixelRatio || 1,
+        pixelRatio,
         Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
       );
       // Resizing a canvas blanks it, so the page paints off screen and replaces the old one whole.
@@ -186,7 +188,7 @@ function PdfPage(props: {
       // Release operator lists when virtual pages leave the viewport.
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
-  }, [pdf, index, width, onSize, onError]);
+  }, [pdf, index, width, pixelRatio, onSize, onError]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
   useEffect(() => {
     const node = text.current;
@@ -283,6 +285,7 @@ export default function PdfViewer(props: {
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const view = useOwnerWindow();
+  const pagePixelRatio = Math.min(2, useOwnerPixelRatio());
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
@@ -821,7 +824,16 @@ export default function PdfViewer(props: {
       ) : null}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {ready && findOpen ? (
-          <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
+          <div
+            className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]"
+            onKeyDown={(event) => {
+              const direction = findBarStepFromKey(event.nativeEvent, find.current);
+              if (direction === null) return;
+              event.preventDefault();
+              event.stopPropagation();
+              moveMatch(direction);
+            }}
+          >
             <InputGroup variant="popover" size="lg" role="search" aria-label={gt`Find in PDF`}>
               <InputGroupInput
                 ref={find}
@@ -839,17 +851,6 @@ export default function PdfViewer(props: {
                   setMatches([]);
                   setFindError(null);
                   setFinding(next.trim().length > 0);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Enter" ||
-                    event.nativeEvent.isComposing ||
-                    event.keyCode === 229
-                  )
-                    return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -949,6 +950,7 @@ export default function PdfViewer(props: {
                     document={pdf}
                     index={index}
                     width={width}
+                    pixelRatio={pagePixelRatio}
                     query={findError ? "" : query}
                     onSize={onSize}
                     onError={setError}

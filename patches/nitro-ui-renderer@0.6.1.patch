@@ -1775,10 +1775,17 @@ index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f
 -  case clear
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce305db8b2 100644
+index 2c888df47875060857e816a82afd7b2c9efb8ae3..d62313a7ec0ae9817c83ed7c5b1e78c41e8e8fca 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-@@ -32,6 +32,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+@@ -26,12 +26,13 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     layoutNode = view.makeMeasuredLayoutNode()
+     lastChange = Self.getChange(for: view)
+     try super.init()
+-    view.font = .systemFont(ofSize: 17)
++    view.font = .systemFont(ofSize: fontSize)
+     view.backgroundColor = .clear
+     view.onBeforeTextChange = { [weak self] range, replacement in
        return self?.shouldChangeText(in: range, replacement: replacement) ?? true
      }
      view.observeChanges { [weak self] in self?.didChange() }
@@ -1786,7 +1793,7 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce
    }
  
    var text: String {
-@@ -55,6 +56,11 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+@@ -55,6 +56,49 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
      }
    }
  
@@ -1795,9 +1802,77 @@ index 2c888df47875060857e816a82afd7b2c9efb8ae3..d66d53f2351919d7cad71415db507fce
 +    set { view.verbatim = newValue }
 +  }
 +
++  private var needsFontUpdate = false
++  var fontSize: Double = 17 {
++    didSet { if fontSize != oldValue { needsFontUpdate = true } }
++  }
++  var fontWeight: FontWeight = .regular {
++    didSet { if fontWeight != oldValue { needsFontUpdate = true } }
++  }
++  var font: String? {
++    didSet { if font != oldValue { needsFontUpdate = true } }
++  }
++
++  var textAlign: TextAlignment? {
++    didSet {
++      guard textAlign != oldValue else { return }
++      let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
++      switch textAlign {
++      case .center: view.textAlignment = .center
++      case .start: view.textAlignment = isRightToLeft ? .right : .left
++      case .end: view.textAlignment = isRightToLeft ? .left : .right
++      case .justify, nil: view.textAlignment = .natural
++      }
++    }
++  }
++
++  func afterUpdate() throws {
++    guard needsFontUpdate else { return }
++    needsFontUpdate = false
++    guard fontSize.isFinite && fontSize > 0 else {
++      throw RuntimeError("fontSize must be a positive, finite number.")
++    }
++    if let font {
++      view.font = try AssetFonts.load(name: font, size: fontSize)
++    } else {
++      view.font = .systemFont(ofSize: fontSize, weight: fontWeight.toUIFontWeight())
++    }
++    contentSizeChanged()
++  }
++
    var isFocused: Bool {
      return view.isFirstResponder
    }
+@@ -99,9 +143,9 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     view.updatePlaceholder()
+   }
+ 
+-  private func acceptedText(text: String, proposedText: String) -> String {
++  private func acceptedText(text: String, proposedText: String, replacement: String?) -> String {
+     guard let beforeTextChange else { return proposedText }
+-    let edit = TextInputEdit(text: text, proposedText: proposedText)
++    let edit = TextInputEdit(text: text, proposedText: proposedText, replacement: replacement)
+     do {
+       return try beforeTextChange.callSync(edit)
+     } catch {
+@@ -115,7 +159,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     let currentText = text
+     let nativeText = currentText as NSString
+     let proposedText = nativeText.replacingCharacters(in: range, with: replacement)
+-    let acceptedText = acceptedText(text: currentText, proposedText: proposedText)
++    let acceptedText = acceptedText(text: currentText, proposedText: proposedText, replacement: replacement)
+     if acceptedText == proposedText { return true }
+     if acceptedText == currentText { return false }
+ 
+@@ -138,7 +182,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
+     self.compositionStartText = nil
+     let proposedText = text
+     guard proposedText != compositionStartText else { return }
+-    let acceptedText = acceptedText(text: compositionStartText, proposedText: proposedText)
++    let acceptedText = acceptedText(text: compositionStartText, proposedText: proposedText, replacement: nil)
+     if acceptedText != proposedText {
+       replaceText(text: acceptedText)
+     }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b92fc2bb61 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
@@ -1836,18 +1911,19 @@ index b71f9da1fab742becc9363b053d78a4cc332ef4b..f1419f62c623635b114091286023e4b9
      let textSize = super.sizeThatFits(size)
      guard hasText == false else { return textSize }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
-index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..264a024d7ff85b4bf40fe63b5009293ff9adc50b 100644
+index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..caeecee2a69ee8a25239505ce174f525550a6e7f 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
-@@ -1,4 +1,4 @@
+@@ -1,13 +1,46 @@
 -internal import UIKit
 +public import UIKit
  
  /// The UIKit surface shared by the single-line and multiline implementations.
  protocol NativeTextInput: UITextInput {
-@@ -6,8 +6,40 @@ protocol NativeTextInput: UITextInput {
+   var inputText: String { get set }
    var placeholder: String? { get set }
    var font: UIFont? { get set }
++  var textAlignment: NSTextAlignment { get set }
    var contentInsets: UIEdgeInsets { get set }
 +  var verbatim: Bool { get set }
    var onBeforeTextChange: ((NSRange, String) -> Bool)? { get set }
@@ -2517,16 +2593,22 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +  }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+index f202573775e11351f4dbcb9dcf677b29f40b2b22..4ff3c7ba6e20c3b04832e88a1355d495acee293f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
-@@ -3,4 +3,6 @@
+@@ -1,7 +1,9 @@
+ package com.margelo.nitro.renderer
+ 
 +import android.app.UiModeManager
  import android.content.Context
  import android.content.res.Configuration
 +import android.os.Build
  import androidx.appcompat.app.AppCompatDelegate
  import androidx.fragment.app.FragmentActivity
-@@ -32,3 +34,15 @@
+ import com.margelo.nitro.core.Callback
+@@ -30,6 +32,18 @@ class HybridAppearance : HybridAppearanceSpec(), ActivityAttachment {
+   }
+ 
    override fun setColorScheme(colorScheme: ColorSchemeOverride) {
 +    // AppCompat alone cannot theme the system splash on the next cold launch.
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2542,6 +2624,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.k
 +    }
      val mode = when (colorScheme) {
        ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+       ColorSchemeOverride.DARK -> AppCompatDelegate.MODE_NIGHT_YES
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
@@ -2656,7 +2739,7 @@ index 510d7fce58ac3bd841ef4d2746cc6c5223886d44..172d911dbe5dcb6e3250e325cad320dc
      else imageView.setColorFilter(ViewState.colorToArgb(color), PorterDuff.Mode.SRC_IN)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
-index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a0aa6666c 100644
+index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a720d63a4a 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 @@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
@@ -2686,14 +2769,24 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    init {
      nativeState.bind(this)
      AndroidHost.register(this)
-@@ -33,67 +35,95 @@ private constructor(
+@@ -31,69 +33,103 @@ private constructor(
+     val size = fontSize.toFloat()
+     val pixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
      updateLineHeight()
-     if (label.textSize == pixels) return
+-    if (label.textSize == pixels) return
++    val scale = label.resources.configuration.fontScale
++    // The configuration change can resize the TextView first, so its size alone does not say it was laid out.
++    if (label.textSize == pixels && scale == laidOutFontScale) return
++    laidOutFontScale = scale
      label.setTextSize(TypedValue.COMPLEX_UNIT_PX, pixels)
+-    nativeState.layoutNode.markDirty()
 +    measureCache.invalidate()
-     nativeState.layoutNode.markDirty()
++    // No React update follows, so the label asks for the layout itself.
++    nativeState.invalidateLayout()
    }
  
++  private var laidOutFontScale = label.resources.configuration.fontScale
++
    override fun onActivityDetached() {}
  
 -  override var color: Double = 0x000000ff.toDouble()
@@ -2797,7 +2890,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
        nativeState.layoutNode.markDirty()
      }
  
-@@ -113,10 +143,23 @@ private constructor(
+@@ -113,10 +149,23 @@ private constructor(
      if (needsFontUpdate) {
        applyFont()
        needsFontUpdate = false
@@ -2821,7 +2914,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    private fun applyFont() {
      val asset = font
      if (asset != null) {
-@@ -127,19 +170,14 @@ private constructor(
+@@ -127,19 +176,14 @@ private constructor(
        label.typeface = Typeface.DEFAULT
        return
      }
@@ -2844,7 +2937,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
  
    private fun updateLineHeight() {
      val height = lineHeight
-@@ -150,7 +188,8 @@ private constructor(
+@@ -150,7 +194,8 @@ private constructor(
      }
      if (heightSpan?.pixels == pixels) return
      heightSpan = pixels?.let(::TextLineHeightSpan)
@@ -2854,7 +2947,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
      nativeState.layoutNode.markDirty()
    }
  
-@@ -166,23 +205,185 @@ private constructor(
+@@ -166,23 +211,185 @@ private constructor(
    }
  
    override var text: String?
@@ -3005,7 +3098,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
 +    }
 +    private val weightTypefaces = arrayOfNulls<Typeface>(4)
 +
-+    private fun cachedWeightTypeface(weight: FontWeight): Typeface {
++    internal fun cachedWeightTypeface(weight: FontWeight): Typeface {
 +      val idx = when (weight) {
 +        FontWeight.REGULAR -> 0
 +        FontWeight.MEDIUM -> 1
@@ -3770,17 +3863,52 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val shell = ListViewShell(AndroidHost.context)
        val state = ViewState(shell)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
+index c9b2da4d758a340dc79f65dce072599e1d92e8fa..40c214bbef101577fe5904e4ffee7735ee2388d2 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-@@ -1,6 +1,5 @@
+@@ -1,8 +1,9 @@
  package com.margelo.nitro.renderer
  
 -import android.graphics.Color
  import android.text.InputType
  import android.view.Gravity
++import android.view.View
++import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputMethodManager
-@@ -67,6 +66,14 @@ private constructor(
+ import com.margelo.nitro.core.Callback
+ import com.margelo.nitro.core.ErrorSource
+@@ -26,11 +27,11 @@ private constructor(
+   init {
+     nativeState.bind(this)
+     previous = snapshot()
+-    editor.decideEdit = { current, proposed ->
++    editor.decideEdit = { current, proposed, replacement ->
+       val callback = beforeChange
+       if (callback == null) proposed
+       else {
+-        val edit = TextInputEdit(current, proposed)
++        val edit = TextInputEdit(current, proposed, replacement)
+         try {
+           callback.callSync(edit)
+         } catch (error: Throwable) {
+@@ -40,6 +41,16 @@ private constructor(
+       }
+     }
+     editor.onNativeChange = ::didChange
++    // Android would focus whatever is below, and throws when that can't take focus from a touch, like
++    // a switch. A key event is a hardware keyboard's, which can focus it.
++    if (!multiline) {
++      editor.setOnEditorActionListener { _, action, event ->
++        if (event != null) return@setOnEditorActionListener false
++        val next = if (action == EditorInfo.IME_ACTION_NEXT) editor.focusSearch(View.FOCUS_DOWN) else null
++        if (next?.onCheckIsTextEditor() != true || !next.requestFocus()) blur()
++        true
++      }
++    }
+   }
+ 
+   override val text: String
+@@ -67,6 +78,62 @@ private constructor(
        contentSizeChanged()
      }
  
@@ -3792,10 +3920,70 @@ index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdad
 +      editor.inputType = editor.inputType xor InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
 +    }
 +
++  private var needsFontUpdate = false
++
++  override var fontSize: Double = 17.0
++    set(value) {
++      if (field == value) return
++      require(value.isFinite() && value > 0) { "fontSize must be positive and finite." }
++      field = value
++      editor.textSize = value.toFloat()
++      needsFontUpdate = true
++    }
++
++  override var fontWeight: FontWeight = FontWeight.REGULAR
++    set(value) {
++      if (field == value) return
++      field = value
++      needsFontUpdate = true
++    }
++
++  override var font: String? = null
++    set(value) {
++      if (field == value) return
++      field = value
++      needsFontUpdate = true
++    }
++
++  override var textAlign: TextAlignment? = null
++    set(value) {
++      if (field == value) return
++      field = value
++      val horizontal =
++        when (value) {
++          TextAlignment.CENTER -> Gravity.CENTER_HORIZONTAL
++          TextAlignment.END -> Gravity.END
++          else -> Gravity.START
++        }
++      editor.gravity = horizontal or (editor.gravity and Gravity.VERTICAL_GRAVITY_MASK)
++    }
++
++  override fun afterUpdate() {
++    nativeState.afterUpdate()
++    if (!needsFontUpdate) return
++    needsFontUpdate = false
++    val asset = font
++    editor.typeface =
++      if (asset != null) AssetFonts.load(asset) else HybridLabel.cachedWeightTypeface(fontWeight)
++    contentSizeChanged()
++  }
++
    override val isFocused: Boolean
      get() = editor.hasFocus()
  
-@@ -162,7 +169,6 @@ private constructor(
+@@ -90,8 +157,11 @@ private constructor(
+   }
+ 
+   override fun focus(): Boolean {
++    val wasFocused = editor.isFocused
+     val focused = editor.requestFocus()
+     if (focused) {
++      // Text set before has its cursor in front.
++      if (!wasFocused && editor.selectionEnd <= 0) editor.setSelection(editor.length())
+       val keyboard = editor.context.getSystemService(InputMethodManager::class.java)
+       keyboard.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+     }
+@@ -162,7 +232,6 @@ private constructor(
    companion object : HybridTextInputSpec.Companion {
      fun create(multiline: Boolean): HybridTextInput {
        val editor = NativeTextInputView(AndroidHost.context)
@@ -3825,7 +4013,7 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..cb61181840d1f79ea4b90f8d23ebfa474a188041 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,6 +1,8 @@
@@ -3837,7 +4025,7 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
  import android.text.Editable
  import android.text.Selection
  import android.text.SpannableStringBuilder
-@@ -10,6 +12,23 @@ import android.view.inputmethod.EditorInfo
+@@ -10,15 +12,36 @@ import android.view.inputmethod.EditorInfo
  import android.view.inputmethod.InputConnection
  import android.widget.EditText
  import android.widget.TextView
@@ -3860,16 +4048,22 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
 +}
  
  internal class NativeTextInputView(context: Context) : EditText(context) {
-   var decideEdit: ((String, String) -> String)? = null
-@@ -17,6 +36,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+-  var decideEdit: ((String, String) -> String)? = null
++  var decideEdit: ((String, String, String?) -> String)? = null
+   var onNativeChange: (() -> Unit)? = null
    var applyingText = false
    private var mutationDepth = 0
    private var compositionStart: String? = null
 +  private var appliedColors: Any? = null
  
    init {
++    // Material's underline; the row or the box around the field already shows where it is.
++    background = null
++    setPadding(0, paddingTop, 0, paddingBottom)
      val factory =
-@@ -34,6 +54,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+       object : Editable.Factory() {
+         override fun newEditable(source: CharSequence): Editable =
+@@ -34,6 +57,54 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
          override fun afterTextChanged(s: Editable?) = changed()
        }
      )
@@ -3924,6 +4118,36 @@ index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe9
    }
  
    val markedRange: TextRange?
+@@ -65,7 +136,7 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     if (markedRange == null && original != null) {
+       compositionStart = null
+       val proposed = text.toString()
+-      val accepted = decideEdit?.invoke(original, proposed) ?: proposed
++      val accepted = decideEdit?.invoke(original, proposed, null) ?: proposed
+       if (accepted != proposed) replaceText(accepted)
+     }
+     onNativeChange?.invoke()
+@@ -81,9 +152,9 @@ internal class NativeTextInputView(context: Context) : EditText(context) {
+     changed()
+   }
+ 
+-  internal fun acceptedText(current: String, proposed: String): String {
++  internal fun acceptedText(current: String, proposed: String, replacement: String? = null): String {
+     if (applyingText || compositionStart != null || markedRange != null) return proposed
+-    return decideEdit?.invoke(current, proposed) ?: proposed
++    return decideEdit?.invoke(current, proposed, replacement) ?: proposed
+   }
+ 
+   fun replaceText(value: String, caret: Int? = null) {
+@@ -122,7 +193,7 @@ private class DecisionEditable(source: CharSequence, private val editor: NativeT
+     val current = toString()
+     val replacement = source.subSequence(sourceStart, sourceEnd)
+     val proposed = current.replaceRange(start, end, replacement)
+-    val accepted = editor.acceptedText(current, proposed)
++    val accepted = editor.acceptedText(current, proposed, replacement.toString())
+     if (accepted == current && accepted != proposed) return this
+     editor.beginMutation()
+     try {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt b/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
 index 1fdd6db1f29c8de284a8b6a234690ba7922e2989..63141b2e9c039e45c2d4406aa65458eb96c9c33d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NitroViewGroup.kt
@@ -4962,18 +5186,31 @@ index f8a0a8a809e097f5128d62ba8028b76bc4da1185..9a2ca14e6b3b20c69132731c19a1ac10
      static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jni::alias_ref<JOptional<jni::JDouble>> /* size */)>("setEstimatedItemSize");
      __method(_javaPart, CxxPart::getClass(), size);
 diff --git a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
-index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015ea3f71848 100644
+index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..6858dd3f09fcc4027f4242fc5a3e88c7cc4ad385 100644
 --- a/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
 +++ b/nitrogen/generated/android/c++/JHybridTextInputSpec.cpp
-@@ -34,6 +34,7 @@ namespace margelo::nitro::renderer {
+@@ -13,6 +13,8 @@
+ #include <NitroUIRenderer/private/JTextRange.hpp>
+ #include <NitroModules/JNIConverter+Optional.hpp>
+ #include <NitroModules/JSIConverter+JOptional.hpp>
++#include <NitroUIRenderer/private/JFontWeight.hpp>
++#include <NitroUIRenderer/private/JTextAlignment.hpp>
+ #include <NitroUIRenderer/private/JListenerSubscription.hpp>
+ #include <NitroUIRenderer/private/JCallback_std__string_TextInputEdit.hpp>
+ #include <NitroModules/JNIConverter+Callback.hpp>
+@@ -34,6 +36,11 @@ namespace margelo::nitro::renderer {
        clazz.registerHybridProperty("selectedTextRange", &JHybridTextInputSpec::getSelectedTextRange);
        clazz.registerHybridProperty("markedTextRange", &JHybridTextInputSpec::getMarkedTextRange);
        clazz.registerHybridProperty("placeholder", &JHybridTextInputSpec::getPlaceholder, &JHybridTextInputSpec::setPlaceholder);
 +      clazz.registerHybridProperty("verbatim", &JHybridTextInputSpec::getVerbatim, &JHybridTextInputSpec::setVerbatim);
++      clazz.registerHybridProperty("fontSize", &JHybridTextInputSpec::getFontSize, &JHybridTextInputSpec::setFontSize);
++      clazz.registerHybridProperty("fontWeight", &JHybridTextInputSpec::getFontWeight, &JHybridTextInputSpec::setFontWeight);
++      clazz.registerHybridProperty("font", &JHybridTextInputSpec::getFont, &JHybridTextInputSpec::setFont);
++      clazz.registerHybridProperty("textAlign", &JHybridTextInputSpec::getTextAlign, &JHybridTextInputSpec::setTextAlign);
        clazz.registerHybridProperty("isFocused", &JHybridTextInputSpec::getIsFocused);
        clazz.registerHybridMethod("setText", &JHybridTextInputSpec::setText);
        clazz.registerHybridMethod("setOnBeforeTextChange", &JHybridTextInputSpec::setOnBeforeTextChange);
-@@ -107,6 +108,15 @@ namespace margelo::nitro::renderer {
+@@ -107,6 +114,51 @@ namespace margelo::nitro::renderer {
      static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JOptional<jni::JString>> /* placeholder */)>("setPlaceholder");
      __method(_javaPart, placeholder);
    }
@@ -4985,6 +5222,42 @@ index 7e084aeef896a27e21fcb5b19d784aeba8581f6c..21ebaf447c501e1a78771b8d3192015e
 +  void JHybridTextInputSpec::setVerbatim(jboolean verbatim) {
 +    static const auto __method = CxxPart::getClass()->getMethod<void(jboolean /* verbatim */)>("setVerbatim");
 +    __method(_javaPart, verbatim);
++  }
++  jdouble JHybridTextInputSpec::getFontSize() {
++    static const auto __method = CxxPart::getClass()->getMethod<jdouble()>("getFontSize");
++    auto __result = __method(_javaPart);
++    return __result;
++  }
++  void JHybridTextInputSpec::setFontSize(jdouble fontSize) {
++    static const auto __method = CxxPart::getClass()->getMethod<void(jdouble /* fontSize */)>("setFontSize");
++    __method(_javaPart, fontSize);
++  }
++  jni::local_ref<JFontWeight> JHybridTextInputSpec::getFontWeight() {
++    static const auto __method = CxxPart::getClass()->getMethod<jni::local_ref<JFontWeight>()>("getFontWeight");
++    auto __result = __method(_javaPart);
++    return __result;
++  }
++  void JHybridTextInputSpec::setFontWeight(const jni::local_ref<JFontWeight>& fontWeight) {
++    static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JFontWeight> /* fontWeight */)>("setFontWeight");
++    __method(_javaPart, fontWeight);
++  }
++  jni::local_ref<JOptional<jni::JString>> JHybridTextInputSpec::getFont() {
++    static const auto __method = CxxPart::getClass()->getMethod<jni::local_ref<JOptional<jni::JString>>()>("getFont");
++    auto __result = __method(_javaPart);
++    return __result;
++  }
++  void JHybridTextInputSpec::setFont(const jni::local_ref<JOptional<jni::JString>>& font) {
++    static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JOptional<jni::JString>> /* font */)>("setFont");
++    __method(_javaPart, font);
++  }
++  jni::local_ref<JOptional<JTextAlignment>> JHybridTextInputSpec::getTextAlign() {
++    static const auto __method = CxxPart::getClass()->getMethod<jni::local_ref<JOptional<JTextAlignment>>()>("getTextAlign");
++    auto __result = __method(_javaPart);
++    return __result;
++  }
++  void JHybridTextInputSpec::setTextAlign(const jni::local_ref<JOptional<JTextAlignment>>& textAlign) {
++    static const auto __method = CxxPart::getClass()->getMethod<void(jni::alias_ref<JOptional<JTextAlignment>> /* textAlign */)>("setTextAlign");
++    __method(_javaPart, textAlign);
 +  }
    jboolean JHybridTextInputSpec::getIsFocused() {
      static const auto __method = CxxPart::getClass()->getMethod<jboolean()>("isFocused");
@@ -5017,6 +5290,44 @@ index 09610fe17d5190d73f596ec1cace5e7eae64ef71..64263cbb32370d00b39930b1a6750229
      if (!isPlainObject(runtime, object)) return false;
 -    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "id"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "type"))) && JSIConverter<jdouble>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "version"))) && JSIConverter<jni::local_ref<JOptional<jni::JDouble>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "width"))) && JSIConverter<jni::local_ref<JOptional<jni::JDouble>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "height")));
 +    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "id"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "type"))) && JSIConverter<jdouble>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "version"))) && JSIConverter<jni::local_ref<JOptional<jni::JDouble>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "width"))) && JSIConverter<jni::local_ref<JOptional<jni::JDouble>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "height"))) && JSIConverter<jni::local_ref<JOptional<jni::JString>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "reorderGroup"))) && JSIConverter<jni::local_ref<JOptional<jni::JBoolean>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "reorderable")));
+   }
+ 
+ } // namespace margelo::nitro
+diff --git a/nitrogen/generated/android/c++/JTextInputEdit.cpp b/nitrogen/generated/android/c++/JTextInputEdit.cpp
+index 0bae8a5b1718afaab9fe1fdaa34cd0d88e9dab14..9ba7ebe60e5fbb47e5541253afa74814f13ebaa1 100644
+--- a/nitrogen/generated/android/c++/JTextInputEdit.cpp
++++ b/nitrogen/generated/android/c++/JTextInputEdit.cpp
+@@ -8,6 +8,8 @@
+ #include <NitroUIRenderer/private/JTextInputEdit.hpp>
+ #include <NitroModules/JNIConverter+String.hpp>
+ #include <NitroModules/JSIConverter+JString.hpp>
++#include <NitroModules/JNIConverter+Optional.hpp>
++#include <NitroModules/JSIConverter+JOptional.hpp>
+ #include <NitroModules/PropNameIDCache.hpp>
+ #include <NitroModules/JSIHelpers.hpp>
+ 
+@@ -15,13 +17,14 @@ namespace margelo::nitro {
+ 
+   jni::local_ref<margelo::nitro::renderer::JTextInputEdit> JSIConverter<jni::local_ref<margelo::nitro::renderer::JTextInputEdit>>::fromJSI(jsi::Runtime& runtime, const jsi::Value& value) {
+     auto object = value.asObject(runtime);
+-    return margelo::nitro::renderer::JTextInputEdit::create(JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))));
++    return margelo::nitro::renderer::JTextInputEdit::create(JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<jni::local_ref<jni::JString>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))), JSIConverter<jni::local_ref<JOptional<jni::JString>>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement"))));
+   }
+ 
+   jsi::Value JSIConverter<jni::local_ref<margelo::nitro::renderer::JTextInputEdit>>::toJSI(jsi::Runtime& runtime, jni::alias_ref<margelo::nitro::renderer::JTextInputEdit> value) {
+     jsi::Object object(runtime);
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<jni::local_ref<jni::JString>>::toJSI(runtime, value->getText()));
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "proposedText"), JSIConverter<jni::local_ref<jni::JString>>::toJSI(runtime, value->getProposedText()));
++    object.setProperty(runtime, PropNameIDCache::get(runtime, "replacement"), JSIConverter<jni::local_ref<JOptional<jni::JString>>>::toJSI(runtime, value->getReplacement()));
+     return object;
+   }
+ 
+@@ -29,7 +32,7 @@ namespace margelo::nitro {
+     if (!value.isObject()) return false;
+     auto object = value.getObject(runtime);
+     if (!isPlainObject(runtime, object)) return false;
+-    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText")));
++    return JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<jni::local_ref<jni::JString>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))) && JSIConverter<jni::local_ref<JOptional<jni::JString>>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement")));
    }
  
  } // namespace margelo::nitro
@@ -5113,15 +5424,32 @@ index ee5257696e9f0cf75f1dd1689cdbb641d74c3a62..72a9ec2676e9dacc3de601827a5b644d
      void setAnchorItemId(const jni::local_ref<JOptional<jni::JString>>& id, const jni::local_ref<JOptional<jni::JDouble>>& alignment);
      void setContentPadding(const jni::local_ref<JEdgeInsets>& padding);
 diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
-index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..3ac6c6d11d69242990dd3ea8b0879de2cdb05430 100644
+index 7e893f6faf7fda0ea6e1111d6ec00a85e6ce62df..0925a160acfe65fc394e1bbaec2514b2dc4499df 100644
 --- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
 +++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridTextInputSpec.hpp
-@@ -74,6 +74,8 @@ namespace margelo::nitro::renderer {
+@@ -19,6 +19,8 @@
+ #include <NitroUIRenderer/private/JTextRange.hpp>
+ #include <NitroModules/JNIConverter+Optional.hpp>
+ #include <NitroModules/JSIConverter+JOptional.hpp>
++#include <NitroUIRenderer/private/JFontWeight.hpp>
++#include <NitroUIRenderer/private/JTextAlignment.hpp>
+ #include <NitroUIRenderer/private/JListenerSubscription.hpp>
+ #include <NitroUIRenderer/private/JCallback_std__string_TextInputEdit.hpp>
+ #include <NitroModules/JNIConverter+Callback.hpp>
+@@ -74,6 +76,16 @@ namespace margelo::nitro::renderer {
      jni::local_ref<JOptional<JTextRange>> getMarkedTextRange();
      jni::local_ref<JOptional<jni::JString>> getPlaceholder();
      void setPlaceholder(const jni::local_ref<JOptional<jni::JString>>& placeholder);
 +    jboolean getVerbatim();
 +    void setVerbatim(jboolean verbatim);
++    jdouble getFontSize();
++    void setFontSize(jdouble fontSize);
++    jni::local_ref<JFontWeight> getFontWeight();
++    void setFontWeight(const jni::local_ref<JFontWeight>& fontWeight);
++    jni::local_ref<JOptional<jni::JString>> getFont();
++    void setFont(const jni::local_ref<JOptional<jni::JString>>& font);
++    jni::local_ref<JOptional<JTextAlignment>> getTextAlign();
++    void setTextAlign(const jni::local_ref<JOptional<JTextAlignment>>& textAlign);
      jboolean getIsFocused();
  
    public:
@@ -5155,6 +5483,45 @@ index 9e6393f15bac4d47af736d879d91400012919676..be8ba009d00f6ba700438a169001b8d2
 +
 +    jni::local_ref<JOptional<jni::JBoolean>> getReorderable() const {
 +      static const auto field = javaClassStatic()->getField<JOptional<jni::JBoolean>>("reorderable");
++      return getFieldValue(field);
++    }
+   };
+ 
+ } // namespace margelo::nitro::renderer
+diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
+index 9cfe58f26e08fee177d244dff636aa541b0c7acf..f5efc43fcc8c322b76463face4d937a9c2b63b5c 100644
+--- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
++++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JTextInputEdit.hpp
+@@ -11,6 +11,8 @@
+ #include <NitroModules/JSIConverter.hpp>
+ #include <NitroModules/JNIConverter+String.hpp>
+ #include <NitroModules/JSIConverter+JString.hpp>
++#include <NitroModules/JNIConverter+Optional.hpp>
++#include <NitroModules/JSIConverter+JOptional.hpp>
+ 
+ namespace margelo::nitro::renderer {
+ 
+@@ -20,10 +22,10 @@ namespace margelo::nitro::renderer {
+   struct JTextInputEdit final : public jni::JavaClass<JTextInputEdit> {
+     static constexpr auto kJavaDescriptor = "Lcom/margelo/nitro/renderer/TextInputEdit;";
+ 
+-    static jni::local_ref<JTextInputEdit> create(jni::alias_ref<jni::JString> text, jni::alias_ref<jni::JString> proposedText) {
++    static jni::local_ref<JTextInputEdit> create(jni::alias_ref<jni::JString> text, jni::alias_ref<jni::JString> proposedText, jni::alias_ref<JOptional<jni::JString>> replacement) {
+       static const auto clazz = javaClassStatic();
+-      static const auto create = clazz->getStaticMethod<JTextInputEdit(jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>)>("fromCpp");
+-      return create(clazz, text, proposedText);
++      static const auto create = clazz->getStaticMethod<JTextInputEdit(jni::alias_ref<jni::JString>, jni::alias_ref<jni::JString>, jni::alias_ref<JOptional<jni::JString>>)>("fromCpp");
++      return create(clazz, text, proposedText, replacement);
+     }
+ 
+     jni::local_ref<jni::JString> getText() const {
+@@ -35,6 +37,11 @@ namespace margelo::nitro::renderer {
+       static const auto field = javaClassStatic()->getField<jni::JString>("proposedText");
+       return getFieldValue(field);
+     }
++
++    jni::local_ref<JOptional<jni::JString>> getReplacement() const {
++      static const auto field = javaClassStatic()->getField<JOptional<jni::JString>>("replacement");
 +      return getFieldValue(field);
 +    }
    };
@@ -5264,10 +5631,10 @@ index bf481fd029efe2585e53b966fee390c605ed65aa..1f891d832ac10ffb143372e693fc9e61
    @Keep
    abstract fun setEstimatedItemSize(size: Double?): Unit
 diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
-index 5a566ca0c4102987a1bb235c965637a6d89f499b..73eb8f856e9f48d139b9eb513683cf61cf4ab594 100644
+index 5a566ca0c4102987a1bb235c965637a6d89f499b..abf7355d168233d3c1a193d540b9ee18e66ef7ad 100644
 --- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
 +++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridTextInputSpec.kt
-@@ -49,6 +49,12 @@ abstract class HybridTextInputSpec: HybridViewSpec() {
+@@ -49,6 +49,36 @@ abstract class HybridTextInputSpec: HybridViewSpec() {
    @set:Keep
    abstract var placeholder: String?
  
@@ -5276,6 +5643,30 @@ index 5a566ca0c4102987a1bb235c965637a6d89f499b..73eb8f856e9f48d139b9eb513683cf61
 +  @set:DoNotStrip
 +  @set:Keep
 +  abstract var verbatim: Boolean
++
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var fontSize: Double
++
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var fontWeight: FontWeight
++
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var font: String?
++
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var textAlign: TextAlignment?
 +
    @get:DoNotStrip
    @get:Keep
@@ -5328,10 +5719,61 @@ index f3b1880f0cdfb6f86e1dea72759f69e926657a27..bbdcbf5d35857d0230ea7c7153b256ca
      }
    }
  }
+diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
+index aa56f76ee6285271e1b24cf480edff64b6392301..95f1619a55974e60bc89cfafb132e0d00981c22f 100644
+--- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
++++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/TextInputEdit.kt
+@@ -22,18 +22,23 @@ data class TextInputEdit(
+   val text: String,
+   @DoNotStrip
+   @Keep
+-  val proposedText: String
++  val proposedText: String,
++  @DoNotStrip
++  @Keep
++  val replacement: String?
+ ) {
+   override fun equals(other: Any?): Boolean {
+     if (this === other) return true
+     if (other !is TextInputEdit) return false
+     return this.text == other.text
+       && this.proposedText == other.proposedText
++      && (this.replacement == null && other.replacement == null || this.replacement != null && other.replacement != null && this.replacement == other.replacement)
+   }
+ 
+   override fun hashCode(): Int {
+     var result = this.text.hashCode()
+     result = 31 * result + this.proposedText.hashCode()
++    result = 31 * result + (if (this.replacement != null) this.replacement.hashCode() else 0)
+     return result
+   }
+ 
+@@ -45,8 +50,8 @@ data class TextInputEdit(
+     @Keep
+     @Suppress("unused")
+     @JvmStatic
+-    private fun fromCpp(text: String, proposedText: String): TextInputEdit {
+-      return TextInputEdit(text, proposedText)
++    private fun fromCpp(text: String, proposedText: String, replacement: String?): TextInputEdit {
++      return TextInputEdit(text, proposedText, replacement)
+     }
+   }
+ }
 diff --git a/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp b/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
-index 242e49f51049765efcfd79433eb51b83f60059fd..5149b63d3af8a43234f6abfdf5a0c77d62d55594 100644
+index 242e49f51049765efcfd79433eb51b83f60059fd..5346534bcfd638ed1bc90aa4a6cab30286dc02d7 100644
 --- a/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
 +++ b/nitrogen/generated/apple/NitroUIRenderer-Swift-Cxx-Bridge.cpp
+@@ -52,9 +52,9 @@
+ #include <NitroUIRenderer/private/HybridScreenSpecSwift.hpp>
+ #include <NitroUIRenderer/private/HybridScrollViewSpecSwift.hpp>
+ #include <NitroUIRenderer/private/HybridScrollViewContentSpecSwift.hpp>
++#include <NitroModules/JSIConverter+SwiftOptional.hpp>
+ #include <NitroUIRenderer/private/TextInputEdit-Swift.hpp>
+ #include <NitroUIRenderer/private/TextRange-Swift.hpp>
+-#include <NitroModules/JSIConverter+SwiftOptional.hpp>
+ #include <NitroUIRenderer/private/TextInputChange-Swift.hpp>
+ #include <NitroUIRenderer/private/HybridViewControllerSpecSwift.hpp>
+ #include <NitroUIRenderer/private/EdgeInsets-Swift.hpp>
 @@ -712,6 +712,34 @@ namespace margelo::nitro::renderer::swift_bridge {
      });
    }
@@ -5432,10 +5874,10 @@ index 6ea9e3d220d52a871d534875294e5b88720f3417..77edbb772af6763f64f46f1752b96519
        clazz.registerHybridMethod("setAnchorItemId", &HybridListViewSpecSwift::setAnchorItemId);
        clazz.registerHybridMethod("setContentPadding", &HybridListViewSpecSwift::setContentPadding);
 diff --git a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
-index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131f7955cf6 100644
+index 5c8f57255d5afa82c11588c7691a86f55368720c..6ff07cd65da30a76a68ac3e91efd96241852c903 100644
 --- a/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
 +++ b/nitrogen/generated/apple/c++/HybridTextInputSpecSwift.cpp
-@@ -42,6 +42,14 @@ namespace margelo::nitro::renderer {
+@@ -42,6 +42,46 @@ namespace margelo::nitro::renderer {
      return _swiftPart.setPlaceholder(placeholder);
    }
  
@@ -5447,14 +5889,50 @@ index 5c8f57255d5afa82c11588c7691a86f55368720c..db69234b51c7ac39603119b526943131
 +    return _swiftPart.setVerbatim(verbatim);
 +  }
 +
++  double HybridTextInputSpecSwift::getFontSize() {
++    return _swiftPart.getFontSize();
++  }
++
++  void HybridTextInputSpecSwift::setFontSize(double fontSize) {
++    return _swiftPart.setFontSize(fontSize);
++  }
++
++  ::NitroUIRenderer::FontWeight HybridTextInputSpecSwift::getFontWeight() {
++    return _swiftPart.getFontWeight();
++  }
++
++  void HybridTextInputSpecSwift::setFontWeight(::NitroUIRenderer::FontWeight fontWeight) {
++    return _swiftPart.setFontWeight(fontWeight);
++  }
++
++  swift::Optional<swift::String> HybridTextInputSpecSwift::getFont() {
++    return _swiftPart.getFont();
++  }
++
++  void HybridTextInputSpecSwift::setFont(const swift::Optional<swift::String>& font) {
++    return _swiftPart.setFont(font);
++  }
++
++  swift::Optional<::NitroUIRenderer::TextAlignment> HybridTextInputSpecSwift::getTextAlign() {
++    return _swiftPart.getTextAlign();
++  }
++
++  void HybridTextInputSpecSwift::setTextAlign(const swift::Optional<::NitroUIRenderer::TextAlignment>& textAlign) {
++    return _swiftPart.setTextAlign(textAlign);
++  }
++
    bool HybridTextInputSpecSwift::getIsFocused() {
      return _swiftPart.getIsFocused();
    }
-@@ -121,6 +129,7 @@ namespace margelo::nitro::renderer {
+@@ -121,6 +161,11 @@ namespace margelo::nitro::renderer {
        clazz.registerHybridProperty("selectedTextRange", &HybridTextInputSpecSwift::getSelectedTextRange);
        clazz.registerHybridProperty("markedTextRange", &HybridTextInputSpecSwift::getMarkedTextRange);
        clazz.registerHybridProperty("placeholder", &HybridTextInputSpecSwift::getPlaceholder, &HybridTextInputSpecSwift::setPlaceholder);
 +      clazz.registerHybridProperty("verbatim", &HybridTextInputSpecSwift::getVerbatim, &HybridTextInputSpecSwift::setVerbatim);
++      clazz.registerHybridProperty("fontSize", &HybridTextInputSpecSwift::getFontSize, &HybridTextInputSpecSwift::setFontSize);
++      clazz.registerHybridProperty("fontWeight", &HybridTextInputSpecSwift::getFontWeight, &HybridTextInputSpecSwift::setFontWeight);
++      clazz.registerHybridProperty("font", &HybridTextInputSpecSwift::getFont, &HybridTextInputSpecSwift::setFont);
++      clazz.registerHybridProperty("textAlign", &HybridTextInputSpecSwift::getTextAlign, &HybridTextInputSpecSwift::setTextAlign);
        clazz.registerHybridProperty("isFocused", &HybridTextInputSpecSwift::getIsFocused);
        clazz.registerHybridMethod("setText", &HybridTextInputSpecSwift::setText);
        clazz.registerHybridMethod("setOnBeforeTextChange", &HybridTextInputSpecSwift::setOnBeforeTextChange);
@@ -5489,6 +5967,35 @@ index 6ea9143bd67e2e24131c46ceba49121a0ed97c22..55aaca66eca8c62d87c0d8d25bc2116b
    }
  
  } // namespace margelo::nitro
+diff --git a/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp b/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
+index 3e22c3cdb254c17015c7da3d31e227d20904b261..67c705fe2588c66bc7ccd1ff257379ba2ab08d42 100644
+--- a/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
++++ b/nitrogen/generated/apple/c++/TextInputEdit-Swift.cpp
+@@ -13,13 +13,14 @@ namespace margelo::nitro {
+ 
+   ::NitroUIRenderer::TextInputEdit JSIConverter<::NitroUIRenderer::TextInputEdit>::fromJSI(jsi::Runtime& runtime, const jsi::Value& value) {
+     auto object = value.asObject(runtime);
+-    return ::NitroUIRenderer::TextInputEdit::init_cxx(JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))));
++    return ::NitroUIRenderer::TextInputEdit::init_cxx(JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))), JSIConverter<swift::String>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))), JSIConverter<swift::Optional<swift::String>>::fromJSI(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement"))));
+   }
+ 
+   jsi::Value JSIConverter<::NitroUIRenderer::TextInputEdit>::toJSI(jsi::Runtime& runtime, const ::NitroUIRenderer::TextInputEdit& value) {
+     jsi::Object object(runtime);
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<swift::String>::toJSI(runtime, value.getText_cxx()));
+     object.setProperty(runtime, PropNameIDCache::get(runtime, "proposedText"), JSIConverter<swift::String>::toJSI(runtime, value.getProposedText_cxx()));
++    object.setProperty(runtime, PropNameIDCache::get(runtime, "replacement"), JSIConverter<swift::Optional<swift::String>>::toJSI(runtime, value.getReplacement_cxx()));
+     return object;
+   }
+ 
+@@ -27,7 +28,7 @@ namespace margelo::nitro {
+     if (!value.isObject()) return false;
+     auto object = value.getObject(runtime);
+     if (!isPlainObject(runtime, object)) return false;
+-    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText")));
++    return JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "text"))) && JSIConverter<swift::String>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "proposedText"))) && JSIConverter<swift::Optional<swift::String>>::canConvert(runtime, object.getProperty(runtime, PropNameIDCache::get(runtime, "replacement")));
+   }
+ 
+ } // namespace margelo::nitro
 diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp
 index 6785d2c68123f0746e3b332f39f96153b1e08ffb..256d0a3518c64556ef88788ac829924cb6686870 100644
 --- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp
@@ -5511,15 +6018,23 @@ index 6785d2c68123f0746e3b332f39f96153b1e08ffb..256d0a3518c64556ef88788ac829924c
      void setAnchorItemId(const swift::Optional<swift::String>& id, const swift::Optional<double>& alignment);
      void setContentPadding(const ::NitroUIRenderer::EdgeInsets& padding);
 diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
-index 97b51892f34917eca50a0eb576f33f654c3cd04a..e56168ba91437efc1a2dfe3fd3a017a6c17de96f 100644
+index 97b51892f34917eca50a0eb576f33f654c3cd04a..997ed27e4e0683c4b640749c92a2f052036e66b0 100644
 --- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
 +++ b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridTextInputSpecSwift.hpp
-@@ -62,6 +62,8 @@ namespace margelo::nitro::renderer {
+@@ -62,6 +62,16 @@ namespace margelo::nitro::renderer {
      swift::Optional<::NitroUIRenderer::TextRange> getMarkedTextRange();
      swift::Optional<swift::String> getPlaceholder();
      void setPlaceholder(const swift::Optional<swift::String>& placeholder);
 +    bool getVerbatim();
 +    void setVerbatim(bool verbatim);
++    double getFontSize();
++    void setFontSize(double fontSize);
++    ::NitroUIRenderer::FontWeight getFontWeight();
++    void setFontWeight(::NitroUIRenderer::FontWeight fontWeight);
++    swift::Optional<swift::String> getFont();
++    void setFont(const swift::Optional<swift::String>& font);
++    swift::Optional<::NitroUIRenderer::TextAlignment> getTextAlign();
++    void setTextAlign(const swift::Optional<::NitroUIRenderer::TextAlignment>& textAlign);
      bool getIsFocused();
      // Methods
      void setText(const swift::String& text);
@@ -5664,22 +6179,26 @@ index 544162e378a64bc08b72984b1e3a916e15048950..4710ed74d47540c02bd0190d5c290729
      do {
        try __implementation.setEstimatedItemSize(size: size)
 diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
-index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..c6ff9abf1717c91f2880d123f9c71b11d8f4cf81 100644
+index 20ea9a695dd49b31ff1304e0dc5d862fb608f55a..2a4a33343502a7c50422548faa4fbe24053944bd 100644
 --- a/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
 +++ b/nitrogen/generated/apple/swift/HybridTextInputSpec.swift
-@@ -18,6 +18,7 @@ public protocol HybridTextInputSpec_protocol: HybridTextInputSpec_base, HybridOb
+@@ -18,6 +18,11 @@ public protocol HybridTextInputSpec_protocol: HybridTextInputSpec_base, HybridOb
    var selectedTextRange: TextRange? { get }
    var markedTextRange: TextRange? { get }
    var placeholder: String? { get set }
 +  var verbatim: Bool { get set }
++  var fontSize: Double { get set }
++  var fontWeight: FontWeight { get set }
++  var font: String? { get set }
++  var textAlign: TextAlignment? { get set }
    var isFocused: Bool { get }
  
    // Methods
 diff --git a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
-index f60cd1d0798a5fccabdc1138824ba82ed17e982e..d88ec075408364e19ea86fb59f0b70c364b478d0 100644
+index f60cd1d0798a5fccabdc1138824ba82ed17e982e..afb76f83464c91df95a5c35ab99fb68b63808da3 100644
 --- a/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
 +++ b/nitrogen/generated/apple/swift/HybridTextInputSpec_cxx.swift
-@@ -160,6 +160,15 @@ public final class HybridTextInputSpec_cxx: HybridViewSpec_cxx {
+@@ -160,6 +160,51 @@ public final class HybridTextInputSpec_cxx: HybridViewSpec_cxx {
      __implementation.placeholder = placeholder
    }
  
@@ -5690,6 +6209,42 @@ index f60cd1d0798a5fccabdc1138824ba82ed17e982e..d88ec075408364e19ea86fb59f0b70c3
 +
 +  public final func setVerbatim(verbatim: Bool) -> Void {
 +    __implementation.verbatim = verbatim
++  }
++
++  public final func getFontSize() -> Double {
++    let value = __implementation.fontSize
++    return value
++  }
++
++  public final func setFontSize(fontSize: Double) -> Void {
++    __implementation.fontSize = fontSize
++  }
++
++  public final func getFontWeight() -> FontWeight {
++    let value = __implementation.fontWeight
++    return value
++  }
++
++  public final func setFontWeight(fontWeight: FontWeight) -> Void {
++    __implementation.fontWeight = fontWeight
++  }
++
++  public final func getFont() -> String? {
++    let value = __implementation.font
++    return value
++  }
++
++  public final func setFont(font: String?) -> Void {
++    __implementation.font = font
++  }
++
++  public final func getTextAlign() -> TextAlignment? {
++    let value = __implementation.textAlign
++    return value
++  }
++
++  public final func setTextAlign(textAlign: TextAlignment?) -> Void {
++    __implementation.textAlign = textAlign
 +  }
 +
    public final func getIsFocused() -> Bool {
@@ -5755,6 +6310,41 @@ index 58054153c15a75219a31476db6c5b0e042760403..1da0c9ccf379f2c8dd8b56492ad80337
 +  // Imported C++ records' metadata is always complete (MetadataState::Complete).
 +  return (unsafeBitCast(margelo.nitro.renderer.swift_bridge.Callback_void_swift__String_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
 +}
+diff --git a/nitrogen/generated/apple/swift/TextInputEdit.swift b/nitrogen/generated/apple/swift/TextInputEdit.swift
+index bb68b4b0c85cc777382e0f4047d17194ed0663aa..4165a9dd6092d870ecdbf68e3da8b24c270ea263 100644
+--- a/nitrogen/generated/apple/swift/TextInputEdit.swift
++++ b/nitrogen/generated/apple/swift/TextInputEdit.swift
+@@ -12,15 +12,17 @@ internal import CxxStdlib
+ public struct TextInputEdit: Equatable, Hashable, Sendable {
+   public let text: String
+   public let proposedText: String
++  public let replacement: String?
+ 
+-  public init(text: String, proposedText: String) {
++  public init(text: String, proposedText: String, replacement: String?) {
+     self.text = text
+     self.proposedText = proposedText
++    self.replacement = replacement
+   }
+ 
+   @_spi(NitroCxx)
+-  public static func init_cxx(_ text: String, _ proposedText: String) -> Self {
+-    return Self(text: text, proposedText: proposedText)
++  public static func init_cxx(_ text: String, _ proposedText: String, _ replacement: String?) -> Self {
++    return Self(text: text, proposedText: proposedText, replacement: replacement)
+   }
+ 
+   @_spi(NitroCxx)
+@@ -32,4 +34,9 @@ public struct TextInputEdit: Equatable, Hashable, Sendable {
+   public borrowing func getProposedText_cxx() -> String {
+     return self.proposedText
+   }
++
++  @_spi(NitroCxx)
++  public borrowing func getReplacement_cxx() -> String? {
++    return self.replacement
++  }
+ }
 diff --git a/src/AndroidFastPath.ts b/src/AndroidFastPath.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..dc1f05d1c6723e520e208e448665e18881793456
@@ -7278,7 +7868,7 @@ index 0cae7921eced687f01cbddd2bde492b88af52779..046dce9353f8097ba82f065f895486d0
      list.showsVerticalScrollIndicator = value ?? true
    },
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
-index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248440e089a 100644
+index eac6310ec57b774519cf38bb7acdbaae6f9bd342..476cd7067e8b0d85eb86e806713cca126d139dd8 100644
 --- a/src/components/Text.tsx
 +++ b/src/components/Text.tsx
 @@ -1,4 +1,6 @@
@@ -7288,7 +7878,7 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
  import { registerView } from "../ViewRegistry";
  import { viewPropsSetters } from "../ViewPropSetters";
  import type { FontAsset } from "../types/FontAsset";
-@@ -59,9 +61,87 @@ function updateInteraction(view: Label, change: Partial<TextInteraction>) {
+@@ -59,9 +61,92 @@ function updateInteraction(view: Label, change: Partial<TextInteraction>) {
    view.isUserInteractionEnabled = next.explicit ?? next.hasGestures;
  }
  
@@ -7345,6 +7935,11 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
 +  }
 +}
 +
++/** The face a {@linkcode Text} of this weight uses without a `font`. */
++export function defaultTextFont(weight: Label["fontWeight"] = "regular"): FontAsset | undefined {
++  return hasDefaultFonts ? defaultFontFor(weight) : undefined;
++}
++
 +export function resolveInitialTextFont(
 +  view: Label,
 +  explicitFont: FontAsset | undefined,
@@ -7377,7 +7972,7 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
    {
      ...viewPropsSetters,
      text: (view, newText) => {
-@@ -75,13 +155,52 @@ export const Text = registerView(
+@@ -75,13 +160,52 @@ export const Text = registerView(
        view.text = text;
      },
      color(view, value) { view.color = value === undefined ? 0x000000ff : processColor(value); },
@@ -7437,7 +8032,7 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
      iosRenderer(view, value) {
        // The native label picks its renderer when it is created.
        if (__DEV__ && (value ?? "label") !== view.iosRenderer) {
-@@ -94,10 +213,11 @@ export const Text = registerView(
+@@ -94,10 +218,11 @@ export const Text = registerView(
      isUserInteractionEnabled(view, value) {
        updateInteraction(view, { explicit: value });
      },
@@ -7452,36 +8047,78 @@ index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248
    },
  );
 diff --git a/src/components/TextInput/TextInputHost.ts b/src/components/TextInput/TextInputHost.ts
-index d44d3f763202b060c5a53898610f5d56f80f4ff4..000baa40e3306d4c0e0ebde2f1cbc4490cd15ecd 100644
+index d44d3f763202b060c5a53898610f5d56f80f4ff4..a0900b6c5f66913e76719a9c94ea897e167ef24a 100644
 --- a/src/components/TextInput/TextInputHost.ts
 +++ b/src/components/TextInput/TextInputHost.ts
-@@ -11,6 +11,8 @@ export type TextInputHostProps = Omit<SharedViewProps, 'children'> & {
+@@ -1,6 +1,8 @@
+ import { Application } from '../../hybrids'
+ import { registerView } from '../../ViewRegistry'
+ import { viewPropsSetters } from '../../ViewPropSetters'
++import type { FontAsset } from '../../types/FontAsset'
++import type { FontWeight, TextAlignment } from '../../specs/Label.nitro'
+ import type { SharedViewProps } from '../View'
+ 
+ /** Construction and view props for the internal TextInput host. */
+@@ -11,6 +13,12 @@ export type TextInputHostProps = Omit<SharedViewProps, 'children'> & {
    initialText: string
    /** The text displayed while empty. */
    placeholder?: string
 +  /** Turns off automatic capitals, corrections and suggestions. */
 +  verbatim?: boolean
++  fontSize?: number
++  fontWeight?: FontWeight
++  font?: FontAsset
++  textAlign?: TextAlignment
  }
  
  /** Internal host for the React TextInput component. */
-@@ -23,4 +25,7 @@ export const TextInputHost = registerView('TextInput', (props) => {
+@@ -23,4 +31,19 @@ export const TextInputHost = registerView('TextInput', (props) => {
    placeholder(input, value) {
      input.placeholder = value
    },
 +  verbatim(input, value) {
 +    input.verbatim = value ?? false
 +  },
++  fontSize(input, value) {
++    input.fontSize = value ?? 17
++  },
++  fontWeight(input, value) {
++    input.fontWeight = value ?? 'regular'
++  },
++  font(input, value) {
++    input.font = value
++  },
++  textAlign(input, value) {
++    input.textAlign = value
++  },
  })
 diff --git a/src/components/TextInput/TextInputProps.ts b/src/components/TextInput/TextInputProps.ts
-index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..db3187fe44ec0dcd67a129af0ccd5b48a7e4cedb 100644
+index d326f0c505466e2bfaa6b89a6f7c66f807f802f4..eb89ef196f223e4a209bb7e6ab25f466aff55a04 100644
 --- a/src/components/TextInput/TextInputProps.ts
 +++ b/src/components/TextInput/TextInputProps.ts
-@@ -10,6 +10,8 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
+@@ -2,6 +2,8 @@ import type { RefAttributes } from 'react'
+ import type { TextInput } from '../../specs/TextInput/TextInput.nitro'
+ import type { TextInputChange } from '../../specs/TextInput/TextInputChange'
+ import type { TextInputEdit } from '../../specs/TextInput/TextInputEdit'
++import type { FontAsset } from '../../types/FontAsset'
++import type { FontWeight, TextAlignment } from '../../specs/Label.nitro'
+ import type { SharedViewProps } from '../View'
+ 
+ /** Props for the TextInput component. The ref exposes the native {@linkcode TextInput}. */
+@@ -10,6 +12,16 @@ export type TextInputProps = Omit<SharedViewProps, 'children'> & RefAttributes<T
    multiline?: boolean
    /** The text displayed while empty. */
    placeholder?: string
 +  /** Turns off automatic capitals, corrections and suggestions, for names, paths and code. @default false */
 +  verbatim?: boolean
++  /** Text size. With a size or weight, the input uses the same face as a `Text`. @default 17 */
++  fontSize?: number
++  /** System font weight. @default 'regular' */
++  fontWeight?: FontWeight
++  /** Font face imported from a .ttf or .otf file. */
++  font?: FontAsset
++  /** Horizontal text alignment. Follows the writing direction by default. */
++  textAlign?: Exclude<TextAlignment, 'justify'>
    /** Reports native text or marked-text changes, including provisional keyboard input. */
    onTextChanged?: (change: TextInputChange) => void
    /** Reports native selection or marked-text changes, including changes without a text edit. */
@@ -7601,10 +8238,18 @@ index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..2a6c13955c644c3598f3e362b8807731
  
    /** Aligns the snapshot identifier inside the padded viewport until the user drags. Defaults to its leading edge. */
 diff --git a/src/specs/TextInput/TextInput.nitro.ts b/src/specs/TextInput/TextInput.nitro.ts
-index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e427857f8d 100644
+index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..ddfaee77041181b7195ea99b0f92cce30efe5fb2 100644
 --- a/src/specs/TextInput/TextInput.nitro.ts
 +++ b/src/specs/TextInput/TextInput.nitro.ts
-@@ -22,6 +22,11 @@ export declare class TextInput extends View {
+@@ -5,6 +5,7 @@ import type { View } from '../View.nitro'
+ import type { TextInputChange } from './TextInputChange'
+ import type { TextInputEdit } from './TextInputEdit'
+ import type { TextRange } from '../TextRange'
++import type { FontWeight, TextAlignment } from '../Label.nitro'
+ 
+ export * from '#nitro/TextInput'
+ 
+@@ -22,6 +23,19 @@ export declare class TextInput extends View {
    readonly markedTextRange?: TextRange
    /** The text displayed while empty. Defaults to undefined. */
    placeholder?: string
@@ -7613,9 +8258,28 @@ index d20153c8e6cf0b8b2d51f6ba3a4cffd602e7bdba..0d058137633da16a4f0653b11f1821e4
 +   * suggestions. A change while focused applies the next time the keyboard opens. Defaults to false.
 +   */
 +  verbatim: boolean
++  /** Positive text size, in points on iOS and scaled pixels on Android. Defaults to 17. */
++  fontSize: number
++  /** System font weight. Defaults to regular. */
++  fontWeight: FontWeight
++  /** Resource identifier of an imported font file, which sets its own weight. Undefined uses the system font. */
++  font?: string
++  /** Horizontal text alignment. Undefined and `justify` follow the writing direction. */
++  textAlign?: TextAlignment
    /** Whether this input is the first responder. */
    readonly isFocused: boolean
  
+diff --git a/src/specs/TextInput/TextInputEdit.ts b/src/specs/TextInput/TextInputEdit.ts
+index f43510f698658cf94fa338e873924dc40830bb70..36e8fa6fa54f0918744b322078b34f4daa92245b 100644
+--- a/src/specs/TextInput/TextInputEdit.ts
++++ b/src/specs/TextInput/TextInputEdit.ts
+@@ -6,4 +6,6 @@ export interface TextInputEdit {
+   text: string
+   /** The full text that would result from accepting the edit. */
+   proposedText: string
++  /** The text the edit inserts. Missing when the edit ends a composition. */
++  replacement?: string
+ }
 diff --git a/src/types/ReactRoot.ts b/src/types/ReactRoot.ts
 index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c1002bd52ec0 100644
 --- a/src/types/ReactRoot.ts
@@ -7630,3 +8294,33 @@ index fc727f6f58749db4c83bafbd057e0d0f61c53d35..eda375bad04b76489a092e46f533c100
 +   */
 +  isLeaving?: boolean
  }
+diff --git a/src/components/TextInput/TextInput.tsx b/src/components/TextInput/TextInput.tsx
+index 1e1005aa5d60255c736777a30169685cbea355da..1ee5ccd07c7b436a27e5587d746bd29358987020 100644
+--- a/src/components/TextInput/TextInput.tsx
++++ b/src/components/TextInput/TextInput.tsx
+@@ -1,5 +1,6 @@
+ import { useCallback, useImperativeHandle, useLayoutEffect, useRef } from 'react'
+ import type { TextInput as NativeTextInput } from '../../specs/TextInput/TextInput.nitro'
++import { defaultTextFont } from '../Text'
+ import { TextInputHost } from './TextInputHost'
+ import type { TextInputProps } from './TextInputProps'
+ 
+@@ -12,7 +13,9 @@ import type { TextInputProps } from './TextInputProps'
+  * @see {@linkcode TextInputProps}
+  */
+ export function TextInput(props: TextInputProps) {
+-  const { defaultValue, multiline = false, placeholder, onBeforeTextChange, onTextChanged, onSelectionChanged, ref, layout, ...viewProps } = props
++  const { defaultValue, multiline = false, placeholder, onBeforeTextChange, onTextChanged, onSelectionChanged, ref, layout, font, ...viewProps } = props
++  const { fontSize, fontWeight } = viewProps
++  const isStyled = fontSize !== undefined || fontWeight !== undefined
+   const observesSelection = onSelectionChanged !== undefined
+   const inputRef = useRef<NativeTextInput | null>(null)
+   const initialText = useRef(defaultValue ?? '')
+@@ -79,6 +82,7 @@ export function TextInput(props: TextInputProps) {
+       multiline={multiline}
+       initialText={initialText.current}
+       placeholder={placeholder}
++      font={font ?? (isStyled ? defaultTextFont(fontWeight) : undefined)}
+       layout={{ height: multiline ? 120 : 44, overflow: 'hidden', ...layout }}
+     />
+   )
