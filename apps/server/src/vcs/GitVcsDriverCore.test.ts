@@ -2081,6 +2081,13 @@ describe("pullCurrentBranch", () => {
     { change: "adds an ignored file", local: "local.env", target: ["local.env"], moved: false },
     { change: "needs a folder there", local: "local.env", target: ["local.env/a"], moved: false },
     { change: "replaces its folder", local: "docs/local.env", target: ["docs"], moved: false },
+    // Another folder on a case-sensitive disk, the replaced one on others.
+    {
+      change: "replaces a folder in another case",
+      local: "Docs/local.env",
+      target: ["docs"],
+      moved: "if apart",
+    },
     { change: "leaves it alone", local: "docs/local.env", target: ["docs/new.md"], moved: true },
     { change: "turns a file into a folder", local: null, target: ["docs/a.md/b"], moved: true },
   ])("branch refresh with an ignored local file when the target $change", (testCase) =>
@@ -2109,11 +2116,16 @@ describe("pullCurrentBranch", () => {
         yield* writeTextFile(cwd, testCase.local, "MINE=1");
       }
 
+      const moved =
+        testCase.moved === "if apart"
+          ? !(yield* fs.exists(NodePath.join(cwd, "Docs/a.md")))
+          : testCase.moved;
+
       const result = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit });
 
-      assert.equal(result.moved, testCase.moved);
-      assert.equal(result.onTarget, testCase.moved);
-      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), testCase.moved ? targetCommit : base);
+      assert.equal(result.moved, moved);
+      assert.equal(result.onTarget, moved);
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), moved ? targetCommit : base);
       assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       if (testCase.local !== null) {
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, testCase.local)), "MINE=1");
