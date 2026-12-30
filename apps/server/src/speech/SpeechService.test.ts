@@ -434,6 +434,24 @@ it.effect("transcribes with an installed model while another model downloads", (
   }).pipe(Effect.provide(layer));
 });
 
+it.effect(
+  "fetches the silence model once for whoever asks, and not again soon after it failed",
+  () => {
+    const { download, layer } = makeHarness();
+    return Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      download.mockImplementation(() => Effect.never);
+      const asks = yield* Effect.all([speech.silenceModel, speech.silenceModel], {
+        concurrency: 2,
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      expect(download).toHaveBeenCalledTimes(1);
+      yield* TestClock.adjust("15 seconds");
+      expect(yield* Fiber.join(asks)).toEqual([undefined, undefined]);
+      expect(download).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("keeps the installed speech model usable when optional Silero acquisition fails", () => {
   const { download, layer } = makeHarness();
   return Effect.gen(function* () {

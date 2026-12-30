@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { MacHelper } from "./DesktopControl.ts";
+import type * as TandemLocalHearing from "./TandemLocalHearing.ts";
 import * as TandemSurface from "./TandemSurface.ts";
 
 const decodeRequest = Schema.decodeSync(Schema.fromJsonString(TandemSurfaceRequest));
@@ -33,6 +34,27 @@ const setup = Effect.gen(function* () {
   } as unknown as MacHelper["Service"];
   const fromApp = yield* Queue.unbounded<string>();
   const toApp = yield* Queue.unbounded<TandemSurfaceRequest>();
+  /** The speech model, by what became of it. */
+  const model: Array<string> = [];
+  const ears: TandemLocalHearing.Ears = {
+    ready: Effect.succeed(true),
+    open: Effect.acquireRelease(
+      Effect.sync(() => {
+        model.push("loaded");
+        return {
+          vadPath: undefined,
+          model: {
+            backend: "test",
+            begin: async () => {},
+            feed: async () => ({ revision: 1, text: { committed: "Open", tentative: "" } }),
+            finish: async () => "Open Mail.",
+            reset: async () => {},
+          },
+        };
+      }),
+      () => Effect.sync(() => void model.push("gone")),
+    ),
+  };
   const surface = yield* TandemSurface.fromLines(Stream.fromQueue(fromApp), (line) =>
     Queue.offer(toApp, decodeRequest(line)),
   );
@@ -53,7 +75,8 @@ const setup = Effect.gen(function* () {
     gone,
     app,
     toApp,
-    tandem: yield* TandemSurface.drawnBy(helper, surface),
+    tandem: yield* TandemSurface.drawnBy(helper, surface, ears),
+    model,
   };
 });
 
@@ -181,5 +204,39 @@ it.effect("what the call hears is the pill's words, and replies play where the m
       turn: 7,
     });
     yield* Fiber.join(playing);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the speech model is there only while the live session is on and someone speaks", () =>
+  Effect.gen(function* () {
+    const { app, tandem, model } = yield* setup;
+    const sound = { event: "local-audio", stream: 1, pcm: "AAA=" };
+    yield* app.say(sound);
+    const on = yield* Effect.forkChild(tandem.voice(false, true, "apple", true));
+    expect(yield* app.next).toEqual({ op: "voice", session: true });
+    yield* Fiber.join(on);
+    yield* app.say({ event: "listening", state: "listening" });
+    expect(yield* app.next).toEqual({ op: "local-hearing", ready: true });
+    expect(model).toEqual([]);
+    yield* app.say(sound);
+    expect(yield* app.next).toMatchObject({ op: "local-words", text: "Open", done: false });
+    yield* app.say({ event: "local-end", stream: 1, finish: true });
+    expect(yield* app.next).toMatchObject({ op: "local-words", text: "Open Mail.", done: true });
+
+    // The app's own words come back as the pill's.
+    const heard = yield* tandem.prompts.pipe(Stream.runHead, Effect.forkChild);
+    yield* Effect.yieldNow;
+    yield* app.say({ event: "utterance", id: "pc:1", text: "Open Mail.", quietMs: 700 });
+    expect(yield* Fiber.join(heard)).toMatchObject({
+      value: { kind: "utterance", id: "pc:1", final: true, quietMs: 700, call: undefined },
+    });
+
+    const off = yield* Effect.forkChild(tandem.voice(false, true, "apple", false));
+    expect(yield* app.next).toEqual({ op: "voice", session: false });
+    yield* Fiber.join(off);
+    expect(model).toEqual(["loaded", "gone"]);
+    yield* app.say({ ...sound, stream: 2 });
+    yield* Effect.yieldNow;
+    expect(model).toHaveLength(2);
   }).pipe(Effect.scoped),
 );

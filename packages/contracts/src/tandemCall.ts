@@ -129,8 +129,8 @@ export const TandemCallServerFrame = Schema.Union([
     settled: Schema.Array(Schema.String),
     tail: Schema.Array(Schema.String),
     audioMs: Schema.Int,
-    starts: Schema.optionalKey(Schema.Array(Schema.Int)),
-    ends: Schema.optionalKey(Schema.Array(Schema.Int)),
+    starts: Schema.optionalKey(Schema.Array(Schema.Finite)),
+    ends: Schema.optionalKey(Schema.Array(Schema.Finite)),
     final: Schema.optionalKey(Schema.Boolean),
   }),
   /**

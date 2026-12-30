@@ -54,10 +54,10 @@ export function drawsTandemInApp(config: Parameters<typeof hasTandemPill>[0]): b
   return config?.environment.capabilities.tandemSurface === true;
 }
 
-/** The live session setting's description on a Windows server, which hears only through TruSphere. */
+/** The live session setting's description on a Windows server. */
 export const tandemLiveSessionOnWindows = (): string | Msg =>
   msg(
-    "Tandem takes additions and corrections while it works, and runs several things at once. Click its pill at the top of the screen to type to it. It answers on cards near your pointer. What you type goes to a fast model on a subscription you're signed in to. To talk to it, press Control twice, or tap Control and then hold it. On Windows it can hear you only while it's connected through TruSphere.",
+    "Tandem takes additions and corrections while it works, and runs several things at once. Click its pill at the top of the screen to type to it. It answers on cards near your pointer. What you type goes to a fast model on a subscription you're signed in to. To talk to it, press Control twice, or tap Control and then hold it. It hears you through TruSphere, or on the PC once its speech model is downloaded.",
   );
 
 /** Careful voice and real-time voice are mutually exclusive. */

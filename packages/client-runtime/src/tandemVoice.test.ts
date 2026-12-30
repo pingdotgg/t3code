@@ -1,6 +1,8 @@
+import { DEFAULT_SPEECH_MODEL_ID } from "@t3tools/shared/speech";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  tandemHearingModel,
   tandemSpeechModelStatus,
   tandemReplyEngineChoice,
   tandemReplyEngineOptions,
@@ -97,5 +99,19 @@ describe("tandemVoiceLabel", () => {
     expect(
       tandemVoiceLabel({ id: "bm_george", name: "George", accent: "British", gender: "male" }),
     ).toBe("George · British, male");
+  });
+});
+
+it("shows a speech model download that outlived a failed request", () => {
+  const model = {
+    id: DEFAULT_SPEECH_MODEL_ID,
+    name: "Parakeet",
+    size: 1_000,
+    downloaded: 400,
+    state: "downloading",
+  } as unknown as Parameters<typeof tandemHearingModel>[0][number];
+  expect(tandemHearingModel([model], "The connection was lost.")).toMatchObject({
+    status: "Downloading its speech model… 40% The connection was lost.",
+    action: "cancel",
   });
 });

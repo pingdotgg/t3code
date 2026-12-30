@@ -10,6 +10,7 @@ let audio;
 let options;
 let nativeStreaming;
 let lowLatency;
+let family;
 let useVad;
 let scored;
 let revision;
@@ -36,7 +37,7 @@ const newAudio = (filterSilence) =>
 const openAsr = async () => {
   if (nativeStreaming) {
     session = model.createSession(threads);
-    stream = await session.stream(lowLatency ? { ...options, family: lowLatency } : options);
+    stream = await session.stream(family ? { ...options, family } : options);
   }
 };
 const disposeVad = () => {
@@ -54,6 +55,9 @@ const loadVad = async (vadPath) => {
 const begin = async (message, live) => {
   resetAsr();
   options = message.options;
+  family = message.windowMs
+    ? { kind: "parakeet_buffered", chunkMs: message.windowMs, rightMs: message.windowMs }
+    : lowLatency;
   nativeStreaming = live && model.capabilities.supportsStreaming;
   texts = [];
   scored = revision = 0;

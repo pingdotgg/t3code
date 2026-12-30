@@ -2,6 +2,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   cancelEnvironmentSpeechModelDownload,
+  downloadEnvironmentSpeechModel,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
@@ -354,6 +355,13 @@ interface ModelTarget {
 export const installVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:voice:install-model",
   execute: ({ prepared, modelId }: ModelTarget) => installEnvironmentSpeechModel(prepared, modelId),
+});
+
+/** Without choosing it for dictation. */
+export const downloadVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:download-model",
+  execute: ({ prepared, modelId }: ModelTarget) =>
+    downloadEnvironmentSpeechModel(prepared, modelId),
 });
 
 export const selectVoiceModel = createRuntimeCommand(connectionAtomRuntime, {

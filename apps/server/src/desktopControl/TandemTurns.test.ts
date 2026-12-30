@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -11,9 +12,14 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemTurns from "./TandemTurns.ts";
@@ -281,6 +287,16 @@ it.effect(
               Layer.provide(
                 Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path }),
               ),
+              // Only hearing on Windows asks for these.
+              Layer.provide(
+                SpeechService.layer.pipe(
+                  Layer.provide(SpeechCleanupTagger.layer),
+                  Layer.provideMerge(SpeechModelStore.layer),
+                  Layer.provide(FetchHttpClient.layer),
+                  Layer.provide(NodeCrypto.layerSecureRandom),
+                ),
+              ),
+              Layer.provide(ServerSettingsService.layerTest()),
               Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-tandem-turns-" })),
             ),
           ),

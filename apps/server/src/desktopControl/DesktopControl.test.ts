@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -12,6 +13,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -22,6 +24,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
+import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
+import * as SpeechService from "../speech/SpeechService.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
@@ -482,6 +487,15 @@ const idleSession = TandemSession.TandemSession.of({
 const layerScriptedHelper = (path: string) =>
   DesktopControl.layerMacHelper.pipe(
     Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path })),
+    Layer.provide(
+      SpeechService.layer.pipe(
+        Layer.provide(SpeechCleanupTagger.layer),
+        Layer.provideMerge(SpeechModelStore.layer),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(NodeCrypto.layerSecureRandom),
+      ),
+    ),
+    Layer.provide(ServerSettingsService.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
   );
 

@@ -6,6 +6,7 @@
 #   gh workflow run windows-tests.yml --ref <branch> -f package=apps/server \
 #     -f files="src/process/externalLauncher.test.ts src/cli/theme.test.ts"
 #   gh workflow run windows-tests.yml --ref <branch> -f desktop-control-smoke=true
+#   gh workflow run windows-tests.yml --ref <branch> -f tandem-hearing=true
 #   gh run watch && gh run view --log-failed
 name: Windows Tests
 
@@ -24,6 +25,10 @@ on:
         description: "Drive Tandem's Windows helper (native/desktop-control-win) and its pill and cards on the runner's desktop instead of running tests."
         type: boolean
         default: false
+      tandem-hearing:
+        description: "Measure how fast and how well the live session hears on the runner without the cluster, instead of running tests. Downloads the 731 MB speech model."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,7 +36,7 @@ permissions:
 jobs:
   test:
     name: Test (${{ inputs.package || 'all non-server' }})
-    if: ${{ !inputs.desktop-control-smoke }}
+    if: ${{ !inputs.desktop-control-smoke && !inputs.tandem-hearing }}
     runs-on: blacksmith-8vcpu-windows-2025
     timeout-minutes: 45
     steps:
@@ -215,6 +220,71 @@ jobs:
           name: tandem-windows-smoke
           path: apps/desktop/tandem-smoke
           if-no-files-found: ignore
+
+  tandem-hearing:
+    name: Tandem hearing without the cluster
+    if: ${{ inputs.tandem-hearing }}
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and install
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter={./apps/desktop}... --filter={./apps/server}... --filter={./scripts}... --filter=@t3tools/shared... --filter=@t3tools/monorepo
+
+      # The files the app itself would download (catalog.json and silero.ts in apps/server/src/speech).
+      - name: Download the speech models
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/hearing" && cd "$RUNNER_TEMP/hearing"
+          hf=https://huggingface.co/handy-computer
+          curl -fsSL --retry 3 -o parakeet.gguf "$hf/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/parakeet-unified-en-0.6b-Q8_0.gguf"
+          curl -fsSL --retry 3 -o silero.gguf "$hf/silero-vad-v6.2-gguf/resolve/97bbd75179f535e4708bccdf61e9278b8b60dfc7/silero-vad-v6.2-F32.gguf"
+          sha256sum -c <<'SUMS'
+          4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795  parakeet.gguf
+          0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6  silero.gguf
+          SUMS
+
+      - name: Record a voice
+        shell: powershell
+        run: |
+          Set-Location "$env:RUNNER_TEMP\hearing"
+          Add-Type -AssemblyName System.Speech
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono')
+          function Save($file, $lines) {
+            $prompt = New-Object System.Speech.Synthesis.PromptBuilder
+            foreach ($line in $lines) {
+              if ($line -is [int]) { $prompt.AppendBreak([TimeSpan]::FromMilliseconds($line)) } else { $prompt.AppendText($line) }
+            }
+            $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+            $voice.SetOutputToWaveFile("$PWD\$file", $format)
+            $voice.Speak($prompt)
+            $voice.Dispose()
+          }
+          Save 'speech.wav' @('Open the dashboard and check the payments for March.', 1500,
+            'Then email Sam Rivera that two of them are incomplete.', 700, 'No wait, make that Sam Rivers.', 2000,
+            'Also find the report I was working on yesterday, and tell me what changed since last week.', 3000,
+            'Stop.', 1500, 'Go back to the calendar and move my meeting to Thursday afternoon, but only if Alex is free then.', 1000, 'Thanks.')
+          $reply = 'The dashboard is open. Two of the payments for March are incomplete, and both belong to Sam.'
+          Save 'reply.wav' @($reply)
+          Set-Content -NoNewline -Encoding ascii 'reply.txt' $reply
+
+      - name: Measure
+        shell: bash
+        timeout-minutes: 8
+        working-directory: apps/desktop
+        run: |
+          dir="$RUNNER_TEMP/hearing"
+          vp exec node scripts/measure-tandem-hearing.ts "$dir/parakeet.gguf" "$dir/silero.gguf" "$dir/speech.wav" "$dir/reply.wav" "$dir/reply.txt"
 
   # The release cross-builds the helper on Linux (scripts/build-desktop-artifact.ts); prove that path.
   desktop-control-xwin:

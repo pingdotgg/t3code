@@ -16,11 +16,11 @@ import * as Schema from "effect/Schema";
 
 import {
   type CallUtterance,
+  type HeardAudio,
   UnheardAudio,
   monotonicMs,
   pcmBytes,
   pcmMs,
-  timed,
   TandemCallWords,
   WordTimes,
 } from "./tandemCallHearing.ts";
@@ -58,6 +58,18 @@ export type TandemCallEvent =
   | { readonly kind: "frame"; readonly frame: TandemCallServerFrame }
   | { readonly kind: "ended"; readonly reason: string };
 
+export interface CallRest {
+  readonly audio: ReadonlyArray<HeardAudio>;
+  /** The utterance to hear again. */
+  readonly again?: {
+    readonly id: string;
+    /** All the call showed of it, how far in `audio` that goes, and when the last of it was said. */
+    readonly shown: string;
+    readonly saidMs: number;
+    readonly heardAt: number;
+  };
+}
+
 /** A connection that does not answer a ping within this is treated as dropped. */
 const ANSWERS_WITHIN_MS = 5_000;
 const READY_WITHIN_MS = 10_000;
@@ -75,14 +87,14 @@ export class TandemCallConnection {
   isLive = false;
   /** The account changed since, so what it heard is not for the next call. */
   otherAccount = false;
-  /** Audio the call was sent that is in none of its words yet. */
-  readonly unheard = new UnheardAudio();
 
   private readonly socket: TandemCallSocket;
   private readonly tell: (event: TandemCallEvent) => void;
   private readonly words: TandemCallWords;
   private readonly times = new WordTimes();
   private newest = { rev: 0, audioMs: 0 };
+  /** Audio the call was sent that somebody else may have to hear again. */
+  private readonly unheard = new UnheardAudio();
   /** How much audio the call was sent before `unheard` begins. */
   private before = 0;
   private sent = 0;
@@ -137,44 +149,55 @@ export class TandemCallConnection {
     return utterance && { utterance, ...this.newest };
   }
 
-  /** Gives the call the microphone, and first the audio held for it, which ended at `heardAt`. */
+  /** Audio that is in none of the call's words, for the next call. */
+  takeUnheard() {
+    this.keepFrom(this.words.untoldFromMs);
+    return this.unheard.take();
+  }
+
+  /**
+   * What this PC goes on from: the utterance that `audio` holds from its start, or what follows the
+   * call's words when it can't be shown to hold all of it.
+   */
+  takeRest(): CallRest {
+    const { unfinished, untoldFromMs } = this.words;
+    const fromMs = this.words.unfinishedFromMs(pcmMs(this.before));
+    this.keepFrom(fromMs ?? untoldFromMs);
+    const saidMs = untoldFromMs - pcmMs(this.before);
+    const audio = this.unheard.take();
+    if (unfinished === undefined || fromMs === undefined) return { audio };
+    const heardAt = this.times.of(unfinished, this.newest.audioMs);
+    return { audio, again: { id: unfinished.id, shown: unfinished.text, saidMs, heardAt } };
+  }
+
+  /** Gives the call the microphone, and first the audio held for it. */
   join(
     hello: TandemCallClientFrame,
     listening: TandemListeningState,
     pushToTalk: boolean,
-    held: ReadonlyArray<Uint8Array>,
-    heardAt: number,
+    held: ReadonlyArray<HeardAudio>,
   ) {
     if (this.over || this.joined || hello.type !== "hello") return;
     this.joined = true;
     this.readyBy = setTimeout(() => this.close("slow"), READY_WITHIN_MS);
     this.listening = listening;
-    this.microphoneOpen = true;
     this.send({ ...hello, listening });
-    this.send({ type: "mic", state: "open", pushToTalk });
-    for (const piece of timed(held, heardAt)) this.hears(piece.pcm, piece.heardAt);
+    this.openMicrophone(pushToTalk);
+    for (const piece of held) this.hears(piece);
   }
 
-  /** What the microphone does now; `held` is what it heard as it opened, up to `heardAt`. */
-  listens(
-    state: TandemListeningState,
-    pushToTalk: boolean,
-    held: ReadonlyArray<Uint8Array>,
-    heardAt: number,
-  ) {
+  /** What the microphone does now; `held` is what it heard as it opened. */
+  listens(state: TandemListeningState, pushToTalk: boolean, held: ReadonlyArray<HeardAudio>) {
     if (this.over || !this.joined || state === this.listening) return;
     if (state === "off") this.closeMicrophone(pushToTalk);
     const before = this.listening;
     this.listening = state;
-    if (before === "off") {
-      this.microphoneOpen = true;
-      this.send({ type: "mic", state: "open", pushToTalk });
-    }
+    if (before === "off") this.openMicrophone(pushToTalk);
     this.send({ type: "listening", state });
     this.unheard.clear();
     this.before = this.sent;
     if (state === "off") return;
-    for (const piece of timed(held, heardAt)) this.hears(piece.pcm, piece.heardAt);
+    for (const piece of held) this.hears(piece);
     const waiting = this.later;
     this.later = [];
     for (const frame of waiting) this.send(frame);
@@ -185,6 +208,11 @@ export class TandemCallConnection {
     if (!this.over && this.joined) this.closeMicrophone(pushToTalk);
   }
 
+  /** It opened again before every word from before was in. */
+  reopens(pushToTalk: boolean) {
+    if (!this.over && this.joined) this.openMicrophone(pushToTalk);
+  }
+
   /** A frame from the server. */
   pass(frame: TandemCallClientFrame) {
     if (this.over || !this.joined) return;
@@ -192,14 +220,15 @@ export class TandemCallConnection {
     else if (frame.type !== "spoke") this.later.push(frame);
   }
 
-  hears(pcm: Uint8Array, heardAt: number) {
+  hears(piece: HeardAudio) {
+    const { pcm, heardAt } = piece;
     if (this.over || !this.microphoneOpen) return;
     this.times.add(pcmMs(this.sent), heardAt);
     for (let at = 0; at < pcm.length; at += LONGEST_FRAME) {
       this.socket.send(pcm.subarray(at, at + LONGEST_FRAME));
     }
     this.sent += pcm.length;
-    if (this.listening === "listening") this.before += this.unheard.add(pcm);
+    if (this.listening === "listening") this.before += this.unheard.add(piece);
   }
 
   close(reason: string) {
@@ -209,6 +238,12 @@ export class TandemCallConnection {
     clearTimeout(this.readyBy);
     this.socket.close();
     this.tell({ kind: "ended", reason });
+  }
+
+  private openMicrophone(pushToTalk: boolean) {
+    if (this.microphoneOpen) return;
+    this.microphoneOpen = true;
+    this.send({ type: "mic", state: "open", pushToTalk });
   }
 
   private closeMicrophone(pushToTalk: boolean) {
@@ -233,7 +268,7 @@ export class TandemCallConnection {
         const { rev, audioMs } = frame;
         this.newest = { rev, audioMs };
         const utterances = this.words.take(frame);
-        this.before += this.unheard.dropFirst(pcmBytes(audioMs) - this.before);
+        this.keepFrom(this.words.finishedMs);
         this.tell({ kind: "words", utterances, rev, audioMs });
         if (frame.final === true) this.tell({ kind: "heard-out" });
         return;
@@ -244,6 +279,10 @@ export class TandemCallConnection {
       default:
         return this.tell({ kind: "frame", frame });
     }
+  }
+
+  private keepFrom(ms: number) {
+    this.before += this.unheard.dropFirst(pcmBytes(ms) - this.before);
   }
 
   private watch() {

@@ -11,6 +11,9 @@ import recommendationPolicy from "./speechRecommendationPolicy.json" with { type
 const decodeOptions = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechTranscriptionOptions));
 const encodeOptions = Schema.encodeSync(Schema.fromJsonString(SpeechTranscriptionOptions));
 
+/** What an environment transcribes with unless another is chosen, and Tandem's own ears on Windows. */
+export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
+
 export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;

@@ -69,6 +69,19 @@ export const TandemSurfaceOp = Schema.Union([
   }),
   Schema.Struct({ op: Schema.Literal("control-key"), action: TandemControlKey }),
   Schema.Struct({ op: Schema.Literal("call"), line: TandemCallLine }),
+  /** Whether this server can turn `local-audio` into words, which takes a downloaded model. */
+  Schema.Struct({ op: Schema.Literal("local-hearing"), ready: Schema.Boolean }),
+  /**
+   * All the words of one stream of `local-audio` so far, which are in its first `audioMs`. Nothing
+   * follows `done`.
+   */
+  Schema.Struct({
+    op: Schema.Literal("local-words"),
+    stream: Schema.Int,
+    text: Schema.String,
+    audioMs: Schema.Number,
+    done: Schema.Boolean,
+  }),
   /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */
   Schema.Struct({
     op: Schema.Literal("play"),
@@ -102,7 +115,7 @@ export const TandemSurfaceReply = Schema.Struct({
 });
 export type TandemSurfaceReply = typeof TandemSurfaceReply.Type;
 
-/** Which words of the call an utterance is; `settled` of its words can no longer change. */
+/** Which words of the cluster call an utterance is; `settled` of its words can no longer change. */
 const HeardByCall = Schema.Struct({
   callId: Schema.String,
   rev: Schema.Int,
@@ -129,7 +142,20 @@ export const TandemSurfaceEvent = Schema.Union([
     quietMs: Schema.Number,
     /** Some of it was said before the last `accountChanged` line. */
     otherAccount: Schema.optionalKey(Schema.Boolean),
-    call: HeardByCall,
+    /** Absent when it was heard on this PC, where an utterance is finished once. */
+    call: Schema.optionalKey(HeardByCall),
+  }),
+  /** 16 kHz mono PCM16 to hear on this PC. A new number begins a new stream of it. */
+  Schema.Struct({
+    event: Schema.Literal("local-audio"),
+    stream: Schema.Int,
+    pcm: Schema.Uint8ArrayFromBase64,
+  }),
+  /** No more audio is coming: `finish` wants its last words, and otherwise nobody wants any. */
+  Schema.Struct({
+    event: Schema.Literal("local-end"),
+    stream: Schema.Int,
+    finish: Schema.Boolean,
   }),
   /** The helper's event of the same name (`HelperCall` in the server's TandemCallSource.ts). */
   Schema.Struct({

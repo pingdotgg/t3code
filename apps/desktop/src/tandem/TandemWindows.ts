@@ -53,6 +53,13 @@ const VOICE_FAILURES = {
   failed: msg("The microphone could not start. Try again, or type to Tandem instead."),
 } satisfies Record<TandemVoiceFailure, unknown>;
 
+const UNHEARD = {
+  needsModel: msg(
+    "Tandem can't hear you right now, so its microphone is off. Type to it instead, or download its speech model in Settings > Tandem so it can hear you on this PC.",
+  ),
+  now: msg("Tandem couldn't hear you, so its microphone is off. Try again, or type to it instead."),
+};
+
 const now = () => performance.now();
 
 /**
@@ -121,15 +128,12 @@ export class TandemWindows {
       emit,
       chime: (which) => this.voice.chime(which),
       hush: () => this.voice.hush("user"),
-      problem: (text) =>
+      problem: (what) =>
         this.cards?.show({
           id: "problem",
           kind: "notice",
           text:
-            text ??
-            m(
-              msg("Tandem can't hear you right now, so its microphone is off. Type to it instead."),
-            ),
+            "failed" in what ? what.failed : m(what.needsModel ? UNHEARD.needsModel : UNHEARD.now),
           anchor: { kind: "cursor" },
         }),
       changed: (face) => {
@@ -191,6 +195,12 @@ export class TandemWindows {
         return DONE;
       case "call":
         this.microphone.line(op.line);
+        return DONE;
+      case "local-hearing":
+        this.microphone.localHearing(op.ready);
+        return DONE;
+      case "local-words":
+        this.microphone.localWords(op.stream, op.text, op.done, op.audioMs);
         return DONE;
       case "play":
         this.voice.play(op.pcm, op.rate, op.first, op.turn);

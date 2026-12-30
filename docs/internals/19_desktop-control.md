@@ -304,7 +304,8 @@ cursor) and puts it back where the person left it when the agent's turn ends.
   stops on a synthetic Escape pair and mouse move from another process. The same run opens
   the live session's windows (`apps/desktop/scripts/tandem-windows-smoke.mjs`), checks who has the
   keyboard and what clicks land on, runs the microphone on a recorded voice against a stand-in
-  relay, and uploads screenshots.
+  relay, and uploads screenshots. With `tandem-hearing` instead, it measures the live session's
+  hearing without the cluster on a synthesized voice: delay, processor, memory and words missed.
 - With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
 - A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
   TextEdit while the person's pointer ends where it started, and ink visible in the next

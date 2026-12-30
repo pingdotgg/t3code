@@ -18,6 +18,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -28,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import type { HelperStep, MacHelper, PillEvent, StopReason } from "./DesktopControl.ts";
+import * as TandemLocalHearing from "./TandemLocalHearing.ts";
 
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(TandemSurfaceLine));
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(TandemSurfaceRequest));
@@ -125,7 +127,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
       return {
         kind: "utterance",
         id: event.id,
-        rev: event.call.rev,
+        rev: event.call?.rev ?? 1,
         final: true,
         continuation: false,
         interrupt: false,
@@ -158,14 +160,25 @@ const usesPointer = (step: HelperStep) =>
 export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
   helper: MacHelper["Service"],
   surface: Surface,
+  ears: TandemLocalHearing.Ears,
 ) {
   const scope = yield* Effect.scope;
   const drawing = yield* Ref.make(false);
   const ask = (op: TandemSurfaceOp) => Effect.asVoid(surface.request(op));
-  const session = (on: boolean) =>
-    Effect.flatMap(Ref.getAndSet(drawing, on), (was) =>
-      on || was ? ask({ op: "voice", session: on }) : Effect.void,
-    );
+  const hearing = yield* FiberHandle.make();
+  const session = Effect.fnUntraced(function* (on: boolean) {
+    const was = yield* Ref.getAndSet(drawing, on);
+    if (on && !was) {
+      // Before the app has a microphone to hear.
+      yield* FiberHandle.run(
+        hearing,
+        TandemLocalHearing.hear(surface, ears).pipe(Effect.andThen(Effect.never), Effect.scoped),
+        { startImmediately: true },
+      );
+    }
+    if (!on) yield* FiberHandle.clear(hearing);
+    if (on || was) yield* ask({ op: "voice", session: on });
+  });
   /** Decided when it runs, as the live session can go on and off. */
   const choose = <A, B>(
     app: Effect.Effect<A, DesktopControlUnavailableError>,

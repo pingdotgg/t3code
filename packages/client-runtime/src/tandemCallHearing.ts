@@ -1,7 +1,7 @@
 /**
  * What the cluster call has heard and the audio it hasn't, for an app that holds the call itself. The
- * Mac's helper has its own copy in Swift (native/desktop-control/TandemCallHearing.swift), which also
- * hands audio to the Mac's recognition. Held in memory only.
+ * Mac's helper has its own copy in Swift (native/desktop-control/TandemCallHearing.swift).
+ * Held in memory only.
  */
 import type { TandemCallServerFrame } from "@t3tools/contracts/tandemCall";
 
@@ -16,32 +16,74 @@ export interface CallUtterance {
   readonly final: boolean;
 }
 
+/**
+ * The least there has to be between two words, by the call's times, to go on in between. Below it the
+ * two mostly turn out to touch. Measured on the cluster, as is how early it can say a word ended.
+ */
+const GAP_MS = 240;
+const ENDS_EARLY_MS = 400;
+
+interface Word {
+  readonly text: string;
+  /** Where it is in the call's audio, if the call said. */
+  readonly at?: { readonly startMs: number; readonly endMs: number } | undefined;
+}
+
 interface Span {
   readonly id: string;
   readonly start: number;
-  /** Where it ended, once every word of it was settled. */
+  /** How many words there were when it ended, once every word of it was settled. */
   end?: number | undefined;
 }
 
 /** Cuts the call's running transcript into utterances. */
 export class TandemCallWords {
-  private words: ReadonlyArray<string> = [];
+  private words: ReadonlyArray<Word> = [];
   private settled = 0;
   private readonly spans: Span[] = [];
   private count = 0;
+  private audioMs = 0;
   private readonly callId: string;
 
   constructor(callId: string) {
     this.callId = callId;
   }
 
-  take({ keep, settled, tail }: Pick<Transcript, "keep" | "settled" | "tail">) {
+  take({
+    keep,
+    settled,
+    tail,
+    audioMs,
+    starts = [],
+    ends = [],
+  }: Pick<Transcript, "keep" | "settled" | "tail" | "audioMs" | "starts" | "ends">) {
     const before = this.words;
     const kept = Math.min(keep, before.length);
-    this.words = [...before.slice(0, kept), ...settled, ...tail];
+    const added = [...settled, ...tail];
+    const timed = before.slice(0, kept).findLast(({ at }) => at !== undefined)?.at;
+    const neverBack = (times: ReadonlyArray<number>, from = 0) =>
+      times.every((ms, at) => ms >= (times[at - 1] ?? from));
+    // Times that go backwards are wrong somewhere, and nothing says where.
+    const isTimed =
+      starts.length === added.length &&
+      ends.length === added.length &&
+      neverBack(starts, timed?.startMs) &&
+      neverBack(ends, timed?.endMs) &&
+      starts.every((ms, at) => ms <= ends[at]!);
+    this.words = [
+      ...before.slice(0, kept),
+      ...added.map((text, at) => ({
+        text,
+        at:
+          isTimed && ends[at]! <= audioMs
+            ? { startMs: Math.trunc(starts[at]!), endMs: Math.trunc(ends[at]!) }
+            : undefined,
+      })),
+    ];
     this.settled = kept + settled.length;
+    this.audioMs = audioMs;
     const { words, spans } = this;
-    const changedAt = words.findIndex((word, at) => word !== before[at]);
+    const changedAt = words.findIndex(({ text }, at) => text !== before[at]?.text);
     const same = changedAt === -1 ? words.length : changedAt;
 
     const changed: CallUtterance[] = [];
@@ -76,10 +118,42 @@ export class TandemCallWords {
     return this.utterance(last, true);
   }
 
+  /**
+   * Where to begin to hear all of what was being said again, in audio that is kept from `keptMs` on:
+   * in the gap before its first word. Without one the call's words have to stand, and also while that
+   * word isn't settled, as its time still moves.
+   */
+  unfinishedFromMs(keptMs: number) {
+    if (this.unfinished === undefined) return undefined;
+    const { start } = this.spans.at(-1)!;
+    if (start === 0 && keptMs === 0) return 0;
+    const endedMs = start === 0 ? 0 : this.words[start - 1]!.at?.endMs;
+    const beginsMs = this.words[start]!.at?.startMs;
+    if (start >= this.settled || endedMs === undefined || beginsMs === undefined) return undefined;
+    const gapFromMs = Math.max(endedMs, keptMs);
+    const gapMs = beginsMs - gapFromMs;
+    return gapMs < GAP_MS ? undefined : gapFromMs + Math.min(gapMs / 2, ENDS_EARLY_MS);
+  }
+
+  /** Nothing before this has to be heard again. */
+  get finishedMs() {
+    const end = this.spans.findLast((span) => span.end !== undefined)?.end;
+    return (end !== undefined && this.words[end - 1]?.at?.endMs) || 0;
+  }
+
+  /** Where the audio after every word it told begins. */
+  get untoldFromMs() {
+    const last = this.words.at(-1);
+    return last === undefined ? 0 : (last.at?.endMs ?? this.audioMs);
+  }
+
   private utterance({ id, start }: Span, final: boolean): CallUtterance {
     return {
       id,
-      text: this.words.slice(start).join(" "),
+      text: this.words
+        .slice(start)
+        .map(({ text }) => text)
+        .join(" "),
       settled: Math.max(0, this.settled - start),
       final,
     };
@@ -100,15 +174,25 @@ const MOST_HELD_MS = 30_000;
 export const pcmBytes = (ms: number) => ms * BYTES_PER_MS;
 export const pcmMs = (bytes: number) => bytes / BYTES_PER_MS;
 
+/** A piece of the microphone's audio, and when its last sound was made. */
+export interface HeardAudio {
+  readonly pcm: Uint8Array;
+  readonly heardAt: number;
+}
+
 /** Audio nobody has turned into words yet, the newest 30 seconds of it. */
 export class UnheardAudio {
-  private pieces: Uint8Array[] = [];
+  private pieces: HeardAudio[] = [];
   private bytes = 0;
 
+  keepLast(bytes: number) {
+    this.dropFirst(this.bytes - bytes);
+  }
+
   /** Returns how much of the oldest had to go. */
-  add(pcm: Uint8Array) {
-    this.pieces.push(pcm);
-    this.bytes += pcm.length;
+  add(piece: HeardAudio) {
+    this.pieces.push(piece);
+    this.bytes += piece.pcm.length;
     return this.dropFirst(this.bytes - pcmBytes(MOST_HELD_MS));
   }
 
@@ -116,16 +200,16 @@ export class UnheardAudio {
     const dropped = Math.min(Math.max(0, bytes), this.bytes);
     let left = dropped;
     while (left > 0) {
-      const first = this.pieces[0]!;
-      if (first.length > left) this.pieces[0] = first.subarray(left);
+      const { pcm, heardAt } = this.pieces[0]!;
+      if (pcm.length > left) this.pieces[0] = { pcm: pcm.subarray(left), heardAt };
       else this.pieces.shift();
-      left -= Math.min(first.length, left);
+      left -= Math.min(pcm.length, left);
     }
     this.bytes -= dropped;
     return dropped;
   }
 
-  take(): ReadonlyArray<Uint8Array> {
+  take(): ReadonlyArray<HeardAudio> {
     const { pieces } = this;
     this.clear();
     return pieces;
@@ -139,15 +223,6 @@ export class UnheardAudio {
 
 /** A clock that a change of the PC's time doesn't move. */
 export const monotonicMs = () => performance.now();
-
-/** When each of these pieces ended, for pieces that followed each other and ended at `endedAt`. */
-export const timed = (pieces: ReadonlyArray<Uint8Array>, endedAt: number) => {
-  let after = pieces.reduce((ms, pcm) => ms + pcmMs(pcm.length), 0);
-  return pieces.map((pcm) => {
-    after -= pcmMs(pcm.length);
-    return { pcm, heardAt: endedAt - after };
-  });
-};
 
 const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
@@ -207,7 +282,8 @@ export class TalkOver {
   }
 }
 
-const HEARD = 0.04;
+/** The level of someone speaking, over the quiet a microphone's noise suppression leaves. */
+export const HEARD = 0.04;
 const HEARD_FOR_MS = 600;
 
 /** Whether the user is heard right now, holding steady through the short gaps between words. */

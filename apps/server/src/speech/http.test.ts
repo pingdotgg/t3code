@@ -139,6 +139,7 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
     SpeechService.SpeechService.of({
       status: Effect.succeed({ supported: false as const, reason: "test" }),
       prepareModel: Effect.void,
+      silenceModel: Effect.undefined,
       unloadModel: () => Effect.void,
       models: () => Effect.succeed({ models: [] }),
       downloadModel: () => Effect.succeed({ models: [], cancelled: false }),

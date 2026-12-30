@@ -499,6 +499,39 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   down. By reading only: a Control held through screen sharing or remapping software might look
   released then, which ends the hold.
 
+**Hearing without the call on Windows** (`TandemLocalHearing.ts` on both sides): the app sends its
+audio to the server on the same PC, over the file descriptors it already has, and Parakeet, the model
+dictation offers first, turns it into words. English only.
+
+- **Tandem has a model process of its own**, about 1.2 GB. Dictation's would make either wait for the
+  other, and may hold another model. It is loaded at the first sound and let go after five idle
+  minutes, and exists only while the live session is on.
+- **The app decides who hears,** on the audio's own clock. The call takes over only in a pause, once
+  every local word is out.
+- **When the call drops, no words of the two recognizers are joined.** They write the same words
+  differently, so comparing them can double a command or turn it around. A finished utterance is never
+  heard again. An unfinished one is heard again as a whole, under the same id, but only when the call's
+  own times show a gap before its first word. Otherwise, and if nothing is heard in it, the call's
+  version is final and hearing goes on after the last word it told.
+- **The times come from the call** (`starts` and `ends` on its transcript), never from the sound: the
+  end of a word can't be told from the start of the next by listening for quiet, and guessing it once
+  turned "don't delete it" into "Delete it." An end is an estimate on the cluster (its last piece plus
+  240 ms), so a gap counts from 240 ms on, only between settled words, and hearing starts in its
+  middle, at most 400 ms after the last word. The PC's Parakeet hears a finished word again when it
+  starts 200 ms before that word's sound ends, and never did at 100 ms (59 gaps).
+- **What can still go wrong:** the rest of a word that was told while it was being said can come back as
+  a new utterance, and a word the call hadn't told can lose its start when the one before it is said to
+  end too late.
+- **"Go to sleep" on a held key turns the microphone off.** It was off before the press, so it must not
+  open by itself later.
+- **Asleep without a call, the microphone is closed,** as nothing there could hear the user come back.
+  It opens again when the next call is ready, and never from off.
+- **Nobody downloads the model but the person,** in Settings. Until it is there, a microphone that
+  can't get a call says so and turns off instead of looking as if it listens.
+- **A slow PC hears in bigger steps.** Words come about 1.1 s after they are said at 560 ms and 1.7 s
+  at 1,040 ms, for two thirds of the work. `apps/desktop/scripts/measure-tandem-hearing.ts` measures
+  a machine; `windows-tests.yml` runs it with `tandem-hearing`.
+
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
 Its bottom line was that once a pause is detected, speech-to-text, model and TruSphere together
@@ -1140,8 +1173,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
    server's request lane. On Windows the desktop app captures the audio and
    holds the connection (`TandemMicrophone`), in its main process so the page that captures never
-   has the token. Nothing there hears without a call yet, so a microphone that can't get one says
-   so and turns off instead of looking as if it listens.
+   has the token. Without a call the words come from this PC ("Hearing without the call on Windows").
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

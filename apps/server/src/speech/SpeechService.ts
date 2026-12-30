@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -194,6 +195,8 @@ export class SpeechService extends Context.Service<
     /** Uses catalog model files already on this machine, from a file or folder path. */
     readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
     readonly prepareModel: Effect.Effect<void, SpeechError>;
+    /** The file that tells speech from silence, downloaded if need be; undefined when it can't be had. */
+    readonly silenceModel: Effect.Effect<string | undefined>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
       audioBytes: Uint8Array,
@@ -352,12 +355,10 @@ const make = Effect.gen(function* () {
     getSpeechModel(settings.speechModelId) ?? getSpeechModel(DEFAULT_SPEECH_MODEL_ID)!;
 
   let silenceRetryAt = 0;
-  const acquireSilenceModel = Effect.fn("SpeechService.acquireSilenceModel")(function* (
-    purpose: "installation" | "recording",
-  ) {
+  // Dictation and Tandem can ask at once, and a download has one .part file.
+  const silenceDownload = yield* Semaphore.make(1);
+  const fetchSilenceModel = Effect.fnUntraced(function* (purpose: "installation" | "recording") {
     if (purpose === "recording" && now() < silenceRetryAt) return undefined;
-    // A model download already fetches Silero; avoid racing on the shared .part file.
-    if (purpose === "recording" && downloading) return yield* store.installedPath(SILERO_VAD);
     const path = yield* store.download(SILERO_VAD).pipe(
       Effect.timeout(purpose === "recording" ? "15 seconds" : "2 minutes"),
       Effect.orElseSucceed(() => undefined),
@@ -368,6 +369,13 @@ const make = Effect.gen(function* () {
     }
     silenceRetryAt = now() + 10 * 60_000;
     yield* Effect.logWarning("Silero unavailable; using raw audio with bounded ASR processing.");
+  }, silenceDownload.withPermits(1));
+  const acquireSilenceModel = Effect.fn("SpeechService.acquireSilenceModel")(function* (
+    purpose: "installation" | "recording",
+  ) {
+    // A model download already fetches Silero, and a recording doesn't wait for it.
+    if (purpose === "recording" && downloading) return yield* store.installedPath(SILERO_VAD);
+    return yield* fetchSilenceModel(purpose);
   });
 
   // Publish the reservation before forking: a cached transfer can finish before forkIn returns.
@@ -1097,6 +1105,7 @@ const make = Effect.gen(function* () {
     status: freshStatus("status"),
     models: readModels,
     prepareModel,
+    silenceModel: acquireSilenceModel("recording"),
     unloadModel: Effect.fn("SpeechService.unloadModel")(() =>
       exclusive(
         "model unload",

@@ -1,10 +1,12 @@
 /** Settings > Tandem > Voice on every client: who reads replies aloud, and in which voice. */
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import type {
   TandemSpeechModelInstall,
   TandemKokoroVoice,
   TruSphereVoiceAvailability,
 } from "@t3tools/contracts/tandemVoice";
+import { DEFAULT_SPEECH_MODEL_ID, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { type M, mSource, msg } from "gt-i18n";
 
 import { effectiveTandemVoiceProvider, tandemVoiceProviderOptions } from "./tandemSettings.ts";
@@ -83,6 +85,56 @@ export function tandemSpeechModelStatus(
     }
     case "unavailable":
       return install.reason ?? resolve(msg`${{ name }} does not run on this machine.`);
+  }
+}
+
+/**
+ * The model the live session hears with on a Windows server, and what can be done about it. `problem` is
+ * why the last request failed, which a download still running can outlive.
+ */
+export function tandemHearingModel(
+  models: ReadonlyArray<EnvironmentSpeechModel>,
+  problem: string | null,
+  resolve: M = mSource,
+): {
+  readonly id: string;
+  readonly status: string;
+  readonly action: "download" | "cancel" | null;
+} | null {
+  const model = models.find(({ id }) => id === DEFAULT_SPEECH_MODEL_ID);
+  if (model === undefined) return null;
+  const { id, state, size, downloaded } = model;
+  const running = (progress: string) =>
+    ({
+      id,
+      status: problem === null ? progress : `${progress} ${problem}`,
+      action: "cancel",
+    }) as const;
+  switch (state) {
+    case "installed":
+      return {
+        id,
+        status: resolve(
+          msg("It can hear English on its own when TruSphere isn't there to listen."),
+        ),
+        action: null,
+      };
+    case "verifying":
+      return running(resolve(msg("Checking its speech model…")));
+    case "downloading": {
+      const percent = speechModelDownloadPercent(downloaded ?? 0, size);
+      return running(resolve(msg`Downloading its speech model… ${{ percent }}%`));
+    }
+    case "downloadable":
+      return {
+        id,
+        status:
+          problem ??
+          resolve(
+            msg`Download its speech model (${{ size: megabytes(size) }} MB) so it can hear English on its own when TruSphere isn't there to listen.`,
+          ),
+        action: "download",
+      };
   }
 }
 
