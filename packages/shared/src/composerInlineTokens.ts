@@ -1,5 +1,8 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
-import { collectComposerContextReferences } from "./composerContextReferences.ts";
+import {
+  collectComposerContextReferences,
+  markdownCodeRanges,
+} from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
@@ -64,6 +67,23 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+
+/** Skill mentions in prose; a `$name` inside Markdown code is a variable, not a skill. */
+export function matchSkillMentions(text: string) {
+  const matches = [...text.matchAll(SKILL_MENTION_PATTERN)];
+  if (matches.length === 0) return [];
+  const code = markdownCodeRanges(text);
+  return matches
+    .map((match) => ({
+      name: match[2] ?? "",
+      start: match.index + (match[1]?.length ?? 0),
+      end: match.index + match[0].length,
+    }))
+    .filter(
+      ({ name, start, end }) =>
+        name !== "" && !code.some((range) => range.start < end && start < range.end),
+    );
+}
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
@@ -362,7 +382,15 @@ export function collectComposerInlineTokens(
     matches.length > 0 && options.findMath
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
-  const sorted = excludeOverlappingRanges(matches, math).sort(
+  const code = matches.some((token) => token.type === "skill") ? markdownCodeRanges(text) : [];
+  const sorted = excludeOverlappingRanges(
+    matches.filter(
+      (token) =>
+        token.type !== "skill" ||
+        !code.some((range) => range.start < token.end && token.start < range.end),
+    ),
+    math,
+  ).sort(
     (left, right) => left.start - right.start || right.end - left.end,
   );
   const resolved: ComposerInlineToken[] = [];
