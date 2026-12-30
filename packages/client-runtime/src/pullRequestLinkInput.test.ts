@@ -1,8 +1,14 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-import { parsePullRequestReference, resolveLinkPullRequestInput } from "./pullRequestLinkInput.ts";
+import {
+  parsePullRequestReference,
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "./pullRequestLinkInput.ts";
 
 const changeRequestWebUrl = (kind: string, host: string, repository: string, number: number) =>
   sourceControlClients.get(kind).changeRequestUrl({ host, repository, number });
@@ -112,6 +118,69 @@ describe("resolveLinkPullRequestInput", () => {
       hasProject: () => false,
     });
     expect(result).toMatchObject({ error: expect.stringContaining("gitlab.com") });
+  });
+
+  it.each([
+    ["http://git.example.test:3000/acme/web/pulls/12", "git.example.test:3000", "acme/web", 12],
+    [
+      "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124",
+      "scm.example.test:8080",
+      "tfs/collection/project/_git/repo",
+      124,
+    ],
+    [
+      "http://stash.example.test:7990/projects/ACME/repos/web/pull-requests/7",
+      "stash.example.test:7990",
+      "acme/web",
+      7,
+    ],
+  ])("preserves port authority for self-hosted URL %s", (url, host, repository, number) => {
+    expect(
+      resolveLinkPullRequestInput({
+        reference: url,
+        project: null,
+        hasProject: (candidate) => candidate.host === host,
+      }),
+    ).toEqual({
+      link: { host, repository, number, url },
+    });
+    expect(
+      resolveLinkPullRequestInput({
+        reference: url,
+        project: null,
+        hasProject: () => false,
+      }),
+    ).toMatchObject({ error: expect.stringContaining(`${host}/${repository}`) });
+  });
+
+  it("preserves port authority when resolving a bare number on a self-hosted project", () => {
+    const identity = {
+      canonicalKey: "git.example.test/acme/web",
+      provider: SourceControlProviderKind.make("forgejo"),
+      displayName: "acme/web",
+      webUrl: "http://git.example.test:3000/acme/web",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "http://git.example.test:3000/acme/web.git",
+      },
+    } satisfies RepositoryIdentity;
+    const selfHostedProject = pullRequestLinkProject(identity);
+    expect(selfHostedProject?.host).toBe("git.example.test:3000");
+    expect(
+      resolveLinkPullRequestInput({
+        reference: "#12",
+        project: selfHostedProject,
+        hasProject: () => true,
+      }),
+    ).toEqual({
+      link: {
+        host: "git.example.test:3000",
+        repository: "acme/web",
+        number: 12,
+        url: "http://git.example.test:3000/acme/web/pulls/12",
+      },
+    });
   });
 });
 
