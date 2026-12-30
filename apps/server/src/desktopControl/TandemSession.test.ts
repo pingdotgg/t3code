@@ -38,6 +38,8 @@ const makeSession = (
   Effect.gen(function* () {
     const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
     const events = yield* Queue.unbounded<SourceEvent>();
+    /** The source had no model when it failed, and has one now. */
+    const recovered = yield* Ref.make(false);
     const reads = yield* Queue.unbounded<string>();
     const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
     const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
@@ -69,6 +71,7 @@ const makeSession = (
                 Effect.as({
                   path: "fallback" as const,
                   warm: Effect.void,
+                  recovered: Ref.get(recovered),
                   changed: () =>
                     situation.pipe(
                       Effect.flatMap(({ packet }) =>
@@ -111,6 +114,7 @@ const makeSession = (
       session,
       decide: yield* Deferred.await(decider),
       events,
+      recovered,
       sent,
       launches,
       reads,
@@ -170,6 +174,31 @@ it.effect("hands a finished request to the pill's thread when the model fails", 
     yield* session.opened;
     assert.isTrue(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "takes the next request itself once a model is there, without the pill opening again",
+  () =>
+    Effect.gen(function* () {
+      const { session, events, recovered, reads } = yield* makeSession();
+      const output = yield* session.outputs.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* session.hear(said("summarize my unread email", true));
+      yield* Queue.offer(events, { kind: "failed", reason: "no model" });
+      yield* Fiber.join(output);
+      yield* Queue.takeAll(reads);
+      assert.isFalse(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
+      yield* Ref.set(recovered, true);
+      // The thread already works on the start of this one.
+      assert.isFalse(
+        yield* session.hear({ ...said("and the calendar for Friday", true), id: "u2" }),
+      );
+      assert.isTrue(yield* session.hear({ ...said("open the report"), id: "u3" }));
+      assert.strictEqual((yield* session.board).path, "fallback");
+      assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|open the report"]);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("gives the pill's thread no request a second time when the helper sends it again", () =>

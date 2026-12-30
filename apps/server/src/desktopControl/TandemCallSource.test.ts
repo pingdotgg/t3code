@@ -74,6 +74,7 @@ const makeSession = Effect.gen(function* () {
               Effect.as({
                 path: "fallback" as const,
                 warm: Effect.void,
+                recovered: Effect.succeed(false),
                 changed: () =>
                   situation.pipe(
                     Effect.flatMap(({ packet }) =>

@@ -152,6 +152,8 @@ export const make = Effect.gen(function* () {
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
   /** When Stop came, and how many words were said before it. */
   const stopped = yield* Ref.make({ at: -Infinity, words: 0 });
+  const doneWith = (words: TandemTranscript.Transcript) =>
+    Ref.update(stopped, (stop) => ({ ...stop, words: TandemTranscript.wordCount(words) }));
   /** Stop came after the fallback was last asked. */
   const calledOff = yield* Ref.make(false);
   /** The same three for the cluster call: its undecided words, and each version it can decide on. */
@@ -560,7 +562,13 @@ export const make = Effect.gen(function* () {
     Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
-    const { board } = yield* SubscriptionRef.get(state);
+    let { board } = yield* SubscriptionRef.get(state);
+    // Only with a new request: the thread may already work on the start of this one.
+    if (board.path === "thread" && (yield* Ref.get(speech)).id !== words.id) {
+      if (yield* source.recovered)
+        yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+      ({ board } = yield* SubscriptionRef.get(state));
+    }
     if (yield* isOld(words, board.path)) return true;
     // Asleep, nothing said goes any further, not even into memory.
     if (!words.typed && board.listening === "sleeping") return true;
@@ -589,10 +597,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(transcript, heard.transcript);
     // Speech recognition runs behind, so these can be the last words before Stop.
     const late = !words.typed && at - (words.quietMs ?? 0) < (yield* Ref.get(stopped)).at;
-    if (late) {
-      const count = TandemTranscript.wordCount(heard.transcript);
-      yield* Ref.update(stopped, (stop) => ({ ...stop, words: count }));
-    }
+    if (late) yield* doneWith(heard.transcript);
     const from = heard.changedFrom;
     if (from !== null) {
       yield* Ref.update(decisions, (all) =>
@@ -713,6 +718,8 @@ export const make = Effect.gen(function* () {
       return;
     }
     if ((yield* call.live) === undefined) {
+      // The thread has these words now, so nobody reads them again after a change back.
+      yield* doneWith(yield* Ref.get(transcript));
       yield* edit((now) => TandemBoardLogic.withPath(now, "thread")).pipe(
         Effect.andThen(settleHeld),
         lock.withPermits(1),

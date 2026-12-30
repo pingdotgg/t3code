@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -49,6 +50,7 @@ const openSource = Effect.gen(function* () {
         }),
       }),
     ),
+    Effect.succeed(true),
   ).open(situation, (answer) => Queue.offer(decisions, answer).pipe(Effect.asVoid));
   return { source, chats, questions, decisions };
 });
@@ -96,6 +98,37 @@ it.effect("says so when an answer can't be read", () =>
       (yield* Fiber.join(said)).map(({ kind }) => kind),
       ["asked", "undecided"],
     );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("has recovered once there is a model, if a missing one made it fail", () =>
+  Effect.gen(function* () {
+    const model = yield* Ref.make(false);
+    const failures = yield* Queue.unbounded<void>();
+    const source = yield* TandemFallbackSource.make(
+      Effect.gen(function* () {
+        if (!(yield* Ref.get(model))) {
+          return yield* new TandemFallbackSource.NoFallbackModelError();
+        }
+        return yield* new TextGenerationError({ operation: "unsavedChat", detail: "Limit." });
+      }),
+      Ref.get(model),
+    ).open(situation, () => Effect.void);
+    yield* source.events.pipe(
+      Stream.runForEach(({ kind }) =>
+        kind === "failed" ? Queue.offer(failures, undefined) : Effect.void,
+      ),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* source.changed(false);
+    yield* Queue.take(failures);
+    assert.isFalse(yield* source.recovered);
+    yield* Ref.set(model, true);
+    assert.isTrue(yield* source.recovered);
+    // A model that is there and can't answer would fail the next request too.
+    yield* source.changed(false);
+    yield* Queue.take(failures);
+    assert.isFalse(yield* source.recovered);
   }).pipe(Effect.scoped),
 );
 
