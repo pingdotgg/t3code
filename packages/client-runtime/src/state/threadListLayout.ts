@@ -144,20 +144,18 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
 
   const snoozed = effectiveSnoozed(thread, { now });
   // Pin (including Undo after Unpin) and Settle both interrupt a recovery snooze.
-  const recovering = snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now));
+  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now)))
+    return { pin: null, primary: null, snooze: false, settleSnoozed: false } as const;
   return {
-    pin: recovering ? null : thread.pinnedAt == null ? "pinThread" : "unpinThread",
-    primary: recovering
-      ? null
-      : snoozed
-        ? "unsnoozeThread"
-        : thread.settledOverride === "settled"
-          ? "unsettleThread"
-          : "settleThread",
+    pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
+    primary: snoozed
+      ? "unsnoozeThread"
+      : thread.settledOverride === "settled"
+        ? "unsettleThread"
+        : "settleThread",
     snooze: !snoozed && canSnooze(thread, { now }),
     settleSnoozed:
       snoozed &&
-      !recovering &&
       canSettleSnoozedThread({
         settledOverride: thread.settledOverride,
         settlementSupported: true,

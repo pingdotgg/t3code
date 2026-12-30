@@ -225,6 +225,15 @@ function makeThread(input: Partial<EnvironmentThreadShell> = {}): EnvironmentThr
   });
 }
 
+const completedRun = {
+  runId: RunId.make("run-done"),
+  status: "completed" as const,
+  requestedAt: "2026-06-01T23:50:00.000Z",
+  startedAt: "2026-06-01T23:50:00.000Z",
+  completedAt: "2026-06-01T23:55:00.000Z",
+  assistantMessageId: null,
+};
+
 const mutationCases = [
   ["archiveThread", "archive"],
   ["settleThread", "settle"],
@@ -271,7 +280,10 @@ afterEach(() => {
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
     const actions = useThreadListActions();
-    const thread = makeThread({ environmentId: otherEnvironmentId });
+    const thread = makeThread({
+      environmentId: otherEnvironmentId,
+      latestRun: handler === "markThreadUnread" ? completedRun : null,
+    });
     if (handler === "snoozeThread") await actions[handler](thread, "2099-01-01T00:00:00.000Z");
     else await actions[handler](thread);
 
@@ -281,7 +293,7 @@ describe("thread list operation permissions", () => {
   it("shows the server failure when marking the open thread unread", async () => {
     state.failedAction = "markUnread";
     state.failedCause = Cause.die("Thread no longer exists");
-    await useThreadListActions().markThreadUnread(makeThread());
+    await useThreadListActions().markThreadUnread(makeThread({ latestRun: completedRun }));
     expect(state.alerts.at(-1)?.message).toBe("Thread no longer exists");
   });
 
@@ -380,6 +392,19 @@ describe("thread reorder connection availability", () => {
       expect.objectContaining({ action: "reorderActive", environmentId: primaryEnvironmentId }),
     ]);
   });
+});
+
+it("shares a pending title regeneration between list and header and allows retry after failure", async () => {
+  const thread = makeThread();
+  const list = useThreadListActions();
+  const header = useThreadListActions();
+  state.failedAction = "regenerateTitle";
+  await Promise.all([list.regenerateThreadTitle(thread), header.regenerateThreadTitle(thread)]);
+  expect(state.requests).toHaveLength(1);
+
+  state.failedAction = null;
+  expect(await header.regenerateThreadTitle(thread)).toBe(true);
+  expect(state.requests).toHaveLength(2);
 });
 
 describe("thread action undo", () => {
@@ -820,14 +845,6 @@ describe("bulk thread actions", () => {
 
   it("checks permissions and reports failures in markThreadsUnread", async () => {
     const actions = useThreadListActions();
-    const completedRun = {
-      runId: RunId.make("run-done"),
-      status: "completed" as const,
-      requestedAt: "2026-06-01T23:50:00.000Z",
-      startedAt: "2026-06-01T23:50:00.000Z",
-      completedAt: "2026-06-01T23:55:00.000Z",
-      assistantMessageId: null,
-    };
     const allowed = makeThread({ id: ThreadId.make("ok"), latestRun: completedRun });
     const denied = makeThread({
       id: ThreadId.make("denied"),
