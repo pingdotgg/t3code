@@ -31,6 +31,8 @@ describe("classifyChangedFile", () => {
     ["src/host/ut_host/SearchTests.cpp", "tests"],
     ["Source/WebCore/svg/SVGTests.cpp", "code"],
     ["lldb/source/Utility/FileSpec.cpp", "code"],
+    ["operator-api/src/main/java/org/apache/flink/api/spec/JobSpec.java", "code"],
+    ["persistence-tck/src/main/scala/akka/persistence/journal/JournalSpec.scala", "tests"],
     ["clang/unittests/Format/FormatTestComments.cpp", "tests"],
     ["exercises/practice/bob/BobTests.vb", "tests"],
     ["src/Latest.vb", "code"],

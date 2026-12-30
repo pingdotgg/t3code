@@ -66,6 +66,8 @@ export interface ComposerThreadItem {
   readonly thread: ScopedThreadRef;
   readonly label: string;
   readonly description: string;
+  /** Found only by allowing for a typo in the query. */
+  readonly matchedByTypo: boolean;
 }
 
 /**
@@ -107,12 +109,12 @@ export function matchComposerThreadItems(
       !isFoundUnderParent(shell) &&
       (isListedThreadLineage(shell.lineage) || isOwnSideChat(shell)),
   );
-  return rankSearchItems(candidates, (shell, options) =>
+  const score = (shell: ComposerThreadCandidate, options: { readonly typos: boolean }) =>
     scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
       ...options,
       picks: false,
-    }),
-  )
+    });
+  return rankSearchItems(candidates, score)
     .slice(0, COMPOSER_THREAD_RESULT_LIMIT)
     .map(({ item: shell }) => {
       const machine =
@@ -129,6 +131,7 @@ export function matchComposerThreadItems(
           : machine === undefined
             ? resolve(msg({ context: "noun, search result type" })`Thread`)
             : resolve(msg`Thread on ${{ machine }}`),
+        matchedByTypo: score(shell, { typos: false }) === null,
       };
     });
 }

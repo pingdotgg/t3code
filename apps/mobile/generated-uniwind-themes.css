@@ -28,6 +28,7 @@
       --color-separator: rgba(228, 228, 231, 0.55);
       --color-subtle: #fafafa;
       --color-subtle-strong: #fafafa;
+      --color-icon-tile: #d7d7d7;
       --color-inline-skill-background: #f4f4f5;
       --color-inline-skill-border: rgba(27, 78, 216, 0.42);
       --color-inline-skill-foreground: #18181b;
@@ -191,6 +192,7 @@
       --color-separator: rgba(25, 25, 25, 0.55);
       --color-subtle: #111111;
       --color-subtle-strong: #111111;
+      --color-icon-tile: #303030;
       --color-inline-skill-background: #141414;
       --color-inline-skill-border: rgba(52, 107, 241, 0.42);
       --color-inline-skill-foreground: #f5f5f5;
@@ -354,6 +356,7 @@
       --color-separator: rgba(238, 225, 237, 0.55);
       --color-subtle: #eaa7cb;
       --color-subtle-strong: #f1c4e6;
+      --color-icon-tile: #eec1e3;
       --color-inline-skill-background: #f3e6f5;
       --color-inline-skill-border: rgba(219, 39, 119, 0.42);
       --color-inline-skill-foreground: #454554;
@@ -517,6 +520,7 @@
       --color-separator: rgba(39, 36, 44, 0.55);
       --color-subtle: #423a45;
       --color-subtle-strong: #362d3d;
+      --color-icon-tile: #3d3544;
       --color-inline-skill-background: #463753;
       --color-inline-skill-border: rgba(163, 0, 76, 0.42);
       --color-inline-skill-foreground: #f8f1f5;
@@ -680,6 +684,7 @@
       --color-separator: rgba(203, 213, 209, 0.55);
       --color-subtle: #e6f0ea;
       --color-subtle-strong: #e2ede7;
+      --color-icon-tile: #cbd4cf;
       --color-inline-skill-background: #d5e6dd;
       --color-inline-skill-border: rgba(27, 125, 80, 0.42);
       --color-inline-skill-foreground: #241523;
@@ -843,6 +848,7 @@
       --color-separator: rgba(65, 95, 79, 0.55);
       --color-subtle: #253e31;
       --color-subtle-strong: #2a4b39;
+      --color-icon-tile: #31513f;
       --color-inline-skill-background: #325c46;
       --color-inline-skill-border: rgba(105, 214, 154, 0.42);
       --color-inline-skill-foreground: #fffaff;
@@ -1006,6 +1012,7 @@
       --color-separator: rgba(205, 212, 220, 0.55);
       --color-subtle: #e8eff4;
       --color-subtle-strong: #e4ecf2;
+      --color-icon-tile: #ccd3d9;
       --color-inline-skill-background: #d8e4ee;
       --color-inline-skill-border: rgba(38, 114, 175, 0.42);
       --color-inline-skill-foreground: #241523;
@@ -1169,6 +1176,7 @@
       --color-separator: rgba(64, 85, 103, 0.55);
       --color-subtle: #233544;
       --color-subtle-strong: #293f52;
+      --color-icon-tile: #314759;
       --color-inline-skill-background: #324e66;
       --color-inline-skill-border: rgba(112, 185, 238, 0.42);
       --color-inline-skill-foreground: #fffaff;
@@ -1332,6 +1340,7 @@
       --color-separator: rgba(221, 210, 206, 0.55);
       --color-subtle: #f4ede9;
       --color-subtle-strong: #f3eae5;
+      --color-icon-tile: #d9d1cc;
       --color-inline-skill-background: #eee0d9;
       --color-inline-skill-border: rgba(174, 85, 42, 0.42);
       --color-inline-skill-foreground: #241523;
@@ -1495,6 +1504,7 @@
       --color-separator: rgba(102, 76, 63, 0.55);
       --color-subtle: #432e23;
       --color-subtle-strong: #513728;
+      --color-icon-tile: #583f30;
       --color-inline-skill-background: #644330;
       --color-inline-skill-border: rgba(240, 154, 100, 0.42);
       --color-inline-skill-foreground: #fffaff;
@@ -1658,6 +1668,7 @@
       --color-separator: rgba(214, 209, 222, 0.55);
       --color-subtle: #f0edf6;
       --color-subtle-strong: #edeaf4;
+      --color-icon-tile: #d4d1da;
       --color-inline-skill-background: #e5e0f0;
       --color-inline-skill-border: rgba(114, 83, 185, 0.42);
       --color-inline-skill-foreground: #241523;
@@ -1821,6 +1832,7 @@
       --color-separator: rgba(77, 67, 102, 0.55);
       --color-subtle: #2d2643;
       --color-subtle-strong: #362d51;
+      --color-icon-tile: #40375a;
       --color-inline-skill-background: #433765;
       --color-inline-skill-border: rgba(157, 125, 242, 0.42);
       --color-inline-skill-foreground: #fffaff;
