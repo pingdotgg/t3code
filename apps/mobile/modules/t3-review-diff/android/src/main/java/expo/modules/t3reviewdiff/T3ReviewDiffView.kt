@@ -38,6 +38,8 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
   private var collapsedFileIds: Set<String> = emptySet()
   private var viewedFileIds: Set<String> = emptySet()
   private var selectedRowIds: Set<String> = emptySet()
+  private var appearanceScheme = "light"
+  private var themeJson: String? = null
   private var collapsedCommentIds: Set<String> = emptySet()
   private var initialRowIndex = 0
   private var pendingInitialScroll = false
@@ -142,11 +144,19 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
   }
 
   fun setAppearanceScheme(value: String) {
-    canvasView.theme = DiffTheme.fallback(value)
+    appearanceScheme = value
+    applyTheme()
   }
 
   fun setThemeJson(value: String) {
-    canvasView.theme = DiffTheme.fromJson(value, canvasView.theme)
+    themeJson = value
+    applyTheme()
+  }
+
+  // The two props can arrive in either order, so each one applies both.
+  private fun applyTheme() {
+    val fallback = DiffTheme.fallback(appearanceScheme)
+    canvasView.theme = themeJson?.let { DiffTheme.fromJson(it, fallback) } ?: fallback
   }
 
   fun setStyleJson(value: String) {
