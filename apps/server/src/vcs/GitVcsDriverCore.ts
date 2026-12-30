@@ -12055,7 +12055,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--diff-filter=AD", from, to],
       {
-        maxOutputBytes: 16 * 1024 * 1024,
+        // Every path has to be checked, and a cap would keep a large import from ever arriving.
+        maxOutputBytes: Number.POSITIVE_INFINITY,
         // The default decoder can turn a name that is not UTF-8 into another file's name.
         decodeStdout: (bytes) => lenientUtf8Decoder.decode(bytes),
       },
@@ -12068,7 +12069,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     diff: Effect.Success<ReturnType<typeof diffAddedAndRemovedPaths>>,
   ) {
     // A name that is not UTF-8 cannot be looked up from here.
-    if (diff.stdoutTruncated || diff.stdout.includes("\uFFFD")) return true;
+    if (diff.stdout.includes("\uFFFD")) return true;
     const fields = diff.stdout.split("\0");
     const added: Array<{ readonly name: string; readonly isSubmodule: boolean }> = [];
     const removed = new Set<string>();

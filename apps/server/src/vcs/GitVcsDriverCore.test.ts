@@ -2088,6 +2088,15 @@ describe("pullCurrentBranch", () => {
       target: ["docs"],
       moved: "if apart",
     },
+    {
+      change: "adds it among 18 MB of paths",
+      local: "local.env",
+      target: [
+        "local.env",
+        ...Array.from({ length: 4_500 }, (_, index) => `${"import/".repeat(570)}${index}`),
+      ],
+      moved: false,
+    },
     { change: "leaves it alone", local: "docs/local.env", target: ["docs/new.md"], moved: true },
     { change: "turns a file into a folder", local: null, target: ["docs/a.md/b"], moved: true },
   ])("branch refresh with an ignored local file when the target $change", (testCase) =>
