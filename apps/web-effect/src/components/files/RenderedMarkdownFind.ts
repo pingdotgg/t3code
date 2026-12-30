@@ -329,17 +329,16 @@ const FindRenderedMarkdown = Mount.makeStream(
           revealed = args.revealId;
           scrollRangeIntoView(active.range, surface);
         };
-        // The first match in view, as a browser's find picks; without one, the row after the rows.
+        // Where the first match in view is, as a browser's find picks: the first row in view, past
+        // its matches above the top. Not the match itself: counts read later for rows that change,
+        // such as links that resolve once the host's settings load, still start at the view.
         const firstInView = (): typeof FindMatch.Type => {
           const top = surface.getBoundingClientRect().top;
           let last = -1;
           for (const row of [...rows.keys()].sort((a, b) => rowIndex(a) - rowIndex(b))) {
             last = rowIndex(row);
             if (row.getBoundingClientRect().bottom <= top) continue;
-            const matches = rows.get(row);
-            if (!matches) continue;
-            const occurrence = firstMatchBelow(row, matches, top);
-            if (occurrence < matches.offsets.length) return { row: last, occurrence };
+            return { row: last, occurrence: firstMatchBelow(row, rows.get(row)!, top) };
           }
           return { row: last + 1, occurrence: 0 };
         };
@@ -477,6 +476,8 @@ const RenderedMarkdownFindMessage = UiSchema.TaggedEnum({
   PressedNext: {},
   PressedPrevious: {},
   PressedClose: {},
+  /** The rows' text changed, so their counts are read again. */
+  ChangedRows: { key: Schema.String },
   MeasuredRows: {
     query: Schema.String,
     counts: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number])),
@@ -543,6 +544,8 @@ export const RenderedMarkdownFind = Html.component({
     /** The request this find last answered, so a remount does not open it again. */
     handled: Schema.Number,
     search: SearchModel,
+    /** The rows' key the counts were read for. */
+    rowsKey: Schema.NullOr(Schema.String),
     /** The first match in view when the mounted rows were last measured. */
     from: FindMatch,
   }),
@@ -556,6 +559,7 @@ export const RenderedMarkdownFind = Html.component({
     query: "",
     handled: $.props.request,
     search: EMPTY_FIND_SEARCH,
+    rowsKey: $.props.rows?.key ?? null,
     from: { row: 0, occurrence: 0 },
   }),
   update: {
@@ -582,6 +586,15 @@ export const RenderedMarkdownFind = Html.component({
     PressedNext: ($) => $.evolve({ search: (search) => step(search, 1, $.props.rows) }),
     PressedPrevious: ($) => $.evolve({ search: (search) => step(search, -1, $.props.rows) }),
     PressedClose: ($) => $.evolve({ open: false, query: "", search: EMPTY_FIND_SEARCH }),
+    // apps/web's content change: count again but keep the reader's place. Counts read from rows
+    // drawn before would otherwise pick the first match when the new count lands first.
+    ChangedRows: ($, { key }) =>
+      key === $.model.rowsKey
+        ? $.model
+        : $.evolve({
+            rowsKey: key,
+            search: (search) => ({ ...search, indexed: null, measured: new Map() }),
+          }),
     MeasuredRows: ($, { query, counts, from }) =>
       query !== $.model.query || !$.model.open
         ? $.model
@@ -616,6 +629,10 @@ export const RenderedMarkdownFind = Html.component({
       Subscription.make("find-request", props.request, (seq) =>
         Stream.make(RenderedMarkdownFindMessage.ReceivedFindRequest({ seq })),
       ),
+      rows !== undefined &&
+        Subscription.make("rows-key", rows.key, (key) =>
+          Stream.make(RenderedMarkdownFindMessage.ChangedRows({ key })),
+        ),
       rows !== undefined &&
         searching &&
         Subscription.make("count-rows", [model.query, rows.count, rows.key], ([query]) =>
