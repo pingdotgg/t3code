@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -303,9 +304,29 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
-        yield* Effect.suspend(() => (request.dispatchIfCurrent ?? Effect.asSome)(dispatch)).pipe(
+        const startedAt = yield* DateTime.now;
+        // Not every adapter withdraws its wake after a Stop or a provider change.
+        const isStillWanted = threads
+          .getThreadRecords(request.threadId, ["turnItems"], {
+            turnItemTypes: ["run_interrupt_request"],
+          })
+          .pipe(
+            Effect.map(
+              ({ thread, turnItems }) =>
+                thread.modelSelection.instanceId === projection.thread.modelSelection.instanceId &&
+                !turnItems.some(
+                  (stop) =>
+                    stop.startedAt !== null && DateTime.isGreaterThan(stop.startedAt, startedAt),
+                ),
+            ),
+          );
+        let isRetry = false;
+        yield* Effect.gen(function* () {
+          if (isRetry && !(yield* isStillWanted)) return yield* clearWake(request);
+          isRetry = true;
+          yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch);
+        }).pipe(
           // Providers never repeat a wake, so a full or locked database only delays it.
-          // Each try asks the adapter again, because the wake can end meanwhile.
           Effect.retry({
             while: (error) => isStorageUnavailable(Cause.fail(error)),
             schedule: storageRetry,

@@ -20855,11 +20855,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
-          // LaunchNotices retries a notice under the same ID after a failed read.
+          // Launch notices and provider wakes are retried under the same ID after a failed read.
           if (
             command.type === "message.dispatch" &&
             (command.steerFollowUpOfRunId !== undefined ||
-              (isLaunchCompletion(command) && isPlanningReadFailure(cause)))
+              (command.notification !== undefined && isPlanningReadFailure(cause)))
           ) {
             return yield* cause;
           }

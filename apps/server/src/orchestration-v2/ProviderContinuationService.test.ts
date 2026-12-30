@@ -34,11 +34,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "gpt-5.4" };
 const projectId = ProjectId.make("project:provider-continuation");
 const threadId = ThreadId.make("thread:provider-continuation");
@@ -474,13 +476,27 @@ describe("ProviderContinuationService", () => {
   it.effect("a wake that meets a full disk is sent once writes work again", () =>
     Effect.gen(function* () {
       const exitedThreadId = ThreadId.make("thread:provider-continuation-exited");
-      yield* createThread(threadId);
-      yield* createThread(exitedThreadId);
+      const stoppedThreadId = ThreadId.make("thread:provider-continuation-stopped");
+      const switchedThreadId = ThreadId.make("thread:provider-continuation-switched");
+      for (const tid of [threadId, exitedThreadId, stoppedThreadId, switchedThreadId]) {
+        yield* createThread(tid);
+      }
       const sql = yield* SqlClient.SqlClient;
       const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const cleared: Array<ThreadId> = [];
       let agentExited = false;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:continuation-stopped-run"),
+        threadId: stoppedThreadId,
+        messageId: MessageId.make("message:continuation-stopped-run"),
+        text: "Build it.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
       const offerRefused = Effect.fnUntraced(function* (tid: ThreadId, isCurrent: () => boolean) {
         const refused = yield* Deferred.make<void>();
         yield* requests.offer({
@@ -505,12 +521,28 @@ describe("ProviderContinuationService", () => {
       yield* sql`PRAGMA max_page_count = 1`;
       yield* offerRefused(threadId, () => true);
       yield* offerRefused(exitedThreadId, () => !agentExited);
+      yield* offerRefused(stoppedThreadId, () => true);
+      yield* offerRefused(switchedThreadId, () => true);
       yield* sql`PRAGMA max_page_count = 1073741823`;
       yield* sql`DROP TRIGGER fail_writes`;
       agentExited = true;
-      const runCreated = yield* awaitEvent((event) => event.type === "run.created");
+      yield* TestClock.adjust("500 millis");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:continuation-stop"),
+        threadId: stoppedThreadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make("command:continuation-switch"),
+        threadId: switchedThreadId,
+        modelSelection: { ...modelSelection, instanceId: claudeInstanceId },
+      });
+      const runCreated = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
       yield* TestClock.adjust("1 second");
-      assert.deepEqual(cleared, []);
+      assert.sameMembers(cleared, [stoppedThreadId, switchedThreadId]);
       yield* Fiber.join(runCreated);
       const { messages } = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(
@@ -518,15 +550,67 @@ describe("ProviderContinuationService", () => {
         ["Build finished."],
       );
       assert.lengthOf((yield* orchestrator.getThreadProjection(exitedThreadId)).messages, 0);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(stoppedThreadId)).messages, 1);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(switchedThreadId)).messages, 0);
     }).pipe(
       Effect.provide(
-        harnessLayer("continuation-full-disk").pipe(
-          Layer.provideMerge(SqlitePersistence.layerMemory),
-        ),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-full-disk" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            { ...idleAdapter, instanceId: claudeInstanceId },
+          ]),
+          { runEffectWorker: false },
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
       ),
       Effect.scoped,
     ),
   );
+
+  it.effect("a wake whose thread cannot be read for a moment is sent on the next try", () => {
+    let failReads = true;
+    return Effect.gen(function* () {
+      yield* createThread(threadId);
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const refused = yield* Deferred.make<void>();
+      const cleared = yield* Deferred.make<void>();
+      const runCreated = yield* awaitEvent((event) => event.type === "run.created");
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: "Build finished.",
+        dispatchIfCurrent: (dispatch) =>
+          Effect.asSome(dispatch).pipe(Effect.onError(() => Deferred.succeed(refused, undefined))),
+        clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+      });
+      yield* Deferred.await(refused);
+      failReads = false;
+      yield* TestClock.adjust("1 second");
+      yield* Effect.raceFirst(
+        Fiber.join(runCreated),
+        Deferred.await(cleared).pipe(Effect.andThen(Effect.die("The wake was dropped."))),
+      );
+    }).pipe(
+      Effect.provide(
+        harnessLayer("continuation-read-refused", {
+          wrapProjectionStore: (store) => ({
+            ...store,
+            getThreadRecords: (tid, sections, filter) =>
+              failReads && filter?.recentCommandRuns !== undefined
+                ? Effect.fail(
+                    new ProjectionStore.ProjectionStoreReadError({
+                      threadId: tid,
+                      cause: Object.assign(new Error("database is locked"), { errcode: 5 }),
+                    }),
+                  )
+                : store.getThreadRecords(tid, sections, filter),
+          }),
+        }),
+      ),
+      Effect.scoped,
+    );
+  });
 
   it.effect("does not revive an old request when a later generation is current", () =>
     Effect.gen(function* () {
