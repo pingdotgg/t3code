@@ -219,6 +219,15 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         const result = get(options.server.wrappedHistory({ environmentId, input: {} }));
         // Reading it again can fail, and the saved year is still good then.
         const history = Option.getOrNull(AsyncResult.value(result));
+        // One that sorts prompts by model can name a provider the user never opened, and the story
+        // keeps what it started with. It only counts once nothing newer is on its way.
+        if (
+          history !== null &&
+          history.familyByProvider !== 1 &&
+          (session === null ? connection.phase === "connecting" : result.waiting)
+        ) {
+          return "loading";
+        }
         if (history !== null) {
           sources.push({
             environmentId,

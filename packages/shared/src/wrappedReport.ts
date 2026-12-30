@@ -44,9 +44,12 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
-/** The provider itself, whatever model it ran. Undefined for the id of one the user has removed. */
+/**
+ * The provider itself, whatever model it ran. Undefined for the id of one the user has removed, and
+ * for Antigravity: its family is shown as "Gemini", which is wrong for the other labs' models it runs.
+ */
 export const wrappedProviderFamily = (driver: string | null | undefined) =>
-  driver ? DRIVER_FAMILY[driver] : undefined;
+  driver && driver !== "antigravity" ? DRIVER_FAMILY[driver] : undefined;
 
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";

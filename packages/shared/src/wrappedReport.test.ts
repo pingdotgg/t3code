@@ -1,7 +1,7 @@
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildWrappedReport } from "./wrappedReport.ts";
+import { buildWrappedReport, wrappedProviderFamily } from "./wrappedReport.ts";
 
 const AT = Date.parse("2026-10-05T12:00:00.000Z");
 
@@ -32,5 +32,12 @@ describe("buildWrappedReport", () => {
     const { spend } = buildWrappedReport([year], "UTC");
     expect(spend?.models[0]?.model.family).toBe("claude");
     expect(spend?.contrast).toBeUndefined();
+  });
+});
+
+describe("wrappedProviderFamily", () => {
+  it("leaves Antigravity to its model, because its family is shown as Gemini", () => {
+    expect(wrappedProviderFamily("opencode")).toBe("opencode");
+    expect(wrappedProviderFamily("antigravity")).toBeUndefined();
   });
 });
