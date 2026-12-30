@@ -70,17 +70,17 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
               (choice) => acpChoiceId(choice.value) === provider,
             )
           : undefined;
-      const providerRefused = (cause?: unknown) =>
-        new TextGenerationError({
-          operation: request.operation,
-          detail: `The agent cannot use the provider "${providerChoice?.name ?? provider}" with the model "${model}". Choose another provider or model for this text in Settings.`,
-          cause,
-        });
+      const { operation } = request;
+      const detail = `The agent cannot use the provider "${providerChoice?.name ?? provider}" with the model "${model}". Choose another provider or model for this text in Settings.`;
       const nameProvider = Effect.mapError((cause: EffectAcpErrors.AcpError) =>
-        provider !== undefined && cause._tag === "AcpRequestError" ? providerRefused(cause) : cause,
+        provider !== undefined && cause._tag === "AcpRequestError"
+          ? new TextGenerationError({ operation, detail, cause })
+          : cause,
       );
       if (provider !== undefined) {
-        if (providerChoice === undefined) return yield* providerRefused();
+        if (providerChoice === undefined) {
+          return yield* new TextGenerationError({ operation, detail });
+        }
         yield* runtime.setConfigOption("provider", providerChoice.value).pipe(nameProvider);
       }
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
@@ -112,14 +112,11 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         const liveModel = findModelConfigOption(live)?.currentValue ?? model;
         const liveProvider =
           live.find(({ id }) => id === "provider")?.currentValue ?? providerChoice.value;
-        // Goose reports its "Goose (Default)" choice as the provider that choice stands for.
-        const isGooseDefault =
-          providerChoice.value === "goose" && started.initializeResult.agentInfo?.name === "goose";
         if (
-          (!isGooseDefault && liveProvider !== providerChoice.value) ||
+          liveProvider !== providerChoice.value ||
           (model.length > 0 && model !== "default" && model !== "auto" && liveModel !== model)
         ) {
-          return yield* providerRefused();
+          return yield* new TextGenerationError({ operation, detail });
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
