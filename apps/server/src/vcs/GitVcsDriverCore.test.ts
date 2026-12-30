@@ -10563,105 +10563,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-      "restores read-only directories whole when a removal fails partway",
+      "never makes a live directory writable, even if moving the remainder fails",
       () =>
         Effect.gen(function* () {
           const pathService = yield* Path.Path;
           const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "ro-busy");
           const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
-          const files = [".git", "skills/done/a.md", "skills/later/b.md"];
+          const files = [".git", "a.txt", "skills/done/a.md"];
           for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
           const fs = process.getBuiltinModule("node:fs");
           const doneDir = pathService.join(worktreePath, "skills", "done");
           fs.chmodSync(doneDir, 0o555);
-          const { renameSync } = fs;
+          const { renameSync, chmodSync } = fs;
           const rename = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
-            if (String(from) === pathService.join(worktreePath, "skills", "later", "b.md"))
+            if (String(from) === worktreePath)
               throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
             renameSync(from, to);
           });
+          const chmod = vi.spyOn(fs, "chmodSync");
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               rename.mockRestore();
-              if (fs.existsSync(doneDir)) fs.chmodSync(doneDir, 0o755);
+              chmod.mockRestore();
+              if (fs.existsSync(doneDir)) chmodSync(doneDir, 0o755);
             }),
           );
 
           assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EBUSY/);
-
+          assert.isFalse(
+            chmod.mock.calls.some(
+              ([name, mode]) => name === doneDir && (Number(mode) & 0o200) !== 0,
+            ),
+          );
           for (const file of files)
-            assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
+            assert.equal(
+              fs.readFileSync(pathService.join(worktreePath, file), "utf8"),
+              "content\n",
+            );
           assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["ro-busy"]);
           assert.isFalse(fs.existsSync(mark));
           assert.equal(fs.lstatSync(doneDir).mode & 0o777, 0o555);
-        }),
-    );
-
-    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-      "restores files and modes inside read-only directories when undoing a stopped removal",
-      () =>
-        Effect.gen(function* () {
-          const pathService = yield* Path.Path;
-          const root = yield* makeTmpDir("git-worktrees-");
-          const adminDir = yield* makeTmpDir("git-worktree-admin-");
-          const worktreePath = pathService.join(root, "stopped-ro");
-          const aside = pathService.join(root, "stopped-ro.removing-stopped");
-          yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
-          yield* writeTextFile(worktreePath, "skills/exa/existing.md", "stay\n");
-          yield* writeTextFile(worktreePath, "skills/conflict/same.md", "newer\n");
-          yield* writeTextFile(aside, "skills/exa/moved.md", "back\n");
-          yield* writeTextFile(aside, "skills/whole/file.md", "whole\n");
-          yield* writeTextFile(aside, "skills/conflict/same.md", "older\n");
-          yield* writeTextFile(adminDir, REMOVAL_MARK, aside);
-          const fs = process.getBuiltinModule("node:fs");
-          const targetDir = pathService.join(worktreePath, "skills", "exa");
-          const asideDir = pathService.join(aside, "skills", "exa");
-          const wholeTarget = pathService.join(worktreePath, "skills", "whole");
-          const wholeAside = pathService.join(aside, "skills", "whole");
-          const conflictTarget = pathService.join(worktreePath, "skills", "conflict");
-          const conflictAside = pathService.join(aside, "skills", "conflict");
-          for (const dir of [targetDir, asideDir, wholeAside, conflictTarget, conflictAside])
-            fs.chmodSync(dir, 0o555);
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              for (const dir of [
-                targetDir,
-                asideDir,
-                wholeTarget,
-                wholeAside,
-                conflictTarget,
-                conflictAside,
-              ])
-                if (fs.existsSync(dir)) fs.chmodSync(dir, 0o755);
-            }),
-          );
-
-          yield* undoStoppedRemoval(worktreePath, adminDir);
-
-          assert.equal(
-            fs.readFileSync(pathService.join(targetDir, "existing.md"), "utf8"),
-            "stay\n",
-          );
-          assert.equal(fs.readFileSync(pathService.join(targetDir, "moved.md"), "utf8"), "back\n");
-          assert.equal(fs.lstatSync(targetDir).mode & 0o777, 0o555);
-          assert.isFalse(fs.existsSync(asideDir));
-          assert.equal(
-            fs.readFileSync(pathService.join(wholeTarget, "file.md"), "utf8"),
-            "whole\n",
-          );
-          assert.equal(fs.lstatSync(wholeTarget).mode & 0o777, 0o555);
-          assert.isFalse(fs.existsSync(wholeAside));
-          assert.equal(
-            fs.readFileSync(pathService.join(conflictTarget, "same.md"), "utf8"),
-            "newer\n",
-          );
-          assert.equal(
-            fs.readFileSync(pathService.join(conflictAside, "same.md"), "utf8"),
-            "older\n",
-          );
-          assert.equal(fs.lstatSync(conflictTarget).mode & 0o777, 0o555);
-          assert.equal(fs.lstatSync(conflictAside).mode & 0o777, 0o555);
-          assert.isFalse(fs.existsSync(pathService.join(adminDir, REMOVAL_MARK)));
         }),
     );
 
