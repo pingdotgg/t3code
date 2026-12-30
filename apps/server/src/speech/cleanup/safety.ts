@@ -30,25 +30,20 @@ function bare(word: string): string {
   );
 }
 
-/** Multiword terms protect each word. Single letters are explicit, case-sensitive labels. */
+/** Dictionary terms, word by word. A term of several words protects each; one letter, none. */
 export class ProtectedTerms {
   private readonly words: ReadonlySet<string>;
-  private readonly labels = new Set<string>();
   constructor(terms: Iterable<string> = []) {
     const words = new Set<string>();
     for (const term of terms)
       for (const word of term.split(/\p{White_Space}+/u)) {
         const value = bare(word);
         if (chars(value).length >= 2) words.add(value);
-        else if (value && word === term) this.labels.add(bareCase(word));
       }
     this.words = words;
   }
   contains(word: string): boolean {
-    return this.words.size > 0 && this.words.has(bare(word));
-  }
-  isLabel(word: string): boolean {
-    return this.labels.size > 0 && this.labels.has(bareCase(word));
+    return this.words.has(bare(word));
   }
 }
 
@@ -92,7 +87,6 @@ function isProtected(word: string, terms: ProtectedTerms): boolean {
   if (isVocalBackchannel(bareWord)) return terms.contains(word);
   return (
     terms.contains(word) ||
-    terms.isLabel(word) ||
     caseLocked(word) ||
     chars(word).some(isCjk) ||
     word.includes("-") ||
@@ -351,7 +345,6 @@ function pairedReplacementAllows(
 ): boolean {
   if (end >= words.length) return false;
   const word = words[i]!;
-  if (terms.isLabel(word)) return false;
   const bareWord = apostrophe(word);
   const right = words[end]!;
   const rightBare = apostrophe(right);
@@ -381,282 +374,17 @@ function pairedReplacementAllows(
 }
 
 /** Structured tokens repeat only with the same casing: "fooBar, foobar" is not a repeat. */
-const sameWord = (a: string, b: string, terms: ProtectedTerms) =>
+const sameWord = (a: string, b: string) =>
   norm(a) !== "" &&
-  (caseLocked(a) || caseLocked(b) || terms.isLabel(a) || terms.isLabel(b)
-    ? bareCase(a) === bareCase(b)
-    : norm(a) === norm(b));
+  (caseLocked(a) || caseLocked(b) ? bareCase(a) === bareCase(b) : norm(a) === norm(b));
 
-const sameWords = (
-  left: ReadonlyArray<string>,
-  right: ReadonlyArray<string>,
-  terms: ProtectedTerms,
-) => left.every((a, k) => sameWord(a, right[k]!, terms));
+const sameWords = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.every((a, k) => sameWord(a, right[k]!));
 
 const CORRECTION_START = 11;
 const CORRECTION_CONTINUE = 12;
 const CUE_START = 13;
 const CUE_CONTINUE = 14;
-
-const WEEKDAY = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
-const NUMERAL = /^\d+(?:\.\d+)*$/;
-const CLOCK = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
-const PREPOSITION = /^(?:at|on|to|from|by|for|in)$/i;
-
-function sameValueKind(left: string, right: string) {
-  return (
-    (NUMERAL.test(left) && NUMERAL.test(right)) ||
-    (CLOCK.test(left) && CLOCK.test(right)) ||
-    (number([left]) !== undefined && number([right]) !== undefined) ||
-    (left === "true" && right === "false") ||
-    (left === "false" && right === "true")
-  );
-}
-
-// Find a repeated phrase with one changed value, e.g. "on the staging server,
-// sorry, on the main server". Keep the common prefix on the left so safety
-// compares the values (3.10 with 3.11, not 3.10 with Python).
-function substitution(words: ReadonlyArray<string>, cue: number, terms: ProtectedTerms) {
-  const width = Math.min(4, cue, words.length - cue - 1);
-  for (let n = width; n >= 2; n--) {
-    const left = cue - n;
-    const right = cue + 1;
-    let offset = 0;
-    while (offset < n && sameWord(words[left + offset]!, words[right + offset]!, terms)) offset++;
-    if (offset === n) continue;
-    // A unit can repeat after the number. If the number itself repeats,
-    // keep the existing model edit so its two numbers are checked together.
-    if (offset === 0) {
-      if (
-        n === 2 &&
-        NUMERAL.test(words[left]!) &&
-        NUMERAL.test(words[right]!) &&
-        sameWord(words[cue - 1]!, words[cue + 2]!, terms)
-      )
-        return { from: left, to: right };
-      continue;
-    }
-    if (NUMERAL.test(words[left + offset - 1]!)) continue;
-    if (n - offset === 1 || (n - offset === 2 && sameWord(words[cue - 1]!, words[cue + n]!, terms)))
-      return { from: left + offset, to: right + offset };
-  }
-  return { from: cue - 1, to: cue + 1 };
-}
-
-function isLabelEdit(words: ReadonlyArray<string>, from: number, to: number) {
-  return (
-    /^[A-Z],?$/.test(words[from]!) &&
-    /^[A-Z][.!?]?$/.test(words[to]!) &&
-    (to === words.length - 1 || endsTerminal(words[to]!)) &&
-    /^(?:do|use|choose|select|pick|run|try|option|plan|tab|version|branch|file|case|step)$/i.test(
-      words[from - 1] ?? "",
-    )
-  );
-}
-
-// "No" outside a correction is protected negation. Without a matching label
-// require both a model-predicted cue and two values of the same kind.
-function correctionNo(
-  words: ReadonlyArray<string>,
-  cue: number,
-  from: number,
-  to: number,
-  predicted: boolean,
-) {
-  // Both "yes for Monday, no for Tuesday" and "for A, no, for B, yes"
-  // contain answers, even when the tagger predicts a correction.
-  const left = from - (to - cue - 1);
-  if (["yes", "no"].includes(norm(words[left - 1] ?? ""))) return false;
-  const end = to + (cue - 1 - from);
-  const last = words[end]!;
-  if (!words[cue - 1]!.endsWith(",") || last.endsWith(",")) return false;
-  // A new clause ("Alice, no, Bob was invited") is not a replacement.
-  const next = words[end + 1];
-  if (next && /^(?:yes|no)$/.test(norm(next))) return false;
-  const continues =
-    !next ||
-    endsTerminal(last) ||
-    /^(?:at|for|in|on|to|with|by|before|after|then|and|morning|afternoon|evening|instead)$/.test(
-      norm(next),
-    );
-  const old = bareCase(words[from]!);
-  const replacement = bareCase(words[to]!);
-  const day = WEEKDAY.test(old) && WEEKDAY.test(replacement);
-  if (day && !continues) return false;
-  const paired = day || sameValueKind(old.toLowerCase(), replacement.toLowerCase());
-  const repeated = to > cue + 1;
-  const prep = PREPOSITION.test(words[from - 1] ?? "");
-  if (prep && from === 1) return false;
-  if (predicted && words[cue]!.endsWith(",")) {
-    const name = /^[A-Z][a-zA-Z]+$/;
-    return (
-      repeated ||
-      paired ||
-      (continues &&
-        name.test(old) &&
-        name.test(replacement) &&
-        !/^(?:Yes|No|Maybe|Please|Sorry)$/i.test(old))
-    );
-  }
-  return repeated && prep && paired;
-}
-
-// A leading apostrophe can be an elision ("'Cause we um need it"). Only
-// treat it as a quote if it closes before another opening single quote.
-function opensSingleQuote(words: ReadonlyArray<string>, start: number, close: string) {
-  for (let i = start; i < words.length; i++) {
-    const word = words[i]!;
-    if (i > start && word !== close && /^['‘]/.test(word)) return false;
-    if ((i > start || word.length > 1) && trimEndChars(word, ",.!?;:").endsWith(close)) return true;
-  }
-  return false;
-}
-
-// The model can include the verb in a correction or leave a duplicated label.
-// Adjust the proposed deletion before applying the same vetoes as other edits.
-function alignCorrections(words: ReadonlyArray<string>, states: number[], terms: ProtectedTerms) {
-  const confirmedNo = new Set<number>();
-  let restored = 0;
-  let quote: string | undefined;
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i]!;
-    const inside = quote !== undefined;
-    if (!inside) {
-      const open = word[0];
-      if (open === '"' || open === "`") quote = open;
-      else if (open === "“") quote = "”";
-      else if (open === "'" || open === "‘") {
-        const close = open === "‘" ? "’" : "'";
-        if (opensSingleQuote(words, i, close)) quote = close;
-      }
-    }
-    if (quote) {
-      const closes = (inside || word.length > 1) && trimEndChars(word, ",.!?;:").endsWith(quote);
-      // In “Pending”, sorry, “Queued” the cue is outside both literals.
-      const quotedPair =
-        !inside &&
-        closes &&
-        states[i] === CORRECTION_START &&
-        states[i + 1] === CUE_START &&
-        words[i + 2]?.startsWith(word[0]!) &&
-        trimEndChars(words[i + 2]!, ",.!?;:").endsWith(quote);
-      if (!quotedPair && states[i] !== 0) {
-        let start = i;
-        while (start > 0 && states[start - 1] !== 0) start--;
-        let end = i + 1;
-        while (end < words.length && states[end] !== 0) end++;
-        restored += end - start;
-        states.fill(0, start, end);
-      }
-      if (closes) quote = undefined;
-      continue;
-    }
-    if (i < 2 || i + 1 >= words.length || !/^(?:sorry|no),?$/i.test(word)) continue;
-    const predicted = states[i] === CUE_START;
-    if (!predicted && states[i] !== 0) continue;
-    const { from, to } = substitution(words, i, terms);
-    const old = words[from]!;
-    const replacement = words[to]!;
-    if (
-      states[to] !== 0 ||
-      !/^[a-z0-9]+(?:[.:][0-9]+)*,?$/i.test(old) ||
-      !/^[a-z0-9]+(?:[.:][0-9]+)*[.!?,]?$/i.test(replacement) ||
-      isNegation(norm(replacement))
-    )
-      continue;
-    const no = norm(word) === "no";
-    if (no) {
-      if (!correctionNo(words, i, from, to, predicted)) continue;
-    } else if (!(predicted && to > i + 1) && !isLabelEdit(words, from, to)) continue;
-    let begin = from;
-    if (predicted) {
-      begin = i - 1;
-      while (begin > 0 && states[begin] === CORRECTION_CONTINUE) begin--;
-      if (
-        states[begin] !== CORRECTION_START ||
-        begin > from ||
-        words.slice(begin, i).some(endsTerminal)
-      )
-        continue;
-    }
-    if (
-      words
-        .slice(from, to)
-        .some(
-          (w, k) =>
-            terms.contains(w) ||
-            terms.isLabel(w) ||
-            endsTerminal(w) ||
-            (from + k !== i && isNegation(norm(w))),
-        )
-    )
-      continue;
-    if (states.slice(i + 1, to).some((s) => s !== 0)) continue;
-    if (!predicted && states.slice(from, i).some((s) => s !== 0)) continue;
-    restored += from - begin;
-    states.fill(0, begin, from);
-    states[from] = CORRECTION_START;
-    states.fill(CORRECTION_CONTINUE, from + 1, i);
-    states[i] = CUE_START;
-    states.fill(CUE_CONTINUE, i + 1, to);
-    if (no) confirmedNo.add(i);
-  }
-  return { confirmedNo, restored };
-}
-
-/** Positions in `start..end` covered by a stacked or suffix exact repeat of `words[end..]`. */
-function repeatedMask(
-  words: ReadonlyArray<string>,
-  actions: ReadonlyArray<Action>,
-  start: number,
-  end: number,
-  terms: ProtectedTerms,
-): boolean[] {
-  const len = end - start;
-  const mask = Array.from({ length: len }, () => false);
-  let kept = 0;
-  while (kept < len && actions[end + kept] === "keep") kept++;
-  if (kept === 0) return mask;
-
-  if (
-    len > 1 &&
-    kept === len &&
-    actions[start] !== "filler" &&
-    sameWords(words.slice(start, end), words.slice(end, end + len), terms)
-  )
-    return mask.fill(true);
-
-  // A mismatch rules out every longer prefix. Compare each prefix once per
-  // offset and remember the longest one that leaves a valid suffix.
-  const tokens = words.slice(start, end + kept).map((word) => {
-    const raw = bareCase(word);
-    return { raw, lower: raw.toLowerCase(), locked: caseLocked(word) || terms.isLabel(word) };
-  });
-  // Zero is unreachable, -1 skips a filler, a positive step marks a repeat.
-  const step = new Int32Array(len + 1);
-  step[len] = 1;
-  for (let off = len - 1; off >= 0; off--) {
-    if (actions[start + off] === "filler" && step[off + 1]) {
-      step[off] = -1;
-      continue;
-    }
-    const limit = Math.min(kept, len - off);
-    for (let k = 0; k < limit; k++) {
-      const a = tokens[off + k]!;
-      const b = tokens[len + k]!;
-      if (!a.raw || (a.locked || b.locked ? a.raw !== b.raw : a.lower !== b.lower)) break;
-      if (k === 0 && ["no", "not", "never"].includes(a.lower)) continue;
-      if (step[off + k + 1]) step[off] = k + 1;
-    }
-  }
-  let cur = step.findIndex((n) => n !== 0);
-  while (cur >= 0 && cur < len) {
-    const n = step[cur]!;
-    if (n > 0) mask.fill(true, cur, cur + n);
-    cur += Math.abs(n);
-  }
-  return mask;
-}
 
 const actionOf = (state: number): Action =>
   state === 0
@@ -669,21 +397,212 @@ const actionOf = (state: number): Action =>
           ? "restart"
           : "correction";
 
+const WEEKDAY = /^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
+const NUMERAL = /^\d+(?:\.\d+)*$/;
+const CLOCK = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
+const PREPOSITION = /^(?:at|on|to|from|by|for|in)$/i;
+const NAME = /^[A-Z][a-zA-Z]+$/;
+
+const sameValueKind = (left: string, right: string) =>
+  [WEEKDAY, NUMERAL, CLOCK, /^(?:true|false)$/i].some(
+    (kind) => kind.test(left) && kind.test(right),
+  ) ||
+  (number([left]) !== undefined && number([right]) !== undefined);
+
+/**
+ * The changed value on each side of a cue. When the phrase around it repeats ("on the staging
+ * server, sorry, on the main server"), the shared prefix stays on the left, so safety compares
+ * 3.10 with 3.11 and not 3.10 with "Python".
+ */
+function substitution(words: ReadonlyArray<string>, cue: number) {
+  const right = cue + 1;
+  for (let n = Math.min(4, cue, words.length - right); n >= 2; n -= 1) {
+    const left = cue - n;
+    let same = 0;
+    while (same < n && sameWord(words[left + same]!, words[right + same]!)) same += 1;
+    if (same === n) continue;
+    const sameLast = sameWord(words[cue - 1]!, words[cue + n]!);
+    // Only the number changes: "45 minutes, no, 25 minutes".
+    if (same === 0) {
+      if (n === 2 && sameLast && NUMERAL.test(words[left]!) && NUMERAL.test(words[right]!))
+        return { from: left, to: right, matched: true };
+      continue;
+    }
+    if (n - same > 2 || (n - same === 2 && !sameLast)) continue;
+    // Only the unit changes: a number belongs to its unit, so both are replaced.
+    const at = NUMERAL.test(words[left + same - 1]!) ? same - 1 : same;
+    return { from: left + at, to: right + at, matched: true };
+  }
+  return { from: cue - 1, to: right, matched: false };
+}
+
+/** "Do A, sorry B.": single letters ending the sentence after a word that takes a label. */
+const isLabelEdit = (words: ReadonlyArray<string>, from: number, to: number) =>
+  /^[A-Z],?$/.test(words[from]!) &&
+  /^[A-Z][.!?]?$/.test(words[to]!) &&
+  (to === words.length - 1 || endsTerminal(words[to]!)) &&
+  /^(?:do|use|choose|select|pick|run|try|option|plan|tab|version|branch|file|case|step)$/i.test(
+    words[from - 1] ?? "",
+  );
+
+/** Another "yes" or negation in the sentence: "yes for Monday, no for Tuesday". */
+function hasOtherAnswer(words: ReadonlyArray<string>, cue: number): boolean {
+  const answers = (word: string) => norm(word) === "yes" || isNegation(apostrophe(word));
+  for (let i = cue - 1; i >= 0 && !endsTerminal(words[i]!); i -= 1)
+    if (answers(words[i]!)) return true;
+  for (let i = cue + 1; i < words.length; i += 1) {
+    if (answers(words[i]!)) return true;
+    if (endsTerminal(words[i]!)) return false;
+  }
+  return false;
+}
+
+/** Whether "no" replaces a value. In doubt it is a negation, and dropping it inverts the text. */
+function correctingNo(
+  words: ReadonlyArray<string>,
+  cue: number,
+  from: number,
+  to: number,
+  predicted: boolean,
+): boolean {
+  const end = to + (cue - 1 - from);
+  const last = words[end]!;
+  if (!words[cue - 1]!.endsWith(",") || last.endsWith(",") || hasOtherAnswer(words, cue))
+    return false;
+  const next = words[end + 1];
+  // Otherwise a new clause can follow: "Alice, no, Bob was invited".
+  const continues =
+    next === undefined ||
+    endsTerminal(last) ||
+    /^(?:at|for|in|on|to|with|by|before|after|then|and|morning|afternoon|evening|instead)$/.test(
+      norm(next),
+    );
+  const old = bareCase(words[from]!);
+  const replacement = bareCase(words[to]!);
+  if (WEEKDAY.test(old) && !continues) return false;
+  const afterPreposition = PREPOSITION.test(words[from - 1] ?? "");
+  if (afterPreposition && from === 1) return false;
+  const paired = sameValueKind(old, replacement);
+  if (predicted && words[cue]!.endsWith(","))
+    return to > cue + 1 || paired || (continues && NAME.test(old) && NAME.test(replacement));
+  // "at 3, no at 4". With a noun after it, "no" negates: "errors on Monday, no errors on Tuesday".
+  return to === cue + 2 && afterPreposition && paired;
+}
+
+/**
+ * The tagger can delete the instruction with the corrected value, or leave a repeated label.
+ * Moves such a correction onto the value alone, before the vetoes judge it. Returns the "no"
+ * cues that are not negations and how many words came back.
+ */
+function alignCorrections(words: ReadonlyArray<string>, states: number[]) {
+  const correctingNos = new Set<number>();
+  let restored = 0;
+  // Quoted text can be a literal to keep, so only the tagger edits it.
+  if (words.some((word) => containsAny(word, '"“”`'))) return { correctingNos, restored };
+  for (let cue = 2; cue + 1 < words.length; cue += 1) {
+    if (!/^(?:sorry|no),?$/i.test(words[cue]!)) continue;
+    const predicted = states[cue] === CUE_START;
+    const { from, to, matched } = substitution(words, cue);
+    if (
+      !/^[a-z0-9]+(?:[.:][0-9]+)*,?$/i.test(words[from]!) ||
+      !/^[a-z0-9]+(?:[.:][0-9]+)*[.!?,]?$/i.test(words[to]!) ||
+      states.slice(cue + 1, to + 1).some((state) => state !== 0)
+    )
+      continue;
+    const isNo = norm(words[cue]!) === "no";
+    if (
+      isNo
+        ? !correctingNo(words, cue, from, to, predicted)
+        : !(predicted && matched) && !isLabelEdit(words, from, to)
+    )
+      continue;
+    let begin = from;
+    if (predicted) {
+      begin = cue - 1;
+      while (begin > 0 && states[begin] === CORRECTION_CONTINUE) begin -= 1;
+      if (
+        states[begin] !== CORRECTION_START ||
+        begin > from ||
+        words.slice(begin, cue).some(endsTerminal)
+      )
+        continue;
+    } else if (states.slice(from, cue + 1).some((state) => state !== 0)) continue;
+    restored += from - begin;
+    states.fill(0, begin, from);
+    states[from] = CORRECTION_START;
+    states.fill(CORRECTION_CONTINUE, from + 1, cue);
+    states[cue] = CUE_START;
+    states.fill(CUE_CONTINUE, cue + 1, to);
+    if (isNo) correctingNos.add(cue);
+  }
+  return { correctingNos, restored };
+}
+
+/** Positions in `start..end` covered by a stacked or suffix exact repeat of `words[end..]`. */
+function repeatedMask(
+  words: ReadonlyArray<string>,
+  actions: ReadonlyArray<Action>,
+  start: number,
+  end: number,
+): boolean[] {
+  const len = end - start;
+  const validTail = Array.from({ length: len + 1 }, () => false);
+  const stepEnd: Array<{ next: number; repeated: boolean } | undefined> = Array.from(
+    { length: len },
+    () => undefined,
+  );
+  validTail[len] = true;
+  for (let off = len - 1; off >= 0; off -= 1) {
+    const idx = start + off;
+    if (actions[idx] === "filler" && validTail[off + 1]) {
+      validTail[off] = true;
+      stepEnd[off] = { next: off + 1, repeated: false };
+      continue;
+    }
+    for (let nextOff = len; nextOff > off; nextOff -= 1) {
+      if (!validTail[nextOff]) continue;
+      const n = nextOff - off;
+      if (
+        end + n <= words.length &&
+        actions.slice(end, end + n).every((a) => a === "keep") &&
+        sameWords(words.slice(idx, start + nextOff), words.slice(end, end + n)) &&
+        !(n === 1 && ["no", "not", "never"].includes(norm(words[idx]!)))
+      ) {
+        validTail[off] = true;
+        stepEnd[off] = { next: nextOff, repeated: true };
+        break;
+      }
+    }
+  }
+  const mask = Array.from({ length: len }, () => false);
+  let cur = validTail.findIndex((valid, off) => valid && off < len);
+  while (cur >= 0 && cur < len) {
+    const step = stepEnd[cur];
+    if (!step) break;
+    if (step.repeated) mask.fill(true, cur, step.next);
+    cur = step.next;
+  }
+  return mask;
+}
+
 /**
  * Permanent vetoes. A proposed deletion run comes back whole when it would lose a protected
  * word without a matching replacement, cross a sentence end without an exact repeat, or is
- * grammatical context. An all-delete line is restored.
+ * grammatical context. An all-delete line is restored. `states` are the tagger's, corrected in
+ * place; `restored` counts the words that came back.
  */
-export function enforce(words: ReadonlyArray<string>, states: number[], terms: ProtectedTerms) {
-  const { confirmedNo, restored: aligned } = alignCorrections(words, states, terms);
+export function enforce(
+  words: ReadonlyArray<string>,
+  states: number[],
+  terms: ProtectedTerms,
+): { readonly actions: Action[]; readonly restored: number } {
+  const aligned = alignCorrections(words, states);
   const actions = states.map(actionOf);
-  if (states.every((state) => state === 0)) return { actions, restored: aligned };
-  let restored = aligned;
+  const paired = states.map((state) => state >= CORRECTION_START);
+  let restored = aligned.restored;
   let start = 0;
-  let prevKept = -1;
   while (start < actions.length) {
     if (actions[start] === "keep") {
-      prevKept = start;
       start += 1;
       continue;
     }
@@ -692,6 +611,8 @@ export function enforce(words: ReadonlyArray<string>, states: number[], terms: P
     if (kind === "filler" || kind === "opener")
       while (end < actions.length && actions[end] === kind) end += 1;
     else while (end < actions.length && actions[end] !== "keep") end += 1;
+    let prevKept = start - 1;
+    while (prevKept >= 0 && actions[prevKept] !== "keep") prevKept -= 1;
     if (prevKept >= 0 && !endsTerminal(words[prevKept]!)) {
       let termIdx = start;
       while (termIdx < end && !endsTerminal(words[termIdx]!)) termIdx += 1;
@@ -700,48 +621,41 @@ export function enforce(words: ReadonlyArray<string>, states: number[], terms: P
         const exactRepeat =
           end + n <= words.length &&
           actions.slice(end, end + n).every((a) => a === "keep") &&
-          sameWords(words.slice(start, termIdx + 1), words.slice(end, end + n), terms) &&
+          sameWords(words.slice(start, termIdx + 1), words.slice(end, end + n)) &&
           endsTerminal(words[end + n - 1]!) &&
           !(n === 1 && ["no", "not", "never"].includes(norm(words[start]!)));
         if (!exactRepeat) {
           actions.fill("keep", start, termIdx + 1);
           restored += n;
-          prevKept = termIdx;
           start = termIdx + 1;
           continue;
         }
       }
     }
-    const spanPaired =
-      start === 0 || states[start - 1]! < CORRECTION_START || actions[start - 1] !== "keep";
-    let repeated: boolean[] | undefined;
+    const spanPaired = start === 0 || !paired[start - 1] || actions[start - 1] !== "keep";
+    const repeated = repeatedMask(words, actions, start, end);
     let veto =
       clauseFinalActually(words, actions, start, end) || clauseBoundaryRepeat(words, start, end);
     for (let i = start; i < end && !veto; i += 1) {
       veto =
         ((quotative(words, i) || grammaticalVerbLike(words, i)) && actions[i] !== "keep") ||
-        idiomaticLaLa(words, i);
-      if (veto || !isProtected(words[i]!, terms)) continue;
-      if (
-        spanPaired &&
-        states[i]! >= CORRECTION_START &&
-        (confirmedNo.has(i) || pairedReplacementAllows(words, start, end, i, terms))
-      )
-        continue;
-      // Only a protected deletion without a replacement needs a repeat proof.
-      repeated ??= repeatedMask(words, actions, start, end, terms);
-      veto = !repeated[i - start];
+        idiomaticLaLa(words, i) ||
+        (!repeated[i - start] &&
+          isProtected(words[i]!, terms) &&
+          !(
+            spanPaired &&
+            paired[i] &&
+            (aligned.correctingNos.has(i) || pairedReplacementAllows(words, start, end, i, terms))
+          ));
     }
     if (veto) {
       actions.fill("keep", start, end);
       restored += end - start;
-      prevKept = end - 1;
     } else {
       for (let i = start; i < end; i += 1) {
         if (subordinateIMean(words, actions, i)) {
           actions.fill("keep", i, i + 2);
           restored += 2;
-          prevKept = i + 1;
         }
       }
     }
