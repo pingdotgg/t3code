@@ -103,7 +103,7 @@ const formatPendingPrimaryActionLabel = (
 };
 
 const STOP_PENDING_MAX_MS = 10_000;
-// Stop and the action it replaces share a spot. A repeated click should only do the first action.
+// Stop and Send swap places. For this long, a repeat click must not trigger the one that took over.
 const STOP_CLICK_GUARD_MS = 500;
 
 const messageActionPillClassName =
@@ -159,20 +159,13 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  const lastSend = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastSendClickAt = useRef(-Infinity);
   const rememberSend: MouseEventHandler = (event) => {
-    if (event.detail > 0)
-      lastSend.current = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+    if (event.detail > 0) lastSendClickAt.current = event.timeStamp;
   };
   const clickStop: MouseEventHandler = (event) => {
-    const send = lastSend.current;
-    if (
-      send &&
-      event.detail > 0 &&
-      event.timeStamp - send.time < STOP_CLICK_GUARD_MS &&
-      (event.detail > 1 || (event.clientX === send.x && event.clientY === send.y))
-    )
-      return;
+    // Keyboard clicks have no detail and always stop.
+    if (event.detail > 0 && event.timeStamp - lastSendClickAt.current < STOP_CLICK_GUARD_MS) return;
     requestStop(true);
   };
   return [stopPhase, clickStop, rememberSend] as const;
