@@ -30,6 +30,17 @@ export type Logits = {
   readonly span: ArrayLike<number>;
 };
 
+const actionOf = (state: number): Action =>
+  state === 0
+    ? "keep"
+    : state <= 2
+      ? "opener"
+      : state <= 6
+        ? "filler"
+        : state <= 10
+          ? "restart"
+          : "correction";
+
 /** The winning class when its softmax posterior reaches `floor`, else KEEP (0). */
 function winner(logits: ArrayLike<number>, floor: number): number {
   let peak = Number.NEGATIVE_INFINITY;
@@ -367,8 +378,10 @@ export function decodeLine(
     logits.map((row) => Array.from(row.span)),
     settings.minSpanProb,
   );
-  const { actions, restored } = enforce(
+  const actions = states.map(actionOf);
+  const restored = enforce(
     atoms.items.map((atom) => atom.core),
+    actions,
     states,
     terms,
   );
