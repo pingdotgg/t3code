@@ -524,6 +524,13 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     expect(registry.get(sideChats).map((thread) => thread.pendingSubagentRequest)).toEqual([null]);
     expect(registry.get(inputs)).toEqual([]);
+
+    // Mobile offers "Open as thread" from these rows, so a finished reply must reach them.
+    for (const status of ["running", "completed"] as const) {
+      const replying = { ...sideChat, latestRunId: RunId.make("side-run"), status };
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [root, replying] });
+      expect(registry.get(sideChats).map((thread) => thread.latestRun?.status)).toEqual([status]);
+    }
     disposeSideChats();
     disposeNavigation();
     disposeInputs();

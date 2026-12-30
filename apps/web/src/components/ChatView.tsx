@@ -401,6 +401,7 @@ import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { useOpenSideChatAsThread } from "../hooks/useOpenSideChatAsThread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
 import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
@@ -3579,6 +3580,8 @@ export default function ChatView(props: ChatViewProps) {
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
+  const openSideChatAsThreadStable = useStableCallback(useOpenSideChatAsThread(activeThreadRef));
+  const onOpenAsThread = canOperateThread ? openSideChatAsThreadStable : undefined;
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind({
@@ -4112,6 +4115,7 @@ export default function ChatView(props: ChatViewProps) {
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
+      onOpenAsThread={onOpenAsThread}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -4988,6 +4992,7 @@ export default function ChatView(props: ChatViewProps) {
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}
+          onOpenAsThread={onOpenAsThread}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
               useRightPanelStore

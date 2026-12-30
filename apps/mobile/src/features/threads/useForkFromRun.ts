@@ -17,7 +17,15 @@ export function useForkFromRun(environmentId: EnvironmentId, sourceTitle: string
   const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, "fork from response");
   const selectDetail = useSelectWorkspaceDetail();
   const [busy, setBusy] = useState(false);
-  const fork = ({ sourceThreadId, runId }: { sourceThreadId: ThreadId; runId: RunId }) => {
+  const fork = ({
+    sourceThreadId,
+    runId,
+    title,
+  }: {
+    sourceThreadId: ThreadId;
+    runId: RunId;
+    title?: string;
+  }) => {
     if (busy) return;
     const targetThreadId = ThreadId.make(uuidv4());
     const stillOnSourcePage = watchShownPage();
@@ -29,7 +37,7 @@ export function useForkFromRun(environmentId: EnvironmentId, sourceTitle: string
         sourceThreadId,
         targetThreadId,
         runId,
-        title: gt`${{ title: sourceTitle }} fork`,
+        title: title ?? gt`${{ title: sourceTitle }} fork`,
         creationSource: "mobile",
       },
     })

@@ -123,14 +123,22 @@ function ForkButtonAction(props: {
 export function useForkFromRun(threadRef: ScopedThreadRef) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [busy, setBusy] = useState(false);
-  const fork = async ({ sourceThreadId, runId }: { sourceThreadId: ThreadId; runId: RunId }) => {
+  const fork = async ({
+    sourceThreadId,
+    runId,
+    title: givenTitle,
+  }: {
+    sourceThreadId: ThreadId;
+    runId: RunId;
+    title?: string;
+  }) => {
     if (busy) return;
     const { environmentId } = threadRef;
     const targetThreadId = ThreadId.make(randomUUID());
     const sourceTitle =
       appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.title ??
       mNow(msg("Thread"));
-    const title = mNow(msg`${{ title: sourceTitle }} fork`);
+    const title = givenTitle ?? mNow(msg`${{ title: sourceTitle }} fork`);
     setBusy(true);
     impactHaptic();
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
