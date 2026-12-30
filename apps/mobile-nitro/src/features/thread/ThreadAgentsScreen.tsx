@@ -3,8 +3,9 @@ import {
   threadToolSections,
 } from "@t3tools/client-runtime/state/thread-loaded-tools";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
@@ -52,6 +53,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -483,12 +485,14 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
-  const toolsResult = useAtomValue(
-    serverEnvironment.toolsList({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    }),
-  );
+  const toolsAtom = serverEnvironment.toolsList({
+    environmentId: threadRef.environmentId,
+    input: { threadId: threadRef.threadId },
+  });
+  const toolsResult = useAtomValue(toolsAtom);
+  const refreshTools = useAtomRefresh(toolsAtom);
+  const toolsError =
+    toolsResult._tag === "Failure" ? atomCommandFailureMessage(toolsResult, m) : null;
   const tools = deriveThreadLoadedTools(
     AsyncResult.getOrElse(toolsResult, () => null),
     parentShell?.providerInstanceId ?? null,
@@ -631,7 +635,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 && toolSections.length === 0 ? (
+        {sections.length === 0 && toolSections.length === 0 && toolsError === null ? (
           <Text
             key="empty"
             fontSize={14}
@@ -688,6 +692,27 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             });
           })
         )}
+        {toolsError !== null ? (
+          <View
+            key="tools-error"
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              paddingTop: SECTION_GAP,
+            }}
+          >
+            <Text layout={{ flex: 1 }} fontSize={14} color={theme.muted} numberOfLines={0}>
+              {toolsError}
+            </Text>
+            <Button
+              label={m(msg("Retry"))}
+              compact
+              disabled={toolsResult.waiting}
+              onPress={refreshTools}
+            />
+          </View>
+        ) : null}
         {toolSections.map(({ key, title, rows }) => (
           <View key={key} layout={{ paddingTop: SECTION_GAP }}>
             <TreeCard>

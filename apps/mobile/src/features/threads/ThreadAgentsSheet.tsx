@@ -44,12 +44,14 @@ import { AppBar } from "../../components/ui/AppBar";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
+import { useEnvironmentQuery } from "../../state/query";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -332,14 +334,14 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const allProjects = useProjects();
 
   const providerLookup = buildSubagentProviderLookup(serverConfig);
-  const toolsResult = useAtomValue(
+  const toolsQuery = useEnvironmentQuery(
     serverEnvironment.toolsList({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
     }),
   );
   const tools = deriveThreadLoadedTools(
-    AsyncResult.getOrElse(toolsResult, () => null),
+    toolsQuery.data,
     parentShell?.providerInstanceId ?? null,
     partitionProjectionSubagents(subagentsSource).eligible,
   );
@@ -456,6 +458,19 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       data={listItems}
       ListFooterComponent={
         <View>
+          {toolsQuery.error !== null ? (
+            <View className="mt-4 flex-row items-center gap-3">
+              <Text accessibilityRole="alert" className="flex-1 text-sm text-foreground-muted">
+                {toolsQuery.error}
+              </Text>
+              <Button
+                label={gt`Retry`}
+                size="compact"
+                disabled={toolsQuery.isPending}
+                onPress={toolsQuery.refresh}
+              />
+            </View>
+          ) : null}
           {toolSections.map(({ key, title, rows }) => (
             <View
               key={key}
@@ -488,7 +503,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         </View>
       }
       ListEmptyComponent={
-        toolSections.length ? null : (
+        toolSections.length || toolsQuery.error !== null ? null : (
           <Text className="pt-6 text-center text-sm text-foreground-muted">
             <T>No agents yet</T>
           </Text>

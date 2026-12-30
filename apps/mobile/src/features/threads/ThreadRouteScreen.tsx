@@ -1589,6 +1589,7 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
+  const closeInspectorSheet = use(InspectorSheetContext);
   const activityItems: AppBarMenuItem[] = [];
   if (selectedThread !== null) {
     activityItems.push({
@@ -1597,10 +1598,13 @@ function ThreadRouteContent(
       icon: "person.2",
       onPress: props.inspectorPresentation
         ? () => {
-            navigation.navigate("ThreadAgents", {
-              environmentId: selectedThread.environmentId,
-              threadId: selectedThread.id,
-            });
+            const openAgents = () =>
+              navigation.navigate("ThreadAgents", {
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+              });
+            if (closeInspectorSheet === null) openAgents();
+            else closeInspectorSheet(openAgents);
           }
         : handleOpenAgentsInspector,
     });
