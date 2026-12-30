@@ -69,3 +69,47 @@ function captureUntilRelease(target: Element, pressId: number, moveId: number) {
   doc.addEventListener("pointerup", release, { capture: true });
   doc.addEventListener("pointercancel", release, { capture: true });
 }
+
+/**
+ * Mouse-down handler for a text field in the title bar: a click puts the caret where it was pressed.
+ * In macOS fullscreen on a display above the main one, Electron follows a press near the window's
+ * top edge with one false move far away, which selects text as a drag would, even when canceled.
+ */
+export function keepCaretAtPress(event: {
+  readonly button: number;
+  readonly detail: number;
+  readonly shiftKey: boolean;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly currentTarget: HTMLInputElement;
+}) {
+  if (event.button !== 0 || event.detail !== 1 || event.shiftKey) return;
+  const { clientX, clientY, currentTarget: field } = event;
+  const doc = field.ownerDocument;
+  const caret = doc.caretPositionFromPoint?.(clientX, clientY);
+  if (caret?.offsetNode !== field) return;
+  const { offset } = caret;
+  const { scrollLeft } = field;
+  const press = new AbortController();
+  doc.addEventListener(
+    "mousemove",
+    (move) => {
+      if (move.target === field) return;
+      // Pressed on selected text, the false move would start dragging it. A real drag starts inside.
+      field.addEventListener("dragstart", (drag) => drag.preventDefault(), {
+        signal: press.signal,
+      });
+    },
+    { capture: true, once: true, signal: press.signal },
+  );
+  doc.addEventListener(
+    "mouseup",
+    (release) => {
+      press.abort();
+      if (release.clientX !== clientX || release.clientY !== clientY) return;
+      field.setSelectionRange(offset, offset);
+      field.scrollLeft = scrollLeft;
+    },
+    { capture: true, once: true },
+  );
+}

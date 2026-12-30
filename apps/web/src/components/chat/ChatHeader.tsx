@@ -48,6 +48,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { observeResize } from "~/lib/observeResize";
+import { keepCaretAtPress } from "~/lib/pressPointer";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -426,6 +427,7 @@ export const ChatHeader = memo(function ChatHeader({
                 commitRename(event.currentTarget.value);
               }}
               onFocus={(event) => event.currentTarget.select()}
+              onMouseDown={keepCaretAtPress}
               onKeyDown={handleRenameKeyDown}
             />
           ) : isServerThread ? (

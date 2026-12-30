@@ -29,6 +29,7 @@ import { useLocation } from "@tanstack/react-router";
 import { type ElementType, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { keepCaretAtPress } from "~/lib/pressPointer";
 import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useProjectIconFallbacks } from "~/state/projects";
@@ -151,6 +152,7 @@ export function PullRequestSearchInput({
         type="text"
         role="searchbox"
         value={draft ?? value}
+        onMouseDown={keepCaretAtPress}
         onFocus={() => setDraft(value)}
         onBlur={() => setDraft(null)}
         onChange={(event) => {
