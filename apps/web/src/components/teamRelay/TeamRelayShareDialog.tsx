@@ -167,9 +167,10 @@ function TeamRelayShareDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              People you share with see this thread in Ping and act only within their level. This
-              server checks the level on every action. Shared threads are stored on the relay, so
-              your org&apos;s retention and legal holds cover them.
+              People you share with find this thread under Shared threads in their Threads list,
+              with its earlier messages, and act only within their level. This server checks the
+              level on every action. Shared threads are stored on the relay, so your org&apos;s
+              retention and legal holds cover them.
             </T>
           </DialogDescription>
         </DialogHeader>

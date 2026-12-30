@@ -171,6 +171,12 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
+import {
+  SharedThreadListRow,
+  sharedThreadRowsEqual,
+  useSharedThreadList,
+  type SharedThreadListRowData,
+} from "../sharedThread/SharedThreadListRow.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -215,7 +221,7 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "shared" | "working" | "snoozed" | "settled";
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -269,12 +275,14 @@ type Rows = {
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
+  sharedThread: SharedThreadListRowData;
   empty: { readonly title: string; readonly detail: string };
 };
 
 const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
+  shared: "threadListSharedShelfExpanded",
   working: "threadListWorkingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
@@ -320,6 +328,7 @@ const chatRenderers: ListRenderers<Rows> = {
       sidebarPane={item.data.sidebarPane}
     />
   ),
+  sharedThread: ({ item }) => <SharedThreadListRow {...item.data} />,
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
 };
 
@@ -382,6 +391,7 @@ function measureChatRows(
     projectFolderMore: measured("projectFolderMore"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
+    sharedThread: measured("sharedThread"),
   };
   function subscribe() {
     const unsubscribe = rows.subscribe(schedule);
@@ -450,6 +460,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
+  sharedThread: (left, right) => sharedThreadRowsEqual(left.data, right.data),
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
 };
@@ -1514,7 +1525,13 @@ function ChatsContent() {
     [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
   );
 
+  const sharedThreads = useSharedThreadList({
+    query: searchQuery,
+    filtered: environmentFilter !== "all" || projectScope !== null || statusFilter !== "all",
+  });
+  const sharedShelfExpanded = preferences.threadListSharedShelfExpanded;
   const hasAnyThreads =
+    sharedThreads.rows.length > 0 ||
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
@@ -1550,6 +1567,32 @@ function ChatsContent() {
             },
           ]
         : [];
+    const sharedRows: ListItem<Rows>[] = [];
+    if (sharedThreads.environmentId !== null && sharedThreads.rows.length > 0) {
+      const { environmentId } = sharedThreads;
+      const open = searching || sharedShelfExpanded;
+      sharedRows.push({
+        type: "shelf",
+        key: "shared-shelf",
+        data: {
+          kind: "shared",
+          count: sharedThreads.rows.length,
+          expanded: open,
+          onToggle: () => {
+            if (!searching) toggleShelf("shared");
+          },
+          sidebarPane: inSidebar,
+        },
+      });
+      for (const row of sharedThreads.rows) {
+        if (!open && !row.unread) continue;
+        sharedRows.push({
+          type: "sharedThread",
+          key: `shared:${row.key}`,
+          data: { row, environmentId, sidebarPane: inSidebar },
+        });
+      }
+    }
     const listRows: ListItem<Rows>[] = [];
     let includesThread = false;
     for (const entry of items) {
@@ -1661,7 +1704,7 @@ function ChatsContent() {
         });
       }
     }
-    if (listRows.length === 0)
+    if (listRows.length === 0 && !(searching && sharedRows.length > 0))
       listRows.push({
         type: "empty",
         key: "empty",
@@ -1679,13 +1722,18 @@ function ChatsContent() {
         },
       });
     }
-    const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      const firstShelf = listRows.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
-        next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
+        listRows.splice(firstShelf, 0, {
+          type: "shelfGap",
+          key: "shelf-gap",
+          height: gap,
+          data: null,
+        });
       }
     }
+    const next: ListItem<Rows>[] = [...chips, ...sharedRows, ...listRows];
     if (Platform.OS === "android") {
       next.unshift({ type: "shelfGap", key: "top", height: ANDROID_TOP_ROW_HEIGHT, data: null });
     }
@@ -1711,6 +1759,9 @@ function ChatsContent() {
   }, [
     focused,
     hasAnyThreads,
+    sharedThreads,
+    sharedShelfExpanded,
+    searching,
     environmentCount,
     rowChipsKey,
     rowChips,

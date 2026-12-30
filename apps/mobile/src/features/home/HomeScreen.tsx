@@ -138,6 +138,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { SharedThreadsSection, useSharedThreadList } from "../sharedThread/SharedThreadsSection";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
@@ -226,11 +227,11 @@ const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
 function createListScrollAnchor() {
   let anchor: { readonly key: string; readonly viewOffset: number } | null = null;
   return {
-    record: (state: LegendListState | undefined) => {
+    record: (state: LegendListState | undefined, headerHeight: number) => {
       const row = state?.data[state.start] as { readonly key: string } | undefined;
       if (!state || !row) return;
-      // Row positions exclude the list header (the spacer below); the scroll offset includes it.
-      const top = state.positionAtIndex(state.start) + ANDROID_LIST_TOP_SPACER_HEIGHT;
+      // Row positions exclude the list header; the scroll offset includes it.
+      const top = state.positionAtIndex(state.start) + headerHeight;
       anchor = { key: row.key, viewOffset: top - state.scroll };
     },
     resolve: (rows: ReadonlyArray<{ readonly key: string }>): ListScrollTarget | undefined => {
@@ -278,6 +279,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
+  const headerHeightRef = useRef(ANDROID_LIST_TOP_SPACER_HEIGHT);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
@@ -386,7 +388,9 @@ export function HomeScreen(props: HomeScreenProps) {
         "threads",
         Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
       );
-      if (Platform.OS === "android") scrollAnchor.record(listRef.current?.getState());
+      if (Platform.OS === "android") {
+        scrollAnchor.record(listRef.current?.getState(), headerHeightRef.current);
+      }
     }
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
@@ -629,7 +633,16 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const sharedThreads = useSharedThreadList({
+    query: props.searchQuery,
+    filtered:
+      props.selectedEnvironmentId !== null ||
+      scopedProjectGroup !== null ||
+      props.selectedStatusGroup !== null,
+  });
+  const hasSharedThreads = sharedThreads.rows.length > 0;
   const hasAnyThreads =
+    hasSharedThreads ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
@@ -645,7 +658,8 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted =
+    hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0 || hasSharedThreads);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -1055,7 +1069,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const topSpacer = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
   const listHeader = (
-    <>
+    <View
+      onLayout={(event) => {
+        headerHeightRef.current = event.nativeEvent.layout.height;
+      }}
+    >
       {topSpacer}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
@@ -1086,7 +1104,12 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-    </>
+      <SharedThreadsSection
+        list={sharedThreads}
+        searching={hasSearchQuery}
+        pane={sidebarSurface ? "sidebar" : "screen"}
+      />
+    </View>
   );
 
   const listEmpty =
@@ -1102,7 +1125,7 @@ export function HomeScreen(props: HomeScreenProps) {
         detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}". Change the search to try again.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
-    ) : hasSearchQuery ? (
+    ) : hasSearchQuery && hasSharedThreads ? null : hasSearchQuery ? (
       <EmptyState
         title={gt`No results`}
         detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
@@ -1134,7 +1157,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && threadListItems.length === 0 && !hasSharedThreads) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">

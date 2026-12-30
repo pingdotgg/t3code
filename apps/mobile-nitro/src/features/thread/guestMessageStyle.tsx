@@ -1,5 +1,7 @@
+import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 // Web's 14% fuchsia mix over the bubble color, without needing a per-theme token.
@@ -7,9 +9,13 @@ const GUEST_TINT_COLOR = "rgba(217, 70, 239, 0.14)";
 const GUEST_PENDING_BORDER_LIGHT = "rgba(217, 70, 239, 0.5)";
 const GUEST_PENDING_BORDER_DARK = "rgba(240, 171, 252, 0.4)";
 
-/** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
-export function GuestMessageName(props: { readonly name: string }) {
+/**
+ * The guest's name above their message, where "Sent by T3 Code" sits for server messages. A
+ * comment on a shared thread names its author too, and says the agent didn't get it.
+ */
+export function GuestMessageName(props: { readonly name: string; readonly comment?: boolean }) {
   const theme = useTheme();
+  const m = useMessages();
   return (
     <Text
       fontSize={11}
@@ -19,7 +25,7 @@ export function GuestMessageName(props: { readonly name: string }) {
       iosRenderer="label"
       layout={{ marginRight: 4 }}
     >
-      {props.name}
+      {props.comment ? m(msg`${{ name: props.name }} · Comment`) : props.name}
     </Text>
   );
 }

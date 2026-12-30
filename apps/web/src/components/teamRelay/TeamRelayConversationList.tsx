@@ -84,7 +84,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * Channels, DMs, shared threads and confidential DMs; unread is bold, and only mentions and DMs
+ * Channels, DMs and confidential DMs; unread is bold, and only mentions and DMs
  * show a count. It lives in the main sidebar in Messaging mode: Messaging has one rail.
  */
 export function TeamRelayConversationList({
@@ -135,7 +135,6 @@ export function TeamRelayConversationList({
   const sections = [
     { id: "channels", title: gt`Channels`, kinds: ["public", "private"], add: "create" as const },
     { id: "dms", title: gt`Direct messages`, kinds: ["dm"], add: "dm" as const },
-    { id: "threads", title: gt`Shared threads`, kinds: ["t3_thread"], add: null },
   ] as const;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const toggleSection = (id: string) =>
@@ -184,7 +183,7 @@ export function TeamRelayConversationList({
         const channels = visible.filter((channel) =>
           (section.kinds as ReadonlyArray<string>).includes(channel.kind),
         );
-        if (channels.length === 0 && (section.add === null || needle !== "")) return null;
+        if (channels.length === 0 && needle !== "") return null;
         const open = needle !== "" || !collapsed.has(section.id);
         const rows = channels
           .map((channel) => {

@@ -36,6 +36,7 @@ import { Route as ChatPingIndexRouteImport } from './routes/_chat.ping.index'
 import { Route as ChatBotsIndexRouteImport } from './routes/_chat.bots.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatXSplatRouteImport } from './routes/_chat.x.$'
+import { Route as ChatSharedGroupIdRouteImport } from './routes/_chat.shared.$groupId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
 import { Route as ChatSettingsToolsRouteImport } from './routes/_chat.settings.tools'
@@ -215,6 +216,11 @@ const ThreadsEnvironmentIdThreadIdRoute =
 const ChatXSplatRoute = ChatXSplatRouteImport.update({
   id: '/x/$',
   path: '/x/$',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatSharedGroupIdRoute = ChatSharedGroupIdRouteImport.update({
+  id: '/shared/$groupId',
+  path: '/shared/$groupId',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSettingsWorktreesRoute = ChatSettingsWorktreesRouteImport.update({
@@ -518,6 +524,7 @@ export interface FileRoutesByFullPath {
   '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
+  '/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/x/$': typeof ChatXSplatRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/bots/': typeof ChatBotsIndexRoute
@@ -589,6 +596,7 @@ export interface FileRoutesByTo {
   '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
+  '/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/x/$': typeof ChatXSplatRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/bots': typeof ChatBotsIndexRoute
@@ -664,6 +672,7 @@ export interface FileRoutesById {
   '/_chat/settings/tools': typeof ChatSettingsToolsRoute
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
+  '/_chat/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/_chat/x/$': typeof ChatXSplatRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/bots/': typeof ChatBotsIndexRoute
@@ -739,6 +748,7 @@ export interface FileRouteTypes {
     | '/settings/tools'
     | '/settings/voice'
     | '/settings/worktrees'
+    | '/shared/$groupId'
     | '/x/$'
     | '/threads/$environmentId/$threadId'
     | '/bots/'
@@ -810,6 +820,7 @@ export interface FileRouteTypes {
     | '/settings/tools'
     | '/settings/voice'
     | '/settings/worktrees'
+    | '/shared/$groupId'
     | '/x/$'
     | '/threads/$environmentId/$threadId'
     | '/bots'
@@ -884,6 +895,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/tools'
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
+    | '/_chat/shared/$groupId'
     | '/_chat/x/$'
     | '/threads/$environmentId/$threadId'
     | '/_chat/bots/'
@@ -1096,6 +1108,13 @@ declare module '@tanstack/react-router' {
       path: '/x/$'
       fullPath: '/x/$'
       preLoaderRoute: typeof ChatXSplatRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/shared/$groupId': {
+      id: '/_chat/shared/$groupId'
+      path: '/shared/$groupId'
+      fullPath: '/shared/$groupId'
+      preLoaderRoute: typeof ChatSharedGroupIdRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/settings/worktrees': {
@@ -1570,6 +1589,7 @@ interface ChatRouteChildren {
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
+  ChatSharedGroupIdRoute: typeof ChatSharedGroupIdRoute
   ChatXSplatRoute: typeof ChatXSplatRoute
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
@@ -1590,6 +1610,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
+  ChatSharedGroupIdRoute: ChatSharedGroupIdRoute,
   ChatXSplatRoute: ChatXSplatRoute,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,

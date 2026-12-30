@@ -34,11 +34,11 @@ The relay decides what you may do. Guests, for example, can only message the peo
 Choose **Share in Ping** from a thread's menu or the command palette. Share with a person, a user group or a channel at one of four levels:
 
 - **View**: read the thread as it runs.
-- **Comment**: also post in the shared thread.
+- **Comment**: also write comments for the people in the thread. The agent doesn't see them.
 - **Prompt**: also send prompts to the agent and stop a run.
 - **Full**: also answer approvals. They act as you in that thread, so give it sparingly.
 
-Your org caps the level each role can receive. Change a level or **Revoke** a share from the same dialog at any time. People you share with find the thread under **Shared threads** in Ping. Your server checks each person's level on every action it receives, so a refused action is reported back in the thread.
+Your org caps the level each role can receive. Change a level or **Revoke** a share from the same dialog at any time. People you share with find the thread under **Shared threads** in their Threads list, on web, desktop and mobile. It opens like any other thread, with the conversation so far. If a thread shared earlier opens empty, share it again. Your server checks each person's level on every action it receives, so a refused action is reported back in the thread.
 
 Shared threads are stored on the relay, so your org's retention and legal holds cover them. You pick from the people, groups and channels you may share with: guests only if they share a channel with you, and channels only ones you can see.
 
@@ -133,7 +133,7 @@ Run `trucode bot-connect slack BOT_ID --clear` or `trucode bot-connect gmail BOT
 
 ## Where it works
 
-Sharing and Ping settings are on web and desktop. The mobile app has your conversations, bots, threads and computers.
+Sharing and Ping settings are on web and desktop. The mobile app has your conversations, bots, computers, and threads, including the ones shared with you.
 
 ### On your phone
 

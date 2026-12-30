@@ -64,7 +64,23 @@ interface PendingConversation {
 }
 
 /** Opens a conversation, scrolled to (or into the thread of) one message. */
-function openMessagingConversation(router: AnyRouter, key: string, messageId: string) {
+function openMessagingConversation(
+  router: AnyRouter,
+  overview: TeamRelayChatOverview,
+  key: string,
+  messageId: string,
+) {
+  const conversation = parseConversationKey(key);
+  if (
+    conversation?._tag === "group" &&
+    overview.channels.some(
+      (channel) => channel.groupId === conversation.groupId && channel.kind === "t3_thread",
+    )
+  ) {
+    syncSidebarModeForSection("code");
+    void router.navigate({ to: "/shared/$groupId", params: { groupId: conversation.groupId } });
+    return;
+  }
   syncSidebarModeForSection("messaging");
   void router.navigate({ to: "/ping/chat", search: { c: key, m: messageId } });
 }
@@ -226,12 +242,13 @@ export function startMessagingNotifications(
   };
 
   const present = (key: string, message: TeamRelayChatMessage) => {
-    if (overview === null) return;
+    const current = overview;
+    if (current === null) return;
     const settings = getSettings();
     const mode = settings.notificationMode;
     if (hasNotificationSound(mode)) deps.playSound();
     const count = (pending.get(key)?.count ?? 0) + 1;
-    const { title, body } = messagingNotificationContent(overview, key, message, count);
+    const { title, body } = messagingNotificationContent(current, key, message, count);
     const focused = document.visibilityState === "visible" && document.hasFocus();
     if (focused && settings.inAppNotificationsEnabled) {
       const toastId = deps.toast.add({
@@ -246,7 +263,7 @@ export function startMessagingNotifications(
           children: m(msg({ context: "open a Messaging conversation" })`Open`),
           onClick: () => {
             deps.toast.close(toastId);
-            openMessagingConversation(router, key, message.id);
+            openMessagingConversation(router, current, key, message.id);
           },
         },
       });
@@ -275,7 +292,7 @@ export function startMessagingNotifications(
         pending.delete(key);
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openMessagingConversation(router, key, message.id);
+        openMessagingConversation(router, current, key, message.id);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.

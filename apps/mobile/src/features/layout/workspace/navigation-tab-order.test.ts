@@ -80,7 +80,11 @@ describe("workspace places", () => {
   });
 
   it("counts mentions once and ignores hidden and empty badges", () => {
-    const messaging = pingUnreadCount([{ unreadCount: 3, mentionCount: 2 }, { mentionCount: 1 }]);
+    const messaging = pingUnreadCount([
+      { kind: "public", unreadCount: 3, mentionCount: 2 },
+      { kind: "dm", mentionCount: 1 },
+      { kind: "t3_thread", unreadCount: 5 },
+    ]);
     expect(
       workspaceBadges(workspacePlaces(enabledNavigationTabs()), { threads: 2, messaging, bots: 0 }),
     ).toEqual({ badges: { threads: 2, messaging: 4 }, total: 6 });

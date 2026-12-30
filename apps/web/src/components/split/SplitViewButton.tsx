@@ -1,4 +1,5 @@
 import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { sharedThreadRows } from "@t3tools/client-runtime/state/team-relay-shared-threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { T, useGT, useMessages } from "gt-react";
 import { Columns2Icon } from "lucide-react";
@@ -188,8 +189,21 @@ export function SplitViewButton(props: {
 
     if (relayEnvId !== null && overview.data !== null) {
       const data = overview.data;
+      for (const row of sharedThreadRows(data)) {
+        const target: PaneTarget = {
+          kind: "shared-thread",
+          environmentId: relayEnvId,
+          groupId: row.groupId,
+        };
+        const key = paneTargetKey(target);
+        if (shownTargetKeys.has(key)) continue;
+        const subtitle =
+          row.sharedBy === null ? gt`Shared by you` : gt`Shared by ${{ name: row.sharedBy }}`;
+        if (!matches(row.title, subtitle, "shared")) continue;
+        items.push({ key, target, title: row.title, subtitle, group: gt`Threads` });
+      }
       for (const channel of data.channels) {
-        if (!channel.member || channel.archived) continue;
+        if (!channel.member || channel.archived || channel.kind === "t3_thread") continue;
         const conversationKey = teamRelayConversationKey({
           _tag: "group",
           groupId: channel.groupId,

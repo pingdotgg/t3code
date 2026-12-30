@@ -1,3 +1,5 @@
+import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
+
 import { resolveThreadListRowStatus, type ThreadListRowStatusInput } from "./threadStatus.ts";
 
 export function threadNeedsAttention(
@@ -8,15 +10,20 @@ export function threadNeedsAttention(
   return status === "approval" || status === "failed";
 }
 
+/** Shared threads are left out: they are in the Threads list, not Ping. */
 export function pingUnreadCount(
   channels: readonly {
+    readonly kind: TeamRelayChatChannel["kind"];
     readonly unreadCount?: number | undefined;
     readonly mentionCount?: number | undefined;
   }[],
 ) {
   // A mention can already be included in the conversation's unread count.
   return channels.reduce(
-    (total, channel) => total + Math.max(channel.unreadCount ?? 0, channel.mentionCount ?? 0),
+    (total, channel) =>
+      channel.kind === "t3_thread"
+        ? total
+        : total + Math.max(channel.unreadCount ?? 0, channel.mentionCount ?? 0),
     0,
   );
 }

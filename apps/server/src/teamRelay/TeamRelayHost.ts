@@ -5,6 +5,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -31,7 +32,10 @@ import {
   type TeamRelayThreadSharing,
 } from "@t3tools/contracts/teamRelayChat";
 import { type BotWriteWindowChoice } from "@t3tools/contracts/bots";
-import { type OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -49,7 +53,7 @@ import { openRelayConnection, type RelayConnection } from "./relayConnection.ts"
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 import { isPersonalSlackThreadOrAncestor } from "./personalSlackTaint.ts";
-import { DELETED_TOPIC, HOST_TOPIC } from "./threadInvites.ts";
+import { ACTIVITY_TOPIC, DELETED_TOPIC, HOST_TOPIC, TRANSCRIPT_TOPIC } from "./threadInvites.ts";
 
 export class TeamRelayHost extends Context.Service<
   TeamRelayHost,
@@ -78,7 +82,7 @@ export class TeamRelayHost extends Context.Service<
     ) => Effect.Effect<unknown, TeamRelayError>;
     /** Who answers approvals in bot threads; Team Relay bots set it when they start. */
     readonly setBotThreads: (handler: BotThreadHandler) => Effect.Effect<void>;
-    /** The thread's channel, created and mirrored on first use. */
+    /** The thread's channel, created and mirrored on first use, with what the thread said before. */
     readonly ensureThread: (threadId: ThreadId) => Effect.Effect<string, TeamRelayError>;
     /** The thread's channel id, whether or not it exists yet. */
     readonly groupIdOf: (threadId: ThreadId) => Effect.Effect<string, TeamRelayError>;
@@ -116,6 +120,7 @@ const HOST_KEY_SECRET = "team-relay-host-key";
 const HOST_NAME = "T3 Code";
 /** Mirrored text is capped; collaborators read the rest on the owner's screen. */
 const MIRROR_TEXT_LIMIT = 16 * 1024;
+const TRANSCRIPT_PAGE = 100;
 const HANDLED_LIMIT = 2048;
 const PENDING_LIMIT = 256;
 /** Stored actions from before a session are not asked for again; this covers clock skew. */
@@ -181,6 +186,7 @@ interface HostSession {
   readonly grants: Map<string, Array<NostrEvent>>;
   /** Actions that came before any grant for their sender, by event id. */
   readonly pending: Map<string, NostrEvent>;
+  /** `groupId:messageId` of each message sent; forks repeat their source's message ids. */
   readonly mirrored: Set<string>;
   /** Threads whose deletion this session already announced. */
   readonly deleted: Set<string>;
@@ -201,6 +207,9 @@ const make = Effect.gen(function* () {
   const sharingInFlight = new Map<ThreadId, number>();
   // Outlives sessions: a reconnect inside the skew window redelivers actions already run.
   const handled = new Set<string>();
+  // Shared threads whose earlier messages aren't all sent; a new session picks them up again.
+  const transcriptsDue = new Map<string, ThreadId>();
+  const transcriptLock = yield* Semaphore.make(1);
 
   const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((ms) => Math.floor(ms / 1000)));
   const failed = (detail: string) => () => new TeamRelayError({ reason: "failed", detail });
@@ -230,25 +239,24 @@ const make = Effect.gen(function* () {
     return pubkey;
   });
 
-  const report = Effect.fn("TeamRelayHost.report")(
-    function* (
-      session: HostSession,
-      groupId: string,
-      activity: TeamRelayThreadActivity,
-      topic?: string,
-    ) {
-      const key = yield* hostKey;
-      yield* session.connection.publish(
-        signEvent(key, {
-          kind: KIND.threadActivity,
-          created_at: yield* nowSeconds,
-          tags: [["h", groupId], ...(topic === undefined ? [] : [["t", topic]])],
-          content: encodeActivity(activity),
-        }),
-      );
-    },
-    (effect) => Effect.ignore(effect),
-  );
+  const publishActivity = Effect.fn("TeamRelayHost.publishActivity")(function* (
+    session: HostSession,
+    groupId: string,
+    activity: TeamRelayThreadActivity,
+    options: { readonly topics?: ReadonlyArray<string>; readonly at?: number } = {},
+  ) {
+    const { topics = [ACTIVITY_TOPIC], at = yield* nowSeconds } = options;
+    yield* session.connection.publish(
+      signEvent(yield* hostKey, {
+        kind: KIND.threadActivity,
+        created_at: at,
+        tags: [["h", groupId], ...topics.map((topic) => ["t", topic])],
+        content: encodeActivity(activity),
+      }),
+    );
+  });
+  const report = (...args: Parameters<typeof publishActivity>) =>
+    publishActivity(...args).pipe(Effect.ignore);
 
   const commandId = (label: string) =>
     CommandId.make(`server:team-relay:${label}:${bytesToHex(randomBytes(12))}`);
@@ -469,24 +477,30 @@ const make = Effect.gen(function* () {
           )
           .pipe(Scope.provide(session.scope));
 
+  const mirroredMessage = (
+    message: Pick<OrchestrationV2ConversationMessage, "id" | "role" | "text">,
+  ): TeamRelayThreadActivity => ({
+    _tag: "message",
+    messageId: message.id,
+    role: message.role,
+    text: message.text.slice(0, MIRROR_TEXT_LIMIT),
+    truncated: message.text.length > MIRROR_TEXT_LIMIT,
+  });
+
   /** The parts of a thread collaborators see: finished messages, run states and requests. */
   const mirrorOf = (
     session: HostSession,
+    groupId: string,
     stored: OrchestrationV2StoredEvent,
   ): TeamRelayThreadActivity | null => {
     const event = stored.event;
     switch (event.type) {
       case "message.updated": {
         const message = event.payload;
-        if (message.streaming || session.mirrored.has(message.id)) return null;
-        session.mirrored.add(message.id);
-        return {
-          _tag: "message",
-          messageId: message.id,
-          role: message.role,
-          text: message.text.slice(0, MIRROR_TEXT_LIMIT),
-          truncated: message.text.length > MIRROR_TEXT_LIMIT,
-        };
+        const sent = `${groupId}:${message.id}`;
+        if (message.streaming || session.mirrored.has(sent)) return null;
+        session.mirrored.add(sent);
+        return mirroredMessage(message);
       }
       case "run.updated":
         return { _tag: "run", runId: event.payload.id, status: event.payload.status };
@@ -506,7 +520,7 @@ const make = Effect.gen(function* () {
     function* (session: HostSession, groupId: string, threadId: ThreadId) {
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
       yield* orchestrator.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
-        Stream.map((stored) => mirrorOf(session, stored)),
+        Stream.map((stored) => mirrorOf(session, groupId, stored)),
         Stream.filter((activity): activity is TeamRelayThreadActivity => activity !== null),
         Stream.runForEach((activity) => report(session, groupId, activity)),
       );
@@ -515,6 +529,86 @@ const make = Effect.gen(function* () {
   );
   const mirror = (session: HostSession, groupId: string, threadId: ThreadId) =>
     mirrorThread(session, groupId, threadId).pipe(Effect.forkIn(session.scope), Effect.asVoid);
+
+  /**
+   * Sends what a thread said before it was shared, newest first so a long one is readable at once,
+   * each message at its own time. The relay remembers a finished transcript; an unfinished one may
+   * repeat a message, which readers drop by its id.
+   */
+  const sendTranscript = Effect.fn("TeamRelayHost.sendTranscript")(
+    function* (session: HostSession, groupId: string, threadId: ThreadId) {
+      const finished = yield* session.connection.query([
+        {
+          kinds: [KIND.threadActivity],
+          "#h": [groupId],
+          "#t": [TRANSCRIPT_TOPIC],
+          limit: 1,
+        },
+      ]);
+      const now = yield* nowSeconds;
+      let before = Number.POSITIVE_INFINITY;
+      // Strictly older than the message after it: readers order by time alone.
+      let next = now + 1;
+      while (finished.length === 0) {
+        const page = yield* orchestrator.getTimelinePage(threadId, {
+          view: "messages",
+          beforePosition: before,
+          limit: TRANSCRIPT_PAGE,
+        });
+        for (const { item } of page.items.toReversed()) {
+          if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+          if (item.type === "assistant_message" && item.streaming) continue;
+          if (item.text.trim() === "") continue;
+          next = Math.min(
+            next - 1,
+            Math.floor(DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) / 1000),
+          );
+          const sent = `${groupId}:${item.messageId}`;
+          if (session.mirrored.has(sent)) continue;
+          session.mirrored.add(sent);
+          yield* publishActivity(
+            session,
+            groupId,
+            mirroredMessage({
+              id: item.messageId,
+              role: item.type === "user_message" ? "user" : "assistant",
+              text: item.text,
+            }),
+            { at: next },
+          );
+        }
+        const first = page.items[0];
+        if (!page.hasEarlier || first === undefined) {
+          yield* publishActivity(
+            session,
+            groupId,
+            { _tag: "host", status: "online", until: now + HEARTBEAT_VALID_SECONDS },
+            { topics: [HOST_TOPIC, TRANSCRIPT_TOPIC] },
+          );
+          break;
+        }
+        before = first.position;
+      }
+      transcriptsDue.delete(groupId);
+    },
+    (effect) =>
+      effect.pipe(
+        transcriptLock.withPermits(1),
+        Effect.catch((error) =>
+          Effect.logWarning("team relay: a shared thread's earlier messages were not all sent", {
+            error,
+          }),
+        ),
+      ),
+  );
+  const transcript = (session: HostSession, groupId: string, threadId: ThreadId) =>
+    Effect.suspend(() => {
+      transcriptsDue.set(groupId, threadId);
+      return sendTranscript(session, groupId, threadId).pipe(
+        Effect.forkIn(session.scope),
+        Effect.asVoid,
+      );
+    });
 
   /**
    * Tells collaborators this host is up, per shared thread; a deleted thread gets one `deleted`
@@ -530,14 +624,19 @@ const make = Effect.gen(function* () {
       if (shell === undefined) continue;
       if (shell === null) {
         session.deleted.add(groupId);
-        yield* report(session, groupId, { _tag: "host", status: "deleted" }, DELETED_TOPIC);
+        yield* report(
+          session,
+          groupId,
+          { _tag: "host", status: "deleted" },
+          { topics: [DELETED_TOPIC] },
+        );
         continue;
       }
       yield* report(
         session,
         groupId,
         { _tag: "host", status: "online", until: now + HEARTBEAT_VALID_SECONDS },
-        HOST_TOPIC,
+        { topics: [HOST_TOPIC] },
       );
     }
   });
@@ -589,6 +688,8 @@ const make = Effect.gen(function* () {
         yield* resubscribe(created);
         for (const [groupId, threadId] of created.threads)
           yield* mirror(created, groupId, threadId);
+        for (const [groupId, threadId] of transcriptsDue)
+          yield* sendTranscript(created, groupId, threadId).pipe(Effect.forkIn(scope));
         yield* heartbeat(created).pipe(
           Effect.repeat(Schedule.spaced(HEARTBEAT_INTERVAL)),
           Effect.forkScoped,
@@ -669,11 +770,20 @@ const make = Effect.gen(function* () {
           s,
           groupId,
           { _tag: "host", status: "online", until: (yield* nowSeconds) + HEARTBEAT_VALID_SECONDS },
-          HOST_TOPIC,
+          { topics: [HOST_TOPIC] },
         );
         return groupId;
       }),
     );
+  });
+
+  /** For people it's shared with, not bot threads: those open with the conversation they serve. */
+  const shareTranscript = Effect.fn("TeamRelayHost.shareTranscript")(function* (
+    threadId: ThreadId,
+    groupId: string,
+  ) {
+    if (botThreads !== null && (yield* botThreads.state(threadId)) !== undefined) return;
+    yield* transcript(yield* session, groupId, threadId);
   });
 
   const sharing = Effect.fn("TeamRelayHost.sharing")(function* (threadId: ThreadId) {
@@ -770,6 +880,7 @@ const make = Effect.gen(function* () {
               detail: "A thread that has read personal Slack cannot be shared in Ping.",
             });
           }
+          yield* shareTranscript(action.threadId, groupId);
         }),
       );
       return;
@@ -825,7 +936,9 @@ const make = Effect.gen(function* () {
       }),
     ),
     ensureThread: Effect.fn("TeamRelayHost.ensureThreadPublic")(function* (threadId) {
-      return yield* ensureThread(threadId);
+      const groupId = yield* ensureThread(threadId);
+      yield* shareTranscript(threadId, groupId);
+      return groupId;
     }),
     groupIdOf: Effect.fn("TeamRelayHost.groupIdOf")(function* (threadId) {
       return threadGroupId(publicKeyOf(yield* hostKey), threadId);

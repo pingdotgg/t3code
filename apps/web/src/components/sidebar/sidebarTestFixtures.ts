@@ -28,11 +28,14 @@ import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { type ServerConfig } from "@t3tools/contracts/server";
 import { type TeamRelayBot, type TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import {
+  type TeamRelayChatAction,
+  type TeamRelayChatActionResult,
   type TeamRelayChatHistory,
   type TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -257,6 +260,8 @@ export interface SidebarTestRegistryOptions {
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly botsEnabled?: boolean;
   readonly history?: TeamRelayChatHistory;
+  /** Takes the place of the relay for every chat action. */
+  readonly onChatAction?: (action: TeamRelayChatAction) => TeamRelayChatActionResult;
 }
 
 export interface SidebarTestEnvironment extends Disposable {
@@ -454,6 +459,11 @@ export function createSidebarTestRegistry(
     "permissionAtom",
     (() => allowAtom) as never,
   );
+  const { onChatAction } = options;
+  if (onChatAction)
+    overrideProp(stack, teamRelayEnvironment.chatAction, "run", (_registry, { input }) =>
+      Effect.sync(() => onChatAction(input)),
+    );
   overrideProp(stack, botsEnvironment, "list", (() => localBotsAtom) as never);
   overrideProp(stack, serverEnvironment, "scheduledTasksLive", (() => tasksAtom) as never);
   overrideProp(stack, serverEnvironment, "configValueAtom", (() => configAtom) as never);

@@ -376,6 +376,10 @@
       "types": "./src/state/teamRelayPeople.ts",
       "default": "./src/state/teamRelayPeople.ts"
     },
+    "./state/team-relay-shared-threads": {
+      "types": "./src/state/teamRelaySharedThreads.ts",
+      "default": "./src/state/teamRelaySharedThreads.ts"
+    },
     "./state/team-relay-thread-invites": {
       "types": "./src/state/teamRelayThreadInvites.ts",
       "default": "./src/state/teamRelayThreadInvites.ts"

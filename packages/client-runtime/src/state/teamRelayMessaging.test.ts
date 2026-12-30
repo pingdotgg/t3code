@@ -65,6 +65,7 @@ const overview: TeamRelayChatOverview = {
     channel({ groupId: "general", lastActivityAt: 10, unreadCount: 2, mentionCount: 1 }),
     channel({ groupId: "random", lastActivityAt: 20 }),
     channel({ groupId: "dm1", kind: "dm", lastActivityAt: 5 }),
+    channel({ groupId: "shared", kind: "t3_thread", lastActivityAt: 50 }),
   ],
   confidentialPeers: [],
   people: [
@@ -75,7 +76,7 @@ const overview: TeamRelayChatOverview = {
 };
 
 describe("messagingSections", () => {
-  it("groups by kind, newest first, names DMs by the other people, and drops empty sections", () => {
+  it("groups by kind, newest first, names DMs by the other people, and leaves out shared threads and empty sections", () => {
     const sections = messagingSections(overview, { "g:general": 30 });
     expect(sections.map((section) => section.id)).toEqual(["channels", "dms"]);
     expect(sections[0]?.rows.map((row) => row.key)).toEqual(["g:general", "g:random"]);

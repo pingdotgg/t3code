@@ -62,6 +62,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, copyText, showToast } from "../../ui/uikit.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { SharedThreadScreen } from "../sharedThread/SharedThreadScreen.tsx";
 import { FormatRow, TypingStrip } from "./MessagingComposerParts.tsx";
 import { ConversationSettingsPanel, ForwardPickerPanel } from "./MessagingConversationPanels.tsx";
 import {
@@ -94,6 +95,23 @@ export function MessagingConversationScreen() {
       <View layout={{ flex: 1 }}>
         <NavigationBar title={{ text: m(msg("Conversation")) }} />
       </View>
+    );
+  }
+  const sharedThread =
+    conversation._tag === "group"
+      ? overview.channels.find(
+          (channel) => channel.groupId === conversation.groupId && channel.kind === "t3_thread",
+        )
+      : undefined;
+  // Links, notifications and Ping's cards name a shared thread by its conversation too.
+  if (sharedThread !== undefined) {
+    return (
+      <SharedThreadScreen
+        key={sharedThread.groupId}
+        environmentId={params.environmentId}
+        overview={overview}
+        channel={sharedThread}
+      />
     );
   }
   return (

@@ -364,6 +364,8 @@ export const TeamRelayChatChannel = Schema.Struct({
   /** Shared threads only: whether the owner's copy of The Hub is running, and if they deleted it. */
   hostOnline: Schema.optionalKey(Schema.Boolean),
   threadDeleted: Schema.optionalKey(Schema.Boolean),
+  /** Shared threads only: it holds a bot's side of a conversation, and opens from there. */
+  botThread: Schema.optionalKey(Schema.Boolean),
   /** A shared thread this person owns: the thread it mirrors on its host. */
   threadId: Schema.optionalKey(ThreadId),
 });

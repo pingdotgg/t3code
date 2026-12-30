@@ -65,8 +65,6 @@ import {
   type TeamRelayMessageItem,
 } from "./teamRelayChat.logic";
 
-export { TeamRelayActivityRow } from "./TeamRelayMessageParts";
-
 const RELAY_MARKDOWN = { userMessage: true, githubEmoji: true };
 
 /**

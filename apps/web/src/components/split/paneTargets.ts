@@ -39,6 +39,12 @@ export type UtilityPageKind = "pull-requests" | "issues" | "usage" | "workflows"
 export type PaneTarget =
   | { readonly kind: "thread"; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
   | { readonly kind: "draft"; readonly draftId: DraftId }
+  /** A thread shared through Team Relay, read through this person's own environment. */
+  | {
+      readonly kind: "shared-thread";
+      readonly environmentId: EnvironmentId;
+      readonly groupId: string;
+    }
   | {
       readonly kind: "messaging-chat";
       readonly environmentId: EnvironmentId;
@@ -85,6 +91,8 @@ export function paneTargetKey(target: PaneTarget): string {
       return `thread:${target.environmentId}:${target.threadId}`;
     case "draft":
       return `draft:${target.draftId}`;
+    case "shared-thread":
+      return `shared-thread:${target.environmentId}:${target.groupId}`;
     case "messaging-chat":
       return `messaging-chat:${target.environmentId}:${target.conversationKey}`;
     case "messaging-manage":
@@ -125,6 +133,8 @@ export function paneTargetToHref(target: PaneTarget): string {
       return `/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`;
     case "draft":
       return `/draft/${encodeURIComponent(target.draftId)}`;
+    case "shared-thread":
+      return `/shared/${encodeURIComponent(target.groupId)}`;
     case "messaging-chat":
       return target.conversationKey
         ? `/ping/chat?c=${encodeURIComponent(target.conversationKey)}`
@@ -182,6 +192,7 @@ function safeDecode(segment: string): string {
 
 const RESERVED_TOP_LEVEL_SEGMENTS = new Set([
   "draft",
+  "shared",
   "ping",
   "messaging",
   "comms",
@@ -303,6 +314,12 @@ export function hrefToPaneTarget(
     return draftId === "" ? null : { kind: "draft", draftId: draftId as DraftId };
   }
 
+  if (segments.length === 2 && segments[0] === "shared") {
+    const groupId = safeDecode(segments[1]!).trim();
+    if (groupId === "" || defaultEnv === null) return null;
+    return { kind: "shared-thread", environmentId: defaultEnv, groupId };
+  }
+
   if (segments[0] === "settings") {
     const section = segments[1] ? safeDecode(segments[1]) : "general";
     const search = recordFromSearchParams(params);
@@ -358,6 +375,7 @@ export function appSectionForPaneTarget(target: PaneTarget): AppSection {
       return "bots";
     case "thread":
     case "draft":
+    case "shared-thread":
     case "settings":
     case "utility":
       return "code";
@@ -388,6 +406,13 @@ export function isPaneTarget(value: unknown): value is PaneTarget {
       );
     case "draft":
       return typeof candidate.draftId === "string" && candidate.draftId.length > 0;
+    case "shared-thread":
+      return (
+        typeof candidate.environmentId === "string" &&
+        candidate.environmentId.length > 0 &&
+        typeof candidate.groupId === "string" &&
+        candidate.groupId.length > 0
+      );
     case "messaging-chat":
       return (
         typeof candidate.environmentId === "string" && typeof candidate.conversationKey === "string"
@@ -466,6 +491,8 @@ export function paneTargetFallbackTitle(target: PaneTarget, m: M = mSource): str
       return m(msg("Thread"));
     case "draft":
       return m(msg("New thread"));
+    case "shared-thread":
+      return m(msg("Shared thread"));
     case "messaging-chat":
       return target.conversationKey.startsWith("g:")
         ? `#${target.conversationKey.slice(2)}`

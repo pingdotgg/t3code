@@ -1,6 +1,5 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { draftMentions, otherPeople } from "@t3tools/client-runtime/state/team-relay-messaging";
-import { isTimelineActivity } from "@t3tools/client-runtime/state/team-relay-thread-invites";
 import {
   TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayChatChannel,
@@ -10,25 +9,17 @@ import {
   type TeamRelayChatPerson,
   type TeamRelayConversation,
   type TeamRelayReadCursor,
-  type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts/teamRelayChat";
 
 import { randomUUID } from "~/lib/utils";
 
-export type TeamRelayTimelineItem =
-  | {
-      readonly kind: "message";
-      readonly id: string;
-      readonly message: TeamRelayChatMessage;
-      /** Hidden from others by its author. The relay keeps the original for the org's records. */
-      readonly removed: boolean;
-    }
-  | {
-      readonly kind: "activity";
-      readonly id: string;
-      readonly entry: TeamRelayThreadActivityEntry;
-    };
-export type TeamRelayMessageItem = Extract<TeamRelayTimelineItem, { kind: "message" }>;
+/** A message as Ping shows it. */
+export interface TeamRelayMessageItem {
+  readonly id: string;
+  readonly message: TeamRelayChatMessage;
+  /** Hidden from others by its author. The relay keeps the original for the org's records. */
+  readonly removed: boolean;
+}
 
 const PUBKEY = /^[0-9a-f]{64}$/;
 const GROUP_ID = /^[a-z0-9_-]{1,64}$/;
@@ -44,49 +35,35 @@ export function parseConversationKey(key: string | undefined): TeamRelayConversa
 
 /**
  * History pages (any order) plus what arrived live, as one timeline: the live copy of a message
- * wins (it carries edits), a deletion leaves a "removed" marker, and activity is shown once.
+ * wins (it carries edits), and a deletion leaves a "removed" marker.
  */
 export function mergeConversation(
   pages: ReadonlyArray<TeamRelayChatHistory>,
   live: TeamRelayLiveState | null,
-): ReadonlyArray<TeamRelayTimelineItem> {
+): ReadonlyArray<TeamRelayMessageItem> {
   const messages = new Map<string, TeamRelayChatMessage>();
-  const activity = new Map<string, TeamRelayThreadActivityEntry>();
-  for (const page of pages) {
-    for (const message of page.messages) messages.set(message.id, message);
-    for (const entry of page.activity) activity.set(entry.id, entry);
-  }
+  for (const page of pages) for (const message of page.messages) messages.set(message.id, message);
   for (const message of live?.messages ?? []) messages.set(message.id, message);
-  for (const entry of live?.activity ?? []) activity.set(entry.id, entry);
-  const items: TeamRelayTimelineItem[] = [];
-  for (const message of messages.values())
-    items.push({
-      kind: "message",
-      id: message.id,
-      message,
-      removed: live?.deleted.has(message.id) === true,
-    });
-  for (const entry of activity.values())
-    if (isTimelineActivity(entry)) items.push({ kind: "activity", id: entry.id, entry });
+  const items = [...messages.values()].map((message) => ({
+    id: message.id,
+    message,
+    removed: live?.deleted.has(message.id) === true,
+  }));
   return items.toSorted((a, b) => createdAt(a) - createdAt(b) || a.id.localeCompare(b.id));
 }
 
-export const createdAt = (item: TeamRelayTimelineItem) =>
-  item.kind === "message" ? item.message.createdAt : item.entry.createdAt;
+export const createdAt = (item: TeamRelayMessageItem) => item.message.createdAt;
 
 /** The channel stream: thread replies stay in their thread unless sent to the channel too. */
-export function channelTimeline(items: ReadonlyArray<TeamRelayTimelineItem>) {
-  return items.filter(
-    (item) => item.kind !== "message" || !item.message.rootId || item.message.alsoToChannel,
-  );
+export function channelTimeline(items: ReadonlyArray<TeamRelayMessageItem>) {
+  return items.filter((item) => !item.message.rootId || item.message.alsoToChannel);
 }
 
 /** A thread's first message and its replies, oldest first. */
-export function threadOf(items: ReadonlyArray<TeamRelayTimelineItem>, rootId: string) {
+export function threadOf(items: ReadonlyArray<TeamRelayMessageItem>, rootId: string) {
   let root: TeamRelayMessageItem | null = null;
   const replies: TeamRelayMessageItem[] = [];
   for (const item of items) {
-    if (item.kind !== "message") continue;
     if (item.id === rootId) root = item;
     else if (item.message.rootId === rootId) replies.push(item);
   }
@@ -95,23 +72,12 @@ export function threadOf(items: ReadonlyArray<TeamRelayTimelineItem>, rootId: st
 
 /** The server's count, or the replies loaded here when it hasn't counted yet. */
 export function replyCountOf(
-  items: ReadonlyArray<TeamRelayTimelineItem>,
+  items: ReadonlyArray<TeamRelayMessageItem>,
   message: { id: string; replyCount?: number },
 ) {
   let loaded = 0;
-  for (const item of items)
-    if (item.kind === "message" && item.message.rootId === message.id) loaded += 1;
+  for (const item of items) if (item.message.rootId === message.id) loaded += 1;
   return Math.max(message.replyCount ?? 0, loaded);
-}
-
-/** Approval requests still waiting, newest state per request. */
-export function pendingRequests(items: ReadonlyArray<TeamRelayTimelineItem>) {
-  const latest = new Map<string, { requestId: string; kind: string; status: string }>();
-  for (const item of items) {
-    if (item.kind !== "activity" || item.entry.activity._tag !== "request") continue;
-    latest.set(item.entry.activity.requestId, item.entry.activity);
-  }
-  return [...latest.values()].filter((request) => request.status === "pending");
 }
 
 /**
@@ -119,13 +85,13 @@ export function pendingRequests(items: ReadonlyArray<TeamRelayTimelineItem>) {
  * window's latest notice wins, and one past `expiresAt` (seconds) or ended is gone.
  */
 export function activeWriteWindows(
-  items: ReadonlyArray<TeamRelayTimelineItem>,
+  items: ReadonlyArray<TeamRelayMessageItem>,
   me: string,
   nowSeconds: number,
 ) {
   const latest = new Map<string, NonNullable<TeamRelayChatMessage["writeWindow"]>>();
   for (const item of items) {
-    const window = item.kind === "message" ? item.message.writeWindow : undefined;
+    const window = item.message.writeWindow;
     if (window !== undefined) latest.set(window.grantId, window);
   }
   return [...latest.values()].flatMap((window) =>
@@ -279,12 +245,11 @@ export function unreadOf(
 
 /** The newest loaded message to mark read, when it's past the saved cursor. */
 export function nextReadCursor(
-  items: ReadonlyArray<TeamRelayTimelineItem>,
+  items: ReadonlyArray<TeamRelayMessageItem>,
   current: TeamRelayReadCursor | undefined,
 ): TeamRelayReadCursor | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
-    if (item.kind !== "message") continue;
     if (current && (item.message.createdAt < current.at || item.id === current.eventId))
       return null;
     return { eventId: item.id, at: item.message.createdAt };
@@ -294,12 +259,11 @@ export function nextReadCursor(
 
 /** "Mark unread from here": the cursor just before this message, or null for the whole stream. */
 export function cursorBefore(
-  items: ReadonlyArray<TeamRelayTimelineItem>,
+  items: ReadonlyArray<TeamRelayMessageItem>,
   messageId: string,
 ): TeamRelayReadCursor | null {
   let previous: TeamRelayReadCursor | null = null;
   for (const item of items) {
-    if (item.kind !== "message") continue;
     if (item.id === messageId) return previous;
     previous = { eventId: item.id, at: item.message.createdAt };
   }

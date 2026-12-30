@@ -11,8 +11,6 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
-import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -29,14 +27,13 @@ import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Markdown } from "../markdown/Markdown.tsx";
+import { ReadOnlyAgentMessage, ReadOnlyUserMessage } from "./ReadOnlyThreadMessage.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
-  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -55,34 +52,12 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") {
-    return (
-      <Markdown
-        text={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.text), m)}
-      />
-    );
-  }
+  if (entry.type === "sent-message") return <ReadOnlyAgentMessage text={entry.text} />;
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
-    <View
-      layout={{
-        alignSelf: "flex-end",
-        marginLeft: 40,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 10,
-        paddingBottom: 10,
-      }}
-      style={{ background: theme.userBubble, cornerRadius: 18 }}
-    >
-      <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
-        {entry.message.text}
-      </Text>
-    </View>
+    <ReadOnlyUserMessage text={entry.message.text} />
   ) : (
-    <Markdown
-      text={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.message.text), m)}
-    />
+    <ReadOnlyAgentMessage text={entry.message.text} />
   );
 }
 

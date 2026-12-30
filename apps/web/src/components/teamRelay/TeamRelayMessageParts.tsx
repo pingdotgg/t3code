@@ -2,7 +2,6 @@ import type {
   TeamRelayChatMessage,
   TeamRelayChatPerson,
   TeamRelayReaction,
-  TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
 import { useId } from "react";
@@ -139,52 +138,4 @@ export function TeamRelayThreadSummary({
       ) : null}
     </div>
   );
-}
-
-export function TeamRelayActivityRow({ entry }: { readonly entry: TeamRelayThreadActivityEntry }) {
-  const gt = useGT();
-  const activity = entry.activity;
-  const inset = "px-3 @md/pane:px-5";
-  switch (activity._tag) {
-    case "message":
-      return (
-        <div className={cn("flex flex-col gap-0.5 py-1.5", inset)}>
-          <span className="text-messaging-muted text-xs">
-            {activity.role === "assistant"
-              ? gt`Agent`
-              : activity.role === "user"
-                ? gt`Owner`
-                : gt`System`}
-          </span>
-          <p className="whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2 py-1 text-sm">
-            {activity.text}
-            {activity.truncated ? (
-              <span className="text-messaging-muted"> {gt`(shortened)`}</span>
-            ) : null}
-          </p>
-        </div>
-      );
-    case "run":
-      return (
-        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)}>
-          {gt`Run ${{ status: activity.status }}`}
-        </p>
-      );
-    case "request":
-      return (
-        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)}>
-          {gt`Approval request ${{ status: activity.status }}`}
-        </p>
-      );
-    case "host":
-      return null;
-    case "actionResult":
-      return activity.outcome === "done" ? null : (
-        <p className={cn("py-0.5 text-messaging-muted text-xs", inset)} role="note">
-          {activity.outcome === "refused"
-            ? gt`The host refused an action: ${{ reason: activity.reason ?? "" }}`
-            : gt`The host doesn't support that action: ${{ reason: activity.reason ?? "" }}`}
-        </p>
-      );
-  }
 }

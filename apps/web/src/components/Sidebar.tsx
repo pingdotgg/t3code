@@ -123,6 +123,7 @@ import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
+import { SidebarSharedThreads } from "./sidebar/SidebarSharedThreads";
 import {
   pickableProjectGroups,
   projectDisplayNamesByKey,
@@ -4371,6 +4372,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 </div>
               </>
             ) : null}
+            {isSearchingThreads || scopedProjectGroups.length > 0 ? null : (
+              <SidebarSharedThreads onNavigate={closeMobileSidebar} />
+            )}
             {isSearchingThreads ? (
               threadSearchResults.length > 0 ? (
                 <DndContext
@@ -4403,18 +4407,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onFileDropThreads={handleFileDrop}
                   />
                 </DndContext>
-              ) : (
-                <p
-                  role="status"
-                  className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
-                >
-                  {threadSearch.isPending
-                    ? gt`Searching thread messages…`
-                    : threadSearch.failed
-                      ? gt`Couldn't search thread messages`
-                      : gt`No threads found`}
-                </p>
-              )
+              ) : null
+            ) : null}
+            {isSearchingThreads ? (
+              <SidebarSharedThreads
+                searchQuery={threadSearchQuery}
+                onNavigate={closeMobileSidebar}
+                fallback={
+                  threadSearchResults.length > 0 ? null : (
+                    <p
+                      role="status"
+                      className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                    >
+                      {threadSearch.isPending
+                        ? gt`Searching thread messages…`
+                        : threadSearch.failed
+                          ? gt`Couldn't search thread messages`
+                          : gt`No threads found`}
+                    </p>
+                  )
+                }
+              />
             ) : null}
             {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
             {showEmptyState ? (

@@ -18,6 +18,7 @@ import { isRelayAdminRole } from "../comms/comms.logic";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { unreadOf } from "../teamRelay/teamRelayChat.logic";
+import { useSharedThreadRows } from "../sharedThread/useSharedThreadRows";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useExtensionModeLabel } from "../../extensions/ExtensionSidebar";
@@ -53,9 +54,10 @@ export function CodeSwitcherBadge({
 }) {
   const gt = useGT();
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const { rows: sharedRows } = useSharedThreadRows();
   if (hidden) return null;
 
-  let hasActivity = false;
+  let hasActivity = sharedRows.some((row) => row.unread);
   for (const shell of threads) {
     const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
     if (key === activeThreadKey) continue;
@@ -114,7 +116,8 @@ export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean })
   let hasDot = false;
 
   for (const channel of overview.data.channels) {
-    if (!channel.member || channel.archived) continue;
+    // Shared threads count on the Threads tab, where they are listed.
+    if (!channel.member || channel.archived || channel.kind === "t3_thread") continue;
     const key = `g:${channel.groupId}`;
     const unread = unreadOf(channel, pings[key], false);
     totalUnread += unread.count;

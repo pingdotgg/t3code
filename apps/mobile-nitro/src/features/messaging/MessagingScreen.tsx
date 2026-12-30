@@ -40,13 +40,10 @@ const SECTION_TITLES: Record<MessagingSectionId | "pinned", string | Msg> = {
   pinned: msg("Pinned"),
   channels: msg({ context: "Messaging list section" })`Channels`,
   dms: msg({ context: "Messaging list section, direct messages" })`Direct messages`,
-  threads: msg({
-    context: "Messaging list section, coding threads shared with this person",
-  })`Shared threads`,
   confidential: msg({ context: "Messaging list section, end-to-end encrypted DMs" })`Confidential`,
 };
 
-/** apps/mobile's Messaging tab: every channel, DM and shared thread on this server's relay. */
+/** apps/mobile's Messaging tab: every channel and DM on this server's relay. */
 export function MessagingScreen() {
   const m = useMessages();
   const environmentId = useMessagingEnvironmentId();

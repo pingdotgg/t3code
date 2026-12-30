@@ -24,6 +24,10 @@ export const STATE_TOPIC = "t3-thread-invite-state";
 /** On host activity (kind 4011): liveness heartbeats, and the thread's deletion. */
 export const HOST_TOPIC = "t3-host";
 export const DELETED_TOPIC = "t3-thread-deleted";
+/** On every other host activity, so a reader can ask for it without the heartbeats around it. */
+export const ACTIVITY_TOPIC = "t3-activity";
+/** On the heartbeat that follows a shared thread's earlier messages, once all of them are sent. */
+export const TRANSCRIPT_TOPIC = "t3-transcript";
 
 const INVITE_TAG = "t3_thread_invite";
 const INVITEE_TAG = "t3_invitee";

@@ -324,6 +324,8 @@ export const GuestMessageAttribution = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
   /** The link the guest used. Only that link's guest may load the message's files. */
   shareId: Schema.optional(GuestShareId),
+  /** A teammate's comment on a thread shared in Ping, made for people and never sent to the agent. */
+  comment: Schema.optional(Schema.Literal(true)),
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 

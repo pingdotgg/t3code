@@ -67,7 +67,7 @@ function dmTitle(channel: TeamRelayChatChannel, overview: TeamRelayChatOverview)
   return names.length > 0 ? names.join(", ") : channel.name;
 }
 
-export type MessagingSectionId = "channels" | "dms" | "threads" | "confidential";
+export type MessagingSectionId = "channels" | "dms" | "confidential";
 
 export interface MessagingConversationRow {
   readonly key: string;
@@ -90,7 +90,8 @@ export interface MessagingSection {
 }
 
 /**
- * The conversation list: channels, DMs, shared threads and confidential DMs, each newest first.
+ * The conversation list: channels, DMs and confidential DMs, each newest first. Shared threads
+ * are in the Threads list instead (see `sharedThreadRows`).
  * A live ping counts as activity, so a conversation moves up before the overview refreshes.
  * Empty sections are left out.
  */
@@ -145,7 +146,6 @@ export function messagingSections(
   const sections: ReadonlyArray<MessagingSection> = [
     { id: "channels", rows: byKind(["public", "private"]) },
     { id: "dms", rows: byKind(["dm"]) },
-    { id: "threads", rows: byKind(["t3_thread"]) },
     { id: "confidential", rows: confidential },
   ];
   return sections.filter((section) => section.rows.length > 0);
@@ -285,7 +285,7 @@ export function pingInbox(
       }),
     )
     .filter((row) => row.nameMatch || row.preview.toLowerCase().includes(needle));
-  const order = ["pinned", "dms", "channels", "threads", "confidential"] as const;
+  const order = ["pinned", "dms", "channels", "confidential"] as const;
   return order.flatMap((id) => {
     const matches = rows
       .filter((row) => (pinned.has(row.key) ? "pinned" : row.section) === id)

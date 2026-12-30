@@ -4,7 +4,6 @@ import {
   teamRelayConversationKey,
   teamRelayForwardComment,
   teamRelayForwardWithComment,
-  teamRelayThreadActionAllowed,
   type TeamRelayAttachment,
   type TeamRelayChatAction,
   type TeamRelayChatHistory,
@@ -17,11 +16,10 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { threadHostOnline } from "@t3tools/client-runtime/state/team-relay-thread-invites";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 
-import { useNowMinuteSeconds } from "~/hooks/useNowMinute";
+import { syncSidebarModeForSection } from "~/sidebarModeStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
@@ -70,7 +68,6 @@ import {
   dmTitle,
   mergeConversation,
   nextReadCursor,
-  pendingRequests,
   saveBase64File,
   activeWriteWindows,
 } from "./teamRelayChat.logic";
@@ -130,7 +127,6 @@ export function TeamRelayConversationPane({
     reportFailure: false,
   });
   const [inviting, setInviting] = useState<{ readonly rootId?: string } | null>(null);
-  const nowSeconds = useNowMinuteSeconds();
   const reader = useTeamRelayChatAction(environmentId);
   const conversationKey = teamRelayConversationKey(conversation);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
@@ -150,7 +146,6 @@ export function TeamRelayConversationPane({
   const [threadRoot, setThreadRoot] = useState<string | null>(linkedReply ?? null);
   const list = useRef<LegendListRef>(null);
   const [awayFromEnd, setAwayFromEnd] = useState<string | null>(null);
-  const [promptMode, setPromptMode] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [holdRead, setHoldRead] = useState(false);
   const threadInvoker = useRef<HTMLElement | null>(null);
@@ -164,44 +159,25 @@ export function TeamRelayConversationPane({
       : undefined;
   const groupId = conversation._tag === "group" ? conversation.groupId : null;
   const confidential = conversation._tag === "confidential";
-  const thread = channel?.kind === "t3_thread" ? channel : undefined;
   const archived = channel?.archived === true;
-  const level = thread ? (thread.owner ? "full" : (thread.level ?? "view")) : null;
   const pages = newest.data ? [newest.data, ...older] : older;
-  // Someone else's thread is driven by their copy of The Hub: while it's offline, only comments wait.
-  const hostOnline = thread
-    ? threadHostOnline({
-        channel: thread,
-        activity: [...pages.flatMap((page) => page.activity), ...(live.data?.activity ?? [])],
-        now: nowSeconds,
-      })
-    : undefined;
-  const threadDeleted = thread?.threadDeleted === true;
-  const hostOffline = thread !== undefined && !thread.owner && hostOnline === false;
-  const canThread = (action: Parameters<typeof teamRelayThreadActionAllowed>[1]) =>
-    level !== null &&
-    !threadDeleted &&
-    (!hostOffline || action === "view" || action === "comment") &&
-    teamRelayThreadActionAllowed(level, action);
-  const prompting = promptMode && canThread("send_prompt");
   const items = mergeConversation(pages, live.data);
-  const stream = thread ? items : channelTimeline(items);
+  const stream = channelTimeline(items);
   const [boundary, setBoundary] = useState(
     () => channel?.readCursor ?? (channel?.unreadCount ? { at: 0, eventId: "" } : undefined),
   );
   const firstUnread = boundary
     ? stream.findIndex(
         (item) =>
-          item.kind === "message" &&
-          (item.message.createdAt > boundary.at ||
-            (item.message.createdAt === boundary.at && item.id > boundary.eventId)),
+          item.message.createdAt > boundary.at ||
+          (item.message.createdAt === boundary.at && item.id > boundary.eventId),
       )
     : -1;
   const awayIndex = awayFromEnd ? stream.findIndex((item) => item.id === awayFromEnd) : -1;
   const newCount = awayIndex < 0 ? 0 : stream.length - awayIndex - 1;
   const replies = new Map<string, TeamRelayChatMessage[]>();
   for (const item of items) {
-    if (item.kind !== "message" || !item.message.rootId || item.removed) continue;
+    if (!item.message.rootId || item.removed) continue;
     const group = replies.get(item.message.rootId) ?? [];
     group.push(item.message);
     replies.set(item.message.rootId, group);
@@ -209,7 +185,7 @@ export function TeamRelayConversationPane({
   const lastPage = older.at(-1) ?? newest.data;
   const hasMore = lastPage?.hasMore === true;
   const member = confidential || channel?.member === true;
-  const canPost = !archived && member && (thread ? canThread("comment") : true);
+  const canPost = !archived && member;
   const title = confidential
     ? displayName(conversation.peer, overview.people)
     : channel?.kind === "dm"
@@ -221,9 +197,9 @@ export function TeamRelayConversationPane({
     : -1;
   const pinned = (channel?.pins ?? []).flatMap((id) => {
     const item = items.find((candidate) => candidate.id === id);
-    return item?.kind === "message" ? [item] : [];
+    return item ? [item] : [];
   });
-  const plain = groupId !== null && !thread && !archived;
+  const plain = groupId !== null && !archived;
   const can: TeamRelayMessageCapabilities = {
     reply: plain && member,
     react: plain && member,
@@ -250,11 +226,9 @@ export function TeamRelayConversationPane({
         }
       : undefined;
   const receipt =
-    groupId !== null && !thread
+    groupId !== null
       ? readReceiptSummary({
-          messages: stream.flatMap((item) =>
-            item.kind === "message" && !item.removed ? [item.message] : [],
-          ),
+          messages: stream.flatMap((item) => (!item.removed ? [item.message] : [])),
           receipts: receiptsOf(pages, live.data),
           me: overview.me,
           people: overview.people,
@@ -262,6 +236,10 @@ export function TeamRelayConversationPane({
           kind: channel?.kind === "dm" ? "dm" : "channel",
         })
       : null;
+  const openSharedThread = (sharedGroupId: string) => {
+    syncSidebarModeForSection("code");
+    void navigate({ to: "/shared/$groupId", params: { groupId: sharedGroupId } });
+  };
   const messagePerson = async (pubkey: string) => {
     const result = await act({ _tag: "startDm", people: [pubkey] });
     if (!result?.groupId) return;
@@ -283,8 +261,8 @@ export function TeamRelayConversationPane({
   }, [readCursor]);
 
   const loadOlder = async () => {
-    const oldest = items.find((item) => item.kind === "message");
-    if (!hasMore || loadingOlder || !oldest || oldest.kind !== "message") return;
+    const oldest = items[0];
+    if (!hasMore || loadingOlder || !oldest) return;
     setLoadingOlder(true);
     const result = await fetchPage({
       environmentId,
@@ -324,13 +302,6 @@ export function TeamRelayConversationPane({
         peer: conversation.peer,
         content: submit.content,
         clientOperationId: submit.clientOperationId,
-      };
-    } else if (thread && prompting) {
-      input = {
-        _tag: "threadAction",
-        groupId: conversation.groupId,
-        action: "send_prompt",
-        text: submit.content,
       };
     } else {
       input = {
@@ -445,21 +416,13 @@ export function TeamRelayConversationPane({
         onMessage={(person) => void messagePerson(person)}
       />
     ),
-    onOpenThread: (botThreadId) =>
-      void navigate({
-        to: "/ping/chat",
-        search: { c: teamRelayConversationKey({ _tag: "group", groupId: botThreadId }) },
-      }),
+    onOpenThread: openSharedThread,
     invites: {
       onJoin: (message) => {
         if (groupId !== null)
           void refreshing({ _tag: "redeemThreadInvite", groupId, eventId: message.id });
       },
-      onOpenShared: (sharedGroupId) =>
-        void navigate({
-          to: "/ping/chat",
-          search: { c: teamRelayConversationKey({ _tag: "group", groupId: sharedGroupId }) },
-        }),
+      onOpenShared: openSharedThread,
       onOpenOwn: (threadId) =>
         void navigate({
           to: "/$environmentId/$threadId",
@@ -487,14 +450,13 @@ export function TeamRelayConversationPane({
   const editLast = () => {
     for (let index = stream.length - 1; index >= 0; index -= 1) {
       const item = stream[index]!;
-      if (item.kind === "message" && item.message.author === overview.me && !item.removed) {
+      if (item.message.author === overview.me && !item.removed) {
         setEditing(item.message);
         return;
       }
     }
   };
 
-  const requests = thread ? pendingRequests(items) : [];
   const writeWindows = activeWriteWindows(items, overview.me, Math.floor(presenceNow / 1000));
 
   const header = (
@@ -504,13 +466,8 @@ export function TeamRelayConversationPane({
       conversation={conversation}
       channel={channel}
       title={title}
-      level={level}
       pinned={pinned}
       busy={busy}
-      canInterrupt={thread !== undefined && canThread("interrupt")}
-      onInterrupt={() =>
-        thread && void act({ _tag: "threadAction", groupId: thread.groupId, action: "interrupt" })
-      }
       onJoin={() => channel && void refreshing({ _tag: "join", groupId: channel.groupId })}
       onSearch={onSearch}
       onDetails={() => setInfoOpen(true)}
@@ -584,21 +541,6 @@ export function TeamRelayConversationPane({
         >
           {header}
           {children}
-          {threadDeleted ? (
-            <p
-              className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
-              role="status"
-            >
-              {gt`The owner deleted this thread. Its history stays in your org's records.`}
-            </p>
-          ) : hostOffline ? (
-            <p
-              className="border-b bg-warning-surface px-3 py-1.5 text-xs @md/pane:px-5"
-              role="status"
-            >
-              {gt`The owner's copy of The Hub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.`}
-            </p>
-          ) : null}
           <section
             aria-label={title}
             className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
@@ -633,9 +575,7 @@ export function TeamRelayConversationPane({
                     conversation={conversation}
                     channel={channel}
                     title={title}
-                    canEdit={
-                      channel !== undefined && member && !archived && channel.kind !== "t3_thread"
-                    }
+                    canEdit={channel !== undefined && member && !archived}
                     onAddPeople={() => setInfoOpen(true)}
                     onEditDetails={() => setInfoOpen(true)}
                   />
@@ -662,37 +602,6 @@ export function TeamRelayConversationPane({
                   : null
               }
             />
-            {requests.length > 0 && canThread("answer_approval") ? (
-              <div className="grid gap-1 border-t px-3 py-2 @md/pane:px-5">
-                {requests.map((request) => (
-                  <div
-                    key={request.requestId}
-                    className="flex flex-wrap items-center gap-2 text-sm"
-                  >
-                    <span className="flex-1">{gt`The agent is waiting for approval (${{ kind: request.kind }}).`}</span>
-                    {(["accept", "decline"] as const).map((decision) => (
-                      <Button
-                        key={decision}
-                        size="xs"
-                        variant={decision === "accept" ? "default" : "outline"}
-                        disabled={busy}
-                        onClick={() =>
-                          void act({
-                            _tag: "threadAction",
-                            groupId: thread!.groupId,
-                            action: "answer_approval",
-                            requestId: request.requestId,
-                            decision,
-                          })
-                        }
-                      >
-                        {decision === "accept" ? gt`Approve` : gt`Decline`}
-                      </Button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            ) : null}
             {writeWindows.map((window) => (
               <TeamRelayWriteWindowBar
                 key={window.grantId}
@@ -740,14 +649,12 @@ export function TeamRelayConversationPane({
                       </Button>
                     ) : null}
                   </div>
-                ) : !canPost ? (
-                  <p className="text-messaging-muted text-xs">{gt`Your level lets you read this thread only.`}</p>
                 ) : (
                   <div className="relative">
                     <TeamRelayTypingIndicator live={live.data} overview={overview} />
                     <TeamRelayComposer
                       key={editing?.id ?? "new"}
-                      onTyping={editing === null && !promptMode ? onTyping : undefined}
+                      onTyping={editing === null ? onTyping : undefined}
                       banner={
                         editing !== null ? (
                           <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
@@ -781,46 +688,20 @@ export function TeamRelayConversationPane({
                           : (editing?.content ?? "")
                       }
                       autoFocus={editing !== null}
-                      label={
-                        prompting
-                          ? gt`Prompt for the agent`
-                          : gt`Message ${{ channel: channelLabel }}`
-                      }
+                      label={gt`Message ${{ channel: channelLabel }}`}
                       placeholder={
                         confidential
                           ? gt`Confidential message`
-                          : prompting
-                            ? gt`Ask the agent…`
-                            : gt`Message ${{ channel: channelLabel }}`
+                          : gt`Message ${{ channel: channelLabel }}`
                       }
                       submitLabel={editing !== null ? gt`Save` : gt`Send`}
                       allowAttachments={plain && editing === null}
-                      allowMentions={plain && !prompting && editing === null}
+                      allowMentions={plain && editing === null}
                       busy={busy}
                       onSubmit={(submit) => send(submit)}
                       onEditLast={plain ? editLast : undefined}
                       onEscape={editing !== null ? () => setEditing(null) : undefined}
                       invite={editing === null ? invite : undefined}
-                      extra={
-                        thread &&
-                        level !== null &&
-                        !threadDeleted &&
-                        teamRelayThreadActionAllowed(level, "send_prompt") ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={hostOffline}
-                            title={
-                              hostOffline ? gt`The owner's copy of The Hub is offline.` : undefined
-                            }
-                            variant={prompting ? "default" : "outline"}
-                            aria-pressed={prompting}
-                            onClick={() => setPromptMode(!prompting)}
-                          >
-                            {prompting ? gt`Prompt` : gt`Comment`}
-                          </Button>
-                        ) : null
-                      }
                     />
                     {confidential ? (
                       <p className="mt-1 text-messaging-muted text-xs">

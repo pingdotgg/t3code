@@ -90,7 +90,13 @@ import {
 import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
-import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
+import {
+  ACTIVITY_TOPIC,
+  DELETED_TOPIC,
+  HOST_TOPIC,
+  parseInvite,
+  redeemTags,
+} from "./threadInvites.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
@@ -155,6 +161,9 @@ const HOST_LOOKBACK_SECONDS = 15 * 60;
 const WRAP_LOOKBACK_SECONDS = 2 * 24 * 60 * 60 + 60;
 const CONFIDENTIAL_LOAD_LIMIT = 500;
 const STATUS_LOAD_LIMIT = 1000;
+/** Leaving is an action, and the relay renews an old grant before each one: that isn't a new share. */
+const LEAVE_RENEWAL_SECONDS = 10;
+
 const LIVE_KINDS = [
   KIND.chat,
   KIND.reaction,
@@ -304,6 +313,12 @@ interface Counts {
 interface Session {
   counts: Map<string, Counts>;
   revision: number;
+  /** The conversations the last overview listed, and any heard from since; null before the first. */
+  listed: Set<string> | null;
+  /** This person's own shared threads: a comment lists one, and is all that marks it unread. */
+  owned: ReadonlySet<string>;
+  /** When this person left a shared thread; only a share from after that brings it back. */
+  readonly left: Map<string, number>;
   readonly key: string;
   readonly me: string;
   readonly secretKey: Uint8Array;
@@ -490,6 +505,9 @@ const make = Effect.gen(function* () {
         const created: Session = {
           counts: new Map(),
           revision: 0,
+          listed: null,
+          owned: new Set(),
+          left: new Map(),
           messages,
           cursors,
           key,
@@ -576,13 +594,25 @@ const make = Effect.gen(function* () {
                 (event.kind === KIND.threadActivity && !isHostBeat(event))) &&
               event.created_at > (lastPing.get(groupId) ?? -1);
             if (ping) lastPing.set(groupId, event.created_at);
-            return PubSub.publish(live, {
-              connection,
-              event,
-              ping,
-              messages: messages.update(event),
-              ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
-            }).pipe(Effect.asVoid);
+            // The relay sends a new share's grant before it lets the recipient read it, so for them
+            // the thread's first activity is the news.
+            const unlisted =
+              groupId !== undefined &&
+              (event.kind === KIND.chat || event.kind === KIND.threadActivity) &&
+              created.listed?.has(groupId) === false;
+            if (unlisted) created.listed?.add(groupId);
+            const commented =
+              groupId !== undefined && event.kind === KIND.chat && created.owned.has(groupId);
+            return PubSub.publishAll(live, [
+              ...(unlisted || commented ? [{ connection }] : []),
+              {
+                connection,
+                event,
+                ping,
+                messages: messages.update(event),
+                ...(event.kind === KIND.giftWrap ? { confidential: remember(created, event) } : {}),
+              },
+            ]).pipe(Effect.asVoid);
           },
         );
         // Best effort: chat works without a profile, others just see a short key.
@@ -677,7 +707,8 @@ const make = Effect.gen(function* () {
       members,
       grants,
       profiles,
-      recent,
+      recentChats,
+      recentActivity,
       permissions,
       botDirectory,
       directory,
@@ -689,7 +720,13 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.groupMembers] }]),
         s.connection.query([{ kinds: [KIND.threadGrant], "#p": [s.me] }]),
         s.connection.query([{ kinds: [KIND.profile] }]),
-        s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
+        // Apart, so shared threads' heartbeats never crowd the messages out of the window.
+        s.connection.query([{ kinds: [KIND.chat], limit: RECENT_LIMIT }]),
+        s.connection.query([
+          { kinds: [KIND.threadActivity], "#t": [ACTIVITY_TOPIC], limit: RECENT_LIMIT },
+          // A host that hasn't updated doesn't tag what its threads say.
+          { kinds: [KIND.threadActivity], limit: RECENT_LIMIT },
+        ]),
         relay.myPermissions,
         relay.bots.pipe(
           // Without the directory every bot is dropped below, so say so rather than show none quietly.
@@ -718,26 +755,22 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const hosts = hostStatus(hostBeats, now);
-    // Owned shared threads name their local thread in the host's create event (9007).
-    const owned = [
-      ...new Set(
-        grants
-          .filter((g) => g.tags.some((t) => t[0] === "owner"))
-          .flatMap((g) => tagValue(g, "h") ?? []),
-      ),
-    ];
+    // A shared thread's create event (9007) names its local thread on the host, and its bot if any.
+    const shared = [...new Set(grants.flatMap((g) => tagValue(g, "h") ?? []))];
     const refs = new Map<string, string>();
-    if (owned.length > 0)
+    const botThreads = new Set<string>();
+    if (shared.length > 0)
       for (const created of yield* s.connection
-        .query([{ kinds: [KIND.groupCreate], "#h": owned, limit: owned.length }])
+        .query([{ kinds: [KIND.groupCreate], "#h": shared, limit: shared.length }])
         .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => []))) {
         const ref = tagValue(created, "t3_thread_ref");
         const h = tagValue(created, "h");
         if (ref && h) refs.set(h, ref);
+        if (h && tagValue(created, "bot") !== undefined) botThreads.add(h);
       }
     const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
-    for (const event of recent) {
+    for (const event of [...recentChats, ...recentActivity]) {
       if (isHostBeat(event)) continue;
       const h = tagValue(event, "h");
       if (h && event.kind === KIND.chat) {
@@ -770,7 +803,17 @@ const make = Effect.gen(function* () {
     // Resolve edits in one batch without fetching reactions or replies for the inbox.
     const projected = yield* s.messages.project([...latest.values()], false, true);
     const previews = new Map(projected.map((message) => [message.id, preview(message)]));
-    const totals = yield* countUnread(s, byGroup.keys(), recent);
+    for (const [groupId, leftAt] of s.left)
+      if ((grantsByGroup.get(groupId)?.created_at ?? 0) <= leftAt + LEAVE_RENEWAL_SECONDS)
+        byGroup.delete(groupId);
+      else s.left.delete(groupId);
+    s.listed = new Set(byGroup.keys());
+    s.owned = new Set(
+      [...grantsByGroup].flatMap(([groupId, grant]) =>
+        grant.tags.some((t) => t[0] === "owner") ? [groupId] : [],
+      ),
+    );
+    const totals = yield* countUnread(s, byGroup.keys(), recentChats);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
     for (const [groupId, meta] of byGroup) {
@@ -802,7 +845,8 @@ const make = Effect.gen(function* () {
         unreadCount: counts.unreadCount,
         mentionCount: counts.mentionCount,
         kind,
-        member: memberKeys.includes(s.me),
+        // The relay lists only a shared thread's owner as its member; a grant is everyone else's way in.
+        member: level !== undefined || memberKeys.includes(s.me),
         members: [...new Set(memberKeys.map((key) => sameAs.get(key) ?? key))],
         ...(level ? { level, owner: grant!.tags.some((t) => t[0] === "owner") } : {}),
         ...(kind === "t3_thread"
@@ -812,6 +856,7 @@ const make = Effect.gen(function* () {
                 ? { threadId: ThreadId.make(refs.get(groupId)!) }
                 : {}),
               ...(hosts.deleted.has(groupId) ? { threadDeleted: true } : {}),
+              ...(botThreads.has(groupId) ? { botThread: true } : {}),
             }
           : {}),
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
@@ -935,8 +980,16 @@ const make = Effect.gen(function* () {
     const [chat, activity, receiptEvents] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.chat], "#h": [groupId], limit: PAGE, ...until }]),
-        // Heartbeats share the kind; over-fetch so a quiet thread's page still has activity.
+        // Heartbeats share the kind and outnumber a quiet thread's messages, so ask for the rest by
+        // topic. Hosts from before the topic need the second filter.
         s.connection.query([
+          {
+            kinds: [KIND.threadActivity],
+            "#h": [groupId],
+            "#t": [ACTIVITY_TOPIC],
+            limit: PAGE,
+            ...until,
+          },
           { kinds: [KIND.threadActivity], "#h": [groupId], limit: PAGE * 3, ...until },
         ]),
         withReceipts
@@ -951,14 +1004,24 @@ const make = Effect.gen(function* () {
       [...chat].sort((a, b) => a.created_at - b.created_at),
       true,
     );
-    const shown = [...activity]
+    const shown = [...new Map(activity.map((event) => [event.id, event])).values()]
       .filter((event) => !isHostBeat(event))
       .sort((a, b) => a.created_at - b.created_at)
       .slice(-PAGE);
+    const untagged = shown.some((event) => !tagValues(event, "t").includes(ACTIVITY_TOPIC));
+    const moreChat = chat.length >= PAGE;
+    const moreActivity = shown.length >= PAGE || (untagged && activity.length >= PAGE * 3);
+    // Both run back to the same moment, so the next page starts where this one ends for each.
+    const from = Math.max(
+      moreChat ? Math.min(...chat.map((event) => event.created_at)) : 0,
+      moreActivity ? shown[0]!.created_at : 0,
+    );
     return {
-      messages,
-      activity: shown.flatMap((event) => activityOf(event) ?? []),
-      hasMore: chat.length >= PAGE || activity.length >= PAGE * 3 || shown.length >= PAGE,
+      messages: messages.filter((message) => message.createdAt >= from),
+      activity: shown.flatMap((event) =>
+        event.created_at >= from ? (activityOf(event) ?? []) : [],
+      ),
+      hasMore: moreChat || moreActivity,
       ...(withReceipts
         ? {
             receipts: newestReceipts(receiptEvents).filter(
@@ -1570,6 +1633,9 @@ const make = Effect.gen(function* () {
           ],
           content: encodePayload({ leave: true }),
         });
+        // The owner's server ends the share when it next runs; the list doesn't wait for it.
+        s.left.set(action.groupId, event.created_at);
+        yield* PubSub.publish(live, { connection: s.connection });
         return { eventId: event.id, groupId: action.groupId };
       }
       case "archiveChannel":

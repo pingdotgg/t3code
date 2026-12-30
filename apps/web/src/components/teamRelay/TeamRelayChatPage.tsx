@@ -17,6 +17,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { isRelayAdminRole } from "../comms/comms.logic";
+import { SharedThreadView } from "../sharedThread/SharedThreadView";
 import { WorkspacePaneContext } from "../split/splitViewContext";
 import { Button } from "../ui/button";
 import {
@@ -54,8 +55,9 @@ const MESSAGING_COMMANDS = new Set([
 ]);
 
 /**
- * Messaging: channels, DMs, confidential DMs and threads shared with this person. Messages
- * reach the browser only for the conversation on screen; the rest send a small ping.
+ * Messaging: channels, DMs and confidential DMs. Messages reach the browser only for the
+ * conversation on screen; the rest send a small ping. A link to a shared thread from before it
+ * moved to the Threads list still opens it here.
  */
 export function TeamRelayChat({
   environmentId,
@@ -142,11 +144,10 @@ export function TeamRelayChat({
   const switchConversation = useEffectEvent((step: number) => {
     const data = overview.data;
     if (!data || dialog) return;
-    const choices: TeamRelayConversation[] = [["public", "private"], ["dm"], ["t3_thread"]].flatMap(
-      (kinds) =>
-        data.channels
-          .filter((channel) => channel.member && !channel.archived && kinds.includes(channel.kind))
-          .map((channel) => ({ _tag: "group" as const, groupId: channel.groupId })),
+    const choices: TeamRelayConversation[] = [["public", "private"], ["dm"]].flatMap((kinds) =>
+      data.channels
+        .filter((channel) => channel.member && !channel.archived && kinds.includes(channel.kind))
+        .map((channel) => ({ _tag: "group" as const, groupId: channel.groupId })),
     );
     for (const { peer } of data.confidentialPeers) choices.push({ _tag: "confidential", peer });
     const current = choices.findIndex(
@@ -234,6 +235,12 @@ export function TeamRelayChat({
             </div>
           </EmptyContent>
         </Empty>
+      ) : matchedGroup?.kind === "t3_thread" ? (
+        <SharedThreadView
+          key={matchedGroup.groupId}
+          environmentId={environmentId}
+          groupId={matchedGroup.groupId}
+        />
       ) : conversation === null ? (
         <>
           {!pane?.isSplit ? <MessagingHeader hideTitle /> : null}

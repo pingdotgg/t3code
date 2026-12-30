@@ -18,7 +18,7 @@ import {
   type TeamRelayMessageCapabilities,
   type TeamRelayMessageHandlers,
 } from "./TeamRelayMessageRow";
-import { threadOf, type TeamRelayTimelineItem } from "./teamRelayChat.logic";
+import { threadOf, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 export function TeamRelayThreadDrawer({
   drafts,
@@ -47,7 +47,7 @@ export function TeamRelayThreadDrawer({
   readonly members: ReadonlyArray<string>;
   readonly highlightedId: string | undefined;
   readonly rootId: string;
-  readonly items: ReadonlyArray<TeamRelayTimelineItem>;
+  readonly items: ReadonlyArray<TeamRelayMessageItem>;
   readonly can: TeamRelayMessageCapabilities;
   readonly handlers: TeamRelayMessageHandlers;
   readonly canWrite: boolean;

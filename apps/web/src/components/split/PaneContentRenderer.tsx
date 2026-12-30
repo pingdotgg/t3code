@@ -8,6 +8,7 @@ import { BotHubPage } from "../bots/BotHubPage";
 import { BotCreatePage } from "../bots/BotsWorkspace";
 import { CommsEmbeddedHost, OrgBotsPage } from "../comms/CommsPage";
 import { CommsBotsTab, CommsComplianceTab, CommsOrgTab, CommsPeopleTab } from "../comms/CommsTabs";
+import { SharedThreadView } from "../sharedThread/SharedThreadView";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { TeamRelayChat } from "../teamRelay/TeamRelayChatPage";
 import { ThreadRouteView } from "../ThreadRouteView";
@@ -78,6 +79,15 @@ export function PaneContentRenderer({
           target={{ kind: "draft", draftId: target.draftId }}
           background={background}
           hosted
+        />
+      );
+
+    case "shared-thread":
+      return (
+        <SharedThreadView
+          key={target.groupId}
+          environmentId={target.environmentId}
+          groupId={target.groupId}
         />
       );
 

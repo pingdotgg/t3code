@@ -5,11 +5,9 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
-import { type TeamRelayThreadShareLevel } from "@t3tools/contracts/teamRelay";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ArchiveIcon, HashIcon, InfoIcon, LockIcon, PinIcon, SearchIcon } from "lucide-react";
 
-import { SHARE_LEVEL_LABELS } from "../settings/teamRelayCommon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -27,11 +25,8 @@ export function TeamRelayConversationHeader({
   conversation,
   channel,
   title,
-  level,
   pinned,
   busy,
-  canInterrupt,
-  onInterrupt,
   onJoin,
   onSearch,
   onDetails,
@@ -44,11 +39,8 @@ export function TeamRelayConversationHeader({
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
   readonly title: string;
-  readonly level: TeamRelayThreadShareLevel | null;
   readonly pinned: ReadonlyArray<TeamRelayMessageItem>;
   readonly busy: boolean;
-  readonly canInterrupt: boolean;
-  readonly onInterrupt: () => void;
   readonly onJoin: () => void;
   readonly onSearch: () => void;
   readonly onDetails: () => void;
@@ -56,7 +48,6 @@ export function TeamRelayConversationHeader({
   readonly threadOpen: boolean;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const now = usePresenceClock();
   const confidential = conversation._tag === "confidential";
   const others = confidential
@@ -109,24 +100,18 @@ export function TeamRelayConversationHeader({
           <T context="channel state">Archived</T>
         </Badge>
       ) : null}
-      {level ? <Badge variant="outline">{messages(SHARE_LEVEL_LABELS[level])}</Badge> : null}
       {channel?.about ? (
         <span className="hidden min-w-0 truncate border-border border-s ps-2 text-messaging-muted text-sm @2xl/messaging:inline">
           {channel.about}
         </span>
       ) : null}
       <div className="flex-1" />
-      {canInterrupt ? (
-        <Button size="sm" variant="outline" disabled={busy} onClick={onInterrupt}>
-          <T context="stop the running agent">Stop</T>
-        </Button>
-      ) : null}
       {channel && channel.kind === "public" && !channel.member && !archived ? (
         <Button size="sm" disabled={busy} onClick={onJoin}>
           <T context="join a chat channel">Join</T>
         </Button>
       ) : null}
-      {channel && channel.kind !== "t3_thread" && (channel.kind !== "dm" || others.length > 1) ? (
+      {channel && (channel.kind !== "dm" || others.length > 1) ? (
         <Button
           size="sm"
           variant="outline"
@@ -151,7 +136,7 @@ export function TeamRelayConversationHeader({
           <SearchIcon />
         </Button>
       ) : null}
-      {channel && channel.kind !== "t3_thread" && (channel.pins?.length ?? 0) > 0 ? (
+      {channel && (channel.pins?.length ?? 0) > 0 ? (
         <Popover>
           <PopoverTrigger
             render={

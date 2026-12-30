@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -383,8 +384,10 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
                 bots.get(bot[0]!)!.host !== conn.pubkey))
           )
             return "restricted: a bot thread is only for a live bot of its owner on this host";
+          const name = tagValue(event, "name");
           channels.set(groupId!, {
             kind: "t3_thread",
+            ...(name === undefined ? {} : { name }),
             members: new Set([host]),
             owner: host,
             host: conn.pubkey!,
@@ -901,9 +904,22 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     shareTargetCalls,
     whoamiAttempts,
     bots,
+    hosts,
     addMember,
     approveBot,
     drop,
+    /** Someone else shares their thread, as `teamrelay.sharethread` from their server would. */
+    shareThread: (groupId: string, personId: string, level: Level | null, at = 0) =>
+      Effect.gen(function* () {
+        grantClock = Math.max(grantClock, at);
+        const forThread = shares.get(groupId) ?? new Map<string, Level>();
+        // The relay sends grants before it re-reads who may see them, so a connected newcomer
+        // misses their first one, and someone removed still hears of it.
+        yield* Effect.forEach(keysOf(personId), (key) => grant(groupId, key, level));
+        if (level === null) forThread.delete(personId);
+        else forThread.set(personId, level);
+        shares.set(groupId, forThread);
+      }),
     setOnShareThread,
     setFailUnshareThread,
     /** Open shares by thread, then person id. */
@@ -2225,29 +2241,225 @@ describe("TeamRelayChat presence, typing and receipts", () => {
   );
 });
 
+describe("A thread someone else shared", () => {
+  const BOB_HOST_KEY = new Uint8Array(32).fill(8);
+  const groupId = "t3-bobs-thread";
+  const conversation = { _tag: "group", groupId } as const;
+
+  /** Bob's own server, sharing its thread to Alice, whose server is under test. */
+  const bobShares = (fake: FakeRelay, level: Level) =>
+    Effect.gen(function* () {
+      fake.hosts.set(publicKeyOf(BOB_HOST_KEY), "p-bob");
+      const host = yield* bobConnection(fake, BOB_HOST_KEY);
+      const report = (activity: object, createdAt: number, topic: string) =>
+        host.publish(
+          signEvent(BOB_HOST_KEY, {
+            kind: KIND.threadActivity,
+            created_at: createdAt,
+            tags: [
+              ["h", groupId],
+              ["t", topic],
+            ],
+            content: JSON.stringify(activity),
+          }),
+        );
+      yield* host.publish(
+        signEvent(BOB_HOST_KEY, {
+          kind: KIND.groupCreate,
+          created_at: NOW,
+          tags: [["h", groupId], ["name", "Fix the login bug"], ["t3_thread"]],
+          content: "",
+        }),
+      );
+      yield* fake.shareThread(groupId, "p-alice", level);
+      return {
+        says: (messageId: string, text: string, createdAt: number) =>
+          report(
+            { _tag: "message", messageId, role: "assistant", text, truncated: false },
+            createdAt,
+            "t3-activity",
+          ),
+        beats: (createdAt: number) =>
+          report({ _tag: "host", status: "online", until: createdAt + 720 }, createdAt, "t3-host"),
+      };
+    });
+
+  it.effect("is theirs to open, read and write in at the level shared", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const bob = yield* bobShares(fake, "prompt");
+        yield* bob.says("m-1", "Found it.", NOW + 1);
+        const thread = (yield* chat.overview).channels.find((c) => c.groupId === groupId);
+        // The relay lists only the owner as the group's member; the grant is Alice's way in.
+        expect(thread).toMatchObject({
+          kind: "t3_thread",
+          name: "Fix the login bug",
+          member: true,
+          members: [BOB],
+          level: "prompt",
+          owner: false,
+        });
+        expect((yield* chat.history({ conversation })).activity).toMatchObject([
+          { activity: { _tag: "message", messageId: "m-1", text: "Found it." } },
+        ]);
+        yield* chat.act({ _tag: "post", groupId, content: "Nice" });
+        yield* chat.act({ _tag: "threadAction", groupId, action: "send_prompt", text: "Ship it" });
+        expect((yield* chat.history({ conversation })).messages).toMatchObject([
+          { content: "Nice" },
+        ]);
+        expect(
+          fake.events.some((e) => e.kind === KIND.threadAction && e.content.includes("Ship it")),
+        ).toBe(true);
+
+        yield* fake.shareThread(groupId, "p-alice", null);
+        expect((yield* chat.overview).channels.some((c) => c.groupId === groupId)).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("shows up, and goes away, while the recipient's app is open", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+        yield* chat.subscribe({ conversation: null }).pipe(
+          Stream.runForEach((event) => Queue.offer(live, event)),
+          Effect.forkScoped,
+        );
+        const listed = chat.overview.pipe(
+          Effect.map((view) => view.channels.some((c) => c.groupId === groupId)),
+        );
+        expect(yield* listed).toBe(false);
+        const bob = yield* bobShares(fake, "view");
+        yield* bob.says("m-1", "Found it.", NOW + 1);
+        expect(yield* Queue.take(live)).toEqual({ _tag: "overviewChanged" });
+        expect(yield* listed).toBe(true);
+
+        yield* bob.says("m-2", "Fixed.", NOW + 2);
+        yield* fake.shareThread(groupId, "p-alice", null);
+        const key = teamRelayConversationKey(conversation);
+        const next = yield* Queue.takeN(live, 3);
+        expect(next).toEqual([
+          { _tag: "ping", key, at: NOW + 1 },
+          { _tag: "ping", key, at: NOW + 2 },
+          { _tag: "overviewChanged" },
+        ]);
+        expect(yield* listed).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("is gone as soon as they leave, until it's shared again", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        yield* bobShares(fake, "view");
+        const listed = chat.overview.pipe(
+          Effect.map((view) => view.channels.some((c) => c.groupId === groupId)),
+        );
+        expect(yield* listed).toBe(true);
+        const otherDevice = yield* Queue.unbounded<TeamRelayChatEvent>();
+        yield* chat.subscribe({ conversation: null }).pipe(
+          Stream.runForEach((event) => Queue.offer(otherDevice, event)),
+          Effect.forkScoped,
+        );
+        // Bob's server hasn't ended the share yet; it may even be off.
+        yield* chat.act({ _tag: "leaveThread", groupId });
+        expect(yield* Queue.take(otherDevice)).toEqual({ _tag: "overviewChanged" });
+        expect(yield* listed).toBe(false);
+        // The relay renews an old grant for the action itself.
+        yield* fake.shareThread(groupId, "p-alice", "view");
+        expect(yield* listed).toBe(false);
+        yield* fake.shareThread(groupId, "p-alice", "comment", NOW + 60);
+        expect(yield* listed).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("keeps its transcript under a night of heartbeats, and pages back through it", () =>
+    withRelay({ checkLevels: true }, (fake) =>
+      Effect.gen(function* () {
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const bob = yield* bobShares(fake, "comment");
+        for (let index = 0; index < 60; index += 1)
+          yield* bob.says(`m-${index}`, `Step ${index}`, NOW + index);
+        yield* chat.act({ _tag: "post", groupId, content: "Night" });
+        for (let index = 0; index < 320; index += 1) yield* bob.beats(NOW + 300 * (index + 1));
+        expect((yield* chat.overview).channels.find((c) => c.groupId === groupId)).toMatchObject({
+          lastActivityAt: NOW + 59,
+          lastMessage: { text: "Night" },
+        });
+        yield* chat.act({ _tag: "post", groupId, content: "Morning" });
+
+        const newest = yield* chat.history({ conversation });
+        expect(newest.activity.map((entry) => entry.createdAt)).toEqual(
+          Array.from({ length: 50 }, (_, index) => NOW + 10 + index),
+        );
+        expect(newest.hasMore).toBe(true);
+        const older = yield* chat.history({ conversation, before: NOW + 10 });
+        expect(older.activity).toHaveLength(10);
+        expect(older.hasMore).toBe(false);
+      }),
+    ),
+  );
+});
+
 describe("TeamRelayHost", () => {
   const threadId = ThreadId.make("thread-1");
+  /** The thread's own messages, as its timeline page returns them. */
+  const timelineItem = (
+    type: "user_message" | "assistant_message",
+    messageId: string,
+    text: string,
+    seconds: number,
+    streaming = false,
+  ) =>
+    ({
+      item: {
+        type,
+        messageId,
+        text,
+        ...(type === "assistant_message" ? { streaming } : {}),
+        startedAt: DateTime.makeUnsafe(seconds * 1000),
+        updatedAt: DateTime.makeUnsafe(seconds * 1000),
+      },
+    }) as never;
   const withHost = <A, E>(
     checkLevels: boolean,
     body: (harness: {
       readonly fake: FakeRelay;
       readonly dispatched: ReadonlyArray<OrchestrationV2ServerCommand>;
       readonly threadEvents: Queue.Queue<OrchestrationV2StoredEvent>;
+      /** What the thread holds already. */
+      readonly transcript: Array<never>;
     }) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof makeLayer>> | Scope.Scope>,
   ) =>
     Effect.gen(function* () {
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
       const threadEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-      return yield* withRelay({ checkLevels }, (fake) => body({ fake, dispatched, threadEvents }), {
-        dispatch: (command) =>
-          Effect.sync(() => {
-            dispatched.push(command);
-            return { sequence: dispatched.length, storedEvents: [] };
-          }),
-        getThreadShell: () => Effect.succeed({ title: "Fix the login bug" } as never),
-        getThreadEventSequence: () => Effect.succeed(0),
-        streamStoredEventsFrom: () => Stream.fromQueue(threadEvents),
-      });
+      const transcript: Array<never> = [];
+      return yield* withRelay(
+        { checkLevels },
+        (fake) => body({ fake, dispatched, threadEvents, transcript }),
+        {
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: dispatched.length, storedEvents: [] };
+            }),
+          getThreadShell: () => Effect.succeed({ title: "Fix the login bug" } as never),
+          getThreadEventSequence: () => Effect.succeed(0),
+          streamStoredEventsFrom: () => Stream.fromQueue(threadEvents),
+          getTimelinePage: () =>
+            Effect.sync(() => ({
+              items: [...transcript],
+              totalItems: transcript.length,
+              hasMore: false,
+              hasEarlier: false,
+            })),
+        },
+      );
     });
 
   /** Bob sends a kind 4010 and waits for the host's answer to it. */
@@ -2356,6 +2568,106 @@ describe("TeamRelayHost", () => {
         }),
       );
     },
+  );
+
+  it.effect("sends what the thread already said when it's shared, once, at its own times", () =>
+    withHost(true, ({ fake, transcript, threadEvents }) =>
+      Effect.gen(function* () {
+        const host = yield* TeamRelayHost.TeamRelayHost;
+        const share = (level: "view" | "prompt") =>
+          host.shareAction({
+            _tag: "share",
+            threadId,
+            subjectType: "person",
+            subjectId: "p-bob",
+            level,
+          });
+        const sent = () =>
+          fake.events
+            .flatMap((e) =>
+              e.kind === KIND.threadActivity && !tagValues(e, "t").includes("t3-host")
+                ? [{ at: e.created_at, ...(JSON.parse(e.content) as { messageId: string }) }]
+                : [],
+            )
+            .toSorted((a, b) => a.at - b.at);
+        const finished = (e: NostrEvent) => tagValues(e, "t").includes("t3-transcript");
+        transcript.push(
+          timelineItem("user_message", "m-1", "Why does login fail?", NOW - 3600),
+          // Two in one second still read in the thread's order.
+          timelineItem("assistant_message", "m-2", "Looking.", NOW - 60),
+          timelineItem("assistant_message", "m-3", "A stale cookie.", NOW - 60),
+          timelineItem("assistant_message", "m-4", "Fix", NOW, true),
+        );
+        yield* share("view");
+        yield* fake.next(finished);
+        expect(sent()).toMatchObject([
+          { messageId: "m-1", role: "user", text: "Why does login fail?", at: NOW - 3600 },
+          { messageId: "m-2", role: "assistant", text: "Looking.", at: NOW - 61 },
+          { messageId: "m-3", role: "assistant", text: "A stale cookie.", at: NOW - 60 },
+        ]);
+
+        // The message that was still streaming arrives when it finishes; a new share sends nothing twice.
+        const finishes = (id: string, text: string) =>
+          Queue.offer(threadEvents, {
+            sequence: 1,
+            commandId: null,
+            event: {
+              type: "message.updated",
+              payload: { id, role: "assistant", text, streaming: false },
+            },
+          } as unknown as OrchestrationV2StoredEvent).pipe(
+            Effect.andThen(fake.next((e) => e.content.includes(`"${id}"`))),
+          );
+        yield* finishes("m-4", "Fixed.");
+        transcript.splice(3, 1, timelineItem("assistant_message", "m-4", "Fixed.", NOW));
+        yield* fake.drop(HOST);
+        for (let i = 0; i < 5; i++) yield* Effect.yieldNow;
+        yield* share("prompt");
+        yield* finishes("m-5", "Tests pass.");
+        expect(sent().map((entry) => entry.messageId)).toEqual(["m-1", "m-2", "m-3", "m-4", "m-5"]);
+      }),
+    ),
+  );
+
+  it.effect("tells the owner's open app about a comment on their thread", () =>
+    withHost(true, ({ fake }) =>
+      Effect.gen(function* () {
+        const host = yield* TeamRelayHost.TeamRelayHost;
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        yield* host.shareAction({
+          _tag: "share",
+          threadId,
+          subjectType: "person",
+          subjectId: "p-bob",
+          level: "comment",
+        });
+        const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
+        const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+        yield* chat.subscribe({ conversation: null }).pipe(
+          Stream.runForEach((event) => Queue.offer(live, event)),
+          Effect.forkScoped,
+        );
+        const thread = chat.overview.pipe(
+          Effect.map((view) => view.channels.find((c) => c.groupId === groupId)),
+        );
+        expect((yield* thread)?.lastMessage).toBeUndefined();
+        const bob = yield* bobConnection(fake);
+        yield* bob.publish(
+          signEvent(BOB_KEY, {
+            kind: KIND.chat,
+            created_at: NOW + 1,
+            tags: [["h", groupId]],
+            content: "Nice",
+          }),
+        );
+        expect(yield* Queue.take(live)).toEqual({ _tag: "overviewChanged" });
+        expect(yield* thread).toMatchObject({
+          owner: true,
+          unreadCount: 1,
+          lastMessage: { text: "Nice" },
+        });
+      }),
+    ),
   );
 
   it.effect("runs a collaborator's stored action once, never again after a reconnect", () =>
@@ -2880,6 +3192,10 @@ describe("TeamRelayBots", () => {
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        expect((yield* chat.overview).channels.find((c) => c.groupId === botThread)).toMatchObject({
+          botThread: true,
+        });
         expect(answer.tags).toContainEqual(["also", "channel"]);
 
         // A relay that includes email and role needs no directory lookup.
@@ -3303,6 +3619,8 @@ describe("Thread invites", () => {
             ),
           getThreadEventSequence: () => Effect.succeed(0),
           streamStoredEventsFrom: () => Stream.never,
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
         },
       );
     });

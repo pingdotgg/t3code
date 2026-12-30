@@ -492,6 +492,21 @@ type ThreadListShelfHeaderProps = {
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const SHELF_COPY = {
+  shared: {
+    label: msg({
+      context: "thread list section, threads other people shared with this person",
+    })`Shared threads`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} shared thread`,
+          other: part`${{ count }} shared threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the shared threads."),
+    expand: msg("Expands the shared threads."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -573,6 +588,12 @@ function ThreadListShelfHeader(
     </Pressable>
   );
 }
+
+export const ThreadListSharedShelfHeader = memo(function ThreadListSharedShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="shared" />;
+});
 
 export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelfHeader(
   props: ThreadListShelfHeaderProps,

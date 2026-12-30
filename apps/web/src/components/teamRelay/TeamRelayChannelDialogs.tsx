@@ -390,8 +390,7 @@ export function TeamRelayChannelInfoDialog({
   const { act, failure, busy } = useTeamRelayChatAction(environmentId);
   const [name, setName] = useState(channel.name);
   const [about, setAbout] = useState(channel.about ?? "");
-  const [confirm, setConfirm] = useState<"leave" | "archive" | "leaveThread" | null>(null);
-  const joinedThread = channel.kind === "t3_thread" && !channel.owner;
+  const [confirm, setConfirm] = useState<"leave" | "archive" | null>(null);
   const editable = channel.member && !channel.archived && channel.kind !== "dm";
   const metadataChanged = name.trim() !== channel.name || about.trim() !== (channel.about ?? "");
   const addable = channelPeople(overview).filter(
@@ -413,10 +412,6 @@ export function TeamRelayChannelInfoDialog({
   const leave = async () => {
     setConfirm(null);
     if ((await run({ _tag: "leave", groupId: channel.groupId })) !== null) onLeft();
-  };
-  const leaveThread = async () => {
-    setConfirm(null);
-    if ((await run({ _tag: "leaveThread", groupId: channel.groupId })) !== null) onLeft();
   };
   const archive = async () => {
     setConfirm(null);
@@ -511,7 +506,7 @@ export function TeamRelayChannelInfoDialog({
                             }
                           />
                           <span className="flex-1" />
-                          {editable && member !== overview.me && channel.kind !== "t3_thread" ? (
+                          {editable && member !== overview.me ? (
                             <Button
                               size="icon-xs"
                               variant="ghost"
@@ -534,12 +529,12 @@ export function TeamRelayChannelInfoDialog({
                   </ul>
                 </ScrollArea>
               </div>
-              {editable && channel.kind !== "t3_thread" ? (
+              {editable ? (
                 <p className="text-messaging-muted text-xs">
                   <T>Only approved team bots can join channels. Type @ to mention one.</T>
                 </p>
               ) : null}
-              {editable && channel.kind !== "t3_thread" && addable.length > 0 ? (
+              {editable && addable.length > 0 ? (
                 <Select
                   value=""
                   disabled={busy}
@@ -576,7 +571,7 @@ export function TeamRelayChannelInfoDialog({
           </div>
         </DialogPanel>
         <DialogFooter className="flex-wrap">
-          {isOrgAdmin && channel.kind !== "dm" && channel.kind !== "t3_thread" ? (
+          {isOrgAdmin && channel.kind !== "dm" ? (
             channel.archived ? (
               <Button
                 variant="outline"
@@ -601,24 +596,6 @@ export function TeamRelayChannelInfoDialog({
               <T context="leave a chat channel">Leave channel</T>
             </Button>
           ) : null}
-          {joinedThread ? (
-            <>
-              <p className="me-auto text-messaging-muted text-xs" role="status">
-                {channel.threadDeleted
-                  ? gt`The owner deleted this thread.`
-                  : channel.hostOnline
-                    ? gt`The owner's copy of The Hub is online.`
-                    : gt`The owner's copy of The Hub is offline.`}
-              </p>
-              <Button
-                variant="ghost-destructive"
-                disabled={busy}
-                onClick={() => setConfirm("leaveThread")}
-              >
-                <T>Leave shared thread</T>
-              </Button>
-            </>
-          ) : null}
           <Button onClick={onClose}>
             <T context="button that closes the dialog">Done</T>
           </Button>
@@ -630,16 +607,12 @@ export function TeamRelayChannelInfoDialog({
             <AlertDialogTitle>
               {confirm === "archive"
                 ? gt`Archive ${{ channel: channel.name }}?`
-                : confirm === "leaveThread"
-                  ? gt`Leave this shared thread?`
-                  : gt`Leave ${{ channel: channel.name }}?`}
+                : gt`Leave ${{ channel: channel.name }}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === "archive"
                 ? gt`It becomes read-only for everyone. Nothing is deleted, and an admin can restore it.`
-                : confirm === "leaveThread"
-                  ? gt`It leaves Shared threads. You can join again from an invite that's still open.`
-                  : gt`It's private, so you'll need someone in it to add you back.`}
+                : gt`It's private, so you'll need someone in it to add you back.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -648,13 +621,7 @@ export function TeamRelayChannelInfoDialog({
             </AlertDialogClose>
             <Button
               variant="destructive"
-              onClick={() =>
-                void (confirm === "archive"
-                  ? archive()
-                  : confirm === "leaveThread"
-                    ? leaveThread()
-                    : leave())
-              }
+              onClick={() => void (confirm === "archive" ? archive() : leave())}
             >
               {confirm === "archive" ? gt`Archive` : gt`Leave`}
             </Button>

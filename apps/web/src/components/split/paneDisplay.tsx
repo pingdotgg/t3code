@@ -38,6 +38,8 @@ export function PaneTargetIcon({
     case "thread":
     case "draft":
       return <Code2Icon aria-hidden className={className} />;
+    case "shared-thread":
+      return <UsersIcon aria-hidden className={className} />;
     case "messaging-chat":
       return target.conversationKey.startsWith("c:") ? (
         <LockIcon aria-hidden className={className} />
@@ -82,7 +84,9 @@ export function usePaneTargetTitle(target: PaneTarget): string {
   const threadShell = useQuietThreadShell(threadRef);
   const fallbackRelayEnvId = useTeamRelayChatEnvironmentId();
   const messagingEnvId =
-    target.kind === "messaging-chat" ? target.environmentId || fallbackRelayEnvId : null;
+    target.kind === "messaging-chat" || target.kind === "shared-thread"
+      ? target.environmentId || fallbackRelayEnvId
+      : null;
   const messagingOverview = useEnvironmentQuery(
     messagingEnvId
       ? teamRelayEnvironment.chatOverview({ environmentId: messagingEnvId, input: {} })
@@ -99,6 +103,11 @@ export function usePaneTargetTitle(target: PaneTarget): string {
       return threadShell?.title?.trim() || gt`Thread`;
     case "draft":
       return gt`New thread`;
+    case "shared-thread":
+      return (
+        messagingOverview.data?.channels.find((c) => c.groupId === target.groupId)?.name ??
+        gt`Shared thread`
+      );
     case "messaging-chat": {
       const parsed = parseConversationKey(target.conversationKey);
       const data = messagingOverview.data;

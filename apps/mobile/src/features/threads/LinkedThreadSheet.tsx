@@ -1,4 +1,3 @@
-import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import {
   StackActions,
   useIsFocused,
@@ -22,7 +21,6 @@ import {
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -33,7 +31,6 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useEnvironments } from "../../state/environments";
 import {
   buildThreadFeed,
@@ -45,9 +42,9 @@ import {
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
-import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
+import { ReadOnlyAgentMessage, ReadOnlyUserMessage } from "./ReadOnlyThreadMessage";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -165,8 +162,6 @@ function LinkedThreadEntry(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { entry } = props;
-  const styles = useMarkdownPreviewStyles();
-  const m = useMessages();
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">
@@ -177,29 +172,12 @@ function LinkedThreadEntry(props: {
     );
   }
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
-  if (entry.type === "sent-message") {
-    return (
-      <SelectableMarkdownText
-        markdown={markdownWithCodexArtifactTemplateNames(openUiFencesToMarkdown(entry.text), m)}
-        textStyle={styles.nativeTextStyle}
-      />
-    );
-  }
+  if (entry.type === "sent-message") return <ReadOnlyAgentMessage text={entry.text} />;
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
-    <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
-      <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
-      </Text>
-    </View>
+    <ReadOnlyUserMessage text={entry.message.text} />
   ) : (
-    <SelectableMarkdownText
-      markdown={markdownWithCodexArtifactTemplateNames(
-        openUiFencesToMarkdown(entry.message.text),
-        m,
-      )}
-      textStyle={styles.nativeTextStyle}
-    />
+    <ReadOnlyAgentMessage text={entry.message.text} />
   );
 }
 

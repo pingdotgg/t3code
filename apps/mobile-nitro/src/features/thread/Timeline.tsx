@@ -876,7 +876,10 @@ const UserMessage = memo(function UserMessage(props: {
             {m(msg("Sent by T3 Code"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
-          <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+          <GuestMessageName
+            name={presentation.guestName ?? m(msg("Guest"))}
+            comment={presentation.guestComment === true}
+          />
         ) : null}
         {props.entry.pendingMediaLabel ? (
           <Text fontSize={14} color={theme.secondary} numberOfLines={1}>

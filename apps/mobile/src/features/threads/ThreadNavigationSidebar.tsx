@@ -92,6 +92,7 @@ import {
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { SharedThreadsSection, useSharedThreadList } from "../sharedThread/SharedThreadsSection";
 import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
@@ -458,6 +459,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ]
       : threadListItems;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const sharedThreads = useSharedThreadList({
+    query: props.searchQuery,
+    filtered:
+      options.selectedEnvironmentId !== null ||
+      selectedProjectKey !== null ||
+      options.selectedStatusGroup !== null,
+  });
+  const hasSharedThreads = sharedThreads.rows.length > 0;
+  const sharedThreadsSection = (
+    <SharedThreadsSection list={sharedThreads} searching={searching} pane="sidebar" />
+  );
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -469,7 +481,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
-    listMounted: Platform.OS === "ios" || listItems.length > 0,
+    listMounted: Platform.OS === "ios" || listItems.length > 0 || hasSharedThreads,
     estimatedItemSize: 64,
     nativeTopInset: Platform.OS === "ios" ? barInset : 0,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
@@ -941,7 +953,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
-                ListEmptyComponent={listEmpty}
+                ListHeaderComponent={sharedThreadsSection}
+                ListEmptyComponent={searching && hasSharedThreads ? null : listEmpty}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -972,7 +985,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           overflow: "hidden",
         }}
       >
-        {listItems.length === 0 ? (
+        {listItems.length === 0 && !hasSharedThreads ? (
           <View className="flex-1 items-center justify-center">{listEmpty}</View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
@@ -1005,7 +1018,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
-                ListEmptyComponent={listEmpty}
+                ListHeaderComponent={sharedThreadsSection}
+                ListEmptyComponent={searching && hasSharedThreads ? null : listEmpty}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

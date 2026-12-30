@@ -3,16 +3,20 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
-/** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
-export function GuestMessageName(props: { readonly name: string }) {
+/**
+ * The guest's name above their message, where "Sent by T3 Code" sits for server messages. A
+ * comment on a shared thread names its author too, and says the agent didn't get it.
+ */
+export function GuestMessageName(props: { readonly name: string; readonly comment?: boolean }) {
   const gt = useGT();
+  const comment = gt`${{ name: props.name }} · Comment`;
   return (
     <Text
-      accessibilityLabel={gt`${{ name: props.name }} (guest)`}
+      accessibilityLabel={props.comment ? comment : gt`${{ name: props.name }} (guest)`}
       className="mb-1 pr-1 font-t3-medium text-2xs text-adaptive-fuchsia-600-300"
       numberOfLines={1}
     >
-      {props.name}
+      {props.comment ? comment : props.name}
     </Text>
   );
 }

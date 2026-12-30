@@ -359,35 +359,6 @@ describe("TeamRelayChatPage", () => {
       .toHaveTextContent("guests can message only their channel's members");
   });
 
-  it("offers a view-level share no composer, and a prompt-level share prompts the agent", async () => {
-    const thread = {
-      groupId: "t3-abc",
-      name: "Fix the login bug",
-      kind: "t3_thread" as const,
-      member: true,
-      members: [],
-      lastActivityAt: 1,
-    };
-    setup({ overview: overview({ channels: [{ ...thread, level: "view" }] }) });
-    {
-      await using _ = await renderAt("g:t3-abc");
-      await expect
-        .element(page.getByText("Your level lets you read this thread only."))
-        .toBeVisible();
-      expect(page.getByRole("textbox", { name: /^Message/ }).elements()).toHaveLength(0);
-    }
-    setup({ overview: overview({ channels: [{ ...thread, level: "prompt" }] }) });
-    await using _ = await renderAt("g:t3-abc");
-    await userEvent.click(page.getByRole("button", { name: "Comment" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Prompt for the agent" }), "add a test");
-    await userEvent.keyboard("{Enter}");
-    expect(state.run).toHaveBeenCalledWith({
-      environmentId,
-      input: { _tag: "threadAction", groupId: "t3-abc", action: "send_prompt", text: "add a test" },
-    });
-    expect(page.getByRole("button", { name: "Approve" }).elements()).toHaveLength(0);
-  });
-
   it("badges a bot, and lets only the asker answer its Yes/No in the bot's thread", async () => {
     const HELPER = "c".repeat(64);
     const question = (askers: ReadonlyArray<string>) => ({

@@ -71,6 +71,7 @@ import {
   useMessagingPrefs,
 } from "./messagingPrefsStore";
 import { chatFailure, teamRelayEnvironment } from "./messagingState";
+import { SharedThreadScreen } from "../sharedThread/SharedThreadScreen";
 import { SwipeToThreadRow } from "./SwipeToThreadRow";
 
 export type MessagingConversationParams = {
@@ -100,6 +101,23 @@ export function MessagingConversationRouteScreen({
   if (overview.data === null) {
     return overview.error === null ? null : (
       <ScreenEmptyState title={gt`Ping is unavailable`} detail={overview.error} />
+    );
+  }
+  const sharedThread =
+    conversation._tag === "group"
+      ? overview.data.channels.find(
+          (channel) => channel.groupId === conversation.groupId && channel.kind === "t3_thread",
+        )
+      : undefined;
+  // Links, notifications and Ping's cards name a shared thread by its conversation too.
+  if (sharedThread !== undefined) {
+    return (
+      <SharedThreadScreen
+        key={sharedThread.groupId}
+        environmentId={environmentId}
+        overview={overview.data}
+        channel={sharedThread}
+      />
     );
   }
   return (

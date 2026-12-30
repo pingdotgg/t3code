@@ -1416,7 +1416,10 @@ function UserTimelineRow({
       {/* The row's heading already names the guest for screen readers. */}
       {userMessage.guestName !== undefined ? (
         <div aria-hidden>
-          <GuestMessageName name={userMessage.guestName} />
+          <GuestMessageName
+            name={userMessage.guestName}
+            comment={userMessage.guestComment === true}
+          />
         </div>
       ) : null}
       <UserMessageDeliveryMarker row={row} />
@@ -1461,7 +1464,9 @@ function UserTimelineRow({
               ? senderLabel
               : userMessage.guestName === undefined
                 ? author
-                : gt`${{ name: userMessage.guestName }} (guest)`}
+                : userMessage.guestComment === true
+                  ? gt`${{ name: userMessage.guestName }} · Comment`
+                  : gt`${{ name: userMessage.guestName }} (guest)`}
           </MessageAuthorHeading>
         )}
         {folded ? (

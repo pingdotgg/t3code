@@ -72,6 +72,7 @@ export function SidebarMessagingHeader({
         (channel) =>
           channel.member &&
           !channel.archived &&
+          channel.kind !== "t3_thread" &&
           channelTitle(channel, data).toLowerCase().includes(needle),
       );
       if (matchedChannel) {
@@ -136,7 +137,7 @@ export function SidebarMessagingHeader({
 }
 
 /**
- * Zone 4 scrolling list in Messaging mode: channels, DMs, shared threads and confidential peers,
+ * Zone 4 scrolling list in Messaging mode: channels, DMs and confidential peers,
  * plus inline loading skeletons and signed-out/unreachable status cards. Manage lives in Zone 5.
  */
 export function SidebarMessagingNav({

@@ -151,6 +151,8 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** With `guestName`: a comment for people, not a message to the agent. */
+  readonly guestComment?: true;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -163,6 +165,7 @@ export function resolveUserMessagePresentation(message: {
       attribution: "guest",
       scheduledTaskId: undefined,
       guestName: guest.name,
+      ...(guest.comment === true ? { guestComment: true } : {}),
     };
   }
   if (message.scheduledTaskId !== undefined) {

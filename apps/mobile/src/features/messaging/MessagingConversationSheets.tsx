@@ -66,7 +66,6 @@ export function ConversationSettingsSheet(props: {
   const pinned = props.prefs.pinnedConversations.includes(props.conversationKey);
   const showMembers =
     props.channel !== undefined &&
-    props.channel.kind !== "t3_thread" &&
     (props.channel.kind !== "dm" || props.channel.members.length > 2);
 
   const runSearch = async () => {
