@@ -10,10 +10,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
-import type {
-  ServerRemoveKeybindingInput,
-  ServerUpsertKeybindingInput,
-} from "@t3tools/contracts/server";
+import type { ServerUpsertKeybindingInput } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 
 export {
@@ -665,7 +662,7 @@ export function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule
   return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
 }
 
-export function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
+function keybindingRuleFromInput(input: KeybindingRule): KeybindingRule {
   return input.when === undefined
     ? { key: input.key, command: input.command }
     : { key: input.key, command: input.command, when: input.when };
