@@ -1769,8 +1769,8 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
-  // regression: #62559 grouped rows drew the project icon after the layout hid it
-  it("hides the project icon on a grouped row when the layout hides it", async () => {
+  // regression: #62559 grouped rows drew a hidden project icon, #67875 and dropped the project name
+  it("follows the layout for the project icon and name on a grouped row", async () => {
     const previousSettings = getClientSettings();
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
@@ -1803,6 +1803,9 @@ describe("sidebar thread group rows", () => {
     await expect.poll(groupedRow).not.toBeNull();
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
+    await expect
+      .element(screen.getByTestId("sidebar-row-outline").getByText(activeProject.title))
+      .toBeVisible();
   });
 });
 

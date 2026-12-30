@@ -1774,7 +1774,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // Folder rows show the time in their own slot.
       (token) =>
         token.id !== "projectIcon" &&
-        token.id !== "projectName" &&
+        // A project folder's heading already names the project. A thread group can span several.
+        (token.id !== "projectName" || variant === "outline") &&
         token.id !== "title" &&
         token.id !== "time" &&
         !endsOutline(token),
@@ -1784,11 +1785,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       (token) => endsOutline(token) && token.id === id,
     ),
   );
+  const joinedItems = (["top", "middle", "bottom"] as const)
+    .filter((line) => line !== titleLine)
+    .flatMap((line) => withoutFolderItems(props.layout[line]))
+    .concat(outlineEnd);
+  // Without the time, the spacer between a leading name and it would push the next line's items away.
+  const nameSpacer = joinedItems[0]?.id === "projectName" ? joinedItems[1] : undefined;
+  const spacedTime =
+    nameSpacer?.id === "spacer" &&
+    (["top", "middle", "bottom"] as const).some(
+      (line) =>
+        props.layout[line].at(-2) === nameSpacer && props.layout[line].at(-1)?.id === "time",
+    );
   const joinedLine = withoutStraySpacers(
-    (["top", "middle", "bottom"] as const)
-      .filter((line) => line !== titleLine)
-      .flatMap((line) => withoutFolderItems(props.layout[line]))
-      .concat(outlineEnd),
+    spacedTime ? joinedItems.filter((token) => token !== nameSpacer) : joinedItems,
   );
   // In the row layout an end sits right after a spacer, or after a title stretching on a line
   // without one. The joined line has no title, and may have lost its spacers, so it adds one back.

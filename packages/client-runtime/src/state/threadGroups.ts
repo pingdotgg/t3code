@@ -133,10 +133,11 @@ export interface GroupDifferences {
   readonly project: boolean;
   /** Two or more traits differ, so they take a line under the title. */
   readonly multiline: boolean;
-  readonly layout: SidebarRowLayout;
+  /** One layout for each choice of the row settings that a grouped row follows. */
+  readonly layouts: Readonly<
+    Record<"plain" | "subagents" | "projectName" | "projectNameAndSubagents", SidebarRowLayout>
+  >;
 }
-
-const DIFFERENCES_WITH_SUBAGENTS = new WeakMap<GroupDifferences, SidebarRowLayout>();
 
 // One shared object for each combination, so a row re-renders only when its traits change.
 const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, mask) => {
@@ -147,17 +148,20 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
     "title",
     ...(pullRequest ? ["pullRequest"] : []),
   ];
-  const layoutFor = (subagents: boolean) => {
+  const layoutFor = (subagents: boolean, projectName: boolean) => {
+    // A project name beside the title would squeeze it, so it always takes the line below.
+    const twoLines = multiline || projectName;
     const detail = [
+      ...(projectName ? ["projectName"] : []),
       ...(environment ? ["environment:wide"] : []),
       ...(subagents ? ["subagents"] : []),
       ...(model ? ["agents"] : []),
     ];
     // An item takes its first place, so a trait placed above is not hidden.
     return resolveSidebarRowLayout({
-      top: multiline ? top : [...top, ...detail],
-      bottom: multiline ? detail : [],
-      keep: multiline ? ["bottom"] : [],
+      top: twoLines ? top : [...top, ...detail],
+      bottom: twoLines ? detail : [],
+      keep: twoLines ? ["bottom"] : [],
       hidden: [
         "projectIcon",
         "projectName",
@@ -172,25 +176,32 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
       ],
     });
   };
-  const differences: GroupDifferences = {
+  return {
     environment: environment!,
     model: model!,
     pullRequest: pullRequest!,
     project: project!,
     multiline,
-    layout: layoutFor(false),
+    layouts: {
+      plain: layoutFor(false, false),
+      subagents: layoutFor(true, false),
+      projectName: layoutFor(false, project!),
+      projectNameAndSubagents: layoutFor(true, project!),
+    },
   };
-  DIFFERENCES_WITH_SUBAGENTS.set(differences, layoutFor(true));
-  return differences;
 });
 
 export function threadGroupRowLayout(
   differences: GroupDifferences,
   rowLayout: SidebarRowLayout,
 ): SidebarRowLayout {
-  return rowLayout.hidden.some((token) => token.id === "subagents")
-    ? differences.layout
-    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+  const shows = (id: "projectName" | "subagents") =>
+    !rowLayout.hidden.some((token) => token.id === id);
+  const { layouts } = differences;
+  if (shows("projectName")) {
+    return shows("subagents") ? layouts.projectNameAndSubagents : layouts.projectName;
+  }
+  return shows("subagents") ? layouts.subagents : layouts.plain;
 }
 
 function groupDifferences<T extends GroupMember>(
