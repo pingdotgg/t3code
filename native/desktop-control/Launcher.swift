@@ -797,6 +797,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// The orchestrator on our cluster, which hears and decides while it is there (TandemCallPill.swift).
   let call = TandemCall()
   var callAsked = false
+  /// The call and the utterance that were another account's when that changed.
+  var othersCall = ""
+  var othersUtterance = ""
   var catchingUp: (words: Int, until: TimeInterval)?
   private(set) var lastLoud: TimeInterval = 0
   let sessionMark = SessionPillMark()
@@ -1570,6 +1573,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
+    if isOthers(utterance.id) { event["otherAccount"] = true }
     event.merge(heard) { _, new in new }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
     if sessionVoice {
@@ -1752,11 +1756,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
         }
       },
-      onText: { [weak self] text, final in
+      onText: { [weak self] text, final, otherAccount in
         DispatchQueue.main.async {
           // Words still queued from before it was reopened.
           guard let self, self.microphoneTurn == turn else { return }
-          self.heard(text, final: final)
+          self.heard(text, final: final, otherAccount: otherAccount)
         }
       },
       onFailure: { [weak self] message in
@@ -1997,11 +2001,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(["event": "heard"])
   }
 
-  private func heard(_ text: String, final: Bool) {
+  private func heard(_ text: String, final: Bool, otherAccount: Bool) {
     guard listening || talk == .armed, !asleep else { return }
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       realtimeEndpointer.heard(text, final: final, at: now)
+      if otherAccount, !realtimeEndpointer.shown.isEmpty {
+        othersUtterance = realtimeEndpointer.currentId()
+      }
       return
     }
     endpointer.heard(text, final: final, at: now)
@@ -2033,8 +2040,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let text = realtimeEndpointer.shown
     guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
     sentTranscript = text
-    var event: [String: Any] = ["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text]
+    let id = realtimeEndpointer.currentId()
+    var event: [String: Any] = ["event": "transcript", "id": id, "text": text]
     if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
+    if isOthers(id) { event["otherAccount"] = true }
     reply(event)
   }
 
@@ -2303,11 +2312,12 @@ final class Listener {
   private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
+  private var otherAccount = OtherAccountAudio()
 
   /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
   /// echo cancellation, and hears the user speak up in what is left.
   func start(
-    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
+    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool, Bool) -> Void,
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
@@ -2315,6 +2325,7 @@ final class Listener {
       sessionID += 1
       fedSamples = 0
       sampleRate = 0
+      otherAccount = OtherAccountAudio()
       return sessionID
     }
     task = Task { [weak self] in
@@ -2363,7 +2374,7 @@ final class Listener {
         try await analyzer.start(inputSequence: stream)
         for try await result in transcriber.results {
           guard self.isActive(currentSession) else { break }
-          onText(String(result.text.characters), result.isFinal)
+          onText(String(result.text.characters), result.isFinal, self.isOthers(result.range.start))
         }
       } catch is CancellationError {
       } catch let failure as ListenFailure {
@@ -2499,6 +2510,18 @@ final class Listener {
     continuation.yield(AnalyzerInput(buffer: audio, bufferStartTime: startTime))
   }
 
+  func accountChanged() {
+    stateLock.withLock { otherAccount.changed(at: fedSamples) }
+  }
+
+  func callJoined() {
+    stateLock.withLock { otherAccount.joined() }
+  }
+
+  private func isOthers(_ start: CMTime) -> Bool {
+    stateLock.withLock { otherAccount.holds(start.convertScale(CMTimeScale(sampleRate), method: .default).value) }
+  }
+
   /// Hears 16 kHz audio the cluster call was sent but had not settled, before any that follows.
   func hear(_ pcm: Data) {
     let (format, continuation) = audioQueue.sync { (targetFormat, self.continuation) }
@@ -2513,6 +2536,7 @@ final class Listener {
       let out = converted(audio, by: converter)
     else { return }
     feed(out, to: continuation)
+    stateLock.withLock { otherAccount.replayed(through: fedSamples) }
   }
 
   private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {

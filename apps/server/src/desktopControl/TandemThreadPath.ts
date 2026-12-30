@@ -23,10 +23,12 @@ interface Line {
   readonly by: "user" | "tandem" | "since";
   readonly text: string;
   readonly at: number;
+  /** From before the TruSphere account changed, so the next call is not told. */
+  readonly otherAccount?: boolean | undefined;
 }
 
 /** What was said between the user and the thread, and since. */
-export interface ThreadLine extends Omit<Line, "at"> {
+export interface ThreadLine extends Pick<Line, "by" | "text"> {
   readonly secondsAgo: number;
 }
 
@@ -75,21 +77,28 @@ export const make = Effect.gen(function* () {
     isFree: Effect.flatMap(Ref.get(pill), ({ isFree }) => isFree),
     joined: (thread: PillThread) => Ref.set(pill, thread),
     /** The user's whole request went to the thread, which the helper can send more than once. */
-    asked: Effect.fnUntraced(function* ({ id, text }: { id: string; text: string }) {
+    asked: Effect.fnUntraced(function* (request: {
+      readonly id: string;
+      readonly text: string;
+      readonly otherAccount?: boolean | undefined;
+    }) {
+      const { id, text, otherAccount } = request;
       const key = `${id}\n${text}`;
       const again = yield* Ref.modify(requests, (all) =>
         all.includes(key) ? [true, all] : [false, [...all.slice(-KEPT), key]],
       );
       if (again) return;
       const at = yield* Clock.currentTimeMillis;
-      yield* Ref.update(talk, (now) => add(now, { by: "user", text, at }));
+      yield* Ref.update(talk, (now) => add(now, { by: "user", text, at, otherAccount }));
     }),
     /** Some thread told the user this. Without a request it was from before Stop. */
     answered: Effect.fnUntraced(function* (threadId: ThreadId, text: string) {
       if ((yield* (yield* Ref.get(pill)).id) !== threadId) return;
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(talk, (now) =>
-        now.lines.length === 0 ? now : add(now, { by: "tandem", text, at }),
+        now.lines.length === 0
+          ? now
+          : add(now, { by: "tandem", text, at, otherAccount: now.lines.at(-1)?.otherAccount }),
       );
     }),
     /** The user said this to the session, which can be the answer to what the thread asked. */
@@ -117,9 +126,20 @@ export const make = Effect.gen(function* () {
       return now.lines.length > 0 && (fresh || now.read < now.count) ? linesOf(now, at, open) : [];
     }),
     talkRead: Ref.update(talk, (now) => ({ ...now, read: now.shown })),
-    /** For a call, which knows nothing yet. The fallback still has to read what it has not. */
-    talkForCall: (open: ReadonlySet<string>) =>
-      Effect.zipWith(Ref.get(talk), Clock.currentTimeMillis, (now, at) => linesOf(now, at, open)),
+    /**
+     * For a call, which knows nothing yet. The fallback still has to read what it has not. `others`
+     * are the utterances from under another account.
+     */
+    talkForCall: Effect.fnUntraced(function* (
+      open: ReadonlySet<string>,
+      others: ReadonlySet<string>,
+    ) {
+      const now = yield* Ref.get(talk);
+      const lines = now.lines.filter(({ otherAccount }) => !otherAccount);
+      const since = now.since.filter(({ id, otherAccount }) => !otherAccount && !others.has(id));
+      const at = yield* Clock.currentTimeMillis;
+      return lines.length === 0 ? [] : linesOf({ ...now, lines, since }, at, open);
+    }),
     /**
      * Another version of an utterance, of which it gives what was said since Stop: `late`, that is
      * nothing. The helper doesn't end an utterance at Stop.
@@ -151,6 +171,11 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(cut, yield* Ref.get(speaking));
       yield* Ref.update(talk, (now) => ({ ...now, lines: [], since: [] }));
     }),
+    accountChanged: Ref.update(talk, (now) => ({
+      ...now,
+      lines: now.lines.map((line) => ({ ...line, otherAccount: true })),
+      since: now.since.map((line) => ({ ...line, otherAccount: true })),
+    })),
     /** The pill opened, so the session tries again whatever its model failed on. */
     tryAgain: Ref.set(retries, true),
     /** Whether the pill leaves the thread now. "Yes" or "also add" are for work it still has. */

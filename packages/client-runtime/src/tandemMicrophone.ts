@@ -23,6 +23,7 @@ import {
   HearingGate,
   isMeaningfulUtterance,
   loudness,
+  monotonicMs,
   pcmMs,
   TalkOver,
 } from "./tandemCallHearing.ts";
@@ -65,6 +66,8 @@ export class TandemMicrophone {
   private closing: ReturnType<typeof setTimeout> | undefined;
   private waiting: ReturnType<typeof setTimeout> | undefined;
   private turn = 0;
+  /** When the newest audio came. */
+  private heardAt = 0;
   private capturing = false;
   private call: TandemCallConnection | undefined;
   private readonly held = new UnheardAudio();
@@ -146,7 +149,9 @@ export class TandemMicrophone {
     }
     if ("accountChanged" in line) {
       this.held.clear();
-      this.call?.close("closed");
+      if (this.call === undefined) return;
+      this.call.otherAccount = true;
+      this.call.close("closed");
       return;
     }
     if ("refused" in line) {
@@ -162,13 +167,14 @@ export class TandemMicrophone {
 
   hears(turn: number, pcm: Uint8Array) {
     if (turn !== this.turn || !this.capturing) return;
+    this.heardAt = monotonicMs();
     if (this.talk === "armed") return this.held.add(pcm);
     const level = loudness(pcm);
     const ms = pcmMs(pcm.length);
     // Asleep, the talk in the room is not for Tandem.
     if (this.talkOver.hears(level, ms) && !this.sleeping) this.ports.hush();
     this.hearing = this.gate.hears(level, ms) && !this.sleeping;
-    if (this.call?.joined) this.call.hears(pcm);
+    if (this.call?.joined) this.call.hears(pcm, this.heardAt);
     else if (!this.sleeping) this.held.add(pcm);
     this.show();
   }
@@ -272,7 +278,7 @@ export class TandemMicrophone {
     const { state, call } = this;
     this.show();
     this.ports.emit({ event: "listening", state });
-    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take());
+    if (call?.joined) call.listens(state, this.pushToTalk, this.held.take(), this.heardAt);
     else if (state === "off") return;
     else if (call?.isOpen) this.askToJoin(call);
     else if (call === undefined) this.ports.emit({ event: "call", state: "wanted" });
@@ -285,7 +291,7 @@ export class TandemMicrophone {
 
   private join(call: TandemCallConnection, hello: Parameters<TandemCallConnection["join"]>[0]) {
     if (!this.on || call.joined) return;
-    call.join(hello, this.state, this.pushToTalk, this.held.take());
+    call.join(hello, this.state, this.pushToTalk, this.held.take(), this.heardAt);
     if (this.closing !== undefined) call.letGo(this.pushToTalk);
     this.show();
   }
@@ -300,7 +306,7 @@ export class TandemMicrophone {
         this.show();
         return this.ports.emit({ event: "call", callId, state: "live" });
       case "words":
-        for (const utterance of event.utterances) this.say(callId, utterance, event);
+        for (const utterance of event.utterances) this.say(call, utterance, event);
         return;
       case "heard-out":
         if (this.closing !== undefined) this.stop();
@@ -311,7 +317,7 @@ export class TandemMicrophone {
         this.call = undefined;
         // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
-        if (unfinished !== undefined) this.say(callId, unfinished.utterance, unfinished);
+        if (unfinished !== undefined) this.say(call, unfinished.utterance, unfinished);
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
         if (this.state === "listening") {
           if (event.reason !== "dropped") return this.unheard();
@@ -326,18 +332,21 @@ export class TandemMicrophone {
   }
 
   private say(
-    callId: string,
-    { id, text, settled, final }: CallUtterance,
+    call: TandemCallConnection,
+    utterance: CallUtterance,
     { rev, audioMs }: { readonly rev: number; readonly audioMs: number },
   ) {
     if (this.sleeping) return;
+    const { id, text, settled, final } = utterance;
     const finished = final && isMeaningfulUtterance(text);
     if (finished) this.ports.hush();
     this.ports.emit({
       event: finished ? "utterance" : "transcript",
       id,
       text,
-      call: { callId, rev, settled, audioMs },
+      quietMs: call.quietMs(utterance),
+      ...(call.otherAccount ? { otherAccount: true } : {}),
+      call: { callId: call.callId, rev, settled, audioMs },
     });
   }
 

@@ -150,11 +150,26 @@ it.effect("what the call hears is the pill's words, and replies play where the m
     const heard = yield* tandem.prompts.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
     yield* Effect.yieldNow;
     const call = { callId: "c", rev: 3, settled: 1, audioMs: 900 };
-    yield* app.say({ event: "transcript", id: "c:1", text: "Open", call });
-    yield* app.say({ event: "utterance", id: "c:1", text: "Open Mail", call: { ...call, rev: 4 } });
+    yield* app.say({ event: "transcript", id: "c:1", text: "Open", quietMs: 300, call });
+    yield* app.say({
+      event: "utterance",
+      id: "c:1",
+      text: "Open Mail",
+      quietMs: 1_000,
+      otherAccount: true,
+      call: { ...call, rev: 4 },
+    });
     expect(yield* Fiber.join(heard)).toMatchObject([
-      { kind: "transcript", id: "c:1", text: "Open", call },
-      { kind: "utterance", id: "c:1", rev: 4, final: true, text: "Open Mail" },
+      { kind: "transcript", id: "c:1", text: "Open", quietMs: 300, call },
+      {
+        kind: "utterance",
+        id: "c:1",
+        rev: 4,
+        final: true,
+        text: "Open Mail",
+        quietMs: 1_000,
+        otherAccount: true,
+      },
     ]);
 
     const playing = yield* Effect.forkChild(tandem.play(new Int16Array([1, -2]), 24_000, true));
