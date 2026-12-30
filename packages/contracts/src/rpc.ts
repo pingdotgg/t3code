@@ -819,6 +819,7 @@ export const WS_METHODS = {
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
   desktopTandemBoardSubscribe: "desktop.tandemBoardSubscribe",
   desktopTandemBubblePop: "desktop.tandemBubblePop",
+  desktopTandemBubblePromote: "desktop.tandemBubblePromote",
   desktopTandemSessionStop: "desktop.tandemSessionStop",
   desktopTandemVoiceAvailability: "desktop.tandemVoiceAvailability",
   desktopTandemVoiceState: "desktop.tandemVoiceState",
@@ -1304,6 +1305,12 @@ const WsDesktopTandemBoardSubscribeRpc = Rpc.make(WS_METHODS.desktopTandemBoardS
 /** Takes one bubble off the board, ending its work. */
 const WsDesktopTandemBubblePopRpc = Rpc.make(WS_METHODS.desktopTandemBubblePop, {
   payload: Schema.Struct({ bubbleId: Schema.String }),
+  success: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsDesktopTandemBubblePromoteRpc = Rpc.make(WS_METHODS.desktopTandemBubblePromote, {
+  payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
@@ -3653,6 +3660,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopTandemTasksUpdateRpc,
   WsDesktopTandemBoardSubscribeRpc,
   WsDesktopTandemBubblePopRpc,
+  WsDesktopTandemBubblePromoteRpc,
   WsDesktopTandemSessionStopRpc,
   WsDesktopTandemVoiceAvailabilityRpc,
   WsDesktopTandemVoiceStateRpc,

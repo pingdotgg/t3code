@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   TandemCallGrant,
   TandemCallRefusal,
@@ -18,11 +18,14 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
+import * as TandemQueue from "./TandemQueue.ts";
+import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
@@ -42,23 +45,29 @@ const makeSession = Effect.gen(function* () {
   const grants = yield* Queue.unbounded<TandemCallGrant>();
   const grantsAsked = yield* Queue.unbounded<void>();
   const reads = yield* Queue.unbounded<string>();
+  const news = yield* Queue.unbounded<string>();
   const launched = yield* Queue.unbounded<string>();
   const sent = yield* Queue.unbounded<string>();
   const judged = yield* Queue.unbounded<string>();
+  const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
   const verdict = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const approvals = yield* TandemApprovals.TandemApprovals;
   const fallbackSays = yield* Queue.unbounded<SourceEvent>();
   const accountIs = yield* Deferred.make<(bound: boolean) => Effect.Effect<void>>();
-  const session = yield* TandemSession.make.pipe(
+  const made = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         Layer.succeed(TandemBubbles.TandemBubbles, {
+          warm: Effect.void,
+          promote: () => Effect.void,
+          isBubble: () => Effect.succeed(true),
           launch: ({ goal }) =>
             Queue.offer(launched, goal).pipe(Effect.as(ThreadId.make(`thread:${goal}`))),
           send: ({ text }) => Queue.offer(sent, text).pipe(Effect.asVoid),
-          interrupt: () => Effect.void,
+          interrupt: () => Effect.succeed({ known: true, cancel: Effect.void }),
           end: () => Effect.void,
-          events: Stream.never,
+          events: Stream.fromQueue(threadEvents),
         }),
         Layer.succeed(TandemFallbackSource.TandemFallback, {
           open: (situation, decide) =>
@@ -66,13 +75,14 @@ const makeSession = Effect.gen(function* () {
               Effect.as({
                 path: "fallback" as const,
                 warm: Effect.void,
+                recovered: Effect.succeed(false),
                 changed: () =>
                   situation.pipe(
                     Effect.flatMap(({ packet }) =>
                       Queue.offer(
                         reads,
                         `${packet.elsewhere ?? ""}|${packet.settled}|${packet.tentative}`,
-                      ),
+                      ).pipe(Effect.andThen(Queue.offerAll(news, packet.changed))),
                     ),
                     Effect.asVoid,
                   ),
@@ -102,10 +112,18 @@ const makeSession = Effect.gen(function* () {
             ),
         }),
         Layer.succeed(TandemSessionLog.TandemSessionLog, { append: () => Effect.void }),
+        Layer.succeed(TandemApprovals.TandemApprovals, approvals),
+        TandemQueue.layer,
       ),
     ),
   );
-  const call = session.call!;
+  const call = made.call!;
+  const session = {
+    ...made,
+    // No two things are said at the very same moment.
+    hear: (words: TandemReading.Words) =>
+      TestClock.adjust("1 milli").pipe(Effect.andThen(made.hear(words))),
+  };
   const lines = yield* Queue.unbounded<TandemCallSource.CallLine>();
   yield* call.lines.pipe(
     Stream.runForEach((line) => Queue.offer(lines, line)),
@@ -122,13 +140,16 @@ const makeSession = Effect.gen(function* () {
     call.take({ callId, frame: value });
   return {
     session,
+    approvals,
     call,
     grants,
     grantsAsked,
     reads,
+    news,
     launched,
     sent,
     judged,
+    threadEvents,
     verdict,
     line,
     frame,
@@ -141,13 +162,14 @@ const makeSession = Effect.gen(function* () {
       callId: string,
       rev: number,
       text: string,
-      { utterance = 1, final = false, settled = 0 } = {},
+      { utterance = 1, final = false, settled = 0, quietMs = 0 } = {},
     ) =>
       session.hear({
         id: `${callId}:${utterance}`,
         text,
         final,
         typed: false,
+        quietMs,
         call: { callId, rev, settled, audioMs: rev * 100 },
       }),
     decides: (callId: string, id: string, rev: number, ...actions: ReadonlyArray<TandemAction>) =>
@@ -166,7 +188,7 @@ const makeSession = Effect.gen(function* () {
       return hello;
     }),
   };
-});
+}).pipe(Effect.provide(TandemApprovals.layer));
 
 const start = (goal: string): TandemAction => ({ kind: "start", goal });
 const none = <A>(queue: Queue.Dequeue<A>, before = 0) =>
@@ -198,6 +220,35 @@ it.effect("gives the call the microphone only once the fallback has decided on w
     assert.strictEqual((yield* session.board).path, "fallback");
     yield* call.take({ callId: "c1", state: "live" });
     assert.strictEqual((yield* session.board).path, "call");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("gives the call the microphone as the pill's thread gets free, and what it said", () =>
+  Effect.gen(function* () {
+    const { session, call, grants, line, fallbackSays } = yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    const free = yield* Ref.make(false);
+    yield* session.joined!({ isFree: Ref.get(free), id: Effect.succeed(pill) });
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    assert.isFalse(
+      yield* session.hear({ id: "u1", text: "mail Kim the notes", final: true, typed: false }),
+    );
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "idle" });
+    yield* line("stay");
+    yield* session.reported(pill, "Send them to Kim?");
+    yield* Ref.set(free, true);
+    yield* session.turnEnded!;
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.include(hello.hello.recent, "They said: mail Kim the notes");
+    assert.include(hello.hello.recent, "Tandem answered: Send them to Kim?");
   }).pipe(Effect.scoped),
 );
 
@@ -558,6 +609,55 @@ it.effect("words and a screen from before an account change stay out of the new 
   }).pipe(Effect.scoped),
 );
 
+it.effect("words nobody could read stay with the fallback after an account change", () =>
+  Effect.gen(function* () {
+    const { session, call, reads, line, joins, fallbackSays, accountIs, grants } =
+      yield* makeSession;
+    yield* accountIs(true);
+    yield* joins("c1");
+    yield* session.hear({ id: "typed:1", text: "open the bank", final: true, typed: true });
+    yield* Queue.take(reads);
+    yield* Queue.offer(fallbackSays, { kind: "undecided" });
+    yield* TestClock.adjust("40 seconds");
+    yield* accountIs(false);
+    yield* accountIs(true);
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c2", state: "idle" });
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.isUndefined(hello.hello.recent);
+    yield* call.take({ callId: "c2", state: "ended", reason: "dropped" });
+    yield* session.hear({ id: "u1", text: "open Mail", final: true, typed: false });
+    assert.strictEqual(yield* Queue.take(reads), "|open the bank open Mail|");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a new account's call isn't told what the pill's thread did before it", () =>
+  Effect.gen(function* () {
+    const { session, call, line, fallbackSays, accountIs, grants } = yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    yield* session.joined!({ isFree: Effect.succeed(true), id: Effect.succeed(pill) });
+    yield* accountIs(true);
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    yield* session.hear({ id: "u1", text: "mail Kim the notes", final: true, typed: false });
+    yield* accountIs(false);
+    yield* session.reported(pill, "Send them to Kim?");
+    yield* accountIs(true);
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "idle" });
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.isUndefined(hello.hello.recent);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks for a call again as soon as an account is there", () =>
   Effect.gen(function* () {
     const { call, grants, grantsAsked, line, accountIs } = yield* makeSession;
@@ -712,5 +812,665 @@ it.effect("acts on nothing said before Stop, on either path", () =>
     yield* none(launched);
     yield* none(reads);
     assert.isTrue(Option.isNone(yield* Queue.poll(launched)));
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["call", "fallback"] as const)(
+  "what was said before Stop stays called off when it is heard after it: the %s",
+  (path) =>
+    Effect.gen(function* () {
+      const { session, call, reads, launched, joins, hears, decides } = yield* makeSession;
+      if (path === "call") yield* joins("c1");
+      const say = (rev: number, text: string, quietMs: number, utterance = 1) =>
+        path === "call"
+          ? hears("c1", rev, text, { utterance, quietMs })
+          : session.hear({
+              id: `u${utterance}`,
+              text,
+              typed: false,
+              final: quietMs > 500,
+              quietMs,
+            });
+      yield* TestClock.adjust("10 seconds");
+      yield* say(1, "send the notes to", 100);
+      yield* Queue.clear(reads);
+      yield* session.stop;
+      yield* TestClock.adjust("800 millis");
+      yield* say(2, "send the notes to Brian", 1000);
+      yield* none(reads);
+      if (path === "call") yield* decides("c1", "d1", 2, start("Send the notes to Brian"));
+      yield* TestClock.adjust("2 seconds");
+      yield* say(3, "what's the weather", 100, 2);
+      if (path === "call") yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+      assert.strictEqual(yield* Queue.take(reads), "||what's the weather");
+      yield* none(launched);
+    }).pipe(Effect.scoped),
+);
+
+const TEXTING = ThreadId.make("thread:Text Sam");
+const SEND_SAM = { action: "send", what: "Running late", to: "Sam" } as const;
+const ask = (what: string = SEND_SAM.what): TandemAction => ({
+  kind: "approve",
+  bubbleId: "b1",
+  ...SEND_SAM,
+  what,
+});
+const clearly = (what?: string): ReadonlyArray<TandemAction> => [
+  ask(what),
+  { kind: "approved", bubbleId: "b1", via: "instruction" },
+];
+const yes = (bubbleId = "b1"): TandemAction => ({
+  kind: "approved",
+  bubbleId,
+  via: "spoken-yes",
+  words: "yes",
+});
+
+/** On the call `c1`, a bubble `b1` that texts Sam once it may. */
+const texting = Effect.gen(function* () {
+  const all = yield* makeSession;
+  yield* all.joins("c1");
+  yield* all.hears("c1", 1, "text Sam", { final: true });
+  yield* all.decides("c1", "d1", 1, start("Text Sam"));
+  yield* Queue.take(all.launched);
+  yield* all.session.boards.pipe(
+    Stream.filter(({ bubbles }) => bubbles[0]?.threadId === TEXTING),
+    Stream.runHead,
+  );
+  const step = () =>
+    all.approvals.check({
+      threadId: TEXTING,
+      action: "send",
+      tool: "t3_messaging_send",
+      input: { text: "Running late" },
+    });
+  /** Everything told to a bubble, once nothing is left to do. */
+  const told = Effect.gen(function* () {
+    yield* TestClock.adjust("1 milli");
+    return (yield* Queue.size(all.sent)) === 0 ? [] : yield* Queue.takeAll(all.sent);
+  });
+  const drops = all.call.take({ callId: "c1", state: "ended", reason: "dropped" });
+  /** The next report the call gets. */
+  const report = Effect.gen(function* () {
+    while (true) {
+      const next = yield* all.line("frame");
+      if ("frame" in next && next.frame.type === "report") return next.frame;
+    }
+  });
+  /** The session takes the call's decisions in the background. */
+  const decides = (...made: Parameters<typeof all.decides>) =>
+    all.decides(...made).pipe(Effect.andThen(TestClock.adjust("1 milli")));
+  return { ...all, decides, step, told, drops, report };
+});
+const GIVEN = "[Approved by the user] send (Sam): Running late";
+
+it.effect("an approval from the call waits for its words, and one that was misheard is none", () =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    const say = (rev: number, text: string, settled = 0) =>
+      hears("c1", rev, text, { utterance: 2, settled });
+    yield* say(2, "yes");
+    yield* decides("c1", "d3", 2, yes());
+    assert.deepStrictEqual(yield* told, []);
+    yield* say(3, "yesterday", 1);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+
+    yield* say(4, "yesterday no yes", 2);
+    yield* decides("c1", "d4", 4, yes());
+    assert.deepStrictEqual(yield* told, []);
+    yield* say(5, "yesterday no yes", 3);
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+    assert.strictEqual(yield* step(), "approved");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an instruction the call is still hearing is approved as it ended", () =>
+  Effect.gen(function* () {
+    const { hears, decides, told } = yield* texting;
+    yield* hears("c1", 2, "send Sam the spring", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly("The spring"));
+    // Its first words settle before the call has decided on the last one.
+    yield* hears("c1", 3, "send Sam the spring notes", { utterance: 2, settled: 4 });
+    assert.deepStrictEqual(yield* told, []);
+    yield* decides("c1", "d3", 3, ...clearly("The spring notes"));
+    yield* hears("c1", 4, "send Sam the spring notes", { utterance: 2, final: true });
+    assert.deepStrictEqual(yield* told, ["[Approved by the user] send (Sam): The spring notes"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a decision on words that were rewritten before it arrived approves nothing", () =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
+    yield* hears("c1", 3, "send it to Samantha", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly());
+    yield* hears("c1", 4, "send it to Samantha", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 4);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes on the call is for the version on screen where it ended in the audio", () =>
+  Effect.gen(function* () {
+    const { session, approvals, hears, decides, frame, told } = yield* texting;
+    yield* TestClock.adjust("10 seconds");
+    yield* decides("c1", "d2", 1, ask());
+    const { id } = (yield* session.board).bubbles[0]!.approval!;
+    yield* approvals.shown(id, 1);
+    yield* TestClock.adjust("5 seconds");
+    yield* decides("c1", "d3", 1, ask("Running late, sorry"));
+    yield* approvals.shown(id, 2);
+    yield* TestClock.adjust("1 second");
+    yield* hears("c1", 20, "yes", { utterance: 2 });
+    yield* TestClock.adjust("3 seconds");
+    yield* hears("c1", 50, "yes", { utterance: 2, final: true });
+    // Heard 3 s further, this decision still rests on the yes that ended 2 s into the call.
+    yield* frame("c1", {
+      type: "decision",
+      decision: {
+        id: "d4",
+        heard: { rev: 50, settled: 3, tentative: false, audioMs: 2000 },
+        actions: [{ kind: "approved", bubbleId: "b1", via: "spoken-yes" }],
+      },
+    });
+    assert.deepStrictEqual(yield* told, [`${GIVEN}, sorry`]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stop calls off an approval the call was still hearing", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, step, told } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly());
+    yield* session.stop;
+    yield* decides("c1", "d3", 2, ...clearly());
+    yield* hears("c1", 3, "send it to Sam", { utterance: 2, final: true });
+    yield* hears("c1", 4, "what's the weather", { utterance: 3, final: true });
+    yield* decides("c1", "d4", 4);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the call hears of Stop, and what it quotes from before is a question", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, step, told, report } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+    yield* session.stop;
+    assert.include((yield* report).text, "pressed Stop");
+    yield* hears("c1", 3, "what's the weather", { utterance: 3, final: true });
+    const [approve, approved] = clearly();
+    yield* decides("c1", "d2", 3, approve!, {
+      ...approved!,
+      words: "send it to Sam",
+    } as TandemAction);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a typed message nobody could read ends in one question, and is then over", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, drops, fallbackSays, reads, step, told } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly());
+    yield* session.hear({ id: "typed:1", text: "don't send it", final: true, typed: true });
+    // The call goes on while the typed words wait for their answer, and after it was unreadable.
+    yield* hears("c1", 3, "send it to Sam um", { utterance: 2 });
+    yield* decides("c1", "d3", 3, { kind: "keep" });
+    yield* hears("c1", 4, "send it to Sam um", { utterance: 2, final: true });
+    assert.deepStrictEqual(yield* told, []);
+    yield* Queue.offer(fallbackSays, { kind: "undecided" });
+    yield* decides("c1", "d4", 4, { kind: "keep" });
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+
+    yield* hears("c1", 5, "send it to Sam now", { utterance: 3, final: true });
+    const [asked, approved] = clearly();
+    const quoted = { ...approved!, words: "send it to Sam now" } as TandemAction;
+    yield* decides("c1", "d5", 5, asked!, quoted);
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+
+    // Those words are kept until the next question, and nothing else from so long ago is.
+    yield* Queue.clear(reads);
+    yield* TestClock.adjust("20 minutes");
+    yield* hears("c1", 6, "what's the weather", { utterance: 4 });
+    yield* drops;
+    assert.strictEqual(yield* Queue.take(reads), "|don't send it|what's the weather");
+    yield* session.hear({ id: "c1:4", text: "what's the weather now", final: true, typed: false });
+    assert.strictEqual(yield* Queue.take(reads), "|what's the weather now|");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("going to sleep on the call ends an approval that was still being heard", () =>
+  Effect.gen(function* () {
+    const { hears, decides, frame, step, told } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly());
+    yield* decides("c1", "d3", 2, { kind: "listen", state: "sleeping" });
+    yield* frame("c1", { type: "wake" });
+    yield* hears("c1", 3, "what's the weather", { utterance: 3, final: true });
+    yield* decides("c1", "d4", 3);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("nothing said while Tandem sleeps on the call approves a step", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, step, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "go to sleep", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 2, { kind: "listen", state: "sleeping" });
+    // Said to someone else before the call knew: the helper keeps the words back, not the decision.
+    yield* decides("c1", "d4", 4, { kind: "approved", bubbleId: "b1", via: "spoken-yes" });
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    assert.strictEqual((yield* session.board).bubbles[0]?.approval?.what, "Running late");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { heard: "yes", counts: true },
+  { heard: "yesterday", counts: false },
+])(
+  "a yes the call had not settled counts once the Mac hears it again: $heard",
+  ({ heard, counts }) =>
+    Effect.gen(function* () {
+      const { session, hears, decides, drops, fallback, step, told } = yield* texting;
+      yield* decides("c1", "d2", 1, ask());
+      yield* hears("c1", 2, "yes", { utterance: 2 });
+      yield* decides("c1", "d3", 2, yes());
+      yield* drops;
+      assert.deepStrictEqual(yield* told, []);
+      yield* session.hear({ id: "c1:2", text: heard, final: true, typed: false });
+      assert.deepStrictEqual(yield* told, counts ? [GIVEN] : []);
+      yield* fallback({ actions: counts ? [yes()] : [] });
+      assert.deepStrictEqual(yield* told, []);
+      assert.strictEqual(yield* step(), counts ? "approved" : "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a yes the call never settled is asked again when the microphone was closed", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, drops, fallback, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "yes", { utterance: 2 });
+    yield* decides("c1", "d3", 2, yes());
+    yield* session.listens("off");
+    yield* drops;
+    yield* TestClock.adjust("2 hours");
+    yield* session.listens("listening");
+    yield* session.hear({ id: "u9", text: "what's the weather", final: true, typed: false });
+    yield* fallback({ actions: [] });
+    assert.deepStrictEqual(yield* told, []);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an answer nobody can read approves nothing that the user went on about", () =>
+  Effect.gen(function* () {
+    const { session, drops, fallback, fallbackSays, step, told } = yield* texting;
+    yield* drops;
+    const say = (text: string, final = false) =>
+      session.hear({ id: "u2", text, final, typed: false });
+    yield* say("send it to Sam");
+    yield* fallback({ actions: clearly() });
+    yield* say("send it to Sam when you can");
+    yield* Queue.offer(fallbackSays, { kind: "undecided" });
+    assert.deepStrictEqual(yield* told, []);
+    yield* say("send it to Sam when you can", true);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    // The next answer has read it all.
+    yield* fallback({ actions: clearly() });
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an instruction the user went on about is a question again when no model is left", () =>
+  Effect.gen(function* () {
+    const { session, drops, fallback, fallbackSays, step, told } = yield* texting;
+    yield* drops;
+    const say = (text: string, final = false) =>
+      session.hear({ id: "u2", text, final, typed: false });
+    yield* say("send it to Sam");
+    yield* fallback({ actions: clearly() });
+    yield* say("send it to Sam no wait", true);
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("what the fallback approved is not approved again by the call that takes over", () =>
+  Effect.gen(function* () {
+    const { session, joins, decides, drops, fallback, launched, step, told } = yield* texting;
+    yield* drops;
+    yield* session.hear({ id: "u2", text: "send it to Sam", final: true, typed: false });
+    yield* fallback({ actions: clearly() });
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+    yield* session.hear({ id: "u3", text: "and mail Kim", final: true, typed: false });
+    yield* fallback({
+      actions: [start("Mail Kim"), { ...SEND_SAM, kind: "approve", bubbleId: "b2", to: "Kim" }],
+    });
+    yield* Queue.take(launched);
+    yield* session.hear({ id: "u4", text: "yes", final: true, typed: false });
+    yield* fallback({ actions: [yes("b2")] });
+    assert.lengthOf(yield* told, 1);
+
+    // The new call reads the last half minute, with no word on what was already acted on.
+    const hello = yield* joins("c2");
+    assert.isTrue("hello" in hello && hello.hello.type === "hello");
+    yield* decides("c2", "d1", 0, ...clearly());
+    yield* decides("c2", "d2", 0, ask("On my way"), yes());
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "approved");
+    assert.isUndefined((yield* session.board).bubbles[0]?.approval?.approved);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a finished send is not approved again by the call that takes over", () =>
+  Effect.gen(function* () {
+    const { session, threadEvents, joins, decides, drops, fallback, told } = yield* texting;
+    yield* drops;
+    yield* session.hear({ id: "u2", text: "send it to Sam", final: true, typed: false });
+    yield* fallback({ actions: clearly() });
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+    yield* Queue.offerAll(threadEvents, [
+      { kind: "run", threadId: TEXTING, runId: RunId.make("run:1"), status: "completed" },
+      { kind: "started", threadId: TEXTING, own: false },
+      { kind: "run", threadId: TEXTING, runId: RunId.make("run:1"), status: "completed" },
+    ]);
+    yield* session.hear({ id: "u3", text: "what's the weather", final: true, typed: false });
+    yield* fallback({ actions: [] });
+    yield* joins("c2");
+    yield* decides("c2", "d1", 0, ...clearly());
+    assert.deepStrictEqual(yield* told, []);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes said while Tandem slept approves nothing after it wakes either", () =>
+  Effect.gen(function* () {
+    const { hears, decides, frame, step, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "go to sleep", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 2, { kind: "listen", state: "sleeping" });
+    yield* frame("c1", { type: "wake" });
+    const unquoted = { kind: "approved", bubbleId: "b1", via: "spoken-yes" } as const;
+    yield* decides("c1", "d4", 4, unquoted);
+    assert.deepStrictEqual(yield* told, []);
+    yield* hears("c1", 6, "Tandem", { utterance: 3, final: true });
+    yield* decides("c1", "d5", 5, unquoted);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    yield* hears("c1", 7, "Tandem yes", { utterance: 3, final: true });
+    yield* decides("c1", "d6", 7, yes());
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("goes to the fallback when the call decides nothing about a refused step", () =>
+  Effect.gen(function* () {
+    const { session, line, news, reads, step } = yield* texting;
+    yield* step();
+    yield* none(reads);
+    yield* TestClock.adjust("20 seconds");
+    assert.deepStrictEqual(yield* line("close"), { callId: "c1", close: true });
+    yield* Queue.take(reads);
+    const told = yield* Queue.takeAll(news);
+    assert.isTrue(told.some((text) => text.includes("has no approval")));
+    assert.strictEqual((yield* session.board).path, "fallback");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["call", "fallback"] as const)(
+  "a decision that waited behind Stop does nothing after it: the %s",
+  (path) =>
+    Effect.gen(function* () {
+      const { session, hears, decides, fallback, judged, verdict } = yield* texting;
+      const decided = yield* Deferred.make<void>();
+      yield* Ref.set(verdict, Deferred.await(decided));
+      // Typed, and judging it holds the board.
+      yield* session.hear({ id: "typed:1", text: "Alex", final: true, typed: true });
+      yield* fallback({ actions: [{ kind: "steer", bubbleId: "b1", text: "Text Alex" }] }).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Queue.take(judged);
+      yield* hears("c1", 2, "mail Kim", { utterance: 2 });
+      const stopped = yield* session.stop.pipe(Effect.forkChild({ startImmediately: true }));
+      const late = start("Mail Kim");
+      yield* path === "call"
+        ? decides("c1", "d2", 2, late)
+        : Effect.forkChild(fallback({ actions: [late] }), { startImmediately: true });
+      yield* Deferred.succeed(decided, undefined);
+      yield* Fiber.join(stopped);
+      yield* TestClock.adjust("1 milli");
+      const { bubbles } = yield* session.board;
+      assert.deepStrictEqual(
+        bubbles.map(({ goal, status }) => [goal, status]),
+        [["Text Sam", "Stopped"]],
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "tells the call about a refused step and one that is ready, and the fallback after it",
+  () =>
+    Effect.gen(function* () {
+      const { session, drops, news, reads, report, step } = yield* texting;
+      assert.strictEqual(yield* step(), "refused");
+      assert.include((yield* report).text, "has no approval");
+      yield* session.reported(TEXTING, "The text to Sam is ready.");
+      assert.include((yield* report).text, "The text to Sam is ready.");
+      yield* none(reads);
+
+      // It ended before it decided on either.
+      yield* drops;
+      yield* Queue.take(reads);
+      const handed = yield* Queue.takeAll(news);
+      assert.isTrue(handed.some((text) => text.includes("has no approval")));
+      assert.isTrue(handed.some((text) => text.includes("is ready")));
+    }).pipe(Effect.scoped),
+);
+
+it.effect("asks nobody again about a refused step the call has dealt with", () =>
+  Effect.gen(function* () {
+    const { decides, drops, news, reads, step } = yield* texting;
+    yield* step();
+    yield* decides("c1", "d2", 1, ask());
+    yield* TestClock.adjust("1 milli");
+    yield* drops;
+    yield* none(reads);
+    yield* none(news);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks the fallback about a refused step while the call's microphone is off", () =>
+  Effect.gen(function* () {
+    const { session, news, step } = yield* texting;
+    yield* session.listens("off");
+    yield* step();
+    const told = yield* Queue.takeAll(news);
+    assert.isTrue(told.some((text) => text.includes("has no approval")));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks nobody about a refused step after Stop, until the call puts it back to work", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, news, report, step } = yield* texting;
+    yield* session.stop;
+    yield* step();
+    yield* none(news);
+    assert.include((yield* report).text, "pressed Stop");
+    yield* hears("c1", 2, "keep going", { utterance: 2 });
+    yield* decides("c1", "d2", 2, { kind: "add", bubbleId: "b1", text: "Keep going" });
+    yield* step();
+    assert.include((yield* report).text, "has no approval");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("one yes lets one of two bubbles take the same step, and the other asks", () =>
+  Effect.gen(function* () {
+    const { session, launched, decides, step, approvals } = yield* texting;
+    const other = ThreadId.make("thread:Tell Sam");
+    yield* decides("c1", "d2", 1, ...clearly(), {
+      kind: "start",
+      goal: "Tell Sam",
+      clear: SEND_SAM,
+    });
+    yield* Queue.take(launched);
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles[1]?.threadId === other),
+      Stream.runHead,
+    );
+    const also = approvals.check({
+      threadId: other,
+      action: "send",
+      tool: "t3_messaging_send",
+      input: {},
+    });
+    yield* TestClock.adjust("1 milli");
+    assert.deepStrictEqual(yield* Effect.all([step(), also, step()]), [
+      "approved",
+      "refused",
+      "approved",
+    ]);
+    // The same words again are no new yes, so this one is the user's to answer.
+    yield* decides(
+      "c1",
+      "d3",
+      1,
+      { kind: "approve", bubbleId: "b2", ...SEND_SAM },
+      { kind: "approved", bubbleId: "b2", via: "instruction" },
+    );
+    const { approval } = (yield* session.board).bubbles[1]!;
+    assert.include(approval, SEND_SAM);
+    assert.isUndefined(approval?.approved);
+    assert.strictEqual(yield* also, "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { words: "tell Sam I'm running late", answer: "approved" },
+  { words: "send Sam the invoice", answer: "refused" },
+  // Heard once more, under another id, it is still what the first one was sent on.
+  { words: "send Sam the invoice", again: true, answer: "refused" },
+  { words: undefined, answer: "refused" },
+])(
+  "one bubble's send uses up the words it was approved by, not another request for Sam: %o",
+  ({ words, again, answer }) =>
+    Effect.gen(function* () {
+      const { session, launched, hears, decides, step, approvals } = yield* texting;
+      const invoice = { ...SEND_SAM, what: "The invoice" };
+      const late = ThreadId.make("thread:Tell Sam");
+      yield* hears("c1", 2, "send Sam the invoice", { utterance: 2, final: true });
+      yield* decides(
+        "c1",
+        "d2",
+        2,
+        { kind: "approve", bubbleId: "b1", ...invoice },
+        {
+          kind: "approved",
+          bubbleId: "b1",
+          via: "instruction",
+          words: "send Sam the invoice",
+        },
+      );
+      yield* TestClock.adjust("8 seconds");
+      const next = again === true ? "send Sam the invoice" : "and tell Sam I'm running late";
+      yield* hears("c1", 3, next, { utterance: 3, final: true });
+      const approve: TandemAction = { kind: "approve", bubbleId: "b2", ...SEND_SAM };
+      const approved: TandemAction = {
+        kind: "approved",
+        bubbleId: "b2",
+        via: "instruction",
+        ...(words && { words }),
+      };
+      yield* decides("c1", "d3", 3, start("Tell Sam"));
+      yield* Queue.take(launched);
+      yield* session.boards.pipe(
+        Stream.filter(({ bubbles }) => bubbles[1]?.threadId === late),
+        Stream.runHead,
+      );
+      const also = approvals.check({
+        threadId: late,
+        action: "send",
+        tool: "t3_messaging_send",
+        input: {},
+      });
+      if (answer === "approved") {
+        // Whether the approval came before the other send or after it.
+        yield* decides("c1", "d4", 3, approve, approved);
+        assert.strictEqual(yield* step(), "approved");
+        assert.strictEqual(yield* also, "approved");
+        return;
+      }
+      assert.strictEqual(yield* step(), "approved");
+      yield* decides("c1", "d4", 3, approve, approved);
+      assert.isUndefined((yield* session.board).bubbles[1]!.approval?.approved);
+      assert.strictEqual(yield* also, "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a request that was said before another bubble's send can still be approved after it",
+  () =>
+    Effect.gen(function* () {
+      const { hears, decides, step, told } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+      yield* hears("c1", 3, "and tell Sam I'm late", { utterance: 3, final: true });
+      const quoting = (what: string, words: string): ReadonlyArray<TandemAction> => [
+        { kind: "approve", bubbleId: "b1", ...SEND_SAM, what },
+        { kind: "approved", bubbleId: "b1", via: "instruction", words },
+      ];
+      yield* decides("c1", "d2", 3, ...quoting("The invoice", "send it to Sam"));
+      assert.strictEqual(yield* step(), "approved");
+      assert.lengthOf(yield* told, 1);
+      yield* decides("c1", "d3", 3, ...quoting("Running late", "tell Sam I'm late"));
+      assert.deepStrictEqual(yield* told, [GIVEN]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a spoken yes uses up the request it answered, also for other content", () =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* hears("c1", 2, "maybe send it to Sam", { utterance: 2, final: true });
+    yield* decides("c1", "d2", 2, ask("The invoice"));
+    yield* hears("c1", 3, "yes", { utterance: 3, final: true });
+    yield* decides("c1", "d3", 3, yes());
+    assert.lengthOf(yield* told, 1);
+    assert.strictEqual(yield* step(), "approved");
+    yield* decides("c1", "d4", 3, ask("The March invoice"), {
+      kind: "approved",
+      bubbleId: "b1",
+      via: "instruction",
+      words: "send it to Sam",
+    });
+    assert.deepStrictEqual(yield* told, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a typed yes counts at once, whatever the call is still hearing", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, fallback, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "hmm what else", { utterance: 2 });
+    yield* session.hear({ id: "typed:1", text: "yes", final: true, typed: true });
+    yield* hears("c1", 3, "so what else", { utterance: 2 });
+    yield* fallback({ actions: [yes()] });
+    assert.deepStrictEqual(yield* told, [GIVEN]);
   }).pipe(Effect.scoped),
 );

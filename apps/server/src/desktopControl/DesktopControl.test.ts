@@ -64,6 +64,12 @@ const setup = (options: {
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
+  /** What the live session does on Stop, for a test with one. */
+  readonly sessionStop?: Effect.Effect<void>;
+  /** The live session with a part of it replaced. */
+  readonly session?: Partial<TandemSession.TandemSession["Service"]>;
+  /** How long ending a thread's turn takes. */
+  readonly interrupting?: Effect.Effect<void>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly exits?: Queue.Queue<void>;
   readonly lost?: Queue.Queue<void>;
@@ -155,7 +161,7 @@ const setup = (options: {
   const streamedFps: Array<number> = [];
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
-  const shell = { run: RunId.make("run-1"), running: true };
+  const shell = { run: RunId.make("run-1"), running: true, waits: false };
   /** The pill as the helper sees it: its newest request, and whether the agent has yet to read it. */
   const pill = { newest: 0, unread: false };
   const sentTo: Array<{
@@ -163,6 +169,7 @@ const setup = (options: {
     text: string;
     revises?: boolean;
     utterance?: UtteranceRevision;
+    already?: string;
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
@@ -271,23 +278,25 @@ const setup = (options: {
     dispatchedAt,
   }));
   const turns = DesktopControl.Turns.of({
-    current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
+    current: () => Effect.sync(() => ({ ...shell })),
     interrupt: (threadId, reason) =>
       Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
         Effect.andThen(call("interrupt")),
+        Effect.andThen(options.interrupting ?? Effect.void),
       ),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     ping: (threadId, text) =>
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
     pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
     linkedPullRequests: () => Effect.succeed(options.linked ?? []),
-    send: (threadId, text, revises, utterance) =>
+    send: (threadId, text, revises, utterance, already) =>
       Effect.gen(function* () {
         sentTo.push({
           threadId,
           text,
           ...(revises ? { revises } : {}),
           ...(utterance === undefined ? {} : { utterance }),
+          ...(already === undefined ? {} : { already }),
         });
         return yield* delivery;
       }),
@@ -360,7 +369,9 @@ const setup = (options: {
         : Layer.succeed(TandemSession.TandemSession, {
             ...idleSession,
             on: Effect.succeed(options.liveSession ?? true),
+            stop: options.sessionStop ?? Effect.void,
             told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
+            ...options.session,
           }),
     ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
@@ -443,6 +454,7 @@ const idleSession = TandemSession.TandemSession.of({
   pop: () => Effect.void,
   listens: () => Effect.void,
   workingThreads: Effect.succeed([]),
+  promote: () => Effect.succeed(false),
   stop: Effect.void,
   board: Effect.succeed(emptyState("fallback").board),
   boards: Stream.never,
@@ -1661,6 +1673,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
     [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
     [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+    [{ already: "- Send the notes to Kim: Done" }, "\n- Send the notes to Kim: Done\n"],
   ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
     const text = "tell Sam the build is green";
     const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
@@ -1962,6 +1975,97 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         yield* called(calls, "interrupt");
         yield* called(calls, "interrupt");
         expect(interrupted.map(({ threadId }) => threadId)).toEqual(["thread-new", "thread-a"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the live session when the pill's thread is done and asks nothing", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      let isFree: Effect.Effect<boolean> = Effect.die("The pill has not joined.");
+      const { shell, layer } = setup({
+        prompts,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          // No model can decide, so the words go to the thread.
+          hear: () => Effect.succeed(false),
+          joined: (thread) => Effect.sync(() => void (isFree = thread.isFree)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        // It has no thread yet, whatever the others do.
+        expect(yield* isFree).toBe(true);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        expect(yield* isFree).toBe(false);
+        shell.running = false;
+        shell.waits = true;
+        expect(yield* isFree).toBe(false);
+        shell.waits = false;
+        expect(yield* isFree).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the pill's thread what bubbles did, and the session as its turn ends", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const calls = yield* Queue.unbounded<string>();
+      const already = "- Send the notes to Kim: Done";
+      const { sentTo, layer } = setup({
+        prompts,
+        runs,
+        calls,
+        liveSession: true,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          on: Effect.succeed(true),
+          hear: () => Effect.succeed(false),
+          already: (id) => Effect.succeed(id === "u1" ? already : undefined),
+          turnEnded: Queue.offer(calls, "turn ended").pipe(Effect.asVoid),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        const request = { kind: "utterance", rev: 1, final: true, continuation: false } as const;
+        const text = "send the notes to Kim and check Stripe";
+        yield* Queue.offer(prompts, { ...request, id: "u1", text, generation: 1 });
+        yield* called(calls, "status");
+        expect(sentTo).toMatchObject([{ text, already }]);
+        yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
+        yield* called(calls, "turn ended");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("every Stop counts as it comes, also while a turn it ends does not end", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { layer } = setup({
+        stops,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        liveSession: true,
+        sessionStop: Queue.offer(calls, "session stop").pipe(Effect.asVoid),
+        interrupting: Effect.never,
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
       }).pipe(Effect.provide(layer));
     }),
   );

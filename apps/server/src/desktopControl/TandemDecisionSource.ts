@@ -46,5 +46,7 @@ export interface DecisionSource {
   readonly changed: (urgent: boolean) => Effect.Effect<void>;
   /** Drops whatever it is deciding. */
   readonly stop: Effect.Effect<void>;
+  /** It failed for want of a model, and one is there now. */
+  readonly recovered: Effect.Effect<boolean>;
   readonly events: Stream.Stream<SourceEvent>;
 }

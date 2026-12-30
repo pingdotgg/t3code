@@ -1,104 +1,18 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Deferred from "effect/Deferred";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
-import * as DecisionEngine from "../bots/DecisionEngine.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
-import * as TandemCallClient from "./TandemCallClient.ts";
-import * as TandemCallSource from "./TandemCallSource.ts";
-import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
-import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemSession from "./TandemSession.ts";
-import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
-
-const THREAD = ThreadId.make("thread:bubble");
-
-const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
-
-/** A session whose model, bubbles and decision engine are played by the test. */
-const makeSession = (choice?: "conflict" | "addition") =>
-  Effect.gen(function* () {
-    const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
-    const events = yield* Queue.unbounded<SourceEvent>();
-    const reads = yield* Queue.unbounded<string>();
-    const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
-    const session = yield* TandemSession.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
-          Layer.succeed(TandemBubbles.TandemBubbles, {
-            launch: () => Effect.succeed(THREAD),
-            send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),
-            interrupt: () => Effect.void,
-            end: () => Effect.void,
-            events: Stream.never,
-          }),
-          Layer.succeed(TandemFallbackSource.TandemFallback, {
-            open: (situation, decide) =>
-              Deferred.succeed(decider, decide).pipe(
-                Effect.as({
-                  path: "fallback" as const,
-                  warm: Effect.void,
-                  changed: () =>
-                    situation.pipe(
-                      Effect.flatMap(({ packet }) =>
-                        Queue.offer(reads, `${packet.settled}|${packet.tentative}`),
-                      ),
-                      Effect.asVoid,
-                    ),
-                  stop: Effect.void,
-                  events: Stream.fromQueue(events),
-                }),
-              ),
-          }),
-          Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
-            Layer.provide(
-              Layer.succeed(TandemCallClient.TandemCallClient, {
-                grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
-                onAccountChange: () => Effect.void,
-              }),
-            ),
-          ),
-          Layer.succeed(DecisionEngine.DecisionEngine, {
-            decide: () =>
-              choice === undefined
-                ? Effect.fail(
-                    new DecisionEngine.DecisionEngineError({ code: "TIMEOUT", message: "Slow." }),
-                  )
-                : Effect.succeed({
-                    answers: { conflict: { type: "choice", choice } },
-                    requestMs: 1,
-                    totalMs: 1,
-                  }),
-          }),
-          Layer.succeed(TandemSessionLog.TandemSessionLog, { append: () => Effect.void }),
-        ),
-      ),
-    );
-    return { session, decide: yield* Deferred.await(decider), events, sent, reads };
-  });
-
-const started = Effect.fnUntraced(function* (
-  session: TandemSession.TandemSession["Service"],
-  decide: (answer: Answer) => Effect.Effect<void>,
-) {
-  yield* session.hear(said("open the production dashboard"));
-  yield* decide({ actions: [{ kind: "start", goal: "Open the production dashboard" }] });
-  const board = yield* session.boards.pipe(
-    Stream.filter(({ bubbles }) => bubbles[0]?.threadId === THREAD),
-    Stream.runHead,
-  );
-  assert.isTrue(Option.isSome(board));
-  return (yield* session.board).bubbles[0]!.id;
-});
+import { makeSession, PILL_THREAD, said, started, THREAD } from "./TandemSession.testkit.ts";
 
 it.effect.each([
   { choice: "addition" as const, restart: false },
@@ -137,6 +51,31 @@ it.effect("hands a finished request to the pill's thread when the model fails", 
   }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "takes the next request itself once a model is there, without the pill opening again",
+  () =>
+    Effect.gen(function* () {
+      const { session, events, recovered, reads } = yield* makeSession();
+      const output = yield* session.outputs.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* session.hear(said("summarize my unread email", true));
+      yield* Queue.offer(events, { kind: "failed", reason: "no model" });
+      yield* Fiber.join(output);
+      yield* Queue.takeAll(reads);
+      assert.isFalse(yield* session.hear({ ...said("and the calendar"), draft: true, id: "u2" }));
+      yield* Ref.set(recovered, true);
+      // The thread already works on the start of this one.
+      assert.isFalse(
+        yield* session.hear({ ...said("and the calendar for Friday", true), id: "u2" }),
+      );
+      assert.isTrue(yield* session.hear({ ...said("open the report"), id: "u3" }));
+      assert.strictEqual((yield* session.board).path, "fallback");
+      assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|open the report"]);
+    }).pipe(Effect.scoped),
+);
+
 it.effect("gives the pill's thread no request a second time when the helper sends it again", () =>
   Effect.gen(function* () {
     const { session, events } = yield* makeSession();
@@ -156,6 +95,218 @@ it.effect("gives the pill's thread no request a second time when the helper send
   }).pipe(Effect.scoped),
 );
 
+const withPill = Effect.gen(function* () {
+  const made = yield* makeSession();
+  const free = yield* Ref.make(false);
+  const pill = yield* TandemSessionPill.make({
+    show: () => Effect.void,
+    reply: () => Effect.void,
+    listen: Effect.succeed,
+    mood: () => Effect.void,
+    screen: Effect.succeed("Front app: Notes"),
+    watch: Effect.void,
+    reached: () => Effect.void,
+    toThread: () => Effect.void,
+    thread: { isFree: Ref.get(free), id: Effect.succeed(PILL_THREAD) },
+  }).pipe(Effect.provideService(TandemSession.TandemSession, made.session));
+  let rev = 0;
+  const utterance = (id: string, text: string, final = true) => ({
+    kind: "utterance" as const,
+    id,
+    rev: ++rev,
+    final,
+    continuation: false,
+    text,
+    generation: 1,
+  });
+  /** Whether the session took the words; what it leaves goes to the thread. */
+  const says = (id: string, text: string, final = true) => pill!.take(utterance(id, text, final));
+  const types = (text: string) => pill!.take({ kind: "prompt", text, generation: 2 });
+  const fails = Queue.offer(made.events, { kind: "failed", reason: "no model" }).pipe(
+    Effect.andThen(
+      made.session.boards.pipe(
+        Stream.filter(({ path }) => path === "thread"),
+        Stream.runHead,
+      ),
+    ),
+  );
+  return { ...made, pill: pill!, free, utterance, says, types, fails };
+});
+
+/** The pill once its session failed, so that its words go to the thread. */
+const onThread = Effect.gen(function* () {
+  const made = yield* withPill;
+  yield* made.fails;
+  yield* Ref.set(made.recovered, true);
+  return made;
+});
+
+it.effect("leaves a request the thread has part of, or all of, with the thread", () =>
+  Effect.gen(function* () {
+    const { session, free, says, types, reads } = yield* onThread;
+    assert.isFalse(yield* says("u1", "summarize my email"));
+    assert.isFalse(yield* says("u2", "delete the old", false));
+    yield* Ref.set(free, true);
+    assert.isTrue(yield* types("open the calendar"));
+    assert.strictEqual((yield* session.board).path, "fallback");
+    // The helper sends this one again until it hears that it arrived.
+    assert.isFalse(yield* says("u1", "summarize my email"));
+    assert.isFalse(yield* says("u2", "delete the old rep", false));
+    assert.isFalse(yield* says("u2", "delete the old report"));
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), ["open the calendar|"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("leaves the thread only once it has no turn at work and asks nothing", () =>
+  Effect.gen(function* () {
+    const { session, pill, free, recovered, says } = yield* onThread;
+    assert.isFalse(yield* says("u1", "also add the totals"));
+    // Opening the pill tries the model again, whatever it failed on.
+    yield* Ref.set(recovered, false);
+    yield* pill.take({ kind: "opened" });
+    assert.isFalse(yield* says("u2", "yes"));
+    assert.strictEqual((yield* session.board).path, "thread");
+    yield* Ref.set(free, true);
+    assert.isTrue(yield* says("u3", "open the report"));
+    assert.strictEqual((yield* session.board).path, "fallback");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("takes every typed request on its own, whatever the thread was given before", () =>
+  Effect.gen(function* () {
+    const { free, types, reads } = yield* onThread;
+    assert.isFalse(yield* types("summarize my email"));
+    yield* Ref.set(free, true);
+    // None of these interrupts, so the helper counts them all as one generation.
+    assert.isTrue(yield* types("open the calendar"));
+    assert.isTrue(yield* types("check Stripe"));
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), [
+      "open the calendar|",
+      "open the calendar check Stripe|",
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("knows what a yes answers that the thread asked for before the pill left it", () =>
+  Effect.gen(function* () {
+    const { session, free, says, packet, decide, launches } = yield* onThread;
+    assert.isFalse(yield* says("u1", "mail the notes to Kim"));
+    yield* session.reported(PILL_THREAD, "On it.");
+    const answer = "The notes are ready. Send them to Kim?";
+    yield* session.told(answer, false);
+    yield* session.reported(PILL_THREAD, answer);
+    // The helper sends it again until it hears that it arrived.
+    assert.isFalse(yield* says("u1", "mail the notes to Kim"));
+    // Some other thread that spoke is not who the user talked to.
+    yield* session.reported(ThreadId.make("thread:other"), "The build passed.");
+    yield* Ref.set(free, true);
+    assert.isTrue(yield* says("u2", "yes"));
+    const asked = yield* packet;
+    assert.strictEqual(asked?.settled, "yes");
+    assert.deepStrictEqual(asked?.thread, {
+      request: "mail the notes to Kim",
+      answer,
+    });
+    const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
+    yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
+    assert.include((yield* Queue.take(launches)).approved, "send (Kim): the notes");
+    // Decided on, so it is not brought up again.
+    yield* says("u3", "and what's the weather");
+    assert.isUndefined((yield* packet)?.thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("tells the thread what bubbles already did from words it gets whole", () =>
+  Effect.gen(function* () {
+    const { session, pill, utterance, fails, decide } = yield* withPill;
+    const passesOn = Effect.fnUntraced(function* (id: string, text: string) {
+      const event = utterance(id, text);
+      assert.isFalse(yield* pill.take(event));
+      const passed = yield* pill.passOn(event);
+      return "already" in passed ? passed.already : undefined;
+    });
+    yield* session.hear({ ...said("open the calendar", true), id: "u0" });
+    yield* decide({ actions: [{ kind: "start", goal: "Open the calendar" }] });
+    yield* session.hear({ ...said("send the notes to Kim and"), id: "u1" });
+    const clear = {
+      action: "send",
+      what: "the notes",
+      to: "Kim",
+      words: "send the notes to Kim",
+    } as const;
+    yield* decide({
+      actions: [
+        { kind: "start", goal: "Send the notes to Kim", clear },
+        { kind: "start", goal: "Check Stripe" },
+      ],
+    });
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles.every(({ threadId }) => threadId !== null)),
+      Stream.runHead,
+    );
+    // The board lets go of one, and what it did still counts.
+    const [, sending] = (yield* session.board).bubbles;
+    yield* decide({ actions: [{ kind: "pop", bubbleId: sending!.id, why: "Done." }] });
+    yield* fails;
+    const already = yield* passesOn("u1", "send the notes to Kim and check Stripe");
+    assert.include(already, "Send the notes to Kim");
+    assert.include(already, "Check Stripe");
+    assert.notInclude(already, "Open the calendar");
+    assert.isUndefined(yield* passesOn("u2", "what's the weather"));
+  }).pipe(Effect.scoped),
+);
+
+const lastResort = (session: TandemSession.TandemSession["Service"]) =>
+  session.outputs.pipe(
+    Stream.filter((output) => output.kind === "last-resort"),
+    Stream.runHead,
+    Effect.map(Option.getOrUndefined),
+    Effect.forkChild({ startImmediately: true }),
+  );
+
+it.effect("hands the thread every finished request that nobody decided on", () =>
+  Effect.gen(function* () {
+    const { session, decide, events } = yield* makeSession();
+    const output = yield* lastResort(session);
+    const hears = (id: string, text: string, final = true) =>
+      session.hear({ ...said(text, final), id });
+    yield* hears("u1", "open the calendar");
+    yield* decide({ actions: [{ kind: "keep" }] });
+    yield* hears("u2", "summarize my email");
+    // Its answer could not be read, so it is asked about once more, along with what follows.
+    yield* Queue.offer(events, { kind: "undecided" });
+    yield* Effect.yieldNow;
+    yield* hears("u3", "what's the weather");
+    yield* session.hear({ id: "typed:1", text: "check\nStripe", final: true, typed: true });
+    // This one reaches the thread by itself once it is finished.
+    yield* hears("u4", "and also", false);
+    yield* Queue.offer(events, { kind: "failed", reason: "slow" });
+    assert.strictEqual(
+      (yield* Fiber.join(output))?.text,
+      "summarize my email\n\nwhat's the weather\n\ncheck\nStripe",
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("starts a bubble with what was on screen for this request, and says how old it is", () =>
+  Effect.gen(function* () {
+    const { session, pill, decide, launches, free } = yield* onThread;
+    yield* Ref.set(free, true);
+    const start = (goal: string) => decide({ actions: [{ kind: "start", goal }] });
+    yield* pill.take({ kind: "transcript", id: "u1", text: "send this to Kim" });
+    yield* TestClock.adjust("3 seconds");
+    yield* start("Send the notes to Kim");
+    assert.deepStrictEqual((yield* Queue.take(launches)).screen, {
+      summary: "Front app: Notes",
+      secondsAgo: 3,
+    });
+    // The helper is busy with a batch, so nothing was read for this one yet.
+    yield* session.hear({ ...said("and check Stripe", true), id: "u2" });
+    yield* start("Check Stripe");
+    assert.isUndefined((yield* Queue.take(launches)).screen);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks once more when an utterance ends on words the model saw as tentative", () =>
   Effect.gen(function* () {
     const { session, reads } = yield* makeSession();
@@ -164,6 +315,43 @@ it.effect("asks once more when an utterance ends on words the model saw as tenta
     yield* session.hear(said("never mind", true));
     assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|never mind", "never mind|"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect("keeps a bubble that changed code as a normal thread the session no longer ends", () =>
+  Effect.gen(function* () {
+    const { session, decide, threadEvents, logged } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* Queue.offer(threadEvents, { kind: "changed-code", threadId: THREAD });
+    assert.deepInclude(yield* Queue.take(logged), {
+      bubbleId,
+      threadId: THREAD,
+      goal: "Open the production dashboard",
+      outcome: { kind: "promoted" },
+    });
+    assert.deepInclude((yield* session.board).bubbles[0], { state: "promoted", threadId: THREAD });
+    assert.deepStrictEqual(yield* session.workingThreads, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("leaves a bubble's own scratch files out of what makes it lasting work", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const outside = (
+      fileName: string,
+      ...changes: ReadonlyArray<{ path: string; oldPath?: string }>
+    ) =>
+      TandemBubbles.editsOutside(
+        path,
+        { fileName, changes: changes.map((change) => ({ operation: "update", ...change })) },
+        ["/hub/scratch"],
+      );
+    assert.isFalse(outside("/hub/scratch/notes.md"));
+    assert.isFalse(outside("2026-12-29-notes/draft.md"));
+    assert.isTrue(outside("/hub/scratch-app/index.ts"));
+    assert.isTrue(outside("../app/index.ts"));
+    assert.isTrue(outside("notes.md", { path: "notes.md" }, { path: "/code/app/index.ts" }));
+    assert.isTrue(outside("notes.md", { path: "notes.md", oldPath: "/code/app/notes.md" }));
+  }).pipe(Effect.provide(Path.layer)),
 );
 
 it.effect("asks nothing about Tandem's own voice, and hears the user talk over it", () =>
@@ -306,21 +494,7 @@ it.effect("goes on hearing while the helper answers nothing, as during a batch",
       Effect.andThen(utterance("u1", "open the dashboard")),
       Effect.andThen(pill!.take({ kind: "prompt", text: "and the calendar", generation: 2 })),
       Effect.andThen(utterance("u2", "and the report")),
-      Effect.forkChild({ startImmediately: true }),
     );
-    yield* Effect.yieldNow;
     assert.lengthOf(yield* Queue.takeAll(reads), 3);
   }).pipe(Effect.scoped),
 );
-
-it("keeps a corrected bubble at work while its next run waits to start", () => {
-  const [old, next] = [RunId.make("run:old"), RunId.make("run:next")];
-  const ended = {
-    kind: "run",
-    threadId: THREAD,
-    runId: old,
-    status: "interrupted",
-  } as const;
-  assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
-  assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
-});

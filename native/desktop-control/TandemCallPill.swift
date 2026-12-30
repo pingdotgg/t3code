@@ -130,6 +130,9 @@ extension Launcher {
       return
     }
     let now = ProcessInfo.processInfo.systemUptime
+    if let from = call.audio.replayedFrom {
+      realtimeEndpointer.hearsAgain(from: from, until: now + Self.catchesUpWithin)
+    }
     if let id = rest.id {
       realtimeEndpointer.resume(id, after: rest.stands, at: now)
       let stands = rest.stands.split(whereSeparator: \.isWhitespace).count

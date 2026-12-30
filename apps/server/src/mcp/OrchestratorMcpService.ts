@@ -4,6 +4,7 @@ import { TANDEM_DRAFT_MESSAGE_ID_PREFIX } from "@t3tools/contracts/desktopContro
 import { TANDEM_MESSAGE_ID_PREFIX } from "@t3tools/contracts/desktopControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botsFolderRoot } from "../bots/BotWorkspace.ts";
 import { BOT_CREATE_THREADS_TOOL, botToolAllowed } from "../bots/toolPolicy.ts";
@@ -26,6 +27,7 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isMovedThreadId,
+  isBubbleThread,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -2045,6 +2047,7 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
   const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const approvals = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
   const capturedServerConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const capturedPath = yield* Effect.serviceOption(Path.Path);
   const capturedFileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -5519,7 +5522,10 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
-      const mode = input.mode ?? "auto";
+      // Words for a bubble are an addition: they join its work and never replace or wait for it.
+      const bubble = isBubbleThread(target.thread);
+      const mode = bubble ? "auto" : (input.mode ?? "auto");
+      const freshContext = input.freshContext === true && !bubble;
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -5527,10 +5533,33 @@ const make = Effect.gen(function* () {
         operation: "thread-send",
       });
       // Tandem passes on the user's own request once finished, so the target treats it as typed there.
+      const toAnother = target.thread.id !== parent?.thread.id;
+      // A bubble passes something on only once the user approved it, which makes it theirs.
+      const step =
+        toAnother && parent !== undefined
+          ? {
+              threadId: parent.thread.id,
+              action: "send" as const,
+              tool: "t3_thread_send",
+              input: { to: target.thread.title, message: input.message },
+            }
+          : undefined;
+      const approval =
+        step !== undefined && Option.isSome(approvals)
+          ? yield* approvals.value.check(step)
+          : ("free" as const);
+      const notSent =
+        approval === "approved" && step !== undefined && Option.isSome(approvals)
+          ? approvals.value.undone(step)
+          : Effect.void;
+      const refused = TandemApprovals.refusal(approval);
+      if (refused !== undefined) return yield* failure("invalid_request", refused);
       const tandem =
-        target.thread.id !== parent?.thread.id
-          ? yield* actsForUserThroughTandem(parent)
-          : ("none" as const);
+        approval === "approved"
+          ? ("final" as const)
+          : toAnother
+            ? yield* actsForUserThroughTandem(parent)
+            : ("none" as const);
       if (tandem === "draft") {
         return yield* failure(
           "invalid_request",
@@ -5556,7 +5585,7 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: fromUser ? "user" : "agent",
           creationSource: "mcp",
@@ -5573,6 +5602,14 @@ const make = Effect.gen(function* () {
                     `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                   ),
           ),
+          // Past these, the message may be out, and one yes must not send it twice.
+          Effect.tapError((error) =>
+            error.code === "thread_not_sendable" ||
+            error.code === "invalid_request" ||
+            ToolFailures.orchestrationStage(error) === "target"
+              ? notSent
+              : Effect.void,
+          ),
         );
       // The key alone names the send, so a replay under it would drop a different message unseen.
       // Compare with what the first send stored, not the message a user may since have edited;
@@ -5585,6 +5622,7 @@ const make = Effect.gen(function* () {
         sent?.type === "message.updated" &&
         sent.payload.text !== input.message
       ) {
+        yield* notSent;
         return yield* failure(
           "invalid_request",
           `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
@@ -5600,8 +5638,8 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
-        !input.freshContext &&
+        ...(mode === "queue" &&
+        !freshContext &&
         input.outputSchema === undefined &&
         input.threadId !== parent?.thread.id
           ? {

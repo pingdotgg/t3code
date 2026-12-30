@@ -59,6 +59,8 @@ export interface ProviderTurnAnalyticsContext {
   readonly origin?: ProviderTurnOrigin;
   readonly segment?: ProviderTurnSegment;
   readonly restartContinuation?: boolean;
+  /** Set for a Tandem bubble, so its turns are counted apart from threads'. */
+  readonly threadKind?: "bubble";
 }
 
 export interface ProviderTurnReport {
@@ -171,6 +173,7 @@ function selectionProperties(
     serviceTier: selection === undefined ? undefined : selectedServiceTier(selection),
     runtimeMode: context?.runtimeMode,
     interactionMode: context?.interactionMode,
+    threadKind: context?.threadKind,
     ...context?.origin,
   });
 }

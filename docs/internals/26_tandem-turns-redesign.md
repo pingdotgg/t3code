@@ -172,7 +172,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | Who decides a conflict                                   | Unwanted interrupts from the add-versus-steer misread                | Decided: the Decision Engine decides conflicts and the orchestrator acts.                                                                                                                                                                                                                                       |
 | Bubble feature rules ("promote first", refused sends)    | Keeping short-lived bubbles out of lasting features                  | Never a refusal. Sharing, linking a PR, delegating, forking, handoff or a scheduled task on a bubble promotes it automatically and then proceeds. An agent's send to a bubble is delivered through the session as an `add`.                                                                                     |
 | A user stop refusing the rest of the turn (today's rule) | Real: "stop" meaning stop for a model that keeps calling tools       | Kept, unchanged; the user's next message clears it.                                                                                                                                                                                                                                                             |
-| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | Today it tests the pill message's `final` flag; in the session it becomes the approval check: a clear instruction or a spoken yes.                                                                                                                                                                              |
+| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | A bubble's forward needs an approval: a clear instruction or a spoken yes. Outside the live session it tests the pill message's `final` flag.                                                                                                                                                                   |
 | Decision engine limits (20 a minute per caller label)    | TruSphere's capacity, not ours                                       | Not a Tandem gate: Tandem gets its own label, and a limit hit fails open to the subscription model.                                                                                                                                                                                                             |
 
 ## Nothing waits for you to stop talking (decided)
@@ -181,7 +181,16 @@ Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has st
 Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
 steps, not on the fallback. The pause question is closed as not needed, and how often the
 orchestrator decides is a tuning detail for the spike. The one place that still detects the end of
-speech is the last-resort path, today's Tandem thread, which is kept unchanged.
+speech is the last-resort path, today's Tandem thread, which is kept unchanged. The pill leaves that
+path once a signed-in provider offers such a model or the pill is opened again, at the first new
+request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
+the work the thread has. An utterance the thread was given any part of stays the thread's.
+
+Neither side knows what the other did, so each move tells it. To the session goes what was last said
+in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
+question asked there is the user's own word for that step. To the thread goes every finished request
+nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
+an utterance whole.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
@@ -234,7 +243,73 @@ on where the tool runs:
 | Screen clicks and keys (`desktop_act`, `desktop_step`)  | Not exactly: a click on a Send button cannot be classed from the click (doc 21).                                                                                                                                                                                              |
 
 So the guarantee holds for classed tools The Hub can see, and is open for shell and screen
-actions (question 9).
+actions (question 9). What the check does today (`TandemApprovals.ts`, applied in `McpHttpServer.ts`
+before the handler):
+
+- **The class is a list of tool names, not the annotations.** `destructive` doesn't mean "can't be
+  undone" here: it is on for tools that change the theme and off for ones that send a message. Two
+  calls depend on what is in them: `t3_settings_update` only when the
+  settings it leaves behind differ in which MCP servers agents can call, in the approvals remembered
+  for them, or in what runs the check (the live session and desktop control), and `t3_thread_send` when it goes to another thread, here or on a linked
+  machine.
+- **It covers a bubble's own calls of the listed tools, while the live session is on.** Not covered,
+  so held back only by the bubble's rules: The Hub's tools that aren't on the list, such as merging a
+  pull request or closing an issue, the provider's shell and web tools, MCP servers and connectors
+  set up in the provider (most ways to reach Slack or email), extension tools, `desktop_act` and
+  `desktop_step`, and threads a bubble starts. A bubble that became a normal thread is no longer
+  checked.
+- **It compares the kind of action, not the words or the person.** The bubble is told exactly what
+  was approved. One approval lets it send, then edit or follow up with a later change, until it has
+  finished and gets more work, from whomever: words, a merge, another agent or a typed message.
+- **Another step is another question.** The same kind of action with the recipient or the content
+  changed is a new version of the one being asked about. A further recipient is a step of its own:
+  one answer names both, or adds to the bubble's work along with it. Anything else is asked about
+  after it, and a yes only reaches a question that was on the board.
+- **A yes has to be said after the last Stop, and after that step was last done** (the same kind of
+  action to the same recipient, or the deletion of the same thing, whichever bubble did it). The
+  approval quotes the user's words, and the session looks up when they were spoken. When everything
+  the decision read is newer than that moment, there is no old yes to mistake for this one, so it
+  counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
+  question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
+  be of older words that are gone; before either, a first request may be misquoted. What a step
+  uses up is the words that approved it: a quote found in another utterance than theirs is a new
+  yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
+  both sent without a question. A spoken yes answers what was asked for before it, so it uses up
+  everything said until that step. The question is never dropped, and no list of words decides it, so it works in any language.
+- **The check on a step compares as well,** so two bubbles that were approved with the same yes
+  can't both take it. A step counts as done when its call is let through, and no longer once the
+  call failed in a way that certainly did nothing: its handler never ran, or the message was refused
+  before it went out. After any other failure it may have happened, and one yes must not do it
+  twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
+- **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
+  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  step stays undone and the bubble says what is ready. A bubble from before the server restarted is
+  on no board: its step is refused, nobody is asked, and it is told so.
+- **A yes on tentative words waits** until those words settle, and is dropped if they change. An
+  instruction rests on everything the model had read, and while the user goes on it also waits for
+  the model to read on, so it is approved as it ended. When an answer
+  can't be read, an instruction the user had gone on about goes back to being a question at once, and
+  the next question to a model holds those words, however long ago they were said. Then they are
+  over: they hold back nothing that is asked for later.
+- **Stop is one moment, and it counts at once.** It is noted before anything else, and the check on a
+  step compares with it, so no approval from before it is valid, whatever the board shows or a
+  decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
+  then the turn itself, or the next one would start. That goes for every bubble, as a finished one
+  can have a turn queued, but not for one that became a normal thread. Questions on screen go too.
+  The pill's Stop and the session's are the same path. Nothing waits for a cancel to end, so one that
+  hangs holds up neither the next Stop nor the board. A bubble whose turns can't be read shows
+  "Stopped" only once its turn has ended. A step that a stopped bubble still tries is refused, and
+  nobody is asked about it until the bubble is back at work. Words said before it are done with on either
+  path, also the last ones, which speech recognition brings after it: no model reads them again. The
+  call and the fallback's chat still remember them, are told of Stop, and decide themselves what to
+  start, add or steer after it. The call hears of it as a report on a bubble; with none on the board
+  it has no message for that.
+- **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
+  settled counts then and the rest never does. An instruction the user had gone on about by then
+  goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
+  helper crash, once something else is said.
+- **Both paths follow the same rules.** The session judges an approval from the call exactly as one
+  from the fallback, by when the words were spoken, not when they arrived.
 
 **Proposals, not decided:**
 
@@ -244,8 +319,9 @@ actions (question 9).
   and it costs little only if clear instructions are common.
 - **The trash.** _Proposal:_ moving to the trash counts as reversible. _Against:_ not every app has
   one, and a trash that empties itself is only reversible for a while.
-- **Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
-  (decided), so it moves with the action, and on pop it goes with the bubble.
+
+**Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
+(decided), so it moves with the action, and on pop it goes with the bubble.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes"
@@ -254,8 +330,13 @@ counts, more clearly soon after the bubble appears, with the orchestrator judgin
 **Decided: a yes approves the version he saw.** If the bubble changed just as he said yes, the
 version he saw is sent, then the sent message is edited to add the change, or a follow-up is sent if
 it can't be edited, with no second yes. So the helper reports when each version is on screen, and the
-session matches that to when the yes was spoken. Details like this are left to the orchestrator in
-the moment.
+session matches that to when the yes was spoken. Hearing runs behind speech, so the helper also says
+how long it had been quiet (`quietMs`), and the time a yes was spoken is not the time it arrived.
+Words the Mac hears again after a dropped call keep the age of their audio.
+Details like this are left to the orchestrator in the moment.
+
+**A bubble's question.** The voice answers approvals only. A provider's own question card in a
+bubble is still answered by keeping the bubble as a thread.
 
 ## Listening: push-to-talk and stop (decided)
 
@@ -649,11 +730,19 @@ what was heard and how far it has been acted on; neither path keeps its own.
 - _Another account, relay key or TruSphere:_ the call ends before the binding changes, and a grant
   asked for before that is not used, so nothing is heard under the old identity. The desktop app,
   which keeps sound until a call can hear it, drops that too. A new call isn't told
-  the screen seen or any utterance begun before the change. When it was said counts, not when the
+  the screen seen, any utterance begun or anything the pill's thread did before the change. When it was said counts, not when the
   words came, so whoever holds the audio marks those (`otherAccount`). The fallback and the bubbles
   keep what they have.
 - Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
   to type asks for no call.
+- _Approvals_ belong to the session, so a switch keeps them. A new call may decide again on words it
+  is given as context, so the same step isn't approved twice from them. A yes the call had not
+  settled waits for the Mac to hear those words again; with the microphone off nothing will, so it
+  goes back to being a question.
+- _Refused steps and "ready" reports_ go to the call while it is live, the microphone is on and it
+  has heard something since the last stop, and to the fallback otherwise. A refused step the call
+  decides nothing about is treated like words it decides nothing about: the fallback takes over. News the call had not
+  answered when it dropped goes to the fallback.
 
 ## Bubbles (decided: a bubble kind of thread)
 
@@ -685,9 +774,10 @@ reach them) recorded as thread events:
   (out-of-band `cancel`), else its run is interrupted. Without an approval it did only reversible
   things; the screen is left as it is. The thread is archived and the session log gets one line:
   when, the goal, and why it popped.
-- **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it changes code
-  or opens a worktree, starts a long task, links a pull request, delegates, or the user asks to
-  reopen it. Promotion flips `kind` to `"thread"`, gives it a title, and from then on every thread
+- **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it edits
+  files outside the scratch project or opens a worktree, starts a long task, links a pull request,
+  delegates, or the user asks to reopen it. A note in the scratch project, a temporary file, or the
+  provider's own memory and settings (its home folder) is ordinary bubble work. Promotion flips `kind` to `"thread"`, gives it a title, and from then on every thread
   feature applies. It is one-way; the way out of a promoted thread is the normal archive, and the
   board shows it as promoted with a link.
 - **Land.** A bubble with its answer either acts (with an approval if the step is irreversible,
@@ -697,6 +787,21 @@ reach them) recorded as thread events:
 - **Correct.** A `steer` action cancels the bubble's slice and restarts its run with
   `mode: "restart"`, carrying the correction and the bubble's findings.
 
+**The warm spare** always saves creating the thread. It saves the provider's startup only where a
+provider runs several threads in one process, such as Codex; Claude starts its process with the
+first turn.
+
+**What a bubble has from the start.** Its goal, the line about the screen if it was read for this
+very request, and the tools nearly every bubble uses. Claude keeps MCP tools behind a search, which
+costs a model round each time, so the server marks that small set in a bubble's own tool list for
+Claude to load at once (`BubbleTools.ts`). The mark is in the list and nowhere else: whatever
+changes a thread's Claude process on promotion would refuse the user's next message while the
+bubble still has background work, and other names would slip past the user's own rules for them.
+
+**Lists filter on the server**, not in each client, so an older client never shows a bubble either.
+A bubble's own subagents carry an ordinary kind and are hidden through their root thread. A promoted
+bubble's subagents reach a connected client on their next update.
+
 **The session log** is a small persisted file next to the ledger (`<stateDir>`), one line per
 bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds no transcript.
 
@@ -705,30 +810,30 @@ bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds n
 This is where the bugs will hide. Each feature filters on `kind`; the default for an unlisted
 feature is "bubbles excluded until promoted".
 
-| Thread feature                                                                    | Rule for a bubble                                                                                                                                                          |
-| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                                                   |
-| Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                                              |
-| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. An agent's send to a bubble is delivered through the session as an `add`.                                                                      |
-| Sharing (Ping shares, guest share links)                                          | Sharing promotes the bubble automatically, then shares.                                                                                                                    |
-| Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.                             |
-| Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                                                     |
-| Unread and last-visited markers                                                   | Not tracked.                                                                                                                                                               |
-| Notifications (desktop, mobile push, run-finished and input-needed alerts)        | None. A bubble that needs input sends a bubble report to the orchestrator instead.                                                                                         |
-| Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                                                 |
-| `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target.                          |
-| Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                                         |
-| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                                                       |
-| Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                                                     |
-| Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                                                  |
-| Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                                                     |
-| Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                                              |
-| Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.                                       |
-| Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                                                |
-| Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                                         |
-| `t3_thread_send` forwarding gate                                                  | Today it tests the pill message's `final` flag; in the session it is the approval check (a clear instruction or a spoken yes), and the forward still counts as the user's. |
-| Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                                               |
-| Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                                            |
+| Thread feature                                                                    | Rule for a bubble                                                                                                                                                              |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sidebar, thread lists on all four clients, command palette, home and recent lists | Hidden. Shown only on the Tandem board, with a link that opens its transcript read-only.                                                                                       |
+| Search (`ThreadSearch`, `t3_thread_search`)                                       | Excluded by default; included only when the search asks for bubbles (the board's own search).                                                                                  |
+| `t3_thread_list` / `t3_thread_read` / `t3_thread_send`                            | Not listed. Readable by id. An agent's send to a bubble is delivered through the session as an `add`.                                                                          |
+| Sharing (Ping shares, guest share links)                                          | Sharing promotes the bubble automatically, then shares.                                                                                                                        |
+| Archive                                                                           | Popped and merged-away bubbles are archived automatically. Archived bubbles never appear in the archive list; the session log is their record.                                 |
+| Settle, snooze, pin, active ordering, auto-settle                                 | Not applied: the board owns a bubble's state. Promotion starts it as an active thread.                                                                                         |
+| Unread and last-visited markers                                                   | Not tracked.                                                                                                                                                                   |
+| Notifications (desktop, mobile push, run-finished and input-needed alerts)        | None. A bubble that needs input sends a bubble report to the orchestrator instead.                                                                                             |
+| Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                                                     |
+| `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target.                              |
+| Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                                             |
+| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Editing files outside it, the provider's home and the temp folder promotes, as does opening a worktree. Checkpoints work as on any thread. |
+| Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                                                         |
+| Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                                                      |
+| Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                                                         |
+| Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                                                  |
+| Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.                                           |
+| Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                                                    |
+| Problem reports                                                                   | Nothing to mark: a report holds logs and crash facts, never threads.                                                                                                           |
+| `t3_thread_send` forwarding gate                                                  | An approval (a clear instruction or a spoken yes), and the forward then counts as the user's. Outside the live session: the pill message's `final` flag.                       |
+| Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                                                   |
+| Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                                                |
 
 ## Control queue
 
@@ -747,17 +852,27 @@ feature is "bubbles excluded until promoted".
   within each.
 - **The pointer.** Borrowed per lease and restored when no bubble is waiting, so the cursor does not
   fly home between interleaved slices.
-- **The user always comes first.** The queue holds bubbles, never the user. Moving the mouse or
-  typing hands control back at once, as today (`stopped: "user-input"`), and the queue resumes only
-  when the user is idle. Typing in the pill never queues.
+- **The user always comes first.** The queue holds bubbles, never the user. Moving the mouse hands
+  control back at once, as today (`stopped: "user-input"`). Typing ends no batch, but before each
+  slice, and before a window comes forward, a bubble waits until the mouse and keyboard have been
+  quiet for a second. Looking at the screen waits only after the user took the mouse back. Typing in
+  the pill never queues.
 
-**One constraint the queue rests on.** The helper's stdin loop (`DesktopControl.swift`) handles one
-request and waits for it to finish before reading the next, and the server's `request` holds a
-one-permit lock for the whole exchange. So every server-to-helper op, `ack` included, waits behind
-a running `act` (on the server's lock, so the 5 s `ack` timeout does not start until it is sent).
-Doc 21's "acks never wait behind a running batch" is stale. Today only the helper itself (pill
-events, the user's keys and mouse) can stop a batch mid-flight. Two fixes, both needed: short
-slices, and a second reader for a `cancel` op that sets `StopSignal` from the server.
+**One constraint the queue rests on.** The helper answers one request at a time, and the server's
+`request` holds a one-permit lock for the whole exchange, so every server-to-helper op, `ack`
+included, waits behind a running `act`. Short slices keep that wait short. `cancel-act` is the one op
+that passes a running batch: the helper reads it on its own thread and sets `StopSignal`. Popping or
+correcting a bubble has to use it, because a provider that cancels a tool call can leave the call
+running in The Hub.
+
+**What a bubble sees after its wait.** Its last look no longer shows the screen once another bubble
+acted. The server brings the bubble's own window back in front when it is still where it was, with
+the same title, and the planned lines run on. If it moved, changed or closed, the lines that are left
+don't run and the bubble is asked to look again. Windows has no window list, so there a bubble always
+looks again after another one acted.
+
+**The pointer goes home when no bubble waits.** A menu that stays open only under the cursor can
+close between two calls of the same bubble.
 
 ## Tidy screen and the board
 
@@ -944,7 +1059,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
    can see. A provider's shell runs outside it unless the bubble runs in a permission mode that
    asks, and a shell command or a click on Send cannot be classed exactly. How should approval cover
-   them? At stake: an irreversible step with no approval, against blocking harmless commands.
+   them? At stake: an irreversible step with no approval, against blocking harmless commands. Until
+   this is answered only the bubble's rules hold those back.
 10. **The speaking preference:** what choices does the per-user "when and how Tandem talks"
     preference offer?
 11. _Closed:_ the Decision Engine decides conflicts and the orchestrator acts. Still to confirm:

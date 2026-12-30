@@ -3,11 +3,15 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   hasTandemBoard,
   isTandemBubbleWorking,
+  tandemApprovalTitle,
   tandemBubbleLine,
   tandemBubblePopLabel,
+  tandemBubbleThreadLabel,
+  tandemBubbleThreadToKeep,
+  tandemPendingApproval,
   tandemPathLabel,
 } from "@t3tools/client-runtime/tandem-board";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -44,6 +48,7 @@ function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
     connected ? tandemBoard.board({ environmentId, input: {} }) : null,
   );
   const pop = useAtomCommand(tandemBoard.pop);
+  const promote = useAtomCommand(tandemBoard.promote);
   const stop = useAtomCommand(tandemBoard.stop);
   const [open, setOpen] = useState(false);
   const bubbles = data?.bubbles ?? [];
@@ -97,6 +102,7 @@ function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
                   environmentId={environmentId}
                   canWrite={canWrite}
                   onPop={() => void pop({ environmentId, input: { bubbleId: bubble.id } })}
+                  onKeep={(threadId) => void promote({ environmentId, input: { threadId } })}
                   onOpenThread={() => {
                     setOpen(false);
                     if (isMobile) setOpenMobile(false);
@@ -116,15 +122,19 @@ function BubbleRow({
   environmentId,
   canWrite,
   onPop,
+  onKeep,
   onOpenThread,
 }: {
   readonly bubble: TandemBubble;
   readonly environmentId: EnvironmentId;
   readonly canWrite: boolean;
   readonly onPop: () => void;
+  readonly onKeep: (threadId: ThreadId) => void;
   readonly onOpenThread: () => void;
 }) {
   const m = useMessages();
+  const threadToKeep = tandemBubbleThreadToKeep(bubble);
+  const approval = tandemPendingApproval(bubble);
   return (
     <li className="flex items-start gap-2 py-2">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -134,6 +144,19 @@ function BubbleRow({
         <span dir="auto" className="line-clamp-2 text-xs break-words text-muted-foreground">
           {tandemBubbleLine(bubble)}
         </span>
+        {approval === null ? null : (
+          <div className="my-1 flex flex-col gap-0.5 rounded-md border border-primary/40 px-2 py-1.5 text-xs">
+            <span dir="auto" className="font-medium break-words">
+              {m(tandemApprovalTitle(approval))}
+            </span>
+            <span dir="auto" className="break-words whitespace-pre-wrap">
+              {approval.what}
+            </span>
+            <span className="text-muted-foreground">
+              <T>Say yes to Tandem to go ahead</T>
+            </span>
+          </div>
+        )}
         {bubble.threadId === null ? null : (
           <Link
             to="/$environmentId/$threadId"
@@ -141,10 +164,20 @@ function BubbleRow({
             className="self-start text-xs text-primary hover:underline"
             onClick={onOpenThread}
           >
-            <T>Open thread</T>
+            {m(tandemBubbleThreadLabel(bubble))}
           </Link>
         )}
       </div>
+      {threadToKeep === null ? null : (
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={!canWrite}
+          onClick={() => onKeep(threadToKeep)}
+        >
+          <T>Keep as a thread</T>
+        </Button>
+      )}
       <Button variant="ghost" size="compact" disabled={!canWrite} onClick={onPop}>
         {m(tandemBubblePopLabel(bubble))}
       </Button>

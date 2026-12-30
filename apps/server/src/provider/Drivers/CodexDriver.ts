@@ -600,6 +600,9 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      homePaths: [homeLayout.sharedHomePath, homeLayout.effectiveHomePath].filter(
+        (home) => home !== undefined,
+      ),
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

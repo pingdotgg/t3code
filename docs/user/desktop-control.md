@@ -91,6 +91,8 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 - Work starts as soon as Tandem knows what you want done and to what. Two requests in one breath become two pieces of work.
 - Say more and it is added to what's running. Correct yourself ("no, the other window") and that piece of work restarts with what you meant. Drop something ("never mind the email") and it ends.
+- Ask clearly for something that can't be undone ("send that to Brian") and Tandem does it. When it isn't sure, it shows what it would send, delete or change and to whom, beside the window it works in. Say "yes" to go ahead, or say what to change. Closing that window is a no.
+- When several pieces of work need your screen, they take turns, and none of them clicks, types or moves a window while you use the mouse or keyboard.
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
@@ -105,7 +107,7 @@ You can also tell Tandem to **stop listening**, which turns the microphone off, 
 
 With **Read replies aloud** on, the live session says its replies instead of writing them on screen. Tandem leaves its own voice out of what it hears, and you can talk over a reply to cut it off. While it's listening, macOS may turn other apps' sound down a little.
 
-To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its thread, end it, clear it once it's done, or stop everything. Finished work also leaves by itself when you ask for something on another subject. The board also says how Tandem is hearing you right now; on the pill, a green dot means it's connected through TruSphere.
+To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its transcript, end it, clear it once it's done, or stop everything. This work stays out of your thread list. To keep a piece of it or reply to it yourself, choose **Keep as a thread**, or ask Tandem to keep it. Work that changes files in one of your projects, or that you share or link to a pull request, becomes a thread on its own. Finished work also leaves by itself when you ask for something on another subject. The board also says how Tandem is hearing you right now; on the pill, a green dot means it's connected through TruSphere.
 
 It is off by default, and changes apply the next time listening starts. Tandem picks one of two ways to hear you and switches between them by itself, keeping your words and the work in progress:
 

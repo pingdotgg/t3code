@@ -17,5 +17,5 @@ pnpm tandem-orchestrator --live --out runs/<name> --samples 4  # a script spoken
   word that settles a request to its action, and requests per minute of speech. A person reads the
   result; one run of the script takes about 100 seconds.
 
-A full run of the cases is about 40 short requests and a live run about 40 per sample. The words
+A full run of the cases is about 55 short requests and a live run about 40 per sample. The words
 in `cases.ts` are made up. Never put real speech there.

@@ -25,6 +25,7 @@ import Fork020 from "./Migrations/fork/020_BotFallbackModels.ts";
 import Fork021 from "./Migrations/fork/021_BotConfigChanges.ts";
 import Fork022 from "./Migrations/fork/022_BotThreadInstructionsSeen.ts";
 import Fork023 from "./Migrations/fork/023_PersonalSlackThreadTaint.ts";
+import Fork024 from "./Migrations/fork/024_BubbleThreadsIndex.ts";
 
 // Fork-only schema keeps its own ledger: upstream numbers its migrations sequentially and the
 // migrator skips every id up to the highest recorded, so sharing ids would drop upstream schema.
@@ -54,6 +55,7 @@ const forkMigrationEntries = [
   [21, "BotConfigChanges", Fork021],
   [22, "BotThreadInstructionsSeen", Fork022],
   [23, "PersonalSlackThreadTaint", Fork023],
+  [24, "BubbleThreadsIndex", Fork024],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));

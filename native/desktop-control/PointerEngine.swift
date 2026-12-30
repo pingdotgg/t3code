@@ -710,6 +710,17 @@ final class UserInputMonitor {
     }
   }
 
+  /// How long the user's own mouse and keyboard have been quiet; nil before their first input.
+  func idleMs() -> Int? {
+    // Asked of the system: a missed mouse-up would leave `heldButtons` held for good.
+    let pressed: [CGMouseButton] = [.left, .right, .center]
+    if !pointer.isHeld, pressed.contains(where: { CGEventSource.buttonState(.hidSystemState, button: $0) }) {
+      return 0
+    }
+    guard let last = lock.withLock({ lastPhysical.values.max() }) else { return nil }
+    return max(0, Int((CACurrentMediaTime() - last) * 1000))
+  }
+
   /// Waits while the user is physically holding a button/key or inside an active quiet window.
   func waitForQuiet(_ kinds: [PhysicalInputKind]) throws {
     let deadline = Date().addingTimeInterval(2.0)
