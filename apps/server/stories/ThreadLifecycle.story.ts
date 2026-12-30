@@ -249,6 +249,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(Thread.send(t1, "check 5", scheduled)),
       ...quietRun(/check 5/),
       lastResultIs(null),
+      Story.when(Thread.markUnread(t1)),
+      Story.rejected("OrchestratorDispatchError", /has no completed run to mark unread/),
     );
   });
 
