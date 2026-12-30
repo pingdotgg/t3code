@@ -43,6 +43,17 @@ class ComposerListReturnTest {
   }
 
   @Test
+  fun liftingAnEmptyNestedItemKeepsUndo() {
+    draft("1. one\n   1. \n|\n2. two")
+
+    assertTrue(editor.applyListReturn("1. one\n2. \n3. two"))
+    assertEquals("1. one\n2. \n3. two", editor.text.toString())
+
+    editor.onTextContextMenuItem(android.R.id.undo)
+    assertEquals("1. one\n   1. \n\n2. two", editor.text.toString())
+  }
+
+  @Test
   fun otherReplacementsStillResetTheDraft() {
     draft("- one\n|")
 

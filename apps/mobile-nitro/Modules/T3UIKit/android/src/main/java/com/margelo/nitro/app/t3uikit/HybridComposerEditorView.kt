@@ -801,7 +801,8 @@ private fun EditText.applyListReturn(next: String): Boolean {
   val lineStart = typed.lastIndexOf('\n', caret - 2) + 1
   // Sending a one-line draft also removes its line, and must still clear undo.
   if (!EMPTY_LIST_ITEM.matches(typed.substring(lineStart, caret - 1))) return false
-  if (next != typed.removeRange(lineStart, caret)) return false
-  current.delete(lineStart, caret)
+  if (!next.startsWith(typed.substring(0, lineStart))) return false
+  val kept = typed.substring(caret).commonSuffixWith(next.substring(lineStart)).length
+  current.replace(lineStart, typed.length - kept, next.substring(lineStart, next.length - kept))
   return true
 }
