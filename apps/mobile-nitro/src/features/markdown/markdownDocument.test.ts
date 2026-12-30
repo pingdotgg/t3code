@@ -4,12 +4,12 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { rangeWithoutNumberIsolates } from "@t3tools/shared/markdownNumberIsolates";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   androidMathJson,
-  citationWithoutNumberIsolates,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownAppLink,
@@ -33,12 +33,18 @@ it("locates the selected copy of repeated text across an image", () => {
 });
 
 it("isolates numbers in Arabic prose, and cites them without the isolates", () => {
-  const prepared = preparedMarkdown("الرقم +966 50 123 4567 هنا\n\nرقم $x -1$ و -2", true);
-  expect(prepared).toBe("الرقم \u2066+966 50 123 4567\u2069 هنا\n\nرقم $x -1$ و \u2066-2\u2069");
+  const prepared = preparedMarkdown(
+    "\u2066README\u2069 الرقم +966 50 123 4567 هنا\n\nرقم $x -1$ و -2",
+    true,
+  );
+  expect(prepared).toBe(
+    "\u2066README\u2069 الرقم \u2066+966 50 123 4567\u2069 هنا\n\nرقم $x -1$ و \u2066-2\u2069",
+  );
   const start = prepared.indexOf("هنا");
-  const cited = citationWithoutNumberIsolates(prepared, start, start + 3);
+  const cited = rangeWithoutNumberIsolates(prepared, start, start + 3);
   expect(cited.text.slice(cited.start, cited.end)).toBe("هنا");
-  expect(cited.text).not.toMatch(/[\u2066\u2069]/);
+  // The author's own isolates are part of the message.
+  expect(cited.text).toBe("\u2066README\u2069 الرقم +966 50 123 4567 هنا\n\nرقم $x -1$ و -2");
 });
 
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {

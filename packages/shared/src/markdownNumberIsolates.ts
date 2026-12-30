@@ -77,7 +77,22 @@ export function markdownWithNumberIsolates(markdown: string): string {
   return parts.join("") + source.slice(cursor);
 }
 
+// A pair around a number, or the half left by a selection that cut the number off. An isolate the
+// author put around words stays.
+const NUMBER = String.raw`[0-9 \u00a0\u202f\u2010\u2011\u2212+()\\.,:TZ-]`;
+const ADDED = new RegExp(`\u2066${NUMBER}+\u2069|^${NUMBER}*\u2069|\u2066${NUMBER}*$`, "g");
+const ISOLATES = /[\u2066\u2069]/g;
+
 /** Rendered text as the message has it, for matching a selection against its source. */
 export function withoutNumberIsolates(text: string): string {
-  return text.replace(/[\u2066\u2069]/g, "");
+  return text.replace(ADDED, (added) => added.replace(ISOLATES, ""));
+}
+
+/** `withoutNumberIsolates` for a range of `text`. */
+export function rangeWithoutNumberIsolates(text: string, start: number, end: number) {
+  const removed = Array.from(text.matchAll(ADDED), (added) =>
+    Array.from(added[0].matchAll(ISOLATES), (isolate) => added.index + isolate.index),
+  ).flat();
+  const shift = (to: number) => to - removed.filter((index) => index < to).length;
+  return { text: withoutNumberIsolates(text), start: shift(start), end: shift(end) };
 }

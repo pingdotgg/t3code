@@ -1,5 +1,6 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { msg } from "gt-i18n";
+import { rangeWithoutNumberIsolates } from "@t3tools/shared/markdownNumberIsolates";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -14,7 +15,6 @@ import {
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
-  citationWithoutNumberIsolates,
   markdownCitationRange,
   markdownForForge,
   markdownParts,
@@ -332,12 +332,12 @@ const MarkdownText = memo(function MarkdownText(props: {
               start,
               end,
             );
-            const cited = citationWithoutNumberIsolates(range.text, range.start, range.end);
+            const cited = rangeWithoutNumberIsolates(range.text, range.start, range.end);
             citationGroup.cite?.(cited.text, cited.start, cited.end);
           }
         : onCite &&
           ((text: string, start: number, end: number) => {
-            const cited = citationWithoutNumberIsolates(text, start, end);
+            const cited = rangeWithoutNumberIsolates(text, start, end);
             onCite(cited.text, cited.start, cited.end);
           });
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);

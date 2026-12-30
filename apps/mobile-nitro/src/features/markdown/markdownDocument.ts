@@ -21,10 +21,7 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
-import {
-  markdownWithNumberIsolates,
-  withoutNumberIsolates,
-} from "@t3tools/shared/markdownNumberIsolates";
+import { markdownWithNumberIsolates } from "@t3tools/shared/markdownNumberIsolates";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
@@ -390,12 +387,6 @@ export function markdownCitationRange(
     text += block;
   }
   return { text, start: offset + start, end: offset + end };
-}
-
-/** A cited range of rendered text as the message has it, without the isolates added to draw it. */
-export function citationWithoutNumberIsolates(text: string, start: number, end: number) {
-  const shownLength = (to: number) => withoutNumberIsolates(text.slice(0, to)).length;
-  return { text: withoutNumberIsolates(text), start: shownLength(start), end: shownLength(end) };
 }
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
