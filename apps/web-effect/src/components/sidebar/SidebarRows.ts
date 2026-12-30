@@ -1128,7 +1128,8 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
 
 /** What a card draws that the caller decides: its controls, or inert stand-ins in a preview. */
 export interface CardSlots<Msg> {
-  readonly title: (className: string) => View.Content<Msg>;
+  /** `wraps` when the layout lets the title take a second line. */
+  readonly title: (className: string, wraps: boolean) => View.Content<Msg>;
   /** Before the first item, such as the unsent-draft mark. */
   readonly leading: ReadonlyArray<Slot<Msg>>;
   /** After a leading project icon, such as the pin. */
@@ -1283,6 +1284,7 @@ export function CardLines<Msg>(
               ? "line-clamp-2 break-words whitespace-normal"
               : "truncate whitespace-nowrap",
           ].join(" "),
+          titleWraps,
         );
       default:
         return rowItem(h, thread, look, slots, token, flex);
@@ -1434,7 +1436,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               connection: view.connection,
             },
             {
-              title: (className) =>
+              title: (className, wraps) =>
                 view.renameTitle !== null
                   ? RenameField(h, m, view.renameTitle, "card")
                   : TitleText(
@@ -1443,9 +1445,12 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
                       [
                         "text-start text-sm",
                         className,
+                        // A wrapped title keeps one weight: a heavier selected one can take a
+                        // second line.
+                        recede || wraps ? "font-normal" : "font-medium",
                         recede
-                          ? "font-normal text-foreground/75 group-hover:text-foreground"
-                          : "font-medium text-foreground",
+                          ? "text-foreground/75 group-hover:text-foreground"
+                          : "text-foreground",
                         thread.titleRegenerating === true ? "text-muted-foreground" : "",
                       ].join(" "),
                     ),
