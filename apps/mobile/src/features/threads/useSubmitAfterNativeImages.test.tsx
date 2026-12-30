@@ -17,9 +17,7 @@ function setup() {
       readResetGeneration: () => generation,
       blocked,
       onPasteImages,
-      onSubmit: (action) => {
-        if (!blocked) onSubmit(action);
-      },
+      onSubmit,
     });
     useLayoutEffect(() => {
       queue = current;
@@ -59,13 +57,14 @@ it("keeps the draft unsent when an accepted paste fails", async () => {
   act(() => finishContext(false));
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
-  const releaseText = state.queue.afterDictation();
+  const releaseText = state.queue.afterDictation(undefined, "typed");
   await act(async () => {
     const finishText = state.queue.beginTextPaste();
     releaseText();
     finishText(false);
   });
   expect(state.onSubmit).not.toHaveBeenCalled();
+  expect(state.queue.beforeDictation).toBeUndefined();
   state.queue.imagesPending(1);
   expect(state.queue.deferSend()).toBe(true);
   act(() => state.queue.imagesPending(-1));
@@ -93,12 +92,17 @@ it("keeps the draft unsent when an accepted paste fails", async () => {
 
 it("sends once when dictation and pastes finish on the original draft", async () => {
   using state = setup();
-  const release = state.queue.afterDictation("steer");
+  const send = Promise.withResolvers<void>();
+  state.onSubmit.mockReturnValueOnce(send.promise);
+  const release = state.queue.afterDictation("steer", "");
   const finishContext = state.queue.beginContextPaste();
   act(release);
   expect(state.onSubmit).not.toHaveBeenCalled();
-  act(() => finishContext(true));
+  await act(async () => finishContext(true));
   expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("steer");
+  expect(state.queue.beforeDictation).toBe("");
+  await act(async () => send.resolve());
+  expect(state.queue.beforeDictation).toBeUndefined();
   state.onSubmit.mockClear();
   const stale = state.queue.afterDictation();
   const finishStale = state.queue.beginContextPaste();
