@@ -245,6 +245,7 @@ const make = Effect.gen(function* () {
           arguments: { threadId, action: "group", group },
           success: ThreadToolkit.tools.t3_thread_group.successSchema,
         }),
+      typeof args.clientRequestId === "string" ? args.clientRequestId : undefined,
     );
   });
 

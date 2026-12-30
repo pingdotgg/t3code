@@ -132,10 +132,6 @@ export const besideLinkedLaunches = <A, E, R>(
 const hasFailureCode = Schema.is(Schema.Struct({ code: Schema.String }));
 const isLaunch = Schema.is(Schema.Struct({ threadId: ThreadId }));
 
-/**
- * A linked launch only reveals its retry key (the remote thread id) after it returns. Share
- * a proposed group with concurrent launches, but leave the parent alone until then.
- */
 export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E, R, E2, R2>(
   scope: McpInvocationScope,
   threads: Threads,
@@ -143,6 +139,7 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
   environmentId: EnvironmentId,
   forward: (group?: ThreadGroup, onGuardedGroup?: () => void) => Effect.Effect<A, E, R>,
   confirm: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
+  requestId?: string,
 ) {
   if (!scope.threadGroups) return yield* forward();
   return yield* Effect.acquireUseRelease(
@@ -155,6 +152,10 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           .getThreadShell(parentId)
           .pipe(Effect.orElseSucceed(() => null));
         if (!parent || !canShareGroup(parent)) return yield* forward();
+        if (requestId) {
+          const key = CommandId.make(`spawn-group:request:${environmentId}:${requestId}`);
+          if (yield* threads.leftGroupSinceLaunch(parent, key)) return yield* forward();
+        }
         const group = parent.group ?? (proposal.group ??= newGroupFor(parent));
         let guarded = false;
         const result = yield* forward(group, () => {
@@ -223,7 +224,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       Effect.uninterruptible,
       Effect.onInterrupt(() =>
         Effect.sync(() => {
-          if (guarded && made) batch.joined.add(made.id);
+          if (guarded && group) batch.joined.add(group.id);
         }),
       ),
     );
