@@ -29,8 +29,9 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
-import { askText, FALLBACK_INSTRUCTIONS } from "./TandemRules.ts";
+import { askText, fallbackInstructions } from "./TandemRules.ts";
 
 /** While words change, the model is asked about this often. */
 const PACE = Duration.seconds(1);
@@ -245,6 +246,7 @@ const makeLive = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -288,7 +290,7 @@ const makeLive = Effect.gen(function* () {
     if (found === undefined) return yield* new NoFallbackModelError();
     return yield* found.open({
       modelSelection: found.modelSelection,
-      instructions: FALLBACK_INSTRUCTIONS,
+      instructions: fallbackInstructions(yield* ServerSettings.problemReportsOn(settings)),
     });
   });
 

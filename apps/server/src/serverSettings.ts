@@ -2054,6 +2054,13 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ServerSettingsService, make);
 
+/** Whether problem reports can be sent from here; unreadable settings count as off. */
+export const problemReportsOn = (settings: ServerSettingsService["Service"]) =>
+  settings.getSettings.pipe(
+    Effect.map((current) => current.problemReportsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
+
 /**
  * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
  * agent's own server of that name off.

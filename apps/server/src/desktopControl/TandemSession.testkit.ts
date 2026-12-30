@@ -103,6 +103,7 @@ export const makeSession = (
               ),
           }),
           Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
+            Layer.provide(ServerSettings.layerTest()),
             Layer.provide(
               Layer.succeed(TandemCallClient.TandemCallClient, {
                 grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),

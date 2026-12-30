@@ -32,9 +32,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import type { Answer, DecisionSource, SourceEvent } from "./TandemDecisionSource.ts";
-import { TANDEM_ORCHESTRATOR_RULES } from "./TandemRules.ts";
+import { orchestratorRules } from "./TandemRules.ts";
 
 /** Words worth a decision that get none within this send the session to the fallback. */
 const TOO_SLOW = Duration.seconds(10);
@@ -216,6 +217,7 @@ const againAfter = (reason: string, drops: number): Duration.Duration => {
 
 export const make = Effect.gen(function* () {
   const client = yield* TandemCallClient.TandemCallClient;
+  const settings = yield* ServerSettings.ServerSettingsService;
 
   const open: TandemCall["Service"]["open"] = Effect.fn("TandemCall.open")(function* (hooks) {
     const scope = yield* Effect.scope;
@@ -258,12 +260,13 @@ export const make = Effect.gen(function* () {
       const board = bubbles.map(callBubble);
       yield* change(call.id, (now) => ({ ...now, offered: false, board }));
       const { screen, recent } = start.value;
+      const problemReports = yield* ServerSettings.problemReportsOn(settings);
       yield* say({
         callId: call.id,
         hello: {
           type: "hello",
           protocol: TANDEM_CALL_PROTOCOL,
-          rules: TANDEM_ORCHESTRATOR_RULES,
+          rules: orchestratorRules(problemReports),
           // The helper puts in what its microphone does by then.
           listening,
           bubbles: board,

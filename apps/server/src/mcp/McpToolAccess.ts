@@ -217,6 +217,21 @@ export const actsAsCaller = <P, A, E, R>(
     undefined,
   );
 
+/** Acts as the calling thread in the name of this environment's owner, so linked work may not. */
+export const actsAsOwner = <P, A, E, R>(
+  what: string,
+  handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      requireThreadCaller.pipe(
+        Effect.andThen(writingCaller),
+        Effect.tap((caller) => assertNotLinked(caller, what)),
+        Effect.flatMap(({ caller }) => handle(params, caller?.activeRunId ?? null)),
+      ),
+    undefined,
+  );
+
 /**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it
@@ -506,6 +521,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsWhileTandemRoutinesOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
   McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn,
+  McpInvocationContext.ownerThreadsWhileProblemReportsOn,
   McpInvocationContext.threadsWhileStudioOn,
   McpInvocationContext.threadsWhileDesignCatalogOn,
 ]);

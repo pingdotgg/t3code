@@ -14,6 +14,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
@@ -52,6 +53,7 @@ const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
 const fullAccessThreadId = ThreadId.make("thread:full-access");
 const endedThreadId = ThreadId.make("thread:ended");
+const linkedThreadId = ThreadId.make("thread:linked");
 const backgroundThreadId = ThreadId.make("thread:background");
 const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
@@ -64,6 +66,7 @@ const seedThread = (
     readonly runtimeMode?: RuntimeMode;
     readonly interactionMode?: ProviderInteractionMode;
     readonly archivedAt?: DateTime.Utc | null;
+    readonly linkOrigin?: OrchestrationV2LinkOrigin;
   } = {},
 ) =>
   projections.apply({
@@ -77,6 +80,7 @@ const seedThread = (
         projectId,
       }).thread,
       archivedAt: options.archivedAt ?? null,
+      ...(options.linkOrigin === undefined ? {} : { linkOrigin: options.linkOrigin }),
     },
   });
 
@@ -211,6 +215,11 @@ const makeSeededThreadsLayer = () => {
       yield* seedThread(projections, fullAccessThreadId);
       yield* seedRun(projections, fullAccessThreadId, "running");
 
+      yield* seedThread(projections, linkedThreadId, {
+        linkOrigin: { sessionId: "link", label: "Box", access: "auto" },
+      });
+      yield* seedRun(projections, linkedThreadId, "running");
+
       yield* seedThread(projections, endedThreadId);
 
       yield* seedThread(projections, backgroundThreadId);
@@ -285,6 +294,10 @@ const ProbeToolkit = Toolkit.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   ),
+  Tool.make("acts_as_owner", probe).annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
   Tool.make("writes", probe),
   Tool.make("writes_with_capability", probe),
   Tool.make("writes_threads", {
@@ -306,6 +319,7 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   reads: McpToolAccess.reads(() => ran),
   reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
   acts_as_caller: McpToolAccess.actsAsCaller(() => ran),
+  acts_as_owner: McpToolAccess.actsAsOwner("act as the owner", () => ran),
   writes: McpToolAccess.writes(() => ran, { linkedCallers: { refused: "drive the probe" } }),
   writes_with_capability: McpToolAccess.writesWithCapability(() => ran),
   writes_threads: McpToolAccess.writesThreads(
@@ -353,6 +367,7 @@ export const refusedAtCompileTime = () => {
       reads: unchecked,
       reads_as_caller: unchecked,
       acts_as_caller: unchecked,
+      acts_as_owner: unchecked,
       writes: unchecked,
       writes_with_capability: unchecked,
       writes_threads: unchecked,
@@ -443,6 +458,10 @@ it.layer(probeServer())("local tool access", (it) => {
     ["acts_as_caller", mismatchedProvider, {}, "parent_not_active"],
     ["acts_as_caller", archivedBackground, {}, "parent_not_active"],
     ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
+
+    ["acts_as_caller", threadCaller(linkedThreadId), {}, "ran"],
+    ["acts_as_owner", supervised, {}, "ran"],
+    ["acts_as_owner", threadCaller(linkedThreadId), {}, "capability_denied"],
 
     ["writes", supervised, {}, "ran"],
     ["writes", ended, {}, "parent_not_active"],

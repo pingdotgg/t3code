@@ -94,6 +94,7 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 - Ask clearly for something that can't be undone ("send that to Brian") and Tandem does it. When it isn't sure, it shows what it would send, delete or change and to whom, beside the window it works in. Say "yes" to go ahead, or say what to change. Closing that window is a no.
 - When several pieces of work need your screen, they take turns, and none of them clicks, types or moves a window while you use the mouse or keyboard.
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
+- To tell us something is wrong with Tandem or The Hub, ask it to report it: "report a problem with Tandem, it keeps missing my first word". It sends what you said went wrong and recent logs, plus what Tandem did in the last 15 minutes if it's about Tandem, and doesn't ask you to confirm. The logs hold none of your words. This works where **Report a problem** is available, and in any thread too.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
 While the live session is on, the Control key starts and stops listening anywhere on your computer (on Windows, except over an app running as administrator):

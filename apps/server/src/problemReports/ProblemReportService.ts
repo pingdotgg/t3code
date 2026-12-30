@@ -246,10 +246,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((parts) => parts.join("\n")));
   return makeWith({
     client,
-    enabled: settings.getSettings.pipe(
-      Effect.map((current) => current.problemReportsEnabled),
-      Effect.orElseSucceed(() => false),
-    ),
+    enabled: ServerSettings.problemReportsOn(settings),
     now: Clock.currentTimeMillis,
     readLog,
     tandemTimeline: Option.match(tandem, {

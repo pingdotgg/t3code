@@ -47,7 +47,11 @@ import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
 import { sendOnce } from "./SendOnce.ts";
-import { TANDEM_BUBBLE_RULES, TANDEM_PING_RULE } from "./TandemRules.ts";
+import {
+  TANDEM_BUBBLE_RULES,
+  TANDEM_PING_RULE,
+  TANDEM_PROBLEM_REPORT_RULE,
+} from "./TandemRules.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
@@ -477,6 +481,7 @@ const make = Effect.gen(function* () {
           notes: [
             rules,
             TANDEM_BUBBLE_RULES,
+            ...(current.problemReportsEnabled ? [TANDEM_PROBLEM_REPORT_RULE] : []),
             ...(ping ? [TANDEM_PING_RULE] : []),
             ...(screen === undefined
               ? []

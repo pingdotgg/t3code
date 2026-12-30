@@ -28,10 +28,7 @@ import * as TandemBubbles from "../../apps/server/src/desktopControl/TandemBubbl
 import * as TandemCallClient from "../../apps/server/src/desktopControl/TandemCallClient.ts";
 import * as TandemCallSource from "../../apps/server/src/desktopControl/TandemCallSource.ts";
 import * as TandemFallbackSource from "../../apps/server/src/desktopControl/TandemFallbackSource.ts";
-import {
-  askText,
-  FALLBACK_INSTRUCTIONS,
-} from "../../apps/server/src/desktopControl/TandemRules.ts";
+import { askText, fallbackInstructions } from "../../apps/server/src/desktopControl/TandemRules.ts";
 import * as TandemQueue from "../../apps/server/src/desktopControl/TandemQueue.ts";
 import * as TandemSession from "../../apps/server/src/desktopControl/TandemSession.ts";
 import * as TandemSessionLog from "../../apps/server/src/desktopControl/TandemSessionLog.ts";
@@ -61,7 +58,7 @@ const BUBBLE_WORKS_MS = 25_000;
 const openChat = Effect.gen(function* () {
   const selection = {
     modelSelection: { instanceId: ProviderInstanceId.make("eval"), model: flags.model },
-    instructions: FALLBACK_INSTRUCTIONS,
+    instructions: fallbackInstructions(true),
   };
   const open = flags.model.startsWith("claude")
     ? yield* makeClaudeUnsavedChat(
@@ -150,22 +147,29 @@ const speak = Effect.fn("speak")(function* (run: number) {
     Effect.succeed(true),
   );
 
+  const layerSettings = ServerSettings.layerTest({
+    enableDesktopControl: true,
+    tandemLiveSession: true,
+  });
   const session = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         TandemQueue.layer,
         TandemApprovals.layer,
-        ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+        layerSettings,
         Layer.succeed(TandemFallbackSource.TandemFallback, source),
         Layer.succeed(TandemSessionLog.TandemSessionLog, {
           append: ({ bubbleId, outcome }) => note(`log ${bubbleId} ${outcome.kind}`),
         }),
         Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
           Layer.provide(
-            Layer.succeed(TandemCallClient.TandemCallClient, {
-              grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
-              onAccountChange: () => Effect.void,
-            }),
+            Layer.mergeAll(
+              layerSettings,
+              Layer.succeed(TandemCallClient.TandemCallClient, {
+                grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
+                onAccountChange: () => Effect.void,
+              }),
+            ),
           ),
         ),
         Layer.succeed(DecisionEngine.DecisionEngine, {

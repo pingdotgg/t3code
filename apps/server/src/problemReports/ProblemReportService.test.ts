@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
+import { reportIdOf } from "./problemReportLogs.ts";
 import * as ProblemReportService from "./ProblemReportService.ts";
 
 const NOW = Date.parse("2026-12-29T20:00:00.000Z");
@@ -188,3 +189,12 @@ it.effect("adds Tandem's timeline to a report about Tandem, and to no other", ()
     assert.isFalse(other!.logs.some(({ name }) => name === "tandem-timeline.ndjson"));
   }),
 );
+
+it("a spoken report keeps its id when it is sent again, and only then", () => {
+  const spoken = ["thread-1", "tandem", "It keeps missing my first word"];
+  const id = reportIdOf(spoken);
+  assert.isTrue(Schema.is(Schema.String.check(Schema.isUUID()))(id));
+  assert.strictEqual(reportIdOf(spoken), id);
+  assert.notStrictEqual(reportIdOf(["thread-2", ...spoken.slice(1)]), id);
+  assert.notStrictEqual(reportIdOf([...spoken.slice(0, 2), "It clicked the wrong button"]), id);
+});

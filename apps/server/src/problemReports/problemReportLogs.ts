@@ -167,3 +167,9 @@ export function logExcerptText(file: ReportLogFile, projected: ProjectedLog): st
   });
   return [header, ...projected.lines].join("\n");
 }
+
+/** A report id made from what the report is, so sending the same one again never files a second item. */
+export const reportIdOf = (parts: ReadonlyArray<string>): string => {
+  const hex = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(parts))));
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};

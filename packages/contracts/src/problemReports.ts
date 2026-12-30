@@ -43,6 +43,22 @@ export const ProblemReportSubmitInput = Schema.Struct({
 });
 export type ProblemReportSubmitInput = typeof ProblemReportSubmitInput.Type;
 
+/** `t3_report_problem`: what an agent sends when the user asks it to report a problem. */
+export const ProblemReportToolInput = Schema.Struct({
+  about: Schema.Literals(["tandem", "hub"]).annotate({
+    description:
+      "'tandem' for the voice assistant, its pill, bubbles, microphone, voice or clicks; 'hub' for anything else in The Hub.",
+  }),
+  note: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(PROBLEM_NOTE_MAX_CHARS),
+  ).annotate({
+    description:
+      "What went wrong, in the user's own words with speech slips tidied, e.g. 'Tandem keeps missing my first word'. Only what they said about the problem: nothing from the screen or other work.",
+  }),
+});
+export type ProblemReportToolInput = typeof ProblemReportToolInput.Type;
+
 export const ProblemReportSubmitResult = Schema.Struct({
   itemKey: Schema.String,
   itemUrl: Schema.String,
