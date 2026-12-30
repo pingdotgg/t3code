@@ -118,6 +118,7 @@ import {
   extractMcpToolCallIdentity,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
+  makeToolCallState,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
@@ -8799,7 +8800,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           params: EffectAcpSchema.RequestPermissionRequest,
-          hasExplicitContent: boolean,
+          requested: EffectAcpSchema.RequestPermissionRequest["toolCall"],
           generation: number,
           transportRequestId: string,
         ) {
@@ -8812,18 +8813,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A streamed edit can pause between stored snapshots until the user answers.
           if (
             tracked?.kind === "edit" &&
-            (hasExplicitContent || context.toolUpdatesSkipped.get(tracked.toolCallId))
+            (requested.content !== undefined || context.toolUpdatesSkipped.get(tracked.toolCallId))
           ) {
+            const { toolCallId, content, locations, rawInput } = requested;
+            const patch =
+              content === undefined
+                ? undefined
+                : makeToolCallState({ toolCallId, content, locations, rawInput });
             context.toolUpdatesSkipped.set(tracked.toolCallId, TOOL_UPDATE_PERSIST_EVERY);
-            yield* emitTool(
-              context,
-              hasExplicitContent && parsed.toolCall
-                ? {
-                    toolCallId: tracked.toolCallId,
-                    data: { content: parsed.toolCall.data.content },
-                  }
-                : tracked,
-            );
+            yield* emitTool(context, patch ?? tracked);
           }
           const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
           const approvalOptions = flavor.approvalOptions?.(params);
@@ -9895,7 +9893,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     pending: yield* beginApprovalRequest(
                       approvalContext,
                       params,
-                      nativeParams.toolCall.content !== undefined,
+                      nativeParams.toolCall,
                       handlerGeneration,
                       transportRequestId,
                     ),

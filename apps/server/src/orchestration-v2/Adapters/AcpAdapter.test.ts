@@ -1963,7 +1963,8 @@ describe("AcpAdapter", () => {
     (mode) =>
       Effect.gen(function* () {
         const path = "/repo/math.ts";
-        const content = (newText: string) => [
+        const target = mode === "revises" ? "/repo/scale.ts" : path;
+        const content = (path: string, newText: string) => [
           { type: "diff" as const, path, oldText: "original", newText },
         ];
         const acp = yield* openAcpHarness({
@@ -1973,14 +1974,16 @@ describe("AcpAdapter", () => {
               yield* ctrl.emitSessionUpdate(
                 u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
               );
-              yield* ctrl.emitSessionUpdate(u.tcu("edit", { content: content("proposed") }));
+              yield* ctrl.emitSessionUpdate(u.tcu("edit", { content: content(path, "proposed") }));
               yield* ctrl.requestPermission({
                 sessionId: SESSION_ID,
                 toolCall: {
                   toolCallId: "edit",
                   kind: "edit",
                   title: "Edit math.ts",
-                  ...(mode === "revises" ? { content: content("revised") } : {}),
+                  ...(mode === "revises"
+                    ? { locations: [{ path: target }], content: content(target, "revised") }
+                    : {}),
                 },
                 options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
               });
@@ -1992,6 +1995,8 @@ describe("AcpAdapter", () => {
         const request = yield* turn.awaitRequest();
         const item = acp.items().findLast((i) => i.type === "file_change");
         assert.include(item?.diffStr, mode === "revises" ? "+revised" : "+proposed");
+        assert.equal(item?.fileName, target);
+        assert.equal(item?.status, "running");
         yield* turn.respond({ requestId: request.id, decision: "accept" });
         yield* turn.awaitTerminal();
       }).pipe(Effect.provide(layerTest)),
