@@ -13,6 +13,7 @@ import {
   cloneUrlProtocol,
   cloneUrlRepositoryPath,
   isScpLikeCloneUrl,
+  normalizeCloneUrlForPath,
   withoutScpQuery,
 } from "@t3tools/shared/cloneUrl";
 import {
@@ -343,7 +344,7 @@ export function projectSubdirectory(repositoryRoot: string | undefined, workspac
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
-  const trimmed = (repositoryOrRemoteUrl ?? "").trim();
+  const trimmed = normalizeCloneUrlForPath(repositoryOrRemoteUrl ?? "");
   // Local paths keep both delimiters. SSH remotes keep a literal # in the repository path.
   const isLocalPath =
     !trimmed.includes("://") && (isHostPath(trimmed) || isExplicitRelativePath(trimmed));
