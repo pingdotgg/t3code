@@ -67,6 +67,11 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
+// A pin gives a side chat or subagent its own row without changing its parent.
+function hasListedRow(lineage: OrchestrationV2ThreadShell["lineage"], pinned: boolean) {
+  return isListedThreadLineage(lineage) || (pinned && !lineage.workflowStep);
+}
+
 /**
  * Whether a thread shows under its parent rather than in thread lists: a
  * subagent, a side chat, or a task a linked environment delegated here whose parent the
@@ -77,9 +82,10 @@ export function isShownUnderParent(
   ref: ScopedThreadRef,
   lineage: OrchestrationV2ThreadShell["lineage"],
   delegatedUnderParent: ReadonlySet<string>,
+  pinned = false,
 ): boolean {
   return (
-    !isListedThreadLineage(lineage) ||
+    !hasListedRow(lineage, pinned) ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );
 }
@@ -125,14 +131,14 @@ export function movedThreadCopyKeys(
   return copies;
 }
 
-// Subagents, side chats and tasks delegated from a listed parent have no list row,
+// Unpinned subagents, side chats and tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
   threads: readonly Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "pinnedAt"
   >[],
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
@@ -144,7 +150,7 @@ export function resolveListedAncestorThreadRef(
   let thread = findThread(current);
   while (thread !== undefined) {
     let parent: ScopedThreadRef;
-    if (!isListedThreadLineage(thread.lineage)) {
+    if (!hasListedRow(thread.lineage, thread.pinnedAt != null)) {
       if (thread.lineage.parentThreadId === null) return ref;
       parent = { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId };
     } else if (thread.delegatedFrom != null) {
@@ -1344,7 +1350,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         if (
           thread.archivedAt !== null ||
-          isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
+          isShownUnderParent(
+            { environmentId, threadId: thread.id },
+            thread.lineage,
+            underParent,
+            thread.pinnedAt != null,
+          ) ||
           (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id }))) ||
           (liveDestinationCopies.size > 0 &&
             liveDestinationCopies.has(threadKey({ environmentId, threadId: thread.id })))

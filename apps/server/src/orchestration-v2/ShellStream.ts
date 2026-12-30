@@ -317,17 +317,17 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
 }
 
 /**
- * The subagents `keep` picks and every subagent above them, so a walk from a kept child to the
- * row that badges it never meets a gap.
+ * Keep pinned subagents, those selected by `keep`, and their ancestors so a walk from a child
+ * to the row that badges it never meets a gap.
  */
-function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
-  rows: ReadonlyArray<Row>,
-  keep: (row: Row) => boolean,
-): ReadonlySet<string> {
+function subagentChainIds<
+  Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "pinnedAt">,
+>(rows: ReadonlyArray<Row>, keep: (row: Row) => boolean): ReadonlySet<string> {
   let byId: Map<string, Row> | undefined;
   const kept = new Set<string>();
   for (const row of rows) {
-    if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
+    if (row.lineage.relationshipToParent !== "subagent" || (row.pinnedAt == null && !keep(row)))
+      continue;
     byId ??= new Map(rows.map((row) => [row.id, row]));
     let current: Row | undefined = row;
     while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
@@ -407,8 +407,8 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live or the parent of a linked environment's task, with every subagent above it, so
+ * Clients can read idle subagents from their thread family. A child stays in the snapshot while
+ * pinned, live or the parent of a linked environment's task, with every subagent above it, so
  * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
