@@ -2,7 +2,6 @@ import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayo
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
@@ -219,14 +218,10 @@ export interface ThreadGroupRow {
   /** The group name and member count, on the first row of the group only. */
   readonly heading: string | null;
   readonly differences: GroupDifferences;
-  readonly color: ProjectIconColor | undefined;
 }
 
 export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow | undefined) {
-  return (
-    a === b ||
-    (a?.heading === b?.heading && a?.differences === b?.differences && a?.color === b?.color)
-  );
+  return a === b || (a?.heading === b?.heading && a?.differences === b?.differences);
 }
 
 // Native virtual lists render a heading with the first row so that shelf offsets
@@ -234,13 +229,11 @@ export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow 
 // shelf when `threads` is one page of it: a group with members below the page counts as "3+".
 export function threadGroupRows(
   threads: readonly EnvironmentThreadShell[],
-  icons: ReturnType<typeof threadGroupIcons>,
   loaded: readonly EnvironmentThreadShell[] = threads,
 ) {
   const rows = new Map<EnvironmentThreadShell, ThreadGroupRow>();
   const loadedGroups = loaded === threads ? null : threadGroups(loaded);
   for (const [id, members] of threadGroups(threads)) {
-    const icon = icons.get(id);
     const differences = groupDifferences(members, (t) => `${t.environmentId}:${t.projectId}`);
     const more = (loadedGroups?.get(id)?.length ?? 0) > members.length ? "+" : "";
     for (const thread of members) {
@@ -248,7 +241,6 @@ export function threadGroupRows(
         heading:
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
-        color: icon && icon.kind !== "emoji" ? icon.color : undefined,
       });
     }
   }

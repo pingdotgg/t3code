@@ -1,6 +1,7 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -202,6 +203,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  requestSearchMatchJump,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -730,11 +732,14 @@ function ChatsContent() {
   );
   const filterEnvironments = useMemo(
     () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
+      orderPinnedEnvironmentsFirst(
+        environments
+          .filter((environment) => environment.isEnabled)
+          .toSorted((left, right) =>
+            labelCollator.compare(left.environmentLabel, right.environmentLabel),
+          ),
+        (environment) => environment.isPinned,
+      ),
     [environments],
   );
   const savedFilters = preferences.threadListFilters;
@@ -1818,6 +1823,7 @@ function ChatsContent() {
       );
       return true;
     }
+    requestSearchMatchJump(contextFor(entry).searchMatch);
     rememberActiveThreadSearch();
     openAppLink({
       kind: "thread",
