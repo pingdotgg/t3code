@@ -14,14 +14,19 @@ export function useComposerFocus(composerRef: ComposerHandleRef, mainThreadKey: 
     () => (mainThreadKey ? trackUpdateThread(mainThreadKey, composerRef) : undefined),
     [mainThreadKey, composerRef],
   );
-  const focusComposer = useStableCallback(() => {
-    if (!composerRef.current) return;
+  // The cursor saved before an update wins once. The in-memory draft selection is gone by then.
+  const focusAtUpdateCursor = (composer: NonNullable<ComposerHandleRef["current"]>) => {
     const cursor = mainThreadKey ? takeUpdateCursor(mainThreadKey) : undefined;
-    if (cursor !== undefined) composerRef.current.focusAt(cursor);
-    else composerRef.current.focusAtEnd();
+    if (cursor !== undefined) composer.focusAt(cursor);
+    return cursor !== undefined;
+  };
+  const focusComposer = useStableCallback(() => {
+    const composer = composerRef.current;
+    if (composer && !focusAtUpdateCursor(composer)) composer.focusAtEnd();
   });
   const restoreComposerFocus = useStableCallback(() => {
-    composerRef.current?.focusWhereLeft();
+    const composer = composerRef.current;
+    if (composer && !focusAtUpdateCursor(composer)) composer.focusWhereLeft();
   });
   const scheduleComposerFocus = useStableCallback(() => {
     view.requestAnimationFrame(() => {
