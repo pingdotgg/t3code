@@ -25,6 +25,7 @@
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",
+    "./pull-request-diff-pages": "./src/pullRequestDiffPages.ts",
     "./turn-fold-replies": "./src/turnFoldReplies.ts",
     "./highlighting-extensions": "./src/highlightingExtensions.ts",
     "./xml-document": "./src/xmlDocument.ts",

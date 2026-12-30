@@ -635,7 +635,13 @@ export function PullRequestDetailPanel({
   const [codeIntentKey, setCodeIntentKey] = useState<string | null>(null);
   useEnvironmentQuery(
     codeIntentKey === pullRequestKey && !mountedTabs.has("code")
-      ? pullRequestEnvironment.diff({ environmentId, input: { ...reference } })
+      ? pullRequestEnvironment.diff({
+          environmentId,
+          input: {
+            ...reference,
+            ...(detail?.headSha === undefined ? {} : { cacheHeadSha: detail.headSha }),
+          },
+        })
       : null,
   );
   // Scoped to the pull request key so query updates keep tab handlers stable

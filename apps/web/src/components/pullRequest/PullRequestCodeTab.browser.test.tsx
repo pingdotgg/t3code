@@ -1,6 +1,11 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { cloneElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -110,6 +115,14 @@ const mocks = vi.hoisted(() => ({
   withLeadingSpaceFile: false,
   refreshed: false,
   diffCommits: [] as Array<string | undefined>,
+  customDiff: null as
+    | ((input: {
+        readonly cursor?: string;
+        readonly commit?: string;
+        readonly cacheHeadSha?: string;
+        readonly path?: string;
+      }) => Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult, unknown>>)
+    | null,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
   conversationRenders: 0,
@@ -171,8 +184,13 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
+      diff: (({
+        input,
+      }: {
+        input: { cursor?: string; commit?: string; cacheHeadSha?: string; path?: string };
+      }) => {
         mocks.diffCommits.push(input.commit);
+        if (mocks.customDiff) return mocks.customDiff(input);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
@@ -249,6 +267,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.withLeadingSpaceFile = false;
   mocks.refreshed = false;
   mocks.diffCommits = [];
+  mocks.customDiff = null;
   mocks.viewedPaths = null;
   mocks.conversationRenders = 0;
   mocks.viewedListeners.clear();
@@ -775,4 +794,337 @@ it("places the plus right after the file count while more diff pages remain", as
 
   await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
+});
+
+function makePagedDiffHarness() {
+  const filePatch = (path: string, addition: string) =>
+    [
+      `diff --git a/${path} b/${path}`,
+      "index 1111111..2222222 100644",
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -1,2 +1,2 @@",
+      "-before()",
+      `+${addition}`,
+      " keep()",
+      "",
+    ].join("\n");
+  const requests: Array<{
+    readonly cursor: string | null;
+    readonly cacheHeadSha: string | undefined;
+    readonly resolve: (value: PullRequestDiffResult) => void;
+  }> = [];
+  const atoms = new Map<
+    string,
+    Atom.Atom<AsyncResult.AsyncResult<PullRequestDiffResult, unknown>>
+  >();
+  mocks.customDiff = (input) => {
+    const cursor = input.cursor ?? null;
+    const cacheHeadSha = input.cacheHeadSha;
+    const key = JSON.stringify([
+      cursor,
+      input.commit ?? null,
+      cacheHeadSha ?? null,
+      input.path ?? null,
+    ]);
+    let atom = atoms.get(key);
+    if (atom === undefined) {
+      atom = Atom.make(() =>
+        Effect.callback<PullRequestDiffResult>((resume) => {
+          requests.push({
+            cursor,
+            cacheHeadSha,
+            resolve: (value) => resume(Effect.succeed(value)),
+          });
+        }),
+      ).pipe(Atom.keepAlive);
+      atoms.set(key, atom);
+    }
+    return atom;
+  };
+  return { filePatch, requests, atoms };
+}
+
+it("refreshes page 2+ on background refresh even when page 1 is unchanged", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const page1: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1Before()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page2Before: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2Before()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const page2After: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2AfterPush()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const renderTab = (props: {
+    refreshToken?: number;
+    backgroundRefreshToken?: number;
+    headSha?: string;
+  }) => (
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{
+          ...detail,
+          changedFiles: 2,
+          ...(props.headSha === undefined ? {} : { headSha: props.headSha }),
+        }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        refreshToken={props.refreshToken ?? 0}
+        backgroundRefreshToken={props.backgroundRefreshToken ?? 0}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(renderTab({ headSha: "sha-1" }), { container });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]?.cursor).toBeNull();
+  expect(requests[0]?.cacheHeadSha).toBe("sha-1");
+  requests[0]!.resolve(page1);
+
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]?.cursor).toBe("2");
+  expect(requests[1]?.cacheHeadSha).toBe("sha-1");
+  requests[1]!.resolve(page2Before);
+
+  await expect.element(screen.getByText("page2Before()", { exact: true })).toBeVisible();
+
+  // Agent turn finishes and triggers background refresh before detail.headSha updates:
+  // page 1 is unchanged, only page 2 changed.
+  await screen.rerender(renderTab({ headSha: "sha-1", backgroundRefreshToken: 1 }));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]?.cursor).toBeNull();
+  requests[2]!.resolve({ ...page1 });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]?.cursor).toBe("2");
+  requests[3]!.resolve(page2After);
+
+  await expect.element(screen.getByText("page2AfterPush()", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("page2Before()", { exact: true })).not.toBeInTheDocument();
+});
+
+it("refreshes cached page 2+ on manual refresh instead of reading stale cache", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const page1: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1Stable()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page2Before: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "stalePage2()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const page2After: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "freshPage2()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const renderTab = (refreshToken: number, headSha = "sha-1") => (
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{ ...detail, changedFiles: 2, headSha }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        refreshToken={refreshToken}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(renderTab(0), { container });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  requests[0]!.resolve(page1);
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  requests[1]!.resolve(page2Before);
+  await expect.element(screen.getByText("stalePage2()", { exact: true })).toBeVisible();
+
+  // Manual refresh arrives before detail.headSha moves (or without headSha changing).
+  await screen.rerender(renderTab(1));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]?.cursor).toBeNull();
+  requests[2]!.resolve(page1);
+
+  // Page 2 must be refetched and must not show the stale cached page while refetching.
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]?.cursor).toBe("2");
+  await expect.element(screen.getByText("stalePage2()", { exact: true })).not.toBeInTheDocument();
+
+  requests[3]!.resolve(page2After);
+  await expect.element(screen.getByText("freshPage2()", { exact: true })).toBeVisible();
+});
+
+it("keys diff pages by detail.headSha and revalidates loaded pages when the head moves", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const page1: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1Stable()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page2Sha1: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "fromSha1()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const page2Sha2: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "fromSha2()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const renderTab = (headSha: string) => (
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{ ...detail, changedFiles: 2, headSha }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(renderTab("sha-1"), { container });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]?.cacheHeadSha).toBe("sha-1");
+  requests[0]!.resolve(page1);
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]?.cacheHeadSha).toBe("sha-1");
+  requests[1]!.resolve(page2Sha1);
+  await expect.element(screen.getByText("fromSha1()", { exact: true })).toBeVisible();
+
+  // Detail updates to a new headSha while mounted: revalidates page 1 -> page 2 under sha-2.
+  await screen.rerender(renderTab("sha-2"));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]?.cursor).toBeNull();
+  expect(requests[2]?.cacheHeadSha).toBe("sha-2");
+  requests[2]!.resolve(page1);
+
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]?.cursor).toBe("2");
+  expect(requests[3]?.cacheHeadSha).toBe("sha-2");
+  requests[3]!.resolve(page2Sha2);
+
+  await expect.element(screen.getByText("fromSha2()", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("fromSha1()", { exact: true })).not.toBeInTheDocument();
+});
+
+it("restarts from page 1 instead of mixing revisions when page 2 changes on reconnect", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests, atoms } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const page1Before: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1BeforeReconnect()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page1After: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1AfterReconnect()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page2Before: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2BeforeReconnect()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const page2After: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2AfterReconnect()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{ ...detail, changedFiles: 2, headSha: "sha-1" }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+      />
+    </RegistryContext.Provider>,
+    { container },
+  );
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  requests[0]!.resolve(page1Before);
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  requests[1]!.resolve(page2Before);
+  await expect.element(screen.getByText("page2BeforeReconnect()", { exact: true })).toBeVisible();
+
+  // Simulate a reconnect refreshing the currently mounted page 2 atom with a newer revision.
+  const page2Atom = atoms.get(JSON.stringify(["2", null, "sha-1", null]))!;
+  registry.refresh(page2Atom);
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]?.cursor).toBe("2");
+  requests[2]!.resolve(page2After);
+
+  // Code tab must restart from page 1 and refresh it rather than pairing old page 1 with new page 2.
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]?.cursor).toBeNull();
+  requests[3]!.resolve(page1After);
+
+  await vi.waitFor(() => expect(requests).toHaveLength(5));
+  expect(requests[4]?.cursor).toBe("2");
+  requests[4]!.resolve(page2After);
+
+  await expect.element(screen.getByText("page1AfterReconnect()", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("page2AfterReconnect()", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("page1BeforeReconnect()", { exact: true }))
+    .not.toBeInTheDocument();
 });
