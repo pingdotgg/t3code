@@ -1826,6 +1826,17 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const openAgents = () => {
+    Keyboard.dismiss();
+    if (props.onOpenAgentsInspector) {
+      props.onOpenAgentsInspector();
+      return;
+    }
+    navigation.navigate("ThreadAgents", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
@@ -1835,19 +1846,8 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
-    onOpenAgents: hasSubagents
-      ? () => {
-          Keyboard.dismiss();
-          if (props.onOpenAgentsInspector) {
-            props.onOpenAgentsInspector();
-            return;
-          }
-          navigation.navigate("ThreadAgents", {
-            environmentId: props.environmentId,
-            threadId: props.selectedThread.id,
-          });
-        }
-      : undefined,
+    hasAgentsPill: agentsSegment !== null,
+    onOpenAgents: hasSubagents ? openAgents : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
     footer: props.missingWorkspace ? (
@@ -2059,17 +2059,7 @@ function ThreadDetailBody(
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
                     agents={agentsSegment}
-                    onOpenAgents={() => {
-                      Keyboard.dismiss();
-                      if (props.onOpenAgentsInspector) {
-                        props.onOpenAgentsInspector();
-                        return;
-                      }
-                      navigation.navigate("ThreadAgents", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
+                    onOpenAgents={openAgents}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();

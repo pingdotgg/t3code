@@ -2167,6 +2167,7 @@ function presentationRestart(
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.cutOffRun !== display.cutOffRun ||
     previous.display.hasSubagents !== display.hasSubagents ||
+    previous.display.hasAgentsPill !== display.hasAgentsPill ||
     previous.display.environmentId !== display.environmentId ||
     previous.display.childThreadInputs !== display.childThreadInputs ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
@@ -2428,6 +2429,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  readonly hasAgentsPill?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2960,7 +2962,11 @@ export function deriveThreadFeedPresentation(
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
-  if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
+  if (
+    display.hasSubagents &&
+    !display.hasAgentsPill &&
+    !result.some((row) => row.type === "run-fold" && row.agents)
+  ) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");
     result.push({

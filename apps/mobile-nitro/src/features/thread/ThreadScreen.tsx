@@ -181,7 +181,7 @@ import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadStatusPills,
-  useThreadHasSubagents,
+  useThreadAgentsStatus,
 } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
@@ -709,7 +709,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(threadRef);
+  const { hasSubagents, agentsSegment } = useThreadAgentsStatus(threadRef);
   const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
@@ -1260,10 +1260,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : navigation.push("ThreadReview", { environmentId, threadId }),
     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
   );
-  const toggleAgentsInspector = useCallback(
-    () => toggleInspectorMode("agents"),
-    [toggleInspectorMode],
-  );
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
@@ -1328,8 +1324,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <ThreadStatusPills
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
-          hasSubagents={hasSubagents}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+          agents={agentsSegment}
+          onOpenAgents={openAgents}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {approval ? (
@@ -1344,21 +1340,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ),
     [
       accessory,
+      agentsSegment,
       approval,
       backgroundTasks.length,
       canOperate,
-      canUseInspectorColumn,
       environmentId,
       guestShare,
-      hasSubagents,
       hideAccessory,
       missingWorkspace,
+      openAgents,
       openThreadReview,
       runControls.queuedCount,
       shell,
       sideChatsShown,
       threadRef,
-      toggleAgentsInspector,
     ],
   );
   // For threads that show a bar instead of the composer, which has its own pill.
@@ -1366,8 +1361,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     <ThreadStatusPills
       threadRef={threadRef}
       queuedCount={0}
-      hasSubagents={hasSubagents}
-      onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+      agents={agentsSegment}
+      onOpenAgents={openAgents}
     />
   );
 
@@ -1449,6 +1444,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
+          hasAgentsPill={agentsSegment !== null}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
           openAgents={openAgents}
@@ -1547,6 +1543,7 @@ interface ThreadTimelinePaneProps {
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
   readonly hasSubagents: boolean;
+  readonly hasAgentsPill: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
   readonly openAgents: () => void;
@@ -1571,6 +1568,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runlessWorkStartedAt,
     activeWorkStartedAt,
     hasSubagents,
+    hasAgentsPill,
     cwd,
     canQuoteBase,
     openAgents,
@@ -1788,6 +1786,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
+        hasAgentsPill,
         environmentId,
         childThreadInputs,
       },
@@ -2109,6 +2108,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     childThreadInputs,
     hasSubagents,
+    hasAgentsPill,
     historyError,
     historyLoading,
     items,
