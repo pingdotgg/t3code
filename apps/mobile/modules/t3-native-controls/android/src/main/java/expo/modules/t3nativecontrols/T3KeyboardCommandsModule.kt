@@ -95,6 +95,8 @@ class T3KeyboardCommandsView(
     when (keyCode) {
       KeyEvent.KEYCODE_C -> "copyThreadReference"
       KeyEvent.KEYCODE_H -> "cycleHost"
+      KeyEvent.KEYCODE_PERIOD -> "increaseEffort"
+      KeyEvent.KEYCODE_COMMA -> "decreaseEffort"
       else -> null
     }
 

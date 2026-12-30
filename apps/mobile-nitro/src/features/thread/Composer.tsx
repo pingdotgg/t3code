@@ -15,6 +15,7 @@ import {
   resolveProviderSkillsForCwd,
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
+import { getReasoningStep } from "@t3tools/client-runtime/model-traits";
 import {
   atomCommandFailureMessage,
   executeAtomQuery,
@@ -98,8 +99,13 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
+import {
+  composerKeyTarget,
+  EFFORT_COMMANDS,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
+import { isModelSelectionUnavailable, optionDescriptors } from "../modelPicker/modelOptions.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -154,10 +160,12 @@ import {
   readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
+  selectComposerModel,
   type ThreadRunControls,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
+import { rememberModelPick } from "../../state/newChat.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
@@ -671,6 +679,8 @@ export const Composer = memo(function Composer(props: {
   readonly run?: {
     readonly controls: ThreadRunControls;
     readonly userInput: ThreadPendingUserInput | null;
+    /** Whether a question waits, even while an approval shows in its place. */
+    readonly questionOpen: boolean;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -1050,6 +1060,21 @@ export const Composer = memo(function Composer(props: {
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
+  useHardwareKeyboardCommand(EFFORT_COMMANDS, (command) => {
+    if (!composerKeyTarget.accepts(editor)) return false;
+    if (!canEdit || props.run?.questionOpen || picks.selection === null) return;
+    const step = getReasoningStep({
+      descriptors: optionDescriptors(picks.current, picks.selection),
+      selection: picks.selection,
+      prompt: draftRef.current,
+      direction: command === "increaseEffort" ? 1 : -1,
+    });
+    if (step === null) return;
+    const next = { ...picks.selection, options: step.modelOptions };
+    rememberModelPick(props.threadRef.threadId, next);
+    selectComposerModel(props.threadRef, next);
+    if (step.prompt !== draftRef.current) showDraft(step.prompt);
+  });
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -2146,9 +2171,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(focused) => {
+                  composerKeyTarget.setFocused(editor, focused);
+                  props.onFocusChange?.(focused);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2162,6 +2188,7 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
+                    composerKeyTarget.setFocused(editor, false);
                     props.onFocusChange?.(false);
                   };
                 }}

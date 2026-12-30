@@ -1702,6 +1702,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           KeyEvent.KEYCODE_R -> "review"
           KeyEvent.KEYCODE_C -> "copyThreadReference"
           KeyEvent.KEYCODE_H -> "cycleHost"
+          KeyEvent.KEYCODE_PERIOD -> "increaseEffort"
+          KeyEvent.KEYCODE_COMMA -> "decreaseEffort"
           else -> null
         }
       }

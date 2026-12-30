@@ -1,8 +1,13 @@
+import { createComposerKeyTarget } from "@t3tools/client-runtime/composer-key-target";
 import { createThreadJumpHints } from "@t3tools/client-runtime/thread-jump-hints";
 import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts/keybindings";
+
+export const EFFORT_COMMANDS = ["increaseEffort", "decreaseEffort"] as const;
+type EffortCommand = (typeof EFFORT_COMMANDS)[number];
+export const composerKeyTarget = createComposerKeyTarget();
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
@@ -22,6 +27,7 @@ export type HardwareKeyboardCommand =
   | "toggleSidebar"
   | "toggleInspector"
   | "cycleHost"
+  | EffortCommand
   | "arrangeThreads"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"

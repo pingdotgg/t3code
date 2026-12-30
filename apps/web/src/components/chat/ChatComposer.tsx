@@ -4765,9 +4765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       openModelPicker: openModelPickerStable,
       stepReasoningEffort: (direction) => {
-        if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
-          return;
-        }
+        if (noProviderAvailable || pendingUserInputs.length > 0) return;
         const change = getComposerReasoningStep(
           {
             provider: selectedProvider,
@@ -4985,7 +4983,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
-      isEditingQueuedMessage,
       composerCursor,
       activePendingProgress,
       pendingApprovals,

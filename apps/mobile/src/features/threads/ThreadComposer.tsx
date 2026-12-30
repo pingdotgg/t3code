@@ -6,6 +6,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { getReasoningStep } from "@t3tools/client-runtime/model-traits";
 import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -19,6 +20,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
@@ -124,6 +126,16 @@ import {
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import { useStableCallback } from "../../lib/useStableCallback";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import { rememberModelOptions } from "../../state/use-model-option-memory";
+import {
+  composerKeyTarget,
+  EFFORT_COMMANDS,
+  type HardwareKeyboardCommand,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
@@ -167,6 +179,7 @@ import {
 export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
+const NO_EFFORT_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
@@ -218,6 +231,10 @@ export interface ThreadComposerProps {
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
+  /** A new task's options live in its flow; without this a pick goes to the thread or its edit. */
+  readonly onUpdateDraftModelOptions?:
+    | ((options: ReadonlyArray<ProviderOptionSelection>) => void)
+    | undefined;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
@@ -866,6 +883,46 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
+  const stepEffort = useStableCallback((command: HardwareKeyboardCommand) => {
+    if (!navigation.isFocused() || !composerKeyTarget.accepts(inputRef)) return false;
+    if (composerLocked) return true;
+    const prompt = getComposerDraftSnapshot(composerDraftKey).text;
+    const step = getReasoningStep({
+      descriptors: resolveProviderOptionDescriptors({
+        capabilities: currentModelOption?.capabilities,
+        selections: currentModelSelection.options,
+      }),
+      selection: currentModelSelection,
+      reportedSelection: props.reportedModelSelection,
+      prompt,
+      direction: command === "increaseEffort" ? 1 : -1,
+    });
+    if (step === null) return true;
+    if (step.prompt !== prompt) props.onChangeDraftMessage(step.prompt);
+    if (props.onUpdateDraftModelOptions) {
+      props.onUpdateDraftModelOptions(step.modelOptions);
+      return true;
+    }
+    const selection = { ...currentModelSelection, options: step.modelOptions };
+    rememberModelOptions(selection);
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: composerDraftKey,
+      },
+      selection,
+      messages,
+    );
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the shortcut registry which mounted composer is being typed in, and lets go on unmount
+  useEffect(() => {
+    if (!isFocused) return;
+    composerKeyTarget.setFocused(inputRef, true);
+    return () => composerKeyTarget.setFocused(inputRef, false);
+  }, [inputRef, isFocused]);
+  useHardwareKeyboardCommand(props.hidden ? NO_EFFORT_COMMANDS : EFFORT_COMMANDS, stepEffort);
   const openSettings = () => {
     settingsSheetPresentation.open();
   };

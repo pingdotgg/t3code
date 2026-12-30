@@ -180,6 +180,7 @@
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",
     "./clock": "./src/clock.ts",
+    "./composer-key-target": "./src/composerKeyTarget.ts",
     "./thread-jump-hints": "./src/threadJumpHints.ts",
     "./time-order": "./src/timeOrder.ts",
     "./delayed-status": "./src/delayedStatus.ts",
