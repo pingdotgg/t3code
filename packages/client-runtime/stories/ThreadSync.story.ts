@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Connection, Shell, Thread } = Story;
+const { Auth, Connection, Shell, Thread } = Story;
 const { THREAD_ID } = Thread;
 const THREAD = Thread.projection({ title: "Cached thread" });
 
@@ -143,6 +143,57 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       );
     },
   );
+
+  it.effect("asks a LAN address for no page after the device left the network", () => {
+    const box = Thread.box("env-thread-page-moved-network", {
+      httpBaseUrl: "http://192.168.1.80:3773",
+      serverConfig: paginatedServerConfig,
+    });
+    const page = Thread.projection({ title: "Newest page" });
+    const reconnect = [
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+      Story.settle(),
+    ];
+    const wait = (time: "200 millis" | "500 millis" | "2 seconds") => [
+      Story.advance(time),
+      Story.settle(),
+    ];
+    return Story.make({ name: "thread-page-moved-network", hosts: [box] })(
+      Thread.open(box, { bounded: () => Thread.boundedSnapshot(9, page, 4) }),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box),
+      Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 7 }),
+      Connection.setEndpoint(box, { socketOpenDelay: "2 seconds" }),
+
+      // The address was checked before the move, and its ticket arrives after it.
+      Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "500 millis" } }),
+      ...reconnect,
+      Story.Network.wakeup("network-changed"),
+      ...wait("500 millis"),
+      ...wait("200 millis"),
+      Thread.expectHost(box, { boundedRequests: 0 }),
+      ...wait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
+
+      // The next check allows it again, and a move cancels the request under way.
+      Auth.setHostFault(box, { wsTicket: null }),
+      Connection.setEndpoint(box, { httpDelay: "200 millis" }),
+      ...reconnect,
+      ...wait("200 millis"),
+      ...wait("200 millis"),
+      Thread.expectHost(box, { boundedRequests: 1 }),
+      Story.Network.wakeup("network-changed"),
+      Story.settle(),
+      ...wait("500 millis"),
+      Thread.expect(box, THREAD_ID, { sequence: 7 }),
+      Thread.expectHost(box, { boundedRequests: 1 }),
+    );
+  });
 
   it.effect("joins the newest page to older turns that grew live, then resumes them", () => {
     const box = Thread.box("env-thread-page-joins", { serverConfig: paginatedServerConfig });

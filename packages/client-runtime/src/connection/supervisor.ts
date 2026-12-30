@@ -915,6 +915,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
+  // Readers send a credential to the connection named here. Off the network it was checked on, an
+  // unencrypted address can be another machine's, so it is not named again before the next check.
+  let leftCheckedNetwork = false;
+  const isEncrypted = ({ httpBaseUrl }: PreparedConnection) => httpBaseUrl.startsWith("https:");
+  const leaveNetwork = Effect.suspend(() => {
+    leftCheckedNetwork = true;
+    return SubscriptionRef.update(connecting, Option.filter(isEncrypted));
+  });
+  /** Without a connection, its address is about to be checked. */
+  const nameConnecting = (next?: PreparedConnection) =>
+    Effect.suspend(() => {
+      if (next === undefined) leftCheckedNetwork = false;
+      else if (!leftCheckedNetwork || isEncrypted(next)) {
+        return setLease(connecting, Option.some(next));
+      }
+      return Effect.void;
+    });
+
   const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -923,9 +941,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
-      yield* setLease(connecting, Option.some(progress.prepared));
+      yield* nameConnecting(progress.prepared);
       yield* setLease(openingSession, Option.fromUndefinedOr(progress.session));
     } else {
+      yield* nameConnecting();
       yield* setLease(openingSession, Option.none());
     }
     yield* setState(
@@ -1101,9 +1120,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lease: ConnectedLease,
     setup: EstablishmentProgress,
   ) {
-    const nameConnection = setLease(connecting, Option.some(lease.prepared));
+    yield* nameConnecting();
     // Any other address can belong to another machine by now, so it is named once checked.
-    if (lease.prepared.httpBaseUrl.startsWith("https:")) yield* nameConnection;
+    if (isEncrypted(lease.prepared)) yield* nameConnecting(lease.prepared);
     yield* Effect.raceAll(
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
         Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
@@ -1112,7 +1131,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ),
       ),
     ).pipe(
-      Effect.andThen(nameConnection),
+      Effect.andThen(nameConnecting(lease.prepared)),
       Effect.ignore,
       Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT),
     );
@@ -1121,11 +1140,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       setup
         .record(progress)
         .pipe(
-          Effect.andThen(
-            "prepared" in progress
-              ? setLease(connecting, Option.some(progress.prepared))
-              : Effect.void,
-          ),
+          Effect.andThen(nameConnecting("prepared" in progress ? progress.prepared : undefined)),
         ),
     );
   });
@@ -2153,7 +2168,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }).pipe(
       Effect.flatMap((changed) =>
         changed
-          ? (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(
+          ? (network === "offline" ? leaveNetwork : forgetSilentRoutes).pipe(
               Effect.andThen(signal({ _tag: "NetworkChanged", network })),
             )
           : Effect.void,
@@ -2178,7 +2193,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+        ).pipe(
+          Effect.andThen(reason === "network-changed" ? leaveNetwork : Effect.void),
+          Effect.andThen(signal({ _tag: "Wakeup", reason })),
+        ),
       ),
     ),
   );
