@@ -5,13 +5,18 @@
 
 /* In forced colors, Chromium needs the highlight rule on the originating element. */
 ::highlight(broadcast),
-[data-broadcast-highlight]::highlight(broadcast) {
+[data-broadcast-highlight]::highlight(broadcast),
+.ProseMirror[data-broadcast-highlight] *::highlight(broadcast) {
   color: transparent;
   background-color: #808080;
   text-shadow: none;
 }
 
 @media (forced-colors: active) {
+  :where(.ProseMirror[data-broadcast-highlight]) [contenteditable="false"] {
+    forced-color-adjust: auto;
+  }
+
   [data-broadcast-highlight] {
     forced-color-adjust: none;
     color: CanvasText;
@@ -20,6 +25,24 @@
 
   :where([data-broadcast-highlight]) > :not([data-broadcast-highlight]) {
     forced-color-adjust: auto;
+  }
+
+  /* An editor is marked on its root, because it redraws text elements whose attributes change. Only
+     its text blocks opt out, so chips and the code block frame keep the forced palette. The root
+     itself is not editable during dictation, which must not change this. */
+  .ProseMirror[data-broadcast-highlight] {
+    forced-color-adjust: auto;
+  }
+
+  .ProseMirror[data-broadcast-highlight]
+    :is(p, pre, h1, h2, h3, h4, h5, h6, :is(p, pre, h1, h2, h3, h4, h5, h6) *):not(
+      [contenteditable="false"],
+      .ProseMirror [contenteditable="false"] *
+    ) {
+    forced-color-adjust: none;
+    /* Syntax colors are inline styles. */
+    color: CanvasText !important;
+    background-color: Canvas;
   }
 }
 
@@ -42,4 +65,11 @@
 [data-broadcast-mask]:not(input, textarea) {
   clip-path: inset(50%);
   pointer-events: none;
+}
+
+/* The whole editor is hidden, so it must still take a press to be focused and edited. */
+.ProseMirror[data-broadcast-mask] {
+  clip-path: none;
+  pointer-events: auto;
+  opacity: 0;
 }
