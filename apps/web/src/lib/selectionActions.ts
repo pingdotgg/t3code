@@ -56,15 +56,9 @@ export function resolveSelectionToolbarPosition(
     Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop),
     "above",
   );
-  return {
-    x,
-    y:
-      below <= maxTop
-        ? below
-        : above >= minTop
-          ? above
-          : Math.max(minTop, clearRelease(maxTop, "above")),
-  };
+  const overlapping = clearRelease(maxTop, "above");
+  const fallback = overlapping >= minTop ? overlapping : Math.max(minTop, maxTop);
+  return { x, y: below <= maxTop ? below : above >= minTop ? above : fallback };
 }
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
