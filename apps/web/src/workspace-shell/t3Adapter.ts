@@ -11,6 +11,7 @@ import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
@@ -21,7 +22,7 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
+import { hasUnseenRunFailure, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -151,6 +152,7 @@ import {
   serverEnvironment,
 } from "../state/server";
 import { terminalEnvironment } from "../state/terminal";
+import { threadEnvironment } from "../state/threads";
 import {
   chatGitStatusAtom,
   NO_CHAT_GIT_STATUS_ATOM,
@@ -167,6 +169,11 @@ import {
   useWorkspaceRegistryStore,
   type PersistedWorkspaceIssueLink,
 } from "./workspaceRegistryStore";
+import {
+  resolveSubWorkspaceThreadKeys,
+  useWorkspaceActiveAgentStore,
+} from "./workspaceActiveAgent";
+import { buildWorkspaceLayoutKey } from "./workspaceDockTransfer";
 import {
   useWorkspaceTabsStore,
   type WorkspaceTabKind,
@@ -316,6 +323,50 @@ export async function closeWorkspaceTerminalTab(input: {
     },
     { reportFailure: false },
   );
+}
+
+export async function settleWorkspaceThread(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}): Promise<void> {
+  const threadRef = scopeThreadRef(input.environmentId, input.threadId);
+  const shell = readThreadShell(threadRef);
+  if (
+    !shell ||
+    shell.archivedAt !== null ||
+    shell.deletedAt !== null ||
+    shell.settledOverride === "settled"
+  ) {
+    return;
+  }
+  const wokeAt = threadWokeAt(shell, { now: new Date().toISOString() });
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.settle,
+    {
+      environmentId: input.environmentId,
+      input: { threadId: input.threadId },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success" && wokeAt !== null) {
+    useUiStateStore.getState().markThreadVisited(scopedThreadKey(threadRef), wokeAt);
+  }
+}
+
+export async function settleWorkspaceThreadsByKeys(
+  threadKeys: ReadonlyArray<string>,
+): Promise<void> {
+  const unique = new Set(threadKeys);
+  const tasks: Array<Promise<void>> = [];
+  for (const key of unique) {
+    const ref = parseScopedThreadKey(key);
+    if (!ref) continue;
+    tasks.push(settleWorkspaceThread(ref));
+  }
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
 }
 
 export function useProjectIssues(
@@ -1830,12 +1881,31 @@ export function useWorkspaceActions() {
         },
         { reportFailure: true },
       );
+      const registryState = useWorkspaceRegistryStore.getState();
+      const activeAgentStore = useWorkspaceActiveAgentStore.getState();
+      const liveLayoutMap = activeAgentStore.layoutThreadKeysByLayoutKey;
+      const subWorkspaces = registryState.subWorkspacesByWorktreeKey[workspace.key] ?? [];
+      const threadKeysToSettle: string[] = [
+        ...workspace.threads.map((t) => t.key),
+        ...resolveSubWorkspaceThreadKeys(workspace.key, null, liveLayoutMap),
+      ];
+      for (const sub of subWorkspaces) {
+        threadKeysToSettle.push(
+          ...resolveSubWorkspaceThreadKeys(workspace.key, sub.id, liveLayoutMap),
+        );
+      }
+      void settleWorkspaceThreadsByKeys(threadKeysToSettle);
+      activeAgentStore.clearLayoutThreadKeys(buildWorkspaceLayoutKey(workspace.key, null));
+      for (const sub of subWorkspaces) {
+        activeAgentStore.clearLayoutThreadKeys(buildWorkspaceLayoutKey(workspace.key, sub.id));
+      }
+
       const registryKey = buildWorktreeRegistryKey(
         workspace.environmentId,
         workspace.projectId,
         workspace.worktreePath,
       );
-      useWorkspaceRegistryStore.getState().removeWorktreeEntry(registryKey);
+      registryState.removeWorktreeEntry(registryKey);
     } finally {
       setRemovingWorkspaceKey(null);
     }

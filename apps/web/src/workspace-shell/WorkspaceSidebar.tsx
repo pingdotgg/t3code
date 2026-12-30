@@ -22,6 +22,7 @@ import {
   ClassicSidebarFooter,
   isElectron,
   openAddProjectDialog,
+  settleWorkspaceThreadsByKeys,
   useActiveWorkspaceSelection,
   useWorkspaceActions,
   useWorkspaceGroups,
@@ -738,6 +739,12 @@ export function WorkspaceSidebar() {
                                                   ws.key,
                                                   sub.id,
                                                 );
+                                                const subThreadKeys = resolveSubWorkspaceThreadKeys(
+                                                  ws.key,
+                                                  sub.id,
+                                                  layoutThreadKeysByLayoutKey,
+                                                );
+                                                void settleWorkspaceThreadsByKeys(subThreadKeys);
                                                 clearPendingTransferredPanels(subLayoutKey);
                                                 clearLayoutThreadKeys(subLayoutKey);
                                                 removeSubWorkspace(ws.key, sub.id);

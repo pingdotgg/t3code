@@ -65,6 +65,7 @@ import {
   runTerminalCommandInTab,
   scopedThreadKey,
   scopeThreadRef,
+  settleWorkspaceThread,
   T3ChatView,
   T3ContextWindow,
   T3DevicePanel,
@@ -122,6 +123,8 @@ export interface DockPaneParams {
   readonly threadId: ThreadId;
   /** Present when an agent tab is still a draft */
   readonly draftId?: DraftId;
+  /** True once the user manually renames this tab so auto-generated titles won't overwrite it */
+  readonly customTitle?: boolean;
   /** Unique terminal ID per terminal tab */
   readonly terminalId?: string;
   /** Unique server/desktop preview tab ID per browser tab */
@@ -1078,12 +1081,22 @@ function PaneKindIcon({ kind }: { kind: DockPaneKind }) {
 }
 
 const EMPTY_SUB_WORKSPACES: ReadonlyArray<PersistedSubWorkspace> = [];
+const DEFAULT_AGENT_TAB_TITLES = new Set(["", "Agent", "Side chat", "New thread"]);
 
 function closeDockPanelResources(
   panelId: string,
   params: Partial<DockPaneParams> | undefined,
 ): void {
   if (!params?.environmentId || !params.threadId) return;
+  if (params.kind === "agent" || params.kind === "side-chat") {
+    if (!params.draftId) {
+      void settleWorkspaceThread({
+        environmentId: params.environmentId,
+        threadId: params.threadId,
+      });
+    }
+    return;
+  }
   if (params.kind === "terminal") {
     const terminalId = params.terminalId ?? `term-${panelId}`;
     void closeWorkspaceTerminalTab({
@@ -1118,11 +1131,13 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
     return scopeThreadRef(params.environmentId, params.threadId);
   }, [isAgentTab, promoted, params.draftId, params.environmentId, params.threadId]);
   const threadStatus = useWorkspaceThreadStatus(statusThreadRef);
+  const threadShell = useQuietThreadShell(statusThreadRef);
   const [title, setTitle] = useState(api.title ?? "");
   const [isRenaming, setIsRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastSyncedThreadTitleRef = useRef<string | null>(null);
 
   useEffect(() => {
     setTitle(api.title ?? "");
@@ -1131,6 +1146,26 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
     });
     return () => disposable.dispose();
   }, [api]);
+
+  useEffect(() => {
+    if (!isAgentTab || params.customTitle || isRenaming) return;
+    const serverTitle = threadShell?.title?.trim() ?? "";
+    if (!serverTitle || serverTitle === "New thread") return;
+
+    const currentTitle = (api.title ?? "").trim();
+    const canAutoUpdate =
+      DEFAULT_AGENT_TAB_TITLES.has(currentTitle) ||
+      currentTitle === lastSyncedThreadTitleRef.current ||
+      currentTitle === serverTitle;
+
+    if (!canAutoUpdate) return;
+
+    lastSyncedThreadTitleRef.current = serverTitle;
+    if (currentTitle !== serverTitle) {
+      api.setTitle(serverTitle);
+      setTitle(serverTitle);
+    }
+  }, [api, isAgentTab, isRenaming, params.customTitle, threadShell?.title]);
 
   useEffect(() => {
     if (!menuPos) return;
@@ -1167,6 +1202,7 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
   const commitRename = () => {
     const trimmed = draftTitle.trim();
     if (trimmed && trimmed !== title) {
+      api.updateParameters({ customTitle: true });
       api.setTitle(trimmed);
       setTitle(trimmed);
     }
@@ -1179,7 +1215,16 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
 
   const closeThis = () => {
     setMenuPos(null);
-    closeDockPanelResources(api.id, params);
+    if (statusThreadRef) {
+      const { draftId: _draftId, ...restParams } = params;
+      closeDockPanelResources(api.id, {
+        ...restParams,
+        environmentId: statusThreadRef.environmentId,
+        threadId: statusThreadRef.threadId,
+      });
+    } else {
+      closeDockPanelResources(api.id, params);
+    }
     api.close();
   };
 
