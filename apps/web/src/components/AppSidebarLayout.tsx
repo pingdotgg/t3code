@@ -505,7 +505,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0! has-[>[data-thread-previews]:not(:empty)]:[--sidebar-preview-width:var(--sidebar-width-icon)]"
+        className="h-dvh! min-h-0! not-data-[sidebar-drag-state=expanded]:has-[>[data-thread-previews]:not(:empty)]:[--sidebar-preview-width:var(--sidebar-width-icon)]"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
