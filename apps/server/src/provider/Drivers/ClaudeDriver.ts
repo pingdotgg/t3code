@@ -348,10 +348,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
     // The probe must use the same launch settings as the credential recorded on its result.
     const readProbeCredential = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return { key: undefined, launch: undefined };
+      if (!effectiveConfig.enabled)
+        return { key: undefined, launch: undefined, savedLogin: undefined };
       const launch = yield* readClaudeLaunchArgProbeSettings(effectiveConfig, stateDir);
       const hash = yield* tokenHash(launch.authEnv);
-      return { key: hash ? `token:${hash}` : undefined, launch };
+      const savedLogin =
+        !hash && (yield* usageAccess)
+          ? yield* ClaudeResetCredits.readLoginFingerprint(configDir).pipe(
+              Effect.provideService(Digest.Digest, digest),
+            )
+          : undefined;
+      return { key: hash ? `token:${hash}` : undefined, launch, savedLogin };
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -448,15 +455,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const checkProvider = readProbeCredential.pipe(
       Effect.tap(
         Effect.fnUntraced(function* (next) {
-          if (next.key !== credential.key) {
+          if (next.key !== credential.key || next.savedLogin !== credential.savedLogin) {
             yield* Ref.set(lastGoodCapabilities, undefined);
             yield* Cache.invalidateAll(capabilitiesProbeCache);
           }
           credential = next;
         }),
       ),
-      Effect.andThen(catalogService.refreshInBackground),
-      Effect.andThen(
+      Effect.tap(catalogService.refreshInBackground),
+      Effect.flatMap((probe) =>
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
             checkClaudeProviderStatus(
@@ -471,7 +478,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeOAuthUsage(configDir, version)
+                      ? ClaudeResetCredits.readClaudeOAuthUsage(
+                          configDir,
+                          version,
+                          probe.savedLogin,
+                        ).pipe(Effect.provideService(Digest.Digest, digest))
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -549,24 +560,36 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ...(auth ? { auth } : {}),
         };
       }
+      const cliLimits = capabilities.usage.rate_limits
+        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: capabilities.usage,
+            checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+          })
+        : undefined;
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const oauth =
         usesSavedOAuth &&
         capabilities.usage.rate_limits_available &&
         version &&
         (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, version)
+          ? yield* ClaudeResetCredits.readClaudeOAuthUsage(
+              configDir,
+              version,
+              reading.savedLogin,
+            ).pipe(Effect.provideService(Digest.Digest, digest))
           : undefined;
-      const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response:
-          !capabilities.usage.rate_limits && oauth
-            ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
-            : capabilities.usage,
-        checkedAt:
-          !capabilities.usage.rate_limits && oauth?.rateLimits
-            ? oauth.checkedAt
-            : (capabilities.usageCheckedAt ?? checkedAt),
-      });
+      const usageLimits =
+        cliLimits ??
+        (yield* recordClaudeUsageResponse(scopedLimitNames, {
+          response:
+            !capabilities.usage.rate_limits && oauth
+              ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
+              : capabilities.usage,
+          checkedAt:
+            !capabilities.usage.rate_limits && oauth?.rateLimits
+              ? oauth.checkedAt
+              : (capabilities.usageCheckedAt ?? checkedAt),
+        }));
       const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,

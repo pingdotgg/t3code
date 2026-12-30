@@ -1063,6 +1063,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
+  const cliLimits =
+    scopedLimitNames && capabilities.usage?.rate_limits
+      ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+          response: capabilities.usage,
+          checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+        })
+      : undefined;
   const oauth =
     resolveOAuthUsage &&
     capabilities.subscriptionType &&
@@ -1081,17 +1088,19 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities.usage && !capabilities.usage.rate_limits && oauth
       ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
       : capabilities.usage;
-  const usageLimits = !usage
-    ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
-    : scopedLimitNames
-      ? yield* recordClaudeUsageResponse(scopedLimitNames, {
-          response: usage,
-          checkedAt: usageCheckedAt,
-        })
-      : claudeUsageResponseToLimits({
-          response: usage,
-          checkedAt: usageCheckedAt,
-        }).limits;
+  const usageLimits =
+    cliLimits ??
+    (!usage
+      ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
+      : scopedLimitNames
+        ? yield* recordClaudeUsageResponse(scopedLimitNames, {
+            response: usage,
+            checkedAt: usageCheckedAt,
+          })
+        : claudeUsageResponseToLimits({
+            response: usage,
+            checkedAt: usageCheckedAt,
+          }).limits);
   const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,

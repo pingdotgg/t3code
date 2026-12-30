@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -219,10 +220,23 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
+const fingerprint = (token: string) =>
+  Effect.flatMap(Digest.Digest, (digest) =>
+    digest.digestHex(Digest.sha256, new TextEncoder().encode(token)),
+  );
+
+// Bind the probe to the saved credential without retaining the token in the cache.
+export const readLoginFingerprint = (configDir: string) =>
+  readAccessToken(configDir).pipe(
+    Effect.flatMap((token) => (token ? fingerprint(token) : Effect.undefined)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
-  function* (configDir: string, version: string) {
+  function* (configDir: string, version: string, expected: string | undefined) {
+    if (!expected) return undefined;
     const token = yield* readAccessToken(configDir);
-    if (!token) return undefined;
+    if (!token || (yield* fingerprint(token)) !== expected) return undefined;
     const client = yield* HttpClient.HttpClient;
     // A live update received during the request must win over this snapshot.
     const checkedAt = DateTime.formatIso(yield* DateTime.now);

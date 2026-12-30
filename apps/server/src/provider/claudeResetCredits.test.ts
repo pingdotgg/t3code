@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as Digest from "effect/crypto/Digest";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
@@ -75,12 +76,43 @@ describe("claudeResetCreditsToContract", () => {
   });
 });
 
+const readUsage = (configDir: string) =>
+  ClaudeResetCredits.readLoginFingerprint(configDir).pipe(
+    Effect.flatMap((expected) =>
+      ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected),
+    ),
+    Effect.provide(Digest.layerWebCrypto),
+  );
+
 effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
+  it.effect("skips the request if the saved login changed during the probe", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const expected = yield* ClaudeResetCredits.readLoginFingerprint(configDir);
+      expect(expected).toBeDefined();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.writeFileString(
+        path.join(configDir, ".credentials.json"),
+        '{"claudeAiOauth":{"accessToken":"other"}}',
+      );
+      const result = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0", expected);
+      expect(result).toBeUndefined();
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("unexpected OAuth request")),
+      ),
+      Effect.provide(Digest.layerWebCrypto),
+    ),
+  );
+
   it.effect("keeps missing limits unavailable and accepts zero usage", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
       const read = (body: unknown) =>
-        ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
+        readUsage(configDir).pipe(
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HttpClient.HttpClient, respond(200, body)),
         );
@@ -110,7 +142,7 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
           ),
         ),
       );
-      const usage = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
+      const usage = yield* readUsage(configDir).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
@@ -138,7 +170,7 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
+      const credits = yield* readUsage(configDir).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
