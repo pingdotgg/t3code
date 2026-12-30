@@ -1470,18 +1470,16 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      if (
-        activeSideChatHandoffs.length > 0 &&
-        run.freshContext === true &&
-        !isScheduledFreshRun(run, projection.turnItems)
+      const retireHandoffs = Effect.fnUntraced(function* (
+        retired: ReadonlyArray<OrchestrationV2ContextHandoff>,
       ) {
         const updatedAt = yield* DateTime.now;
-        const retired = yield* eventSink.writeIfRunCurrent({
+        return yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
-          events: yield* Effect.forEach(activeSideChatHandoffs, (handoff) =>
+          events: yield* Effect.forEach(retired, (handoff) =>
             Effect.map(idAllocator.allocate.event({ threadId: projection.thread.id }), (id) => ({
               id,
               type: "context-handoff.updated" as const,
@@ -1493,7 +1491,13 @@ export const layer: Layer.Layer<
             })),
           ),
         });
-        if (!retired.committed) return;
+      });
+      if (
+        activeSideChatHandoffs.length > 0 &&
+        run.freshContext === true &&
+        !isScheduledFreshRun(run, projection.turnItems)
+      ) {
+        if (!(yield* retireHandoffs(activeSideChatHandoffs)).committed) return;
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
@@ -2150,6 +2154,12 @@ export const layer: Layer.Layer<
         if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
+      // Left ready, a skipped summary makes every later start read the whole thread, and a
+      // compaction that moves the session would send it again.
+      const heldHandoffs = projection.contextHandoffs.filter(
+        (handoff) => handoff.status === "ready" && isHeldByNativeSession(handoff),
+      );
+      if (heldHandoffs.length > 0 && !(yield* retireHandoffs(heldHandoffs)).committed) return;
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
