@@ -1469,3 +1469,59 @@ it.effect("a file link in an open question opens in the file dialog, as a chat l
     yield* play.expect(HtmlLocator.role("button", { name: "Open in panel" })).toExist();
   }).pipe(Effect.provide(appAskingWithLink)),
 );
+
+it.effect(
+  "a multi-select question that allows one pick submits only one, as apps/web (#68848)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const submit = HtmlLocator.role("button", { name: "Submit" });
+      yield* play.click(HtmlLocator.role("button", { name: /^SQLite/ }));
+      yield* play.expect(submit).toHaveAttribute("disabled", false);
+      yield* play.click(HtmlLocator.role("button", { name: /^Postgres/ }));
+      yield* play.expect(submit).toHaveAttribute("disabled", "");
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+            },
+            threads: {
+              timelines: {
+                "thread-1": {
+                  projection: {
+                    runtimeRequests: [OPEN_QUESTION],
+                    visibleTurnItems: [
+                      Timeline.item("thread-1", 1, {
+                        id: "question-card",
+                        type: "user_input_request",
+                        status: "running",
+                        completedAt: null,
+                        requestId: OPEN_QUESTION.id,
+                        questions: [
+                          {
+                            id: "db",
+                            header: "Database",
+                            question: "Which database?",
+                            options: [
+                              { label: "SQLite", description: "Local" },
+                              { label: "Postgres", description: "Hosted" },
+                            ],
+                            multiSelect: true,
+                            maxSelections: 1,
+                            allowCustomAnswer: false,
+                          },
+                        ],
+                      }),
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);

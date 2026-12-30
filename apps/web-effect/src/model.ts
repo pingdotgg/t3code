@@ -324,6 +324,8 @@ export const UserInputQuestion = Schema.Struct({
   required: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(Schema.Number),
+  /** The most options a multi-select answer may check. */
+  maxSelections: Schema.optional(Schema.Number),
 });
 export type UserInputQuestion = typeof UserInputQuestion.Type;
 
@@ -342,6 +344,7 @@ export const userInputQuestionOf = (q: OrchestrationV2UserInputQuestion): UserIn
   ...(q.initialAnswer === undefined ? {} : { initialAnswer: q.initialAnswer }),
   ...(q.required === undefined ? {} : { required: q.required }),
   ...(q.minSelections === undefined ? {} : { minSelections: q.minSelections }),
+  ...(q.maxSelections === undefined ? {} : { maxSelections: q.maxSelections }),
 });
 
 /** An agent question waiting for its answer, which the composer asks. */
