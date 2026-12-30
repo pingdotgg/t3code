@@ -36,8 +36,7 @@ import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
 import { markLongLineNotes } from "./longLineNotes.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
-import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
-import { currentPlatform } from "./keybindings.ts";
+import { isScopedSelectAll } from "./selectAll.ts";
 import { isElementOfAnyWindow } from "./ownerWindow.ts";
 import { keepFileScroll } from "./fileScroll.ts";
 import {
@@ -1358,19 +1357,6 @@ const isEditableElement = (node: EventTarget) =>
 
 const isSearchElement = (node: EventTarget) =>
   isElementOfAnyWindow(node) && node.matches("[data-search-panel]");
-
-/** apps/web's isScopedSelectAllEvent: Cmd/Ctrl+A pressed inside the surface. */
-const isScopedSelectAll = (event: KeyboardEvent, surface: HTMLElement) =>
-  !event.defaultPrevented &&
-  !event.isComposing &&
-  (isMacPlatform(currentPlatform())
-    ? event.metaKey && !event.ctrlKey
-    : event.ctrlKey && !event.metaKey) &&
-  !event.shiftKey &&
-  !event.altKey &&
-  resolveEventKeys(event).has("a") &&
-  event.target instanceof Node &&
-  surface.contains(event.target);
 
 /**
  * apps/web's ReadOnlySourcePreview selection: Select All takes the whole file and a selection

@@ -1736,7 +1736,9 @@ export function SectionHeader(
     acceptsDrop && ctx.model.dragging !== null && ctx.model.dragging.section !== options.section;
   const header = h.li
     .key(`header:${options.section}`)
-    .class("relative mx-0.5 h-8 shrink-0 list-none", options.pinToBottom ? "mt-auto" : "");
+    .class("relative mx-0.5 h-8 shrink-0 list-none", options.pinToBottom ? "mt-auto" : "")
+    // Electron's fallback edit menu would offer a document-wide Select All here.
+    .on("contextmenu", () => undefined, { preventDefault: "always" });
   return (
     acceptsDrop
       ? header

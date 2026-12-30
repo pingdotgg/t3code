@@ -278,6 +278,7 @@ import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 import { comboboxContains } from "../lib/comboboxFilter.ts";
 import { CopyReference } from "../lib/copyReference.ts";
 import { appClockMs } from "../lib/appClock.ts";
+import { holdSelectAllWithin } from "../lib/selectAll.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 
@@ -782,10 +783,20 @@ const TrackSidebarResize = Mount.makeStream(
     ),
 );
 
-/** apps/web's list motion: rows slide to new places and fade in and out (sidebarListMotion). */
-const AnimateSidebarList = Mount.make("AnimateSidebarList", { args: {} }, (node: HTMLElement) =>
+/**
+ * apps/web's list motion: rows slide to new places and fade in and out (sidebarListMotion).
+ * Also as apps/web, Cmd/Ctrl+A on a row selects nothing rather than the whole window.
+ */
+const MountSidebarList = Mount.make("MountSidebarList", { args: {} }, (node: HTMLElement) =>
   Effect.acquireRelease(
-    Effect.sync(() => observeSidebarListMotion(node)),
+    Effect.sync(() => {
+      const stopMotion = observeSidebarListMotion(node);
+      const releaseSelectAll = holdSelectAllWithin(node);
+      return () => {
+        releaseSelectAll();
+        stopMotion();
+      };
+    }),
     (stop) => Effect.sync(stop),
   ).pipe(Effect.andThen(Effect.never)),
 );
@@ -2327,6 +2338,8 @@ export const SidebarNoDeps = SidebarDef.make({
               ? h.li
                   .key("settled-more")
                   .class("list-none")
+                  // Electron's fallback edit menu would offer a document-wide Select All here.
+                  .on("contextmenu", () => undefined, { preventDefault: "always" })
                   .children(
                     ListRow(h, {
                       tone: "sidebar",
@@ -2670,7 +2683,7 @@ export const SidebarNoDeps = SidebarDef.make({
             .children(
               h.ul
                 .attr("id", "sidebar-thread-list")
-                .onMount(AnimateSidebarList())
+                .onMount(MountSidebarList())
                 // Rows move without animating when the list changes shape, and not at all while
                 // a drag or search results hold it.
                 .attr(
