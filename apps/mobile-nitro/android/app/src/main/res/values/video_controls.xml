@@ -1,6 +1,6 @@
 <resources>
-  <!-- Media3 hides the times, seek thumb and skip buttons when the center controls
-       plus twice the bottom bar exceed the frame. Inline previews start at 160dp. -->
+  <!-- Fit the full controls in standard 160dp-tall inline previews when width allows.
+       Lone chat videos can be shorter. Media3 keeps play/pause and the time bar in minimal mode. -->
   <dimen name="exo_styled_bottom_bar_height">44dp</dimen>
   <dimen name="exo_styled_bottom_bar_margin_top">4dp</dimen>
   <dimen name="exo_styled_progress_margin_bottom">40dp</dimen>
