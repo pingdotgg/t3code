@@ -728,6 +728,32 @@ describe("RunExecutionService provider event routing", () => {
       accepts(running, identity, afterTerminal),
       "a nonterminal replay must not resurrect an inherited terminal",
     );
+    // Late trailing-drain coordinator update for the same prior run stays routable.
+    const lateResult = subagentUpdated({
+      ...subagent({ threadId: identity.threadId, runId: prior, childThreadId: inheritedChild }),
+      id: NodeId.make(`node:${itemId}`),
+      status: "completed",
+      result: "late transcript summary",
+    });
+    const [lateAccepted, afterLate] = route(lateResult, identity, afterTerminal);
+    assert.isTrue(lateAccepted);
+    assert.isTrue(accepts(childRootCompleted, identity, afterLate));
+    // A different run claiming the child still detaches it.
+    const [otherMoved, afterOtherMove] = route(
+      subagentUpdated({
+        ...subagent({
+          threadId: identity.threadId,
+          runId: otherRun,
+          childThreadId: inheritedChild,
+        }),
+        id: NodeId.make(`node:${itemId}`),
+        status: "running",
+      }),
+      identity,
+      afterLate,
+    );
+    assert.isFalse(otherMoved);
+    assert.isFalse(accepts(childRootCompleted, identity, afterOtherMove));
   });
 
   it("routes an earlier run's plan rows to this thread's active root turn only", () => {
