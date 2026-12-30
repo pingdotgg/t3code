@@ -313,6 +313,38 @@ it.live(
     }),
 );
 
+it("keeps emphasis out of a bare thread link, at the source's positions, as apps/web (#68757)", () => {
+  const uri = "t3-thread://v2/env/thread:_review_";
+  const markdown = `See ${uri} for _details_, then $x^2$.`;
+  const html = renderWordsHtml(markdown, true);
+  expect(html).toContain(`See ${uri} for <em>details</em>`);
+  const start = /data-math-start="(\d+)"/.exec(html)?.[1];
+  const end = /data-math-end="(\d+)"/.exec(html)?.[1];
+  expect(markdown.slice(Number(start), Number(end))).toBe("$x^2$");
+});
+
+it.live("links a bare thread URI in prose to its thread, as apps/web (#68757)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount(
+      [
+        "- See t3-thread://v2/env-1/thread:_review_ for _details_.",
+        "- See t3-thread&#58;//v2/env-1/thread-2.",
+        "- Not `t3-thread://v2/env-1/thread-3` in code.",
+        "- Not https://example.org/?next=t3-thread://v2/env-1/thread-4 in a URL.",
+      ].join("\n"),
+    );
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll(".t3-chat-thread-link").length).toBe(2),
+    );
+    expect(
+      Array.from(container.querySelectorAll(".t3-chat-thread-link"), (anchor) =>
+        anchor.getAttribute("href"),
+      ),
+    ).toEqual(["/linked/here/env-1/thread%3A_review_", "/linked/here/env-1/thread-2"]);
+    expect(container.querySelector("li em")?.textContent).toBe("details");
+  }),
+);
+
 it.live(
   "shows a file link's descriptive label as the link, with no file chip after it, as apps/web (#53085)",
   () =>

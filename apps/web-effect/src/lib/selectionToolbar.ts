@@ -25,12 +25,12 @@ export const SelectionPlacement = Schema.Struct({
   selectionTop: Schema.Number,
   selectionBottom: Schema.Number,
   anchorLeft: Schema.Number,
-  /** Where a mouse drag let go, which the toolbar's first action sits under. */
-  release: Schema.optional(Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number }))),
+  /** Where across a mouse drag let go, which the toolbar's first action lines up with. */
+  releaseX: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type SelectionPlacement = typeof SelectionPlacement.Type;
 
-/** apps/web's selection toolbar placement: beside the selection, inside the visible box. */
+/** apps/web's selection toolbar placement: below the selection, inside the visible box. */
 export const PlaceSelectionToolbar = Mount.make(
   "PlaceSelectionToolbar",
   { args: { placement: SelectionPlacement, actions: Schema.String } },
@@ -47,7 +47,7 @@ export const PlaceSelectionToolbar = Mount.make(
           bounds: placement.bounds,
           selection: { top: placement.selectionTop, bottom: placement.selectionBottom },
           anchorLeft: placement.anchorLeft,
-          release: placement.release ?? null,
+          releaseX: placement.releaseX ?? null,
           size: { width: node.offsetWidth, height: node.offsetHeight },
           viewport,
         });

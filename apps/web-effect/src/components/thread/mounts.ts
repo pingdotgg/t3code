@@ -40,9 +40,10 @@ import {
   resolveAssistantCitationRange,
 } from "../../lib/assistantTextSelection.ts";
 import {
+  intersectSelectionRects,
   isSelectionRectVisible,
   observeSelectionActions,
-  type SelectionPoint,
+  selectionClipRects,
 } from "../../lib/selectionActions.ts";
 import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
 import { MarkdownServerOrigin, threadLinkOrigins } from "../../lib/markdown/serverOrigin.ts";
@@ -385,7 +386,7 @@ export const WatchCiteSelection = Mount.makeStream(
           }
           return false;
         };
-        const update = (release: SelectionPoint | null) => {
+        const update = (releaseX: number | null) => {
           const captured = captureAssistantTextSelection(viewport, document.getSelection());
           const messageId = captured?.source.dataset.assistantCitationSource;
           if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
@@ -394,6 +395,16 @@ export const WatchCiteSelection = Mount.makeStream(
           if (!isSelectionRectVisible(rect, [viewportRect]) || !selectionVisible(captured.range)) {
             return report(CiteSelectionReport.Cleared());
           }
+          const view = document.defaultView ?? window;
+          const common = captured.range.commonAncestorContainer;
+          // Text scrolled out of a code block must not push the toolbar away from the rest.
+          const selected = intersectSelectionRects(rect, [
+            viewportRect,
+            ...selectionClipRects(
+              common instanceof Element ? common : common.parentElement,
+              viewport,
+            ),
+          ]);
           report(
             CiteSelectionReport.Selected({
               citation: {
@@ -404,17 +415,18 @@ export const WatchCiteSelection = Mount.makeStream(
                 ...captured.selector,
               },
               placement: {
+                // The toolbar may cover the composer to stay below text at the end of the timeline.
                 bounds: {
                   left: viewportRect.left,
                   top: viewportRect.top,
                   right: viewportRect.right,
-                  bottom: viewportRect.bottom,
+                  bottom: view.innerHeight,
                 },
-                selectionTop: rect.top,
-                selectionBottom: rect.bottom,
+                selectionTop: selected.top,
+                selectionBottom: selected.bottom,
                 // The message's own edge, so selections without a release point share one column.
                 anchorLeft: captured.source.getBoundingClientRect().left,
-                release,
+                releaseX,
               },
             }),
           );

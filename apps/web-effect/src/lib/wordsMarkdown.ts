@@ -43,7 +43,7 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { tagFindMath } from "./markdown/findMath.ts";
+import { resolveFindMath, tagFindMath } from "./markdown/findMath.ts";
 import { resolveOpenInDiff } from "./markdown/openInDiff.ts";
 import { mSource, msg } from "gt-i18n";
 import {
@@ -80,7 +80,13 @@ import {
   restoreFenceMetaWindowsPaths,
 } from "@t3tools/shared/markdownFenceTitle";
 import { parseUrl } from "@t3tools/shared/url";
-import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
+import {
+  bareThreadLinkMatches,
+  bareThreadLinkUnderscores,
+  parseThreadLinkHref,
+  THREAD_LINK_PROTOCOL,
+  type ThreadLink,
+} from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { applyTextDirection } from "./markdown/textDirection.ts";
@@ -238,9 +244,39 @@ type WordsOptions = RenderOptions & { readonly frontmatter?: false };
 
 /**
  * Words' HTML for `markdown`, with the wide-indented list items apps/web's wordsHast reads as
- * Markdown again instead of code.
+ * Markdown again instead of code. An underscore in a bare thread link is escaped, as apps/web's
+ * wordsHast, so it never opens emphasis; positions still point into `text`.
  */
 function wordsHtml(text: string, options: WordsOptions): string {
+  const escapes = bareThreadLinkUnderscores(text);
+  if (escapes === undefined) return positionedWordsHtml(text, options);
+  const escaped = text.replaceAll("_", (character, offset: number) =>
+    escapes.has(offset) ? "\\_" : character,
+  );
+  const html = positionedWordsHtml(escaped, options);
+  if (!html.includes("data-sourcepos")) return html;
+  // Each escape is one byte Words reads that `text` lacks: the UTF-8 offset of its backslash.
+  const inserted: Array<number> = [];
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (escapes.has(index)) inserted.push(bytes + inserted.length);
+    const code = text.codePointAt(index) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    if (code >= 0x10000) index++;
+  }
+  const original = (byte: number) => {
+    let before = 0;
+    while (before < inserted.length && (inserted[before] ?? Infinity) < byte) before++;
+    return byte - before;
+  };
+  return html.replace(
+    / data-sourcepos="(\d+)-(\d+)"/g,
+    (_, start: string, end: string) =>
+      ` data-sourcepos="${original(Number(start))}-${original(Number(end))}"`,
+  );
+}
+
+function positionedWordsHtml(text: string, options: WordsOptions): string {
   // At the same offsets, so positions still point into `text`.
   const markdown = options.texDelimiters ? markdownWithWholeDisplayMath(text, false) : text;
   const html = decoder.decode(wordsRenderToHtml(markdown, options));
@@ -822,17 +858,21 @@ function renderedText(node: Node): string {
 /**
  * The text find reads from a piece of a Markdown file once drawn, from its sanitized `html`,
  * outside the DOM. Blocks are joined by "\0", not whitespace, so query spaces never match across
- * blocks. File chips are included; other labels drawing adds are missing, and a mounted piece's
- * own count wins.
+ * blocks. File chips and formulas are included, each formula as its `source` reads; other labels
+ * drawing adds are missing, and a mounted piece's own count wins.
  */
 export function markdownFindText(
   html: string,
+  source: string,
   cwd: string | undefined,
   windowsDrivePaths?: boolean,
 ): string {
   if (typeof document === "undefined") return html;
   const root = document.createElement("div");
   root.innerHTML = html;
+  drawMath(root);
+  tagFindMath(root, source, { breaks: false, render: mathOffHtml(true) });
+  resolveFindMath(root);
   fileLinkImages(root, cwd);
   // As the preview draws it: a prose path is a chip where the host can open it.
   autolink(root, absoluteFilePathLinks(windowsDrivePaths));
@@ -843,7 +883,7 @@ export function markdownFindText(
     mSource,
     windowsDrivePaths === undefined ? {} : { windowsDrivePaths },
   );
-  return collectFindRuns(root, true)
+  return collectFindRuns(root, true, true)
     .map((run) => run.text)
     .join("\0");
 }
@@ -1500,6 +1540,17 @@ type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
   readonly kind?: ReferenceAutolink["kind"];
 };
 
+/** apps/web wordsHast's linkText: a bare `t3-thread://` link in prose links to its thread. */
+const bareThreadLinks = (text: string): ReadonlyArray<TextLink> =>
+  text.includes(`${THREAD_LINK_PROTOCOL}://`)
+    ? Array.from(bareThreadLinkMatches(text), (match) => ({
+        index: match.index,
+        text: match[0],
+        label: match[0],
+        url: match[0],
+      }))
+    : [];
+
 /**
  * apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path or `file:///` URL in prose links to itself; a
  * drive path (`C:\x`) as a Markdown link to it does, unless the host can't open drive paths.
@@ -2098,6 +2149,7 @@ function drawSource(
     // apps/web's sourceControlContent: an issue's or change request's paths are its author's,
     // not this machine's, so they stay as written.
     const forgeContent = Boolean(input.changeRequest ?? input.mediaPage);
+    if (input.inert !== true) autolink(node, bareThreadLinks);
     if (!forgeContent && input.inert !== true) {
       autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
     }

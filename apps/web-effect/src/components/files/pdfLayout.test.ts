@@ -23,6 +23,18 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("Wi\u2011Fi only", "wi-fi")).toBe(true);
   });
 
+  it("finds words split by soft hyphens or a combining mark before a line-end hyphen, as apps/web (#66981)", () => {
+    expect(pdfFindIncludes("hyphen\u00adation rules", "hyphenation")).toBe(true);
+    expect(pdfFindMatchRuns(["hyphen\u00ad", "ation rules"], "hyphenation")).toEqual([true, true]);
+    expect(pdfFindIncludes("hyphenation", "hyphen\u00adation")).toBe(true);
+    expect(pdfFindIncludes("Cafe\u0301-\nteria", "caf\u00e9teria")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe\u0301-", "\n", "teria"], "caf\u00e9teria")).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
   it("finds Wi-Fi across a line break, as apps/web (#63965)", () => {
     expect(pdfFindIncludes("Wi-\nFi", "wi-fi")).toBe(true);
     expect(pdfFindMatchRuns(["Wi-", "\n", "Fi"], "Wi-Fi")).toEqual([true, false, true]);

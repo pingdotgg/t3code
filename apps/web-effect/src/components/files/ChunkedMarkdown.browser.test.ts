@@ -198,6 +198,39 @@ it.live("Find counts a file link's chip in a piece not drawn, as apps/web (#5095
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.live(
+  "Find matches typeset formulas in drawn and undrawn pieces and tints them, as apps/web (#68720)",
+  () =>
+    Effect.gen(function* () {
+      const typeset = Array.from(
+        { length: PARAGRAPHS },
+        (_, index) =>
+          `Paragraph ${index} says ${index === NEAR || index === FAR ? "$E = mc^2$" : "nothing"} here.\n\n`,
+      ).join("");
+      const { paragraph, container } = yield* mountPreview(typeset);
+      paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]")?.focus();
+      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      yield* Effect.promise(() => userEvent.keyboard("says $E = mc^2$"));
+      const status = page.getByRole("search", { name: "Find in file" }).getByRole("status");
+      yield* Effect.promise(() =>
+        expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("1/2"),
+      );
+      const formula = paragraph(NEAR)?.querySelector<HTMLElement>("[data-markdown-math]");
+      expect(formula?.dataset["fileFindMatch"]).toBe("active");
+      yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
+      yield* Effect.promise(() => expectElement.element(status).toHaveTextContent("2/2"));
+      // The far piece is drawn for its match, and its formula takes the active tint.
+      const farFormula = () =>
+        paragraph(FAR)?.querySelector<HTMLElement>("[data-markdown-math]")?.dataset[
+          "fileFindMatch"
+        ];
+      yield* Effect.promise(() =>
+        expectElement.poll(farFormula, { timeout: 20_000 }).toBe("active"),
+      );
+      expect(container.querySelector("[data-file-find-highlights]")).not.toBeNull();
+    }).pipe(Effect.provide(TestLayer)),
+);
+
 const LoadMessage = UiSchema.TaggedEnum({ LoadedHostPaths: {} });
 
 // The thread's host settings arrive after the file is drawn and searched.

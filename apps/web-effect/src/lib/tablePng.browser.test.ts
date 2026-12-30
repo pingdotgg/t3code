@@ -70,3 +70,19 @@ it("preserves color-scheme and custom properties on external sprite icons, as ap
   expect(pixels.at(useRuleSvg.left + 6, useRuleSvg.top + 12)).toEqual([180, 110, 255]);
   expect(pixels.at(useRuleSvg.left + 18, useRuleSvg.top + 12)).toEqual([255, 190, 60]);
 });
+
+it("keeps a stylesheet rotation on an SVG, as apps/web (#68374)", async () => {
+  const style = document.createElement("style");
+  style.textContent = ".t-svg-open { rotate: 90deg; }";
+  document.head.append(style);
+  using _cleanup = { [Symbol.dispose]: () => style.remove() };
+  using mounted = mountTable(
+    `<tr><td style="padding: 8px"><svg id="open-svg" class="t-svg-open" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="12" fill="rgb(255, 0, 0)"/></svg></td></tr>`,
+  );
+  const { table } = mounted;
+  const pixels = await readPng(await renderTablePng(table), table);
+  // A quarter turn moves the top half to the right.
+  const openSvg = document.getElementById("open-svg")!.getBoundingClientRect();
+  expect(pixels.at(openSvg.left + 18, openSvg.top + 18)).toEqual([255, 0, 0]);
+  expect(pixels.at(openSvg.left + 6, openSvg.top + 6)).toEqual([...BACKDROP]);
+});
