@@ -26,7 +26,8 @@ interface OpenCodeSessionMessage {
 const MESSAGE_PAGE_SIZE = 64;
 
 const SESSIONS_WITH_PROJECT = `session_v2 AS s LEFT JOIN project AS p
-  ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory`;
+  ON p.id = s.project_id AND p.vcs = 'git' AND p.worktree <> s.directory
+    AND typeof(p.worktree) = 'text'`;
 
 // SQLite does not enforce column types. A value outside this range cannot become a date.
 const isDate = (column: string) => `${column} BETWEEN 0 AND 8640000000000000`;
@@ -76,7 +77,9 @@ export const listOpenCodeSessions = Effect.fn("listOpenCodeSessions")(function* 
     // MAX(seq) comes from OpenCode's index on (session_id, seq), so no message is read.
     return yield* sql.unsafe<OpenCodeSession>(
       `SELECT s.id, s.directory, p.worktree AS mainCheckout, s.time_updated AS updatedAtMs,
-         COALESCE((SELECT MAX(seq) FROM session_message WHERE session_id = s.id), 0) AS lastSeq
+         COALESCE((SELECT MAX(seq) FROM session_message
+           WHERE session_id = s.id AND typeof(seq) = 'integer'
+             AND seq BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}), 0) AS lastSeq
        FROM ${SESSIONS_WITH_PROJECT}
        WHERE s.parent_id IS NULL AND s.time_archived IS NULL
          AND typeof(s.directory) = 'text' AND ${isDate("s.time_updated")}
@@ -109,7 +112,8 @@ export const readOpenCodeSession = Effect.fn("readOpenCodeSession")(function* (
         }
       >(
         // Without a model of its own, OpenCode continues a session on the one that last answered.
-        `SELECT s.directory, p.worktree AS mainCheckout, title, COALESCE(
+        `SELECT s.directory, p.worktree AS mainCheckout,
+           CASE typeof(title) WHEN 'text' THEN title END AS title, COALESCE(
              CASE WHEN json_valid(model)
                THEN (model ->> '$.providerID') || '/' || (model ->> '$.id') END,
              (SELECT (data ->> '$.model.providerID') || '/' || (data ->> '$.model.id')
