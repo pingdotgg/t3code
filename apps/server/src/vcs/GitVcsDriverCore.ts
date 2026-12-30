@@ -12156,7 +12156,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
         if (
           lockedHead !== headCommit ||
-          (input.branch !== undefined && headRef !== `refs/heads/${input.branch}`)
+          (input.branch !== undefined && headRef !== `refs/heads/${input.branch}`) ||
+          (headRef !== null && !headRef.startsWith("refs/heads/"))
         ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
         }
@@ -12172,39 +12173,52 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         const lockedIndex = { GIT_INDEX_FILE: lockPath };
-        const checkout = (from: string, to: string) =>
-          executeGit(
-            "GitVcsDriver.refreshCheckedOutBranch.move",
-            input.cwd,
-            // A two-way merge refuses to overwrite edits racing our cleanliness check.
-            ["read-tree", "-m", "-u", from, to],
-            {
-              env: lockedIndex,
-              // Killing a slow checkout partway through strands a half-updated working tree.
-              timeoutMs: null,
-              fallbackErrorDetail: "git failed to move the checkout onto the pull request head",
-            },
-          );
+        // Killing a slow checkout partway through strands a half-updated working tree.
+        const whileLocked = { env: lockedIndex, timeoutMs: null };
+        const moveArgs = [
+          // The plumbing this replaced ran no checkout hooks.
+          "-c",
+          "core.hooksPath=/dev/null",
+          "checkout",
+          "--quiet",
+          // read-tree overwrites ignored files the target starts tracking, and status never lists
+          // them. Checkout can refuse instead, in the same pass that moves the files.
+          "--no-overwrite-ignore",
+          // Moves only the branch HEAD named under the lock.
+          ...(headRef === null ? ["--detach"] : ["-B", headRef.slice("refs/heads/".length)]),
+          input.targetCommit,
+          "--",
+        ];
         // Uninterruptible so a cancelled refresh cannot leave the files, branch and index apart.
-        yield* Effect.uninterruptible(
+        const moved = yield* Effect.uninterruptible(
           Effect.gen(function* () {
-            yield* checkout(headCommit, input.targetCommit);
-            // Moves only the branch HEAD named under the lock, and only from the commit just checked.
-            yield* executeGit(
-              "GitVcsDriver.refreshCheckedOutBranch.moveRef",
+            // The two-way merge also refuses to overwrite edits racing our cleanliness check.
+            const move = yield* executeGit(
+              "GitVcsDriver.refreshCheckedOutBranch.move",
               input.cwd,
-              [
-                "update-ref",
-                "-m",
-                `refresh: moving to ${input.targetCommit}`,
-                ...(headRef === null ? ["--no-deref", "HEAD"] : [headRef]),
-                input.targetCommit,
-                headCommit,
-              ],
-              { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
-            ).pipe(
-              Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)),
+              moveArgs,
+              { ...whileLocked, allowNonZeroExit: true },
             );
+            // Exit 1 is a refusal made before any file, the index or the branch changed.
+            if (move.exitCode === 1) return false;
+            if (move.exitCode !== 0) {
+              // Checkout writes files and index before the branch, so put those back.
+              yield* executeGit(
+                "GitVcsDriver.refreshCheckedOutBranch.moveBack",
+                input.cwd,
+                ["read-tree", "-m", "-u", input.targetCommit, headCommit],
+                whileLocked,
+              ).pipe(Effect.ignore);
+              return yield* new GitCommandError({
+                ...gitCommandContext({
+                  operation: "GitVcsDriver.refreshCheckedOutBranch.move",
+                  cwd: input.cwd,
+                  args: moveArgs,
+                }),
+                detail: "git failed to move the checkout onto the pull request head",
+                ...(move.exitCode === null ? {} : { exitCode: move.exitCode }),
+              });
+            }
             yield* Effect.try({
               try: () => {
                 NodeFS.renameSync(lockPath, indexPath);
@@ -12212,8 +12226,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               },
               catch: lockFailed,
             });
+            return true;
           }),
         );
+        if (!moved) return { headCommit, moved: false, onTarget: false };
         return { headCommit: input.targetCommit, moved: true, onTarget: true };
       }).pipe(
         Effect.ensuring(

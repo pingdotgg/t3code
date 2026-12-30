@@ -2077,6 +2077,28 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("branch refresh keeps an ignored file the target starts tracking", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\nnotes.log\n");
+      yield* writeTextFile(cwd, "notes.log", "unrelated");
+      yield* writeTextFile(cwd, "remote.txt", "local work");
+      const refresh = driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.deepEqual(yield* refresh, { headCommit: head, moved: false, onTarget: false });
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "local work");
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+
+      yield* fs.remove(NodePath.join(cwd, "remote.txt"));
+      assert.isTrue((yield* refresh).moved);
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "notes.log")), "unrelated");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -2116,7 +2138,7 @@ describe("pullCurrentBranch", () => {
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
   // half-updated working tree. The automatic pulls and pull request refresh use these defaults.
-  it.effect.each(["pull", "read-tree"] as const)(
+  it.effect.each(["pull", "checkout"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
     (subcommand) =>
       Effect.gen(function* () {
@@ -2128,7 +2150,7 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== subcommand) {
+            if (!ChildProcess.isStandardCommand(command) || !command.args.includes(subcommand)) {
               return handle;
             }
             yield* Deferred.succeed(checkoutStarted, undefined);
@@ -2173,7 +2195,7 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "read-tree") {
+            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("checkout")) {
               return handle;
             }
             yield* Deferred.succeed(moveStarted, undefined);
