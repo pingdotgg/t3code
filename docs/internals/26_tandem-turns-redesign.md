@@ -411,9 +411,18 @@ Nothing is sent until the Mac has heard all the call left, as a word that came l
 command. Apple's recognizer has no sign of its own for that: `volatileRange` only follows the audio it
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
-given 3 seconds past that and had nothing to say. It is never asked to finish: after
-`SpeechAnalyzer.finalize(through:)` in a pause, a sentence that began within half a second was often
-lost or garbled (Apple's recognizer on macOS 26, eight pairs of recorded sentences).
+given 3 seconds past that and had nothing to say. It is not asked to finish while it
+catches up.
+
+**In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
+(`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
+64 pairs of synthesized sentences on macOS 26. Its own final words take one to two seconds more, and the
+words before that can be wrong ("pay invoice $2250" for "$250"). So in the live session the next audio
+goes to a new recognizer, and the old one finishes its own (`SpeechRelay`): final words in 0.1 s, none
+of the 64 damaged. A recognizer starts with its first audio, as one that never got any never ends.
+The new one waits for a sound above the hiss of a silent room and gets the half second before it: with
+faint hiss alone it heard "Yeah." in 29 of 32 pairs, and waiting for the level that tells a voice lost
+quiet speech. Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
 
 **Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
 the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio
