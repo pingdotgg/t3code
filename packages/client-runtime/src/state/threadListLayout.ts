@@ -250,13 +250,15 @@ export function routesAfterThreadRemoval<
     target.threadId !== thread.threadId
   )
     return null;
+  const deletedWithParent = (lineage: RemovalTarget["lineage"]) =>
+    lineage.sideChat === true || lineage.relationshipToParent === "subagent";
   // Archived ancestors missing from the list may still be named in a mounted owner's tasks.
   const cachedDescendants = () => {
     // A provider can report a child before its parent has a task record.
     const children = new Map<ThreadId, ThreadId[]>();
     for (const { id, lineage } of lookup(thread.threadId)?.environmentThreads?.() ?? []) {
       const parent = lineage.parentThreadId;
-      if (!parent || (!lineage.sideChat && lineage.relationshipToParent !== "subagent")) continue;
+      if (!parent || !deletedWithParent(lineage)) continue;
       const siblings = children.get(parent);
       if (siblings) siblings.push(id);
       else children.set(parent, [id]);
@@ -311,7 +313,7 @@ export function routesAfterThreadRemoval<
             isOrchestrationV2WorkActive(task.status),
         );
       }
-      if (lineage.relationshipToParent !== "subagent" && !lineage.sideChat) return false;
+      if (!deletedWithParent(lineage)) return false;
       current = lineage.parentThreadId;
     }
     return true;
@@ -344,6 +346,8 @@ export function routesAfterThreadRemoval<
       } else if (
         name.startsWith("Thread") ||
         name.startsWith("Git") ||
+        name === "LinkedThread" ||
+        name === "LinkedThreadFullscreen" ||
         name === "HtmlRender" ||
         name === "NativeChildWork"
       ) {

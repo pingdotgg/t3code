@@ -103,6 +103,8 @@ it("leaves the removed thread and its pages without losing independent forks", (
     "GitOverview",
     "HtmlRender",
     "NativeChildWork",
+    "LinkedThread",
+    "LinkedThreadFullscreen",
     "McpApp",
   ].map((name) => ({ name, params: parent.params }));
   const forkApps = ["McpApp", "ThreadMcpApp"].map((name) => ({
@@ -154,6 +156,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const shell = Atom.family((id: ThreadId) => Atom.make(rows.find((row) => row.id === id) ?? null));
   const threads = Atom.make(rows.map((row) => ({ ...row, creationSource: "mobile" as const })));
   const owner = Atom.make(side);
+  const origin = Atom.make<"app_owned" | "provider_native">("provider_native");
   const detail = Atom.family((id: ThreadId) =>
     Atom.make((get) => ({
       projection: {
@@ -161,7 +164,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
         subagents: [
           {
             threadId: get(owner),
-            origin: "app_owned",
+            origin: get(origin),
             childThreadId: missing,
             status: "running",
           } as const,
@@ -182,6 +185,8 @@ it("leaves the removed thread and its pages without losing independent forks", (
     routesAfterThreadRemoval([child, inherited, parent], parent.params, "archive", lookup);
   expect(archive()).toEqual([child, inherited]);
   const release = registry.mount(detail(side));
+  expect(archive()).toEqual([]);
+  registry.set(origin, "app_owned");
   expect(archive()).toEqual([child, inherited]);
   const remove = () =>
     routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);

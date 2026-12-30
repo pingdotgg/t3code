@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
+import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -34,7 +35,6 @@ import { useNowAfter } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useThreadListActions } from "../home/useThreadListActions";
-import { useCanShareWithGuest } from "./useCanShareWithGuest";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -81,7 +81,9 @@ export function ThreadHeader(props: {
   const triage = useThreadListActions();
   const navigation = useNavigation();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canShare = useCanShareWithGuest(environmentId);
+  const sharePermitted = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId),
+  );
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
@@ -226,7 +228,10 @@ export function ThreadHeader(props: {
         onPress: () => triage.confirmDeleteThread(thread, () => leave("delete")),
       },
     } satisfies Record<ThreadTitleRowAction, object>;
-    const permitted = { operate: canOperate, share: canShare };
+    const permitted = {
+      operate: canOperate,
+      share: canShareWithGuest(sharePermitted, serverConfig),
+    };
     for (const id of threadTitleRowActions(
       thread,
       serverConfig.environment.capabilities,
