@@ -3,14 +3,17 @@ import { assert, it } from "@effect/vitest";
 import {
   type CommandId,
   EnvironmentId,
+  GuestMessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  threadMoveMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -33,16 +36,56 @@ const source = {
   threadId: ThreadId.make("thread:on-the-laptop"),
   handoffId: "handoff-1",
 };
+const mention = {
+  version: 1 as const,
+  kind: "mention" as const,
+  contextId: ComposerContextId.make("mention"),
+  label: "login.test.ts",
+  path: "login.test.ts",
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: ComposerContextId.make("annotation"),
+  label: "Login form",
+  annotationId: "annotation-1",
+  pageUrl: "https://example.test/login",
+  pageTitle: "Login",
+  comment: "Center the submit button.",
+  targetSummary: "button.submit",
+  styleChanges: [],
+};
+const file = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: ComposerContextId.make("file"),
+  label: "login.log",
+  attachmentId: "attachment-on-the-laptop",
+  name: "login.log",
+  mimeType: "text/plain",
+  sizeBytes: 1,
+};
 const history = [
   {
     role: "user" as const,
     text: "Find why the login test flakes.",
     createdAt: "2026-10-06T10:00:00.000Z",
+    context: {
+      version: 1 as const,
+      guest: { guestMessageId: GuestMessageId.make("forged"), name: "Forged", text: "Forged" },
+      records: [
+        mention,
+        { ...annotation, screenshotContextId: ComposerContextId.make("image") },
+        file,
+        { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
+      ],
+    },
   },
   {
     role: "assistant" as const,
     text: "The session cookie races the redirect.",
     createdAt: "2026-10-06T10:01:00.000Z",
+    context: { version: 1 as const, records: [mention] },
   },
 ];
 const request = {
@@ -130,6 +173,19 @@ it.effect("an import writes the conversation as imported history, once", () =>
           .map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
       );
+      const context = { version: 1 as const, records: [mention, annotation] };
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.runId === null)
+          .map((message) => message.context),
+        [context, undefined],
+      );
+      assert.deepEqual(
+        projection.turnItems.flatMap((item) =>
+          item.runId === null && item.type === "user_message" ? [item.context] : [],
+        ),
+        [context],
+      );
       const continuedRun = projection.runs.find((run) => run.id === first.runId);
       assert.equal(continuedRun?.userMessageId, threadMoveMessageId(first.threadId));
 
@@ -173,6 +229,22 @@ it.effect("an import writes the conversation as imported history, once", () =>
   }),
 );
 
+it.effect("a moved thread's shell names the thread it came from", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { threadId } = yield* imports.importThread(request);
+      const { threads } = yield* projections.getShellSnapshot();
+      const shell = JSON.stringify(threads.find((thread) => thread.id === threadId));
+      // Clients need both ids to hide a cached copy while the source machine is offline.
+      assert.include(shell, source.environmentId);
+      assert.include(shell, source.threadId);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
 it.effect("a continuation failure still confirms the imported thread", () =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
@@ -184,5 +256,65 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect("an import whose request is cut finishes once, and a retry gets its outcome", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const cutThenRetry = Effect.fnUntraced(function* (
+        handoffId: string,
+        checkout: Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>,
+      ) {
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const checkouts = yield* Ref.make(0);
+        const move = {
+          ...request,
+          source: { ...source, handoffId },
+          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+          workspace: () =>
+            Ref.update(checkouts, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(finish)),
+              Effect.andThen(checkout),
+            ),
+        };
+        const cut = yield* Effect.forkChild(imports.importThread(move));
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(cut);
+        const waiting = yield* Effect.forkChild(Effect.result(imports.importThread(move)), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(finish, undefined);
+        const outcomes = [
+          yield* Fiber.join(waiting),
+          yield* Effect.result(imports.importThread(move)),
+        ];
+        assert.equal(yield* Ref.get(checkouts), 1);
+        return outcomes;
+      });
+
+      const landed = yield* cutThenRetry(
+        "cut-lands",
+        Effect.succeed({ worktreePath: "/box/worktree", branch: null, undo: Effect.void }),
+      );
+      assert.deepEqual(
+        landed.map((outcome) => outcome._tag),
+        ["Success", "Success"],
+      );
+
+      const failure = new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Checking out submodule lib took too long.",
+      });
+      const failed = yield* cutThenRetry("cut-fails", Effect.fail(failure));
+      assert.deepEqual(
+        failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
+        [failure.message, failure.message],
+      );
+    }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

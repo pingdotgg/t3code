@@ -1,81 +1,34 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { mSource, msg, plural, part as gtPart } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
-import {
-  isLoopbackHostname,
-  type ServerClientSessionRecord,
-  type ServerPairingLinkRecord,
-} from "~/environments/primary";
-import {
-  type AdvertisedEndpoint,
-  type AuthClientMetadata,
-  type AuthClientSession,
-  type AuthGrantScope,
-  type AuthPairingLink,
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type DesktopBridge,
-  type DesktopServerExposureState,
-  type DesktopSshEnvironmentTarget,
-  type DesktopUpdateState,
-  type DesktopWslState,
-  type EnvironmentId,
-  type ServerAuthPolicy,
-  type ServerDirectEndpoint,
-} from "@t3tools/contracts";
+import type { AuthClientMetadata, ServerAuthPolicy } from "@t3tools/contracts/auth";
+import type {
+  DesktopBridge,
+  DesktopServerExposureState,
+  DesktopSshEnvironmentTarget,
+  DesktopUpdateState,
+  DesktopWslState,
+} from "@t3tools/contracts/ipc";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   getDesktopUpdateDownloadedVersion,
   resolveDesktopUpdateButtonAction,
 } from "../desktopUpdate.logic";
 
-/** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
-export function togglePairingScopeSelection(
-  current: ReadonlyArray<AuthGrantScope>,
-  scope: AuthGrantScope,
-  checked: boolean,
-): ReadonlyArray<AuthGrantScope> {
-  const without = (scopes: ReadonlyArray<AuthGrantScope>) =>
-    scopes.filter((currentScope) => currentScope !== scope);
-  if (!checked) {
-    return scope === AuthTerminalReadScope
-      ? without(current).filter((currentScope) => currentScope !== AuthTerminalOperateScope)
-      : without(current);
-  }
-  const next = [...without(current), scope];
-  return scope === AuthTerminalOperateScope && !next.includes(AuthTerminalReadScope)
-    ? [...next, AuthTerminalReadScope]
-    : next;
-}
-
-export function canRevokeOtherClients(
-  clientSessions: ReadonlyArray<{ readonly current: boolean }> | null,
-): boolean {
-  return clientSessions === null || clientSessions.some((session) => !session.current);
-}
-
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
 
-/** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
-export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
-  return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
-}
-
-/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
- * means unchecked. */
-export function missingTailscaleEndpointDescription(
+/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; a missing
+ * endpoint then means unchecked, not unavailable. */
+export function isTailscaleDetectionSkipped(
   state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
-  resolve: MessageResolver = mSource,
-): string {
-  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
-    ? resolve(msg("Turn on Network access to detect Tailscale."))
-    : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
+): boolean {
+  return state !== null && state.mode !== "network-accessible" && !state.tailscaleServeEnabled;
 }
 
 export function resolveTailscaleServeBaseUrl(
@@ -132,30 +85,12 @@ export function resolveLocalVersionStatusLabel(
       ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
       : resolve(msg("Update available"));
   }
+  if (state.status === "error") {
+    return state.errorContext === "check"
+      ? resolve(msg("Could not check for updates"))
+      : resolve(msg("Update failed"));
+  }
   return resolve(msg("Up to date"));
-}
-
-export type QrEndpointOption = {
-  readonly id: string;
-  /** Unique for VPN addresses, shared by type otherwise; used only to match the saved default. */
-  readonly preferenceKey: string;
-  readonly qrShareable: boolean;
-};
-
-export function selectQrEndpointOption<T extends QrEndpointOption>(
-  options: ReadonlyArray<T>,
-  selectedId: string | null,
-  defaultPreferenceKey: string | null,
-): T | null {
-  return (
-    (selectedId !== null ? options.find((option) => option.id === selectedId) : undefined) ??
-    (defaultPreferenceKey !== null
-      ? options.find((option) => option.preferenceKey === defaultPreferenceKey)
-      : undefined) ??
-    options.find((option) => option.qrShareable) ??
-    options[0] ??
-    null
-  );
 }
 
 export async function applyWslEnableSelection(input: {
@@ -319,99 +254,6 @@ export function formatDesktopSshConnectionError(
   return withoutTaggedErrorPrefix.trim() || fallback;
 }
 
-export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRecord>) {
-  return [...links].toSorted(
-    (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
-  );
-}
-
-export function summarizeAuthorizedClients(
-  sessions: ReadonlyArray<ServerClientSessionRecord>,
-  links: ReadonlyArray<ServerPairingLinkRecord>,
-  resolve: MessageResolver = mSource,
-): string {
-  const parts = [
-    resolve(
-      msg`${plural(
-        { count: sessions.length },
-        {
-          one: gtPart`${{ count: sessions.length }} client`,
-          other: gtPart`${{ count: sessions.length }} clients`,
-        },
-      )}`,
-    ),
-    links.length > 0
-      ? resolve(
-          msg`${plural(
-            { count: links.length },
-            {
-              one: gtPart`${{ count: links.length }} pairing link`,
-              other: gtPart`${{ count: links.length }} pairing links`,
-            },
-          )}`,
-        )
-      : null,
-  ];
-  return parts.filter((part): part is string => part !== null).join(" · ");
-}
-
-export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSessionRecord>) {
-  return [...sessions].toSorted((left, right) => {
-    if (left.current !== right.current) {
-      return left.current ? -1 : 1;
-    }
-    if (left.connected !== right.connected) {
-      return left.connected ? -1 : 1;
-    }
-    return new Date(right.issuedAt).getTime() - new Date(left.issuedAt).getTime();
-  });
-}
-
-export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): ServerPairingLinkRecord {
-  return {
-    ...pairingLink,
-    scopes: pairingLink.permissions ?? pairingLink.scopes,
-    createdAt: DateTime.formatIso(pairingLink.createdAt),
-    expiresAt: DateTime.formatIso(pairingLink.expiresAt),
-  };
-}
-
-export function toDesktopClientSessionRecord(
-  clientSession: AuthClientSession,
-): ServerClientSessionRecord {
-  return {
-    ...clientSession,
-    scopes: clientSession.permissions ?? clientSession.scopes,
-    issuedAt: DateTime.formatIso(clientSession.issuedAt),
-    expiresAt: DateTime.formatIso(clientSession.expiresAt),
-    lastConnectedAt:
-      clientSession.lastConnectedAt === null
-        ? null
-        : DateTime.formatIso(clientSession.lastConnectedAt),
-  };
-}
-
-export function selectPairingEndpoint(
-  endpoints: ReadonlyArray<AdvertisedEndpoint>,
-  defaultEndpointKey?: string | null,
-): AdvertisedEndpoint | null {
-  const availableEndpoints = endpoints.filter((endpoint) => endpoint.status !== "unavailable");
-  if (defaultEndpointKey) {
-    const selectedEndpoint = availableEndpoints.find(
-      (endpoint) => endpointDefaultPreferenceKey(endpoint) === defaultEndpointKey,
-    );
-    if (selectedEndpoint) {
-      return selectedEndpoint;
-    }
-  }
-  return (
-    availableEndpoints.find((endpoint) => endpoint.isDefault) ??
-    availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
-    availableEndpoints.find((endpoint) => endpoint.compatibility.hostedHttpsApp === "compatible") ??
-    null
-  );
-}
-
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
@@ -419,122 +261,6 @@ export function isServerNetworkAccessible(input: {
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
   return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
-}
-
-export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
-  return endpoint.id.startsWith("tailscale-magicdns:");
-}
-
-export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
-  if (endpoint.id.startsWith("desktop-loopback:")) {
-    return "desktop-core:loopback:http";
-  }
-  if (endpoint.id.startsWith("desktop-lan:")) {
-    return "desktop-core:lan:http";
-  }
-  if (endpoint.id.startsWith("tailscale-ip:")) {
-    return "tailscale:ip:http";
-  }
-  if (endpoint.id.startsWith("vpn-ip:")) {
-    return endpoint.id;
-  }
-  if (isTailscaleHttpsEndpoint(endpoint)) {
-    return "tailscale:magicdns:https";
-  }
-
-  let scheme = "unknown";
-  try {
-    scheme = new URL(endpoint.httpBaseUrl).protocol.replace(/:$/u, "");
-  } catch {}
-
-  return `${endpoint.provider.id}:${endpoint.reachability}:${scheme}:${endpoint.label}`;
-}
-
-export function resolveAdvertisedEndpointPairingUrl(
-  endpoint: AdvertisedEndpoint,
-  credential: string,
-): string {
-  if (endpoint.compatibility.hostedHttpsApp === "compatible") {
-    return (
-      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
-    );
-  }
-  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
-}
-
-export function resolveCurrentOriginPairingUrl(
-  credential: string,
-  currentHref: string = window.location.href,
-): string | null {
-  const url = new URL("/pair", currentHref);
-  // The packaged desktop window loads from t3code://app, which no other device can open.
-  if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
-    return null;
-  }
-  // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
-  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return null;
-  return setPairingTokenOnUrl(url, credential).toString();
-}
-
-export function isHostedAppPairingUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.pathname === "/pair" && url.searchParams.has("host");
-  } catch {
-    return false;
-  }
-}
-
-export function endpointShareHint(
-  endpoint: AdvertisedEndpoint,
-  url: string,
-  resolve: MessageResolver = mSource,
-): string {
-  if (isHostedAppPairingUrl(url)) {
-    return resolve(msg("Opens the hosted app, no install needed"));
-  }
-  switch (endpoint.reachability) {
-    case "lan":
-      return resolve(msg("Devices on the same network"));
-    case "private-network":
-      return resolve(msg("Devices on your private network"));
-    case "public":
-      return resolve(msg("Reachable from anywhere"));
-    case "loopback":
-      return resolve(msg("Clients on this machine"));
-  }
-}
-
-/** An explicit choice while it is listed, else the primary, else a connected environment. */
-export function resolveAccessEnvironmentId(input: {
-  readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly environments: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly connected: boolean;
-  }>;
-  readonly selected: EnvironmentId | null;
-}): EnvironmentId | null {
-  const isListed = (environmentId: EnvironmentId | null) =>
-    input.environments.some((environment) => environment.environmentId === environmentId);
-  if (isListed(input.selected)) return input.selected;
-  if (isListed(input.primaryEnvironmentId)) return input.primaryEnvironmentId;
-  return (
-    (input.environments.find((environment) => environment.connected) ?? input.environments[0])
-      ?.environmentId ?? null
-  );
-}
-
-/** A short name for a T3 Connect device: its label, or what it runs on. */
-export function connectDeviceName(
-  {
-    client,
-  }: {
-    readonly client?: AuthClientMetadata | undefined;
-  },
-  resolve: MessageResolver = mSource,
-): string {
-  return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
 }
 
 /** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */

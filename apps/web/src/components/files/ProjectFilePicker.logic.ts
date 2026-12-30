@@ -1,4 +1,5 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
@@ -15,6 +16,7 @@ const ASCII = /^[\x00-\x7f]*$/;
 const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
 
 function foldCharacter(char: string) {
+  if (char.length === 1 && char <= "\x7f") return char;
   return char.normalize("NFD").replace(COMBINING_ACCENTS, "").replace("ς", "σ");
 }
 
@@ -37,16 +39,13 @@ function composedCharacters(text: string): string[] {
   return chars;
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-// A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
+// A bold part is shaped alone, so a highlight inside 👍🏽, किताबें, or ශ්‍රී takes the whole cluster.
 function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
-  const segments = graphemes.segment(value);
   const whole: number[] = [];
   for (const [start, end] of groupMatchRanges(indices)) {
-    const last = segments.containing(end - 1)!;
-    const from = Math.max(segments.containing(start)!.index, (whole.at(-1) ?? -1) + 1);
-    for (let i = from; i < last.index + last.segment.length; i += 1) whole.push(i);
+    const from = Math.max(graphemeBounds(value, start).start, (whole.at(-1) ?? -1) + 1);
+    const to = graphemeBounds(value, end - 1).end;
+    for (let i = from; i < to; i += 1) whole.push(i);
   }
   return whole;
 }

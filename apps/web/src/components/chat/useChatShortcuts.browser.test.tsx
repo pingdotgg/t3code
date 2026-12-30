@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type KeybindingCommand,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -24,6 +19,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { FindBar } from "../FindBar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -91,6 +87,7 @@ function Chat(props: {
   queued?: string[];
   contextReads?: string[];
   copied?: string[];
+  previewFocus?: boolean;
 }) {
   useChatShortcuts({
     enabled: !props.disabled,
@@ -115,6 +112,7 @@ function Chat(props: {
         (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
       return {
         ...shortcutContext,
+        previewFocus: props.previewFocus ?? shortcutContext.previewFocus,
         editableFocus: isEditableFocused(target),
         composerFocus: composer,
         composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
@@ -173,6 +171,15 @@ it("still types other letters into the composer while the launcher is open", asy
 
   expect(composerKeys).toEqual(["a"]);
   expect(received).toEqual([]);
+});
+
+it("does not hijack typing into the composer while the preview panel has focus", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} previewFocus />, options);
+
+  await userEvent.keyboard("a");
+
+  expect(composerKeys).toEqual([]);
 });
 
 it("reads no context for a key bound only to commands it does not run", async () => {
@@ -622,7 +629,32 @@ it("runs a custom Cmd+E binding in the composer when Find is closed", async () =
   expect(finds).toEqual(["main"]);
 });
 
+it("runs a custom Cmd+E binding while conversation text is selected", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const scriptsRan: string[] = [];
+  const scriptKeybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+e", command: "script.dev.run" },
+  ]);
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} scriptKeybindings={scriptKeybindings} scriptsRan={scriptsRan} />
+      <div data-thread-find-key="env-1:thread-1">
+        <p>clamp</p>
+      </div>
+    </>,
+    options,
+  );
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run"]);
+
+  await userEvent.dblClick(screen.getByText("clamp"));
+  expect(document.getSelection()?.toString()).toBe("clamp");
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run", "script.dev.run"]);
+});
+
 it("steps an open find before the branch picker even after focus leaves the input", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using screen = await render(
@@ -651,6 +683,61 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   await screen.rerender(<ChatWithFindBar closed branchOpens={branchOpens} steps={steps} />);
   await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
   expect(branchOpens).toEqual(["open"]);
+});
+
+it("leaves Mod+G and Mod+Shift+G to a focused find bar or code search panel", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const branchOpens: string[] = [];
+  const threadSteps: number[] = [];
+  const barSteps: boolean[] = [];
+  const panelKeys: string[] = [];
+  // Like the code editor, whose panel is inside its shadow root.
+  const mountSearchPanel = (host: HTMLDivElement | null) => {
+    if (!host || host.shadowRoot) return;
+    const panel = document.createElement("div");
+    panel.dataset.searchPanel = "";
+    panel.innerHTML = '<input aria-label="Find in code" /><button>Match case</button>';
+    panel.addEventListener("keydown", (event) => panelKeys.push(event.key));
+    host.attachShadow({ mode: "open" }).append(panel);
+  };
+  const view = (closed: boolean) => (
+    <>
+      <ChatWithFindBar closed={closed} branchOpens={branchOpens} steps={threadSteps} />
+      <FindBar
+        label="Find in page"
+        query="needle"
+        countLabel="1/3"
+        noResults={false}
+        navigationDisabled={false}
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onStep={(forward) => barSteps.push(forward)}
+        onClose={() => {}}
+      />
+      <div ref={mountSearchPanel} />
+    </>
+  );
+  await using screen = await render(view(true), options);
+  for (const closed of [true, false]) {
+    await screen.rerender(view(closed));
+    barSteps.length = 0;
+    await userEvent.click(screen.getByRole("searchbox", { name: "Find in page" }));
+    await userEvent.keyboard("{Control>}g{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+    expect(barSteps).toEqual([true, false]);
+
+    for (const control of [
+      screen.getByRole("textbox", { name: "Find in code" }),
+      screen.getByRole("button", { name: "Match case" }),
+    ]) {
+      panelKeys.length = 0;
+      await userEvent.click(control);
+      await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+      expect(panelKeys).toContain("G");
+    }
+  }
+  expect(threadSteps).toEqual([]);
+  expect(branchOpens).toEqual([]);
 });
 
 // The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
@@ -692,4 +779,37 @@ it("stops the run on bare Escape from an empty ProseMirror composer", async () =
   expect(stops).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(stops).toEqual(["main"]);
+});
+
+it("does not type an IME processing key into the composer before composition starts", async () => {
+  const composerKeys: string[] = [];
+  await using _screen = await render(<Chat composerKeys={composerKeys} />, options);
+  const key = new KeyboardEvent("keydown", {
+    key: "a",
+    code: "KeyA",
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(key);
+  expect(key.defaultPrevented).toBe(false);
+  expect(composerKeys).toEqual([]);
+});
+
+it("keeps Space out of the composer while a video is fullscreen", async () => {
+  const composerKeys: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <video controls aria-label="clip" />
+    </>,
+    options,
+  );
+  const video = screen.getByLabelText("clip").element();
+  using _fullscreen = vi.spyOn(document, "fullscreenElement", "get").mockReturnValue(video);
+
+  await userEvent.keyboard(" ");
+
+  expect(document.activeElement).toBe(document.body);
+  expect(composerKeys).toEqual([]);
 });

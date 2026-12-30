@@ -1,12 +1,10 @@
-import {
-  CommandId,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadFamily,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -64,6 +62,15 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
+/** `stored` with the entries `current` already holds: storage decodes new objects on every read. */
+function reuseEntries(current: PendingThreadTriages, stored: PendingThreadTriages) {
+  const held = new Map(current.map((entry) => [entry.commandId, entry]));
+  return stored.map((entry) => {
+    const same = held.get(entry.commandId);
+    return same !== undefined && same.attempted === entry.attempted ? same : entry;
+  });
+}
+
 /** The queued action as seen before the server took it; the thread itself when it cannot apply. */
 const applyQueuedTriage = (
   thread: OrchestrationV2ThreadShell,
@@ -87,7 +94,10 @@ export function applyQueuedTriages(
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      if (entry === undefined) return thread;
+      return ThreadShellUpdates.applyOnce(entry, thread, (row) =>
+        applyQueuedTriage(row, entry.action, entry.queuedAt),
+      );
     }),
   };
 }
@@ -124,7 +134,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     store.update(change).pipe(
       Effect.tap((stored) =>
         SubscriptionRef.update(entries, (current) =>
-          sameEntries(current, stored) ? current : stored,
+          sameEntries(current, stored) ? current : reuseEntries(current, stored),
         ),
       ),
       order.withPermit,
@@ -198,6 +208,22 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
             applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
           ) {
+            let present = false;
+            yield* update((currentStored) => {
+              const target = currentStored.find(
+                (candidate) => candidate.commandId === entry.commandId,
+              );
+              if (target === undefined) return currentStored;
+              present = true;
+              return target.attempted === true
+                ? currentStored
+                : currentStored.map((candidate) =>
+                    candidate.commandId === entry.commandId
+                      ? { ...candidate, attempted: true }
+                      : candidate,
+                  );
+            });
+            if (!present) return "skip" as const;
             const sent = yield* Effect.exit(input.send(entry));
             if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
           }
@@ -298,6 +324,12 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               action,
               queuedAt,
               seen: seenState(thread),
+              attempted: current.some(
+                (entry) =>
+                  sameThread(entry) &&
+                  entry.action.type === action.type &&
+                  entry.attempted !== false,
+              ),
             },
           ];
     });
@@ -346,10 +378,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   });
 
   /**
-   * Undo of a queued change removes it from storage first, so a replay that has not reached it
-   * skips it; storage decides, so the change removed is the one stored now, also by another tab.
-   * Offline that is the whole undo, reported as `cancelledOnDevice`. While the shell is
-   * synchronized the environment is asked too, after any send already in its lane.
+   * Removes matching queued changes from storage first so replay skips them; offline, a change
+   * never attempted on the wire returns `cancelledOnDevice`. Once attempted or while live, the
+   * server is asked too (after any send already in the thread's lane).
    */
   const cancelQueued = Effect.fn("ThreadTriageOutbox.cancelQueued")(function* <
     A extends { readonly sequence: number },
@@ -361,25 +392,29 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     send: Effect.Effect<A, E, R>,
   ) {
     const live = (yield* shellState(thread.environmentId)).status === "live";
+    const isTarget = (entry: PendingThreadTriage) =>
+      entry.environmentId === thread.environmentId &&
+      entry.threadId === thread.threadId &&
+      entry.action.type === cancels;
     let removed = false;
+    let attempted = false;
     yield* update((stored) => {
-      const kept = stored.filter(
-        (entry) =>
-          entry.environmentId !== thread.environmentId ||
-          entry.threadId !== thread.threadId ||
-          entry.action.type !== cancels,
-      );
-      removed = kept.length !== stored.length;
-      return removed ? kept : stored;
+      const matching = stored.filter(isTarget);
+      if (matching.length === 0) return stored;
+      removed = true;
+      attempted = matching.some((entry) => entry.attempted !== false);
+      return stored.filter((entry) => !isTarget(entry));
     });
-    if (removed && !live) return CANCELLED_ON_DEVICE;
+    const cancelledOnDevice = removed && !attempted;
+    if (cancelledOnDevice && !live) return CANCELLED_ON_DEVICE;
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
     return yield* send.pipe(
       Effect.tap(() => forget(priorCommandId)),
-      // The connection dropped before the shell noticed, so nothing was sent.
+      // Only a never-sent entry can be treated as cancelled when the send cannot reach the server.
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
-        (unavailable) => (removed ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable)),
+        (unavailable) =>
+          cancelledOnDevice ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable),
       ),
     );
   });
