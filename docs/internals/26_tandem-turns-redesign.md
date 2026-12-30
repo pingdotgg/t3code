@@ -264,10 +264,11 @@ before the handler):
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A yes on tentative words waits** until those words settle, and is dropped if they change. An
   instruction rests on everything the model had read, and while the user goes on it also waits for
-  the model to read on, so it is approved as it ended. Stop calls off whatever still waits. When
-  Tandem falls asleep or loses its model, no more words come, so what has settled counts then and the
-  rest never does. The same goes for words whose end was lost, as in a helper crash, once
-  something else is said.
+  the model to read on, so it is approved as it ended. Stop calls off whatever still waits.
+  Words said before Stop are done with on either path, also the last ones, which speech recognition
+  brings after it. When Tandem falls asleep or loses its model, no more words come, so what has
+  settled counts then and the rest never does. The same goes for words whose end was lost, as in a
+  helper crash, once something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
   from the fallback, by when the words were spoken, not when they arrived.
 

@@ -144,12 +144,12 @@ export const make = Effect.gen(function* () {
   /** When the utterance being said began. */
   const speech = yield* Ref.make({ id: "", startedAt: 0 });
   /** The newest version taken of each utterance, by who counted it. */
-  const versions = yield* Ref.make<
-    ReadonlyArray<{ readonly key: string; readonly rev: number; readonly final: boolean }>
-  >([]);
+  const versions = yield* Ref.make<ReadonlyArray<TandemReading.Version>>([]);
   /** The last change worth a decision. */
   const worth = yield* Ref.make({ id: "", rev: 0 });
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
+  /** When Stop came, and how many words were said before it. */
+  const stopped = yield* Ref.make({ at: -Infinity, words: 0 });
   /** Stop came after the fallback was last asked. */
   const calledOff = yield* Ref.make(false);
   /** The same three for the cluster call: its undecided words, and each version it can decide on. */
@@ -204,6 +204,7 @@ export const make = Effect.gen(function* () {
     const words = yield* Ref.get(transcript);
     const heard = TandemTranscript.heardOf(words, startedAt);
     const decided = yield* Ref.get(decidedTo);
+    const calledOffTo = (yield* Ref.get(stopped)).words;
     const callId = yield* call.live;
     const count = TandemTranscript.wordCount(words);
     yield* Ref.set(calledOff, false);
@@ -225,6 +226,7 @@ export const make = Effect.gen(function* () {
           words,
           now,
           (index, source) =>
+            index < calledOffTo ||
             (index < decided && !source.startsWith("typed:")) ||
             (callId !== undefined && source.startsWith(`${callId}:`)),
         ),
@@ -546,22 +548,8 @@ export const make = Effect.gen(function* () {
     event: (event) => onCall(event),
   });
 
-  /** The helper sends a version again until it is told of its arrival, by then perhaps an old one. */
-  const isOld = (words: Words, path: TandemBoard["path"]) => {
-    const rev = words.call?.rev ?? words.rev;
-    if (rev === undefined) return Effect.succeed(false);
-    const key = `${words.call?.callId ?? "mac"} ${words.id}`;
-    return Ref.modify(versions, (all) => {
-      const last = all.find((one) => one.key === key);
-      if (last !== undefined && (rev < last.rev || (rev === last.rev && last.final))) {
-        return [true, all];
-      }
-      // The pill's thread sorts out the versions it is given itself.
-      if (path === "thread") return [false, all];
-      const others = all.filter((one) => one !== last);
-      return [false, [...others.slice(-50), { key, rev, final: words.final }]];
-    });
-  };
+  const isOld = (words: Words, path: TandemBoard["path"]) =>
+    Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
     const { board } = yield* SubscriptionRef.get(state);
@@ -591,6 +579,12 @@ export const make = Effect.gen(function* () {
       settled: byCall?.settled,
     });
     yield* Ref.set(transcript, heard.transcript);
+    // Speech recognition runs behind, so these can be the last words before Stop.
+    const late = !words.typed && at - (words.quietMs ?? 0) < (yield* Ref.get(stopped)).at;
+    if (late) {
+      const count = TandemTranscript.wordCount(heard.transcript);
+      yield* Ref.update(stopped, (stop) => ({ ...stop, words: count }));
+    }
     const from = heard.changedFrom;
     if (from !== null) {
       yield* Ref.update(decisions, (all) =>
@@ -608,6 +602,7 @@ export const make = Effect.gen(function* () {
       yield* Ref.update(callWords, (all) => all.map((one) => TandemReading.without(one, lost)));
     }
     const asks =
+      !late &&
       from !== null &&
       (words.typed || !TandemRelevance.skips(lastTold, { ...said, fresh: heard.fresh }));
     if (byCall !== undefined) {
@@ -633,6 +628,7 @@ export const make = Effect.gen(function* () {
             : waiting,
       );
       yield* call.heard(byCall.rev, needed);
+      if (late) yield* call.stop;
     } else {
       if (asks) yield* Ref.set(worth, { id: words.id, rev: heard.transcript.rev });
       yield* Ref.update(unread, (waiting) => (asks || waiting?.id === words.id ? words : waiting));
@@ -924,10 +920,13 @@ export const make = Effect.gen(function* () {
       yield* call.stop;
       yield* Ref.set(calledOff, true);
       yield* Ref.set(undecided, undefined);
+      yield* Ref.set(unread, undefined);
+      yield* Ref.set(worth, { id: "", rev: 0 });
       yield* Ref.set(handed, []);
-      if ((yield* call.live) !== undefined) {
-        yield* Ref.set(decidedTo, TandemTranscript.wordCount(yield* Ref.get(transcript)));
-      }
+      yield* Ref.set(stopped, {
+        at: yield* Clock.currentTimeMillis,
+        words: TandemTranscript.wordCount(yield* Ref.get(transcript)),
+      });
       const working = yield* workingBubbles;
       yield* edit((now) =>
         working.reduce(

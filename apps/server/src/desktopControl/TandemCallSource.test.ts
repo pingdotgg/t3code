@@ -587,6 +587,38 @@ it.effect("acts on nothing said before Stop, on either path", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect.each(["call", "fallback"] as const)(
+  "what was said before Stop stays called off when it is heard after it: the %s",
+  (path) =>
+    Effect.gen(function* () {
+      const { session, call, reads, launched, joins, hears, decides } = yield* makeSession;
+      if (path === "call") yield* joins("c1");
+      const say = (rev: number, text: string, quietMs: number, utterance = 1) =>
+        path === "call"
+          ? hears("c1", rev, text, { utterance, quietMs })
+          : session.hear({
+              id: `u${utterance}`,
+              text,
+              typed: false,
+              final: quietMs > 500,
+              quietMs,
+            });
+      yield* TestClock.adjust("10 seconds");
+      yield* say(1, "send the notes to", 100);
+      yield* Queue.clear(reads);
+      yield* session.stop;
+      yield* TestClock.adjust("800 millis");
+      yield* say(2, "send the notes to Brian", 1000);
+      yield* none(reads);
+      if (path === "call") yield* decides("c1", "d1", 2, start("Send the notes to Brian"));
+      yield* TestClock.adjust("2 seconds");
+      yield* say(3, "what's the weather", 100, 2);
+      if (path === "call") yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+      assert.strictEqual(yield* Queue.take(reads), "send the notes to Brian||what's the weather");
+      yield* none(launched);
+    }).pipe(Effect.scoped),
+);
+
 const TEXTING = ThreadId.make("thread:Text Sam");
 const SEND_SAM = { action: "send", what: "Running late", to: "Sam" } as const;
 const ask = (what: string = SEND_SAM.what): TandemAction => ({

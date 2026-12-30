@@ -75,3 +75,36 @@ export const without = <A extends Basis>(one: A, from: number): A => ({
   ...one,
   changedFrom: leastOf(one.changedFrom, from),
 });
+
+export interface Version {
+  readonly key: string;
+  readonly rev: number;
+  readonly final: boolean;
+}
+
+/**
+ * Whether these words are an old version of their utterance, and the newest versions with them. The
+ * helper sends a version again until it is told of its arrival, by then perhaps an old one.
+ */
+export const takeVersion = (
+  all: ReadonlyArray<Version>,
+  words: {
+    readonly id: string;
+    readonly final: boolean;
+    readonly rev?: number | undefined;
+    readonly call?: { readonly callId: string; readonly rev: number } | undefined;
+  },
+  /** The pill's thread sorts out the versions it is given itself. */
+  toThread: boolean,
+): readonly [old: boolean, versions: ReadonlyArray<Version>] => {
+  const rev = words.call?.rev ?? words.rev;
+  if (rev === undefined) return [false, all];
+  const key = `${words.call?.callId ?? "mac"} ${words.id}`;
+  const last = all.find((one) => one.key === key);
+  if (last !== undefined && (rev < last.rev || (rev === last.rev && last.final))) {
+    return [true, all];
+  }
+  if (toThread) return [false, all];
+  const others = all.filter((one) => one !== last);
+  return [false, [...others.slice(-50), { key, rev, final: words.final }]];
+};
