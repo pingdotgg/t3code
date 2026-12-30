@@ -93,6 +93,14 @@ final class HybridModalScreen: HybridModalScreenSpec {
 }
 
 /// The controller UIKit presents, holding the Nitro content controller as its child.
+/// Whether a sheet, picker, alert or share sheet is on top. A route's own screen is not one: its
+/// route decides which shortcuts it takes. Nor is an active search bar, which UIKit also presents.
+@MainActor
+func isScreenCoveredByPresentation() -> Bool {
+  guard let top = topViewController(), top.presentingViewController != nil else { return false }
+  return !(top is ModalScreenController) && !(top is UISearchController)
+}
+
 private final class ModalScreenController: UIViewController, UIAdaptivePresentationControllerDelegate {
   private let content: UIViewController
   var presentation = "formSheet"

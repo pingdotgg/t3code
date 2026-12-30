@@ -39,9 +39,8 @@ import {
 
 const NO_THREAD = Atom.make(null);
 
-/** A sheet or modal route covers the thread under it. LinkedThread shows the thread it names. */
-const routeCoversThread = (name: string | null) =>
-  name !== null && name !== "LinkedThread" && isPresentedRoute(name);
+/** A sheet or modal route covers the screen under it. */
+const routeCoversScreen = (name: string | null) => name !== null && isPresentedRoute(name);
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -101,14 +100,19 @@ export function HardwareKeyboardCommandProvider() {
     }
     if (canGoBackInActiveStack()) commands.add("back");
     if (canToggleActiveSidebar()) commands.add("toggleSidebar");
-    if (canToggleActiveInspector()) commands.add("toggleInspector");
+    // Only the keys: the palette's own actions still run over a sheet.
+    const covered = routeCoversScreen(activeRoute.name);
+    if (canToggleActiveInspector() && !covered) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
       commands.add("agents");
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-      // Only the key: the palette's own copy action still runs over a sheet.
-      if (activeRoute.name !== "ThreadTerminal" && !routeCoversThread(activeRoute.name))
+      // LinkedThread is a sheet too, but the thread it shows is the one its route names.
+      if (
+        activeRoute.name !== "ThreadTerminal" &&
+        (!covered || activeRoute.name === "LinkedThread")
+      )
         commands.add("copyThreadReference");
     }
     return [...commands];

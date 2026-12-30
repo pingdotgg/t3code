@@ -1674,7 +1674,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       hardwareCommandCallback?.callAndForget("threadJumpRelease")
     }
 
-    private val COMMANDS_FOR_THE_SCREEN_UNDER_A_SHEET = setOf("copyThreadReference")
+    private val COMMANDS_FOR_THE_SCREEN_UNDER_A_SHEET = setOf("copyThreadReference", "toggleInspector")
 
     private val JUMP_MODIFIER_KEYS = setOf(
       KeyEvent.KEYCODE_CTRL_LEFT,

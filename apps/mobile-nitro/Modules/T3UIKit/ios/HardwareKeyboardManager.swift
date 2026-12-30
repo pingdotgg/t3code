@@ -78,8 +78,10 @@ public final class T3HardwareKeyboardManager {
     guard listener != nil, let command = sender as? UIKeyCommand,
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
-    // The key copies the thread on screen, which a sheet covers.
-    if id == "copyThreadReference", HybridT3UIKit.hasSheet { return false }
+    // Both act on the screen that a sheet, picker or alert covers.
+    if id == "copyThreadReference" || id == "toggleInspector", isScreenCoveredByPresentation() {
+      return false
+    }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,

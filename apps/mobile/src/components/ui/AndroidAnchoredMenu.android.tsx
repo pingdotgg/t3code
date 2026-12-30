@@ -11,7 +11,7 @@ import type {
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
-import { useWorkspaceCover } from "../../features/keyboard/hardwareKeyboardCommands";
+import { WorkspaceCover } from "../../features/keyboard/hardwareKeyboardCommands";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
@@ -238,9 +238,6 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           minHeight: 2 * menuItemHeight + 14 * scale,
         });
 
-  // The native popup's own window keeps hardware shortcuts away; this in-window one does not.
-  useWorkspaceCover(anchor?.keyboardWasVisible === true);
-
   const onPressItem = (action: MenuAction) => {
     if ((action.subactions?.length ?? 0) > 0) {
       setPath((current) => [...current, action]);
@@ -329,6 +326,8 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
+            {/* The native popup's own window keeps hardware shortcuts away; this one does not. */}
+            {anchor.keyboardWasVisible ? <WorkspaceCover /> : null}
             {local === null || !anchor.keyboardWasVisible ? null : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.
