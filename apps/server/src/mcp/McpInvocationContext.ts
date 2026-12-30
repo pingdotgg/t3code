@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2ThreadReference,
+  ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -81,7 +82,8 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
-/** A header because older peers reject unknown tool arguments. */
+/** Headers because older peers reject unknown tool arguments. */
+export const LAUNCH_GROUP_HEADER = "t3-launch-group";
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
 /**
@@ -161,6 +163,7 @@ export const withRuntimeModeCeiling = (
 export interface McpInvocationScope {
   /** HTTP requests can defer work until the server finishes writing the reply. */
   readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly launchGroup?: ThreadGroup | undefined;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;

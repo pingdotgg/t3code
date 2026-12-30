@@ -6,9 +6,10 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2Command,
+import {
+  sameThreadGroup,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
@@ -16,6 +17,7 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
@@ -563,7 +565,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {
       yield* threadGroupsOn;
-      const { threads, projection } = yield* readThread(input.threadId);
+      const { threads, projection, scope } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const current = projection.thread.group ?? null;
       if (input.action === "group" && !input.group) {
@@ -572,15 +574,40 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: "group requires `group` with an id and name.",
         });
       }
-      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
-      if (input.action === "group" && current !== null && current.id !== input.group?.id) {
+      if (input.action === "group" && scope.launchGroup && !sameThreadGroup(current, input.group)) {
+        // A retried launch can carry a different proposal after a lost reply. Only the original
+        // sender may reconcile it, and only while the worker still has its creation group.
+        const sender = scope.client?.senderThread;
+        const origin = projection.thread.launchedFrom;
+        const creation = yield* threads
+          .streamStoredEventsFrom({
+            threadId: projection.thread.id,
+            eventType: "thread.created",
+          })
+          .pipe(Stream.runHead, Effect.mapError(unavailable));
+        const event = Option.getOrUndefined(creation)?.event;
+        if (
+          !sender ||
+          sender.threadId !== origin?.threadId ||
+          sender.environmentId !== origin.environmentId ||
+          !sameThreadGroup(scope.launchGroup, input.group) ||
+          event?.type !== "thread.created" ||
+          !sameThreadGroup(event.payload.group, current)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The launched thread's group changed.",
+          });
+        }
+      } else if (input.action === "group" && current !== null && current.id !== input.group?.id) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
       const icon =
-        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+        input.group?.icon ??
+        (!scope.launchGroup && current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group

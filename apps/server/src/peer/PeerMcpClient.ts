@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -45,6 +45,7 @@ export class PeerMcpClient extends Context.Service<
       readonly tool: string;
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
+      readonly launchGroup?: ThreadGroup | undefined;
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -323,6 +324,13 @@ const make = Effect.gen(function* () {
           {
             ...limitHeader,
             ...senderHeader,
+            ...(input.launchGroup === undefined
+              ? {}
+              : {
+                  [McpInvocationContext.LAUNCH_GROUP_HEADER]: encodeURIComponent(
+                    JSON.stringify(input.launchGroup),
+                  ),
+                }),
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),

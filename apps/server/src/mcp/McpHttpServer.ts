@@ -40,7 +40,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -320,6 +320,16 @@ const withModeLimit = (
     : { ...invocation, client: { ...invocation.client, narrowedTo: limit.value } };
 };
 
+const decodeLaunchGroup = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadGroup));
+const launchGroupFromHeader = (header: string | undefined) => {
+  if (!header) return undefined;
+  try {
+    return Option.getOrUndefined(decodeLaunchGroup(decodeURIComponent(header)));
+  } catch {
+    return undefined;
+  }
+};
+
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
@@ -563,6 +573,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      launchGroup:
+        threadGroups && limited.client?.linked && limited.client.senderThread
+          ? launchGroupFromHeader(request.headers[McpInvocationContext.LAUNCH_GROUP_HEADER])
+          : undefined,
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]

@@ -1,3 +1,4 @@
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
@@ -37,6 +38,10 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
+export interface CallOptions {
+  readonly launchGroup?: ThreadGroup | undefined;
+  readonly questionCursor?: string | undefined;
+}
 
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
@@ -56,6 +61,7 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
+      options?: CallOptions,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
@@ -185,7 +191,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    questionCursor?: string,
+    options?: CallOptions,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -215,7 +221,8 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
-      questionCursor,
+      launchGroup: options?.launchGroup,
+      questionCursor: options?.questionCursor,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
@@ -266,7 +273,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      questionCursor,
+      { questionCursor },
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -283,11 +290,19 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
+  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params, options) => {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        options,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -295,10 +310,15 @@ const make = Effect.gen(function* () {
     > = tool.name === "t3_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
           Effect.flatMap((timeoutMs) =>
-            waitForThread(scope, environmentId, {
-              ...(params as OrchestratorMcpThreadWaitInput),
-              timeoutMs,
-            }),
+            waitForThread(
+              scope,
+              environmentId,
+              {
+                ...(params as OrchestratorMcpThreadWaitInput),
+                timeoutMs,
+              },
+              options?.questionCursor,
+            ),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined

@@ -69,11 +69,11 @@ type RemoteCheck<P> = (
 ) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
 let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
 
-/** What a call answered in a linked environment does here before it returns. */
+/** Wraps the already authorized call to a linked environment. */
 type Forwarded<P, A, E, R> = (
   params: P,
   environmentId: EnvironmentId,
-  result: A,
+  forward: (options?: PeerForwarding.CallOptions) => Effect.Effect<A, OrchestratorMcpFailure>,
 ) => Effect.Effect<A, E, R>;
 let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
@@ -365,9 +365,17 @@ export const either = <P, A, E, R, A2, E2, R2>(
 
 /**
  * `declaration`, whose result from a linked environment then goes through
- * `forwarded` here, for what this environment records about the call.
+ * `after` here, for what this environment records about the call.
  */
 export const afterForwarding = <P, A, E, R, E2, R2>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  after: (params: P, environmentId: EnvironmentId, result: A) => Effect.Effect<A, E2, R2>,
+) =>
+  aroundForwarding(declaration, (params, target, forward) =>
+    Effect.flatMap(forward(), (result) => after(params, target, result)),
+  );
+
+export const aroundForwarding = <P, A, E, R, E2, R2>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
 ) =>
@@ -520,11 +528,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        const forward = (options?: PeerForwarding.CallOptions) =>
+          forwarding.value.call(scope, tool, target, { ...params, environmentId }, options);
+        if (forwarded === undefined) return yield* forward();
+        return yield* forwarded(params, target, forward);
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.

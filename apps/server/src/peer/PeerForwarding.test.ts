@@ -121,6 +121,7 @@ const layerOrchestrationCore = (name: string) => {
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      threadGroupsEnabled: true,
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -592,6 +593,7 @@ const makeLaptop = Effect.gen(function* () {
       providerInstanceId: ProviderInstanceId.make("codex"),
     },
     client: undefined,
+    threadGroups: true,
     capabilities,
     issuedAt: 1,
   });
@@ -905,6 +907,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           ...args,
         });
 
+      yield* b.settings.updateSettings({ threadGroupsEnabled: true });
       const first = yield* launch("thread:laptop-plan");
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
@@ -916,6 +919,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.group?.name).toBe("thread:laptop-plan");
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");
@@ -934,6 +938,11 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+
+      yield* b.settings.updateSettings({ threadGroupsEnabled: false });
+      yield* launch("thread:laptop-full", { clientRequestId: "groups-off" });
+      expect((yield* Ref.get(seen)).launches[2]).toBeDefined();
+      expect((yield* Ref.get(seen)).launches[2]?.group).toBeUndefined();
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.
       const outside = yield* a.callAsClient(

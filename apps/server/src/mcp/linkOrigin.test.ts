@@ -145,6 +145,7 @@ const makeTestLayer = () => {
               interactionMode: input.interactionMode,
               branch: null,
               worktreePath: null,
+              ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
@@ -432,6 +433,53 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect(
+    "reconciles a lost linked launch reply without overriding a worker moved by the user",
+    () =>
+      Effect.gen(function* () {
+        const senderThread = {
+          environmentId: EnvironmentId.make("environment-laptop"),
+          threadId: ThreadId.make("thread:laptop-parent"),
+          title: "Laptop parent",
+        };
+        const peer = { ...laptop, client: { ...laptop.client!, senderThread }, threadGroups: true };
+        const original = { id: "original", name: "Original" };
+        const claimed = { id: "claimed", name: "Claimed" };
+        const start = (clientRequestId: string, launchGroup: ThreadGroup) =>
+          launch({ ...peer, launchGroup }, "Worker", { clientRequestId });
+        const confirm = (threadId: ThreadId) =>
+          call({ ...peer, launchGroup: claimed }, "t3_thread_group", {
+            action: "group",
+            threadId,
+            group: claimed,
+          });
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const worker = yield* start("group-lost-reply", original);
+        assert.equal(yield* start("group-lost-reply", claimed), worker);
+        assert.isTrue(
+          (yield* call(peer, "t3_thread_group", {
+            action: "group",
+            threadId: worker,
+            group: claimed,
+          })).isError,
+        );
+        assert.isFalse((yield* confirm(worker)).isError);
+        assert.deepEqual((yield* threads.getThreadShell(worker))?.group, claimed);
+
+        const iconRemoved = yield* start("icon-removed", {
+          ...claimed,
+          icon: { kind: "lucide", name: "rocket", color: "violet" },
+        });
+        assert.isFalse((yield* confirm(iconRemoved)).isError);
+        assert.deepEqual((yield* threads.getThreadShell(iconRemoved))?.group, claimed);
+
+        const moved = yield* start("manual-move", original);
+        yield* call(peer, "t3_thread_group", { action: "ungroup", threadId: moved });
+        assert.isTrue((yield* confirm(moved)).isError);
+        assert.isNull((yield* threads.getThreadShell(moved))?.group ?? null);
+      }),
+  );
+
   it.effect("changes only that link's threads below full access", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -639,8 +687,68 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* Effect.forEach(raced, groupOf), [shared, shared]);
       assert.deepEqual(yield* groupOf(later), fresh);
 
-      // A linked launch runs its group step once per launched thread, so its retry changes nothing.
       const threads = yield* ThreadManagement.ThreadManagementService;
+      yield* setGroup(parent, null);
+      let sentGroup: ThreadGroup | undefined;
+      yield* SpawnGroup.launchLinked(
+        agent(true),
+        threads,
+        parent,
+        EnvironmentId.make("environment:laptop"),
+        (group) =>
+          Effect.sync(() => {
+            sentGroup = group;
+            return { threadId: ThreadId.make("thread:lost-confirmation") };
+          }),
+        () => Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" })),
+      );
+      assert.isDefined(sentGroup);
+      assert.deepEqual(yield* groupOf(parent), sentGroup);
+      yield* setGroup(parent, null);
+      const proposed = yield* Deferred.make<ThreadGroup | undefined>();
+      const release = yield* Deferred.make<void>();
+      const confirmed = yield* Deferred.make<ThreadGroup>();
+      const pending = yield* SpawnGroup.launchLinked(
+        agent(true),
+        threads,
+        parent,
+        EnvironmentId.make("environment:laptop"),
+        (group) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(proposed, group);
+            yield* Deferred.await(release);
+            return { threadId: ThreadId.make("thread:pending") };
+          }),
+        (_, group) => Deferred.succeed(confirmed, group),
+      ).pipe(Effect.forkChild);
+      const suggested = yield* Deferred.await(proposed);
+      assert.isDefined(suggested);
+      const local = yield* launch(agent(true), "Local beside a linked launch");
+      assert.deepEqual(yield* groupOf(local), suggested);
+      yield* setGroup(parent, moved);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(pending);
+      assert.isTrue(yield* Deferred.isDone(confirmed));
+      assert.deepEqual(yield* Deferred.await(confirmed), moved);
+      assert.deepEqual(yield* groupOf(parent), moved);
+
+      // Removing the parent while the worker starts also survives a retry of that launch.
+      const delayed = (beforeReply: Effect.Effect<unknown>) =>
+        SpawnGroup.launchLinked(
+          agent(true),
+          threads,
+          parent,
+          EnvironmentId.make("environment:laptop"),
+          () => beforeReply.pipe(Effect.as({ threadId: ThreadId.make("thread:parent-removed") })),
+          () => Effect.die("A removed parent must not move its worker"),
+        );
+      yield* delayed(setGroup(parent, null).pipe(Effect.orDie));
+      assert.isNull(yield* groupOf(parent));
+      yield* delayed(Effect.void);
+      assert.isNull(yield* groupOf(parent));
+      yield* setGroup(parent, moved);
+
+      // A linked launch runs its group step once per launched thread, so its retry changes nothing.
       let joins = 0;
       const linked = (join: Effect.Effect<void, string>) =>
         SpawnGroup.groupSpawnedThread(
