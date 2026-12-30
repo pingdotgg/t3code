@@ -36,6 +36,7 @@ import {
   forgejoAutoMergeScheduled,
   forgejoChangeRequest,
   forgejoActor,
+  forgejoTeamActor,
   forgejoComment,
   forgejoReview,
   forgejoReviewThread,
@@ -569,10 +570,10 @@ export const make = Effect.gen(function* () {
         mergedBy: forgejoActor(pr.merged_by),
         body: pr.body ?? "",
         changedFiles: pr.changed_files ?? 0,
-        reviewers: (pr.requested_reviewers ?? []).flatMap((user) => {
-          const actor = forgejoActor(user);
-          return actor ? [actor] : [];
-        }),
+        reviewers: [
+          ...(pr.requested_reviewers ?? []).map(forgejoActor),
+          ...(pr.requested_reviewers_teams ?? []).map(forgejoTeamActor),
+        ].filter((actor) => actor !== null),
         checks,
         baseComparison: !pr.merge_base
           ? "unknown"
