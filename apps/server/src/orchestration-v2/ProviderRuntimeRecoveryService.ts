@@ -52,6 +52,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  isRestartNoteContinuation,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
@@ -422,6 +423,10 @@ export const make = Effect.gen(function* () {
         Array<OrchestrationV2RestartCancelledBackgroundWork>
       >();
       const cancelledBackgroundNativeIds = new Set<string>();
+      const cutCommands: Array<{
+        readonly run: OrchestrationV2Run;
+        readonly item: OrchestrationV2ThreadProjection["turnItems"][number];
+      }> = [];
       const recordCancelledBackgroundWork = (
         providerThreadId: ProviderThreadId | null | undefined,
         work: OrchestrationV2RestartCancelledBackgroundWork,
@@ -983,6 +988,8 @@ export const make = Effect.gen(function* () {
           if (run.status === "waiting") recordCancelledBackgroundItem(item);
           else if (item.type === "subagent" && item.origin === "provider_native")
             recordCancelledBackgroundItem(item);
+          else if (run.status === "running" && item.type === "command_execution")
+            cutCommands.push({ run, item });
           events.push({
             id: yield* allocateEventId(),
             type: "turn-item.updated",
@@ -1144,6 +1151,47 @@ export const make = Effect.gen(function* () {
           allocateEventId,
         })),
       );
+      // A cut turn's own command joins a note that is sent anyway. It adds none by itself: that
+      // would turn the provider's own continuation of the cut turn into a plain prompt.
+      const noteRecords = cutCommands.some(
+        ({ run }) => run.restartContinuationOfRunId !== undefined,
+      )
+        ? yield* projections
+            .getThreadRecords(projection.thread.id, ["runs", "attempts", "providerTurns"])
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
+            )
+        : undefined;
+      for (const { run, item } of cutCommands) {
+        const awaitingId = awaitingProviderThreadId(item, projection.runs);
+        const losesOtherWork =
+          awaitingId != null &&
+          (cancelledBackgroundWork.has(awaitingId) ||
+            (projection.providerThreads ?? []).some(
+              (candidate) =>
+                candidate.id === awaitingId &&
+                candidate.ownerNodeId === null &&
+                providerThreadHasPendingBackgroundTasks(candidate),
+            ));
+        if (
+          losesOtherWork ||
+          (noteRecords !== undefined &&
+            isRestartNoteContinuation(
+              run,
+              noteRecords.runs,
+              noteRecords.providerTurns,
+              noteRecords.attempts,
+            ))
+        )
+          recordCancelledBackgroundItem(item);
+      }
       for (const providerThread of projection.providerThreads ?? []) {
         const needsIdle = providerThread.status === "active";
         const needsRosterClear = providerThreadHasPendingBackgroundTasks(providerThread);

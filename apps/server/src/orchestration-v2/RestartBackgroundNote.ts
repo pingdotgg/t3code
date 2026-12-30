@@ -21,6 +21,7 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -859,19 +860,40 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/** Reads the agent's own items in these runs, for `answeredRunIds`. */
+export function agentItemFilter(runIds: ReadonlyArray<RunId>) {
+  return { turnItemRunIds: runIds, turnItemTypes: STEP_NODE_ITEM_TYPES };
+}
+
+/** Runs whose agent did something, so it had read the turn's note even if the turn was cut. */
+export function answeredRunIds(
+  agentItems: ReadonlyArray<Pick<OrchestrationV2TurnItem, "runId" | "providerTurnId">>,
+): ReadonlySet<RunId> {
+  return new Set(
+    agentItems.flatMap((item) =>
+      item.runId === null || item.providerTurnId === null ? [] : [item.runId],
+    ),
+  );
+}
+
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn or the
+ * agent's own work proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
   attempts: ReadonlyArray<Attempt>,
+  answered: ReadonlySet<RunId> = new Set(),
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
-  return continuationNote(source, continuationLookup(runs, providerTurns, attempts));
+  return continuationNote(source, continuationLookup(runs, providerTurns, attempts), answered);
 }
 
 function continuationNote(
   source: OrchestrationV2Run,
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
+  answered: ReadonlySet<RunId> = new Set(),
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
   const work = [current.restartCancelledBackgroundWork ?? []];
@@ -879,6 +901,7 @@ function continuationNote(
   while (
     current.restartContinuationOfRunId !== undefined &&
     !completedRuns.has(current.id) &&
+    !answered.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
     const previous = runsById.get(current.restartContinuationOfRunId);
@@ -934,6 +957,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
   >;
 
   readonly attempts: ReadonlyArray<Attempt>;
+  readonly answered?: ReadonlySet<RunId>;
 }): ReadonlyArray<Work> {
   if (input.run.providerThreadId === null || input.run.restartContinuationOfRunId !== undefined)
     return [];
@@ -972,7 +996,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id) ||
+        input.answered?.has(candidate.id) === true) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(

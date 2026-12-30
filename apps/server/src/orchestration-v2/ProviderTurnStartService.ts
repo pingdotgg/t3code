@@ -124,6 +124,8 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
+  agentItemFilter,
+  answeredRunIds,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
@@ -2296,13 +2298,38 @@ export const layer: Layer.Layer<
         projection.attempts,
       );
       const compactionMessageIds = () => commandMessageIds;
-      const restartCancelledWork = pendingRestartCancelledBackgroundWork({
-        runs: projection.runs,
-        providerTurns: projection.providerTurns,
-        compactionMessageIds,
-        run,
-        attempts: projection.attempts,
-      });
+      const pendingRestartWork = (answered?: ReadonlySet<RunId>) =>
+        pendingRestartCancelledBackgroundWork({
+          runs: projection.runs,
+          providerTurns: projection.providerTurns,
+          compactionMessageIds,
+          run,
+          attempts: projection.attempts,
+          ...(answered === undefined ? {} : { answered }),
+        });
+      let restartCancelledWork = pendingRestartWork();
+      if (restartCancelledWork.length > 0) {
+        // A cut turn can have read the note already; only its agent's own items tell.
+        const cutRunIds = projection.runs.flatMap((candidate) =>
+          candidate.id !== run.id &&
+          candidate.providerThreadId === run.providerThreadId &&
+          (candidate.status === "cancelled" ||
+            candidate.status === "interrupted" ||
+            candidate.status === "failed")
+            ? [candidate.id]
+            : [],
+        );
+        if (cutRunIds.length > 0)
+          restartCancelledWork = pendingRestartWork(
+            answeredRunIds(
+              (yield* projectionStore.getThreadRecords(
+                threadId,
+                ["turnItems"],
+                agentItemFilter(cutRunIds),
+              )).turnItems,
+            ),
+          );
+      }
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
