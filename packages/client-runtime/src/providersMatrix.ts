@@ -607,9 +607,21 @@ export function providerRowVersion(row: ProviderAccountRow, resolve: M): MatrixA
     const strong = problem !== null || (enabled && hasProviderCompatibilityWarning(provider));
     return says === undefined
       ? []
-      : [{ tone: strong ? ("warning" as const) : ("muted" as const), text: says }];
+      : [
+          {
+            tone: strong ? ("warning" as const) : ("muted" as const),
+            text: says,
+            isUpdate: problem !== null || advisory?.checkFailed !== true,
+          },
+        ];
   });
-  return { text, notice: notices.find(({ tone }) => tone === "warning") ?? notices[0] ?? null };
+  // An environment that could not check must not hide another's update.
+  const notice =
+    notices.find(({ tone }) => tone === "warning") ??
+    notices.find(({ isUpdate }) => isUpdate) ??
+    notices[0] ??
+    null;
+  return { text, notice };
 }
 
 /** Why a session can't change a setting of an environment's providers, in one short line, or null. */

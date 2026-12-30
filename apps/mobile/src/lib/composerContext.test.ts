@@ -239,14 +239,15 @@ describe("host context compatibility", () => {
       state: "open" as const,
       isDraft: false,
     };
-    const record = pullRequestComposerContext(metadata, "pr-42", "src/checkout.ts");
-    expect(record.filePath).toBe("src/checkout.ts");
+    const filePath = " src/checkout.ts ";
+    const record = pullRequestComposerContext(metadata, "pr-42", filePath);
+    expect(record.filePath).toBe(filePath);
     const prompt = projectComposerContextForProvider({
       text: formatComposerContextReference(record),
       records: [record],
     });
     expect(prompt).toContain(metadata.url);
-    expect(prompt).toContain("src/checkout.ts");
+    expect(prompt).toContain(JSON.stringify(filePath));
     expect(composerContextSendBlockReason({ version: 1, records: [record] })).toBeNull();
     const large = pullRequestComposerContext(
       {
