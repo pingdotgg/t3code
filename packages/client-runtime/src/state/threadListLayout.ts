@@ -28,7 +28,7 @@ import { mSource, msg, type M } from "gt-i18n";
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import {
   resolveThreadProviderStack,
-  threadRuntimeIsActive,
+  threadRunBlocksSettlement,
   type EnvironmentThreadShell,
 } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
@@ -290,7 +290,7 @@ export function resolveThreadSwipeButtons(
   canOperate: boolean,
   pinningSupported: boolean,
 ) {
-  const hideSettle = defaults.primary === "settle" && threadRuntimeIsActive(thread.runtime);
+  const hideSettle = defaults.primary === "settle" && threadRunBlocksSettlement(thread);
   if (defaults.primary === "unsnooze" || (!hideSettle && hasDefaultThreadSwipes(preferences))) {
     return defaults;
   }

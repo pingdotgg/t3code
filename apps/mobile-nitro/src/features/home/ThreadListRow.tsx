@@ -8,7 +8,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
-  threadRuntimeIsActive,
+  threadRunBlocksSettlement,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -1529,7 +1529,7 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const useDefaults =
-    hasDefaultThreadSwipes(context.threadSwipes) && !threadRuntimeIsActive(thread.runtime);
+    hasDefaultThreadSwipes(context.threadSwipes) && !threadRunBlocksSettlement(thread);
   const resolvedButtons = useDefaults
     ? null
     : resolveThreadSwipeButtons(

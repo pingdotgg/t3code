@@ -151,6 +151,19 @@ export function threadRuntimeIsActive(runtime: ThreadStructureRuntime | null | u
   return runtime !== null && runtime !== undefined && threadRunStatusIsActive(runtime.status);
 }
 
+/** The displayed runtime can park a waiting run at idle or omit a silent compaction. */
+export function threadRunBlocksSettlement(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "source">,
+): boolean {
+  const { source } = thread;
+  return (
+    source.silentRunActive === true ||
+    source.activityRunStatus != null ||
+    (source.activityRunStatus === undefined && source.status === "waiting") ||
+    threadRuntimeIsActive(thread.runtime)
+  );
+}
+
 /** Whether the thread is at work, so its row shows its environment's connection. */
 export function threadFollowsConnection(
   thread: Pick<EnvironmentThreadShell, "runtime"> & {
