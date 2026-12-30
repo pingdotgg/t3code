@@ -330,6 +330,7 @@ export function isSnoozed(
     | "latestRunCompletedAt"
     | "status"
     | "pendingRuntimeRequest"
+    | "pendingBackgroundTasks"
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
@@ -344,6 +345,17 @@ export function isSnoozed(
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
+  ) {
+    return false;
+  }
+  if (
+    (thread.pendingBackgroundTasks ?? []).some(
+      (task) =>
+        task.needsUserAction === true &&
+        (snoozedAtMs === null ||
+          task.needsUserActionAt === undefined ||
+          !(Date.parse(task.needsUserActionAt) <= snoozedAtMs)),
+    )
   ) {
     return false;
   }

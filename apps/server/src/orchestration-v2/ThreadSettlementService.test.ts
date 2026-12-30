@@ -454,6 +454,83 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
+  it("defers existing user-action background tasks while fresh or undated ones wake the thread", () => {
+    const task = {
+      taskId: "login",
+      kind: "command" as const,
+      awaited: true as const,
+      needsUserAction: true as const,
+    };
+    const atIso = (deltaMs: number) => DateTime.formatIso(at(deltaMs));
+    // Pre-existing wait at or before snoozedAt stays snoozed.
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [{ ...task, needsUserActionAt: atIso(-2 * DAY_MS) }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [{ ...task, needsUserActionAt: atIso(-3 * DAY_MS) }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    // Ordinary awaited background work without needsUserAction stays snoozed.
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [{ taskId: "build", kind: "command", awaited: true }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    // Marked after snoozedAt wakes the thread, even alongside an older wait.
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [
+            { ...task, taskId: "old", needsUserActionAt: atIso(-3 * DAY_MS) },
+            { ...task, needsUserActionAt: atIso(-DAY_MS) },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    // Missing or invalid needsUserActionAt, or missing snoozedAt, wakes the thread.
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({ ...snoozed, pendingBackgroundTasks: [task] }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [{ ...task, needsUserActionAt: "invalid" }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          snoozedAt: null,
+          pendingBackgroundTasks: [{ ...task, needsUserActionAt: atIso(-3 * DAY_MS) }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+  });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
       ...snoozed,

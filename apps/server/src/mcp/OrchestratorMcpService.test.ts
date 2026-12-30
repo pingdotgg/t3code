@@ -65,7 +65,12 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderThread,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -5306,6 +5311,92 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ],
       );
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect(
+    "treats a snoozed thread whose background task needs user action after snooze as unsnoozed in list and read",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const projectId = ProjectId.make("project:snoozed-user-action");
+        const snoozedAt = DateTime.makeUnsafe("2026-01-01T01:00:00.000Z");
+        const snoozedUntil = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
+        const beforeSnooze = DateTime.makeUnsafe("2026-01-01T00:30:00.000Z");
+        const afterSnooze = DateTime.makeUnsafe("2026-01-01T02:00:00.000Z");
+        const title = "Snoozed user action check";
+        const seedThread = (id: string, markedAt: DateTime.Utc) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(id);
+            const runId = RunId.make(`run:${id}`);
+            const providerThreadId = ProviderThreadId.make(`pt:${id}`);
+            yield* store.apply(
+              threadCreatedEvent(
+                `create:${id}`,
+                makeThread(threadId, EPOCH, {
+                  projectId,
+                  title,
+                  activeProviderThreadId: providerThreadId,
+                  snoozedAt,
+                  snoozedUntil,
+                }),
+              ),
+            );
+            yield* store.apply(
+              runEvent(
+                `run:${id}`,
+                "run.created",
+                makeRun({
+                  id: runId,
+                  threadId,
+                  status: "completed",
+                  startedAt: EPOCH,
+                  completedAt: EPOCH,
+                }),
+              ),
+            );
+            yield* store.apply({
+              id: EventId.make(`pt:${id}`),
+              type: "provider-thread.updated",
+              threadId,
+              runId,
+              occurredAt: markedAt,
+              payload: makeProviderThread(threadId, providerThreadId, markedAt, {
+                pendingBackgroundTasks: [
+                  { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+                ],
+              }),
+            });
+            return threadId;
+          });
+        const wokenId = yield* seedThread("thread:snoozed-woken", afterSnooze);
+        const stillSnoozedId = yield* seedThread("thread:snoozed-preexisting", beforeSnooze);
+
+        const snoozedList = yield* mcp.listThreads(client, {
+          allProjects: true,
+          titleContains: title,
+          snoozed: true,
+        });
+        assert.deepStrictEqual(
+          snoozedList.threads.map((thread) => thread.threadId),
+          [stillSnoozedId],
+        );
+        const awakeList = yield* mcp.listThreads(client, {
+          allProjects: true,
+          titleContains: title,
+          snoozed: false,
+        });
+        assert.deepStrictEqual(
+          awakeList.threads.map((thread) => [thread.threadId, thread.snoozed, thread.snoozedUntil]),
+          [[wokenId, false, null]],
+        );
+        const wokenRead = yield* mcp.readThread(client, { threadId: wokenId });
+        assert.equal(wokenRead.thread.snoozed, false);
+        assert.equal(wokenRead.thread.snoozedUntil, null);
+        const stillSnoozedRead = yield* mcp.readThread(client, { threadId: stillSnoozedId });
+        assert.equal(stillSnoozedRead.thread.snoozed, true);
+        assert.equal(stillSnoozedRead.thread.snoozedUntil, DateTime.formatIso(snoozedUntil));
+      }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
   it.effect("keeps tied archived threads on separate pages", () =>
