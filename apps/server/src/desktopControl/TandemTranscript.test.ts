@@ -34,13 +34,13 @@ describe("TandemTranscript", () => {
     let current = say(EMPTY_TRANSCRIPT, "open Stripe", 0).transcript;
     current = say(current, "open Stripe and", 100).transcript;
     current = say(current, "open Stripe and check", 200).transcript;
-    expect(recentWords(current, 200, 0)).toEqual({
+    expect(recentWords(current, 200, { since: 0 })).toEqual({
       settled: "open Stripe",
       tentative: "and check",
     });
     expect(heardOf(current, 0)).toMatchObject({ settled: 2, tentative: true });
     const done = say(current, "open Stripe and check it", 300, { final: true }).transcript;
-    expect(recentWords(done, 300, 0)).toEqual({
+    expect(recentWords(done, 300, { since: 0 })).toEqual({
       settled: "open Stripe and check it",
       tentative: "",
     });

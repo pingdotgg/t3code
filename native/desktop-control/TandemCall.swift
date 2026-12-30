@@ -212,7 +212,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       tell(
         .words(
           changed, rev: frame["rev"] as? Int ?? 0, audioMs: audioMs,
-          quietMs: max(0, audio.sentMs - audioMs)))
+          quietMs: audio.quietMs(after: audioMs)))
       if frame["final"] as? Bool == true {
         owed = nil
         tell(.heardOut)

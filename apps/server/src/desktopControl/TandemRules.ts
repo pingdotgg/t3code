@@ -101,6 +101,13 @@ export const askText = (packet: AskPacket) => {
   ].join("\n\n");
 };
 
+/** Tells a bubble what its work is now. */
+export const correctionText = (text: string, findings: ReadonlyArray<string>) =>
+  [
+    `[Correction from the user, which replaces what you were doing] ${text}`,
+    ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
+  ].join("\n\n");
+
 /** A bubble tried a step without an approval. For the model's next answer only, never for a log. */
 export const wantsApproval = (
   { id, goal }: Pick<TandemBubble, "id" | "goal">,

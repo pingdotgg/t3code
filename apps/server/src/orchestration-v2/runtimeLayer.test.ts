@@ -77,6 +77,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as SendOnce from "../desktopControl/SendOnce.ts";
 import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -5905,6 +5906,57 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("stop also ends a bubble's turn that is starting, and what waits behind it", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: "Send the notes to Kim", finished: true });
+      for (const text of ["Approved: send it to Kim", "And to Sam"]) {
+        yield* bubbles.send({ threadId, text, restart: false, finished: true });
+      }
+      yield* bubbles.interrupt(threadId, "The user stopped Tandem.");
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.filter(ThreadManagementService.isActiveRun).map(({ status }) => status),
+        [],
+      );
+      assert.deepEqual(
+        runs.slice(1).map(({ status }) => status),
+        ["cancelled", "cancelled"],
+      );
+    }),
+  );
+
+  it.effect("words one thread took are not taken for delivered to another", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const first = yield* bubbles.launch({ goal: "Mail Kim", finished: true });
+      const second = yield* bubbles.launch({ goal: "Mail Sam", finished: true });
+      const commandId = CommandId.make("tandem-utterance:u-1:1");
+      const shell = yield* threads.getThreadShell(first);
+      assert.isNotNull(shell);
+      const sendTo = (threadId: ThreadId) =>
+        SendOnce.sendOnce(threads, threadId, commandId, (id) =>
+          threads.sendToThread({
+            projectId: shell.projectId,
+            commandId: id,
+            messageId: MessageId.make(commandId),
+            threadId,
+            text: "And the notes",
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "server",
+          }),
+        ).pipe(Effect.isSuccess);
+      assert.deepEqual(
+        [yield* sendTo(first), yield* sendTo(first), yield* sendTo(second)],
+        [true, true, false],
+      );
+    }),
   );
 
   it.effect("a goal or correction that was taken is not sent again when its reply is lost", () =>

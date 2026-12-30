@@ -193,15 +193,30 @@ const make = Effect.gen(function* () {
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
       const shell = yield* shellOf(threadId);
-      if (shell === null || shell.activeRunId === null) return;
-      yield* threads
-        .interruptThread({
-          projectId: shell.projectId,
-          threadId,
-          commandId: yield* uniqueId("stop"),
-          reason,
-        })
-        .pipe(warn("stop", threadId));
+      if (shell === null) return;
+      const { projectId } = shell;
+      const waiting = yield* threads
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"] })
+        .pipe(
+          Effect.map(({ runs }) => runs.map(({ id }) => id)),
+          Effect.orElseSucceed((): ReadonlyArray<RunId> => []),
+        );
+      // Those that wait first, or the next would start as the turn before it ends.
+      yield* Effect.forEach(
+        [...waiting, undefined],
+        Effect.fnUntraced(function* (runId) {
+          yield* threads
+            .interruptThread({
+              projectId,
+              threadId,
+              commandId: yield* uniqueId("stop"),
+              reason,
+              ...(runId === undefined ? {} : { runId }),
+            })
+            .pipe(warn("stop", threadId));
+        }),
+        { discard: true },
+      );
     },
   );
 
@@ -415,7 +430,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
       );
       const ids = yield* messageIds(finished);
-      yield* sendOnce(threads, ids.commandId, (commandId) =>
+      yield* sendOnce(threads, threadId, ids.commandId, (commandId) =>
         say({
           threadId,
           projectId,
@@ -462,10 +477,17 @@ const make = Effect.gen(function* () {
       const auto = dispatch("auto");
       yield* (
         activeRunId === null
-          ? sendOnce(threads, ids.commandId, auto)
+          ? sendOnce(threads, threadId, ids.commandId, auto)
           : restart
-            ? sendOnce(threads, ids.commandId, dispatch("restart"), join(activeRunId), auto)
-            : sendOnce(threads, ids.commandId, join(activeRunId), auto)
+            ? sendOnce(
+                threads,
+                threadId,
+                ids.commandId,
+                dispatch("restart"),
+                join(activeRunId),
+                auto,
+              )
+            : sendOnce(threads, threadId, ids.commandId, join(activeRunId), auto)
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,

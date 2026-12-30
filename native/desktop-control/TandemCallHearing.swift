@@ -122,6 +122,9 @@ final class TandemCallAudio {
   private static let keptWhileQuietMs = 30_000
 
   private let lock = NSLock()
+  private let now: () -> TimeInterval
+  /// When the newest audio came.
+  private var heardAt: TimeInterval
   private var route = Route.local
   private var kept = Data()
   /// How much audio the call was sent before `kept` begins.
@@ -132,11 +135,24 @@ final class TandemCallAudio {
 
   var goesToCall: Bool { lock.withLock { route == .call } }
   var isHeld: Bool { lock.withLock { route == .held } }
-  var sentMs: Int { lock.withLock { sent / Self.bytesPerMs } }
+
+  init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    self.now = now
+    heardAt = now()
+  }
+
+  /// How long ago the call's audio up to `ms` was heard. A closed microphone brings none after it,
+  /// but time passes.
+  func quietMs(after ms: Int) -> Int {
+    lock.withLock {
+      max(0, sent / Self.bytesPerMs - ms) + Int(((now() - heardAt) * 1000).rounded())
+    }
+  }
 
   /// 16 kHz mono PCM.
   func hears(_ pcm: Data) -> Taken {
     lock.withLock {
+      heardAt = now()
       switch route {
       case .local:
         defer { replay = Data() }
