@@ -230,7 +230,7 @@ export function normalizePastedCloneUrl(input: string, known?: KnownSourceContro
   const trimmed = input
     .trim()
     .replace(
-      /^(?:git|gh\s+repo)\s+clone\s+(?=(?:https?:\/\/|ssh:\/\/|git:\/\/|git@)[^\s"'&;|]+$)/,
+      /^(?:git|gh\s+repo)\s+clone\s+(?=(?:(?:https?|ssh|git|git\+ssh|ssh\+git):\/\/|git@)[^\s"'&;|]+$)/,
       "",
     );
   const shorthand = /^gh\s+repo\s+clone\s+(\S+)$/.exec(trimmed)?.[1] ?? trimmed;
