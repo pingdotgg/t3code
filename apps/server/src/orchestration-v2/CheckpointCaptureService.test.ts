@@ -354,116 +354,106 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
   );
 
-  // Stop can be accepted while the provider's terminal is being written: the run is then
-  // `waiting` (or `failed`) with a stored request and no result, and capture pairs the result.
+  // Stop can be accepted while the provider's terminal is being written: the run then has a
+  // stored request and no result, and capture is what pairs them.
   it.effect.each([
-    { initialStatus: "waiting" as const, expectedStatus: "interrupted" as const },
-    { initialStatus: "failed" as const, expectedStatus: "failed" as const },
-  ])(
-    "pairs a Stop request accepted before capture on a $initialStatus run",
-    ({ initialStatus, expectedStatus }) =>
-      Effect.gen(function* () {
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ids = yield* IdAllocator.IdAllocatorV2;
-        const now = yield* DateTime.now;
-        const stopThreadId = ThreadId.make(`thread:checkpoint-capture-stop-race-${initialStatus}`);
-        const stopRunId = RunId.make(`run:checkpoint-capture-stop-race-${initialStatus}`);
-        const stopScopeId = CheckpointScopeId.make(
-          `scope:checkpoint-capture-stop-race-${initialStatus}`,
-        );
-        const stopRootNodeId = NodeId.make(
-          `node:checkpoint-capture-stop-race-root-${initialStatus}`,
-        );
-        const stopProviderThreadId = ProviderThreadId.make(
-          `provider-thread:stop-race-${initialStatus}`,
-        );
-        const baseline = makeCheckpoint(stopThreadId, stopScopeId, 0, now, {
-          id: CheckpointId.make(`checkpoint:stop-race-baseline-0-${initialStatus}`),
-          nodeId: stopRootNodeId,
-          ref: CheckpointRef.make(`checkpoint-ref:stop-race-baseline-0-${initialStatus}`),
-        });
+    { status: "waiting", settled: "interrupted" },
+    { status: "failed", settled: "failed" },
+  ] as const)("settles a $status run with a late Stop as $settled", ({ status, settled }) =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+      const stopThreadId = ThreadId.make("thread:checkpoint-capture-stop-race");
+      const stopRunId = RunId.make("run:checkpoint-capture-stop-race");
+      const stopScopeId = CheckpointScopeId.make("scope:checkpoint-capture-stop-race");
+      const stopRootNodeId = NodeId.make("node:checkpoint-capture-stop-race-root");
+      const stopProviderThreadId = ProviderThreadId.make("provider-thread:stop-race");
+      const baseline = makeCheckpoint(stopThreadId, stopScopeId, 0, now, {
+        id: CheckpointId.make("checkpoint:stop-race-baseline-0"),
+        nodeId: stopRootNodeId,
+        ref: CheckpointRef.make("checkpoint-ref:stop-race-baseline-0"),
+      });
 
-        yield* seedCaptureContext({
-          key: `stop-race-${initialStatus}`,
-          threadId: stopThreadId,
-          run: makeRun(stopThreadId, stopRunId, now, {
-            providerThreadId: stopProviderThreadId,
-            rootNodeId: stopRootNodeId,
-            status: initialStatus,
-          }),
-          rootNodeId: stopRootNodeId,
-          scopeId: stopScopeId,
+      yield* seedCaptureContext({
+        key: "stop-race",
+        threadId: stopThreadId,
+        run: makeRun(stopThreadId, stopRunId, now, {
           providerThreadId: stopProviderThreadId,
-          now,
-          nodeStatus: initialStatus,
-          readyBaseline: baseline,
-        });
-        yield* projectionStore.apply(
-          turnItemUpdatedEvent(`event:stop-race-${initialStatus}:interrupt-request`, {
-            id: ids.derive.runSignalTurnItem({ runId: stopRunId, signal: "interrupt-request" }),
-            threadId: stopThreadId,
-            runId: stopRunId,
-            nodeId: stopRootNodeId,
-            providerThreadId: stopProviderThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed",
-            title: "Interrupt requested",
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "run_interrupt_request",
-            message: "Stopped by user",
-          }),
-        );
+          rootNodeId: stopRootNodeId,
+          status,
+        }),
+        rootNodeId: stopRootNodeId,
+        scopeId: stopScopeId,
+        providerThreadId: stopProviderThreadId,
+        now,
+        nodeStatus: status,
+        readyBaseline: baseline,
+      });
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent("event:stop-race:interrupt-request", {
+          id: ids.derive.runSignalTurnItem({ runId: stopRunId, signal: "interrupt-request" }),
+          threadId: stopThreadId,
+          runId: stopRunId,
+          nodeId: stopRootNodeId,
+          providerThreadId: stopProviderThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: "Interrupt requested",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "run_interrupt_request",
+          message: "Stopped by user",
+        }),
+      );
 
-        const realEventSink = yield* EventSink.EventSinkV2;
-        const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
-        const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              IdAllocator.layer,
-              decoratedCheckpointServiceLayer({
-                materializeBaselineCheckpoint: () => Effect.die("the baseline is already ready"),
-                capture: () =>
-                  Effect.succeed(
-                    makeCheckpoint(stopThreadId, stopScopeId, 1, now, {
-                      id: CheckpointId.make(`checkpoint:stop-race-captured-1-${initialStatus}`),
-                      runId: stopRunId,
-                      nodeId: stopRootNodeId,
-                      parentCheckpointId: baseline.id,
-                      appRunOrdinal: 1,
-                      ref: CheckpointRef.make(
-                        `checkpoint-ref:stop-race-captured-1-${initialStatus}`,
-                      ),
-                    }),
-                  ),
-              }),
-              observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
-            ),
+      const realEventSink = yield* EventSink.EventSinkV2;
+      const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            decoratedCheckpointServiceLayer({
+              materializeBaselineCheckpoint: () => Effect.die("the baseline is already ready"),
+              capture: () =>
+                Effect.succeed(
+                  makeCheckpoint(stopThreadId, stopScopeId, 1, now, {
+                    id: CheckpointId.make("checkpoint:stop-race-captured-1"),
+                    runId: stopRunId,
+                    nodeId: stopRootNodeId,
+                    parentCheckpointId: baseline.id,
+                    appRunOrdinal: 1,
+                    ref: CheckpointRef.make("checkpoint-ref:stop-race-captured-1"),
+                  }),
+                ),
+            }),
+            observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
           ),
-        );
+        ),
+      );
 
-        yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
-          service.execute({ threadId: stopThreadId, runId: stopRunId, scopeId: stopScopeId }),
-        ).pipe(Effect.provide(layerCapture));
+      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
+        service.execute({ threadId: stopThreadId, runId: stopRunId, scopeId: stopScopeId }),
+      ).pipe(Effect.provide(layerCapture));
 
-        const events = yield* Ref.get(committed);
-        const runUpdated = events.find((event) => event.type === "run.updated");
-        assert.equal(
-          runUpdated?.type === "run.updated" ? runUpdated.payload.status : undefined,
-          expectedStatus,
-        );
-        assert.isTrue(
-          events.some(
-            (event) =>
-              event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
-          ),
-          "the accepted Stop request must be paired with a result",
-        );
-      }).pipe(Effect.provide(IdAllocator.layer)),
+      const events = yield* Ref.get(committed);
+      const runUpdated = events.find((event) => event.type === "run.updated");
+      assert.equal(
+        runUpdated?.type === "run.updated" ? runUpdated.payload.status : undefined,
+        settled,
+      );
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
+        ),
+        "the accepted Stop request must be paired with a result",
+      );
+    }).pipe(Effect.provide([IdAllocator.layer, Layer.fresh(layerProjectionStoreTest)])),
   );
 
   // A stopped run is captured after it ends; by then the next root run, dispatched or queued, may

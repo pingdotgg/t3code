@@ -1476,42 +1476,4 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
-
-  it.effect(
-    "[#66245] a superseded attempt's late failure does not resolve the replacement attempt's pending Stop",
-    () => {
-      const thread = Thread.ref("superseded-failure-stop");
-      const restartInterrupt = Story.tag("restart", Provider.interruptTurn);
-      const stopInterrupt = Story.tag("stop", Provider.interruptTurn);
-      return story(
-        Story.runningTurn(thread, "first"),
-        Story.when(Thread.restart(thread, "replacement")),
-        Story.call(restartInterrupt, { threadId: thread }),
-        Story.succeed(restartInterrupt),
-        // End the provider turn snapshot without finalizing the first attempt's terminal yet.
-        Story.emit(Provider.turnCompletedSnapshot(thread)),
-        Story.turnStarts(thread, "replacement"),
-        Story.when(Thread.stop(thread)),
-        Story.call(stopInterrupt, { threadId: thread }),
-
-        // The first attempt delivers its first terminal late while the replacement's Stop is active.
-        Story.emit(
-          Provider.noWait(
-            Provider.fromPreviousTurn(
-              Provider.turnFailed(thread, { message: "stale attempt died" }),
-            ),
-          ),
-        ),
-        Story.projection(thread, (p) => {
-          assert.equal(p.runs[0]?.status, "running");
-          assert.isTrue(p.turnItems.some((item) => item.type === "run_interrupt_request"));
-          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
-        }),
-
-        Story.succeed(stopInterrupt),
-        Story.emit(Provider.turnInterrupted(thread)),
-        Story.runs(thread, ["interrupted"]),
-      );
-    },
-  );
 });

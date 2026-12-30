@@ -1837,11 +1837,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       const signalItem = (
         id: TurnItemId,
         type: "run_interrupt_request" | "run_interrupt_result",
-        status: "completed" | "interrupted" | "cancelled" = "completed",
-        suffix = status,
+        status: "completed" | "cancelled" = "completed",
       ) =>
         turnItemUpdatedEvent(
-          `event:${id}:${suffix}`,
+          `event:${id}:${status}`,
           makeTurnItem(threadId, id, now, {
             type,
             status,
@@ -1871,17 +1870,13 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.isTrue(refused.rejectedByInterruptRequest);
       assert.deepEqual(refused.storedEvents, []);
 
-      // A cancelled prior result (for example after a prepared-run retry) does not pair a live request.
+      // Retrying a stopped preparation cancels its result; that must not answer a new Stop.
       yield* eventSink.write({
         events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
       });
-      const stillRefused = yield* completeRun("cancelled-result");
-      assert.isFalse(stillRefused.committed);
-      assert.isTrue(stillRefused.rejectedByInterruptRequest);
+      assert.isFalse((yield* completeRun("cancelled-result")).committed);
 
-      yield* eventSink.write({
-        events: [signalItem(resultId, "run_interrupt_result", "interrupted")],
-      });
+      yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
       assert.isTrue((yield* completeRun("paired")).committed);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

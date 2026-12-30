@@ -982,27 +982,11 @@ export const layer: Layer.Layer<
           completedAt,
         };
         const allocateEventId = () => idAllocator.allocate.event({ threadId: input.run.threadId });
-        const interruptSignalIds = {
-          requestId: idAllocator.derive.runSignalTurnItem({
-            runId: input.run.id,
-            signal: "interrupt-request",
-          }),
-          resultId: idAllocator.derive.runSignalTurnItem({
-            runId: input.run.id,
-            signal: "interrupt-result",
-          }),
-        };
-        const resolveInterruptReason = Effect.fnUntraced(function* () {
-          const stored =
+        const makeInterruptResultEvent = Effect.fnUntraced(function* () {
+          const requestedReason =
             input.loadRunInterruptReason === undefined
               ? undefined
               : yield* input.loadRunInterruptReason();
-          if (stored !== undefined) return stored;
-          return input.terminal.status === "failed"
-            ? input.terminal.failure.message
-            : input.terminal.reason;
-        });
-        const makeInterruptResultEvent = Effect.fnUntraced(function* () {
           return {
             id: yield* allocateEventId(),
             type: "turn-item.updated" as const,
@@ -1016,10 +1000,14 @@ export const layer: Layer.Layer<
               run: input.run,
               rootNode: input.rootNode,
               providerThread: input.providerThread,
-              reason: yield* resolveInterruptReason(),
+              reason:
+                requestedReason ??
+                (input.terminal.status === "failed"
+                  ? input.terminal.failure.message
+                  : input.terminal.reason),
               completedAt,
             }),
-          } satisfies OrchestrationV2DomainEvent;
+          };
         });
         const buildRestoredHandoffEvents = () =>
           input.terminal.promptDropped === true &&
@@ -1042,7 +1030,7 @@ export const layer: Layer.Layer<
         if (!shouldFinalizeRun) {
           const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
           const unpairedInterruptEvents =
-            (input.terminal.status === "interrupted" || input.terminal.status === "failed") &&
+            input.terminal.status === "interrupted" &&
             (input.hasUnpairedRunInterruptRequest === undefined
               ? false
               : yield* input.hasUnpairedRunInterruptRequest())
@@ -1066,18 +1054,6 @@ export const layer: Layer.Layer<
             runId: input.run.id,
           });
         }
-        // When writeIfRunCurrent guards a failed write, SQLite detects any unpaired Stop
-        // atomically in-transaction via unlessInterruptRequested and triggers the retry below.
-        const initialUnpairedInterrupt =
-          input.writeIfRunCurrent === undefined &&
-          input.terminal.status === "failed" &&
-          input.hasUnpairedRunInterruptRequest !== undefined
-            ? yield* input.hasUnpairedRunInterruptRequest()
-            : false;
-        const initialInterruptResultEvents =
-          input.terminal.status === "interrupted" || initialUnpairedInterrupt
-            ? [yield* makeInterruptResultEvent()]
-            : [];
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
           open.subagents.size > 0 ||
@@ -1157,202 +1133,201 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
-        const finalizationEffects = [
-          {
-            id: `effect:checkpoint.capture:${input.run.id}`,
-            commandId: checkpointCaptureCommandId,
-            threadId: input.run.threadId,
-            request: {
-              type: "checkpoint.capture" as const,
-              runId: input.run.id,
-              scopeId: input.checkpointScope.id,
+        const finalization = {
+          // Stored usage is never older than this run's snapshot, and a report that arrived
+          // after the turn settled may only be in the store.
+          keepStoredContextUsage: true,
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${input.run.id}`,
+              commandId: checkpointCaptureCommandId,
+              threadId: input.run.threadId,
+              request: {
+                type: "checkpoint.capture" as const,
+                runId: input.run.id,
+                scopeId: input.checkpointScope.id,
+              },
             },
-          },
-        ] satisfies Parameters<typeof eventSink.writeWithEffects>[0]["effects"];
-        const eventsBeforeInterruptResult: ReadonlyArray<OrchestrationV2DomainEvent> = [
-          ...cascadedSubagentEvents,
-          ...handoffEvents,
-          ...(yield* interruptLostToolCalls({
-            run: input.run,
-            toolCalls: input.lostToolCalls ?? [],
-            completedAt,
-            allocateEventId,
-          })),
-          ...(input.openStreamedSteps === undefined
-            ? []
-            : yield* interruptStreamedSteps({
-                run: input.run,
-                steps: input.openStreamedSteps,
-                completedAt,
-                allocateEventId,
-              })),
-          ...(input.abandonedProviderTurn === undefined
-            ? []
-            : [
-                {
-                  id: yield* allocateEventId(),
-                  type: "provider-turn.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  nodeId: input.rootNode.id,
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: input.abandonedProviderTurn,
-                },
-              ]),
-          {
-            id: yield* allocateEventId(),
-            type: "run-attempt.updated" as const,
-            threadId: input.run.threadId,
-            runId: input.run.id,
-            nodeId: input.rootNode.id,
-            providerInstanceId: input.run.providerInstanceId,
-            occurredAt: completedAt,
-            payload: finalizedAttempt,
-          },
-        ];
-        const eventsAfterInterruptResult: ReadonlyArray<OrchestrationV2DomainEvent> = [
-          // Codex reports a hook that stops the turn as completed; keep its reason visible.
-          ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
-            ? [
-                {
-                  id: yield* allocateEventId(),
-                  type: "turn-item.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  nodeId: input.rootNode.id,
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: {
-                    id: idAllocator.derive.runSignalTurnItem({
-                      runId: input.run.id,
-                      signal: PROVIDER_STOP_REASON_SIGNAL,
-                    }),
+          ],
+          events: [
+            ...cascadedSubagentEvents,
+            ...handoffEvents,
+            ...(yield* interruptLostToolCalls({
+              run: input.run,
+              toolCalls: input.lostToolCalls ?? [],
+              completedAt,
+              allocateEventId,
+            })),
+            ...(input.openStreamedSteps === undefined
+              ? []
+              : yield* interruptStreamedSteps({
+                  run: input.run,
+                  steps: input.openStreamedSteps,
+                  completedAt,
+                  allocateEventId,
+                })),
+            ...(input.abandonedProviderTurn === undefined
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "provider-turn.updated" as const,
                     threadId: input.run.threadId,
                     runId: input.run.id,
                     nodeId: input.rootNode.id,
-                    providerThreadId: input.providerThread.id,
-                    providerTurnId: input.rootNode.providerTurnId,
-                    nativeItemRef: null,
-                    parentItemId: null,
-                    ordinal: input.run.ordinal * 100 + 98,
-                    status: "completed" as const,
-                    title: "Stopped by the provider",
-                    startedAt: completedAt,
-                    completedAt,
-                    updatedAt: completedAt,
-                    type: "system_notice" as const,
-                    level: "warning" as const,
-                    message: input.terminal.reason,
-                  },
-                },
-              ]
-            : []),
-          ...(input.terminal.status === "failed" && !input.failureItemPersisted
-            ? [
-                {
-                  id: yield* allocateEventId(),
-                  type: "turn-item.updated" as const,
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  nodeId: input.rootNode.id,
-                  providerInstanceId: input.run.providerInstanceId,
-                  occurredAt: completedAt,
-                  payload: makeProviderFailureTurnItem({
-                    ...(input.terminal.failureItemId === undefined
-                      ? {}
-                      : { id: input.terminal.failureItemId }),
-                    driver: input.terminal.driver,
-                    threadId: input.run.threadId,
-                    runId: input.run.id,
-                    nodeId: input.rootNode.id,
-                    providerThreadId: input.terminal.providerThreadId,
-                    providerTurnId: input.terminal.providerTurnId,
-                    itemOrdinal: input.terminal.failureItemOrdinal,
-                    failure: input.terminal.failure,
+                    providerInstanceId: input.run.providerInstanceId,
                     occurredAt: completedAt,
-                  }),
-                },
-              ]
-            : []),
-          {
-            id: runEventId,
-            type: "run.updated",
-            threadId: input.run.threadId,
-            runId: input.run.id,
-            nodeId: input.rootNode.id,
-            providerInstanceId: input.run.providerInstanceId,
-            occurredAt: completedAt,
-            payload: finalizedRun,
-          },
-          {
-            id: nodeEventId,
-            type: "node.updated",
-            threadId: input.run.threadId,
-            runId: input.run.id,
-            nodeId: input.rootNode.id,
-            providerInstanceId: input.run.providerInstanceId,
-            occurredAt: completedAt,
-            payload: finalizedRootNode,
-          },
-          {
-            id: providerThreadEventId,
-            type: "provider-thread.updated",
-            threadId: input.run.threadId,
-            providerInstanceId: input.run.providerInstanceId,
-            occurredAt: completedAt,
-            payload: finalizedProviderThread,
-          },
-          ...restoredHandoffEvents,
-        ];
-        const buildFinalizationEvents = (
-          interruptResultEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
-        ): ReadonlyArray<OrchestrationV2DomainEvent> => [
-          ...eventsBeforeInterruptResult,
-          ...interruptResultEvents,
-          ...eventsAfterInterruptResult,
-        ];
-        if (input.writeIfRunCurrent !== undefined) {
-          const writeIfRunCurrent = input.writeIfRunCurrent;
-          const guardRacingInterrupt =
-            input.terminal.status === "failed" &&
-            writeIfRunCurrent.unlessInterruptRequested !== true;
-          const writeCurrent = Effect.fnUntraced(function* (
-            events: ReadonlyArray<OrchestrationV2DomainEvent>,
-            unlessInterruptRequested: boolean,
-          ) {
-            return yield* eventSink.writeIfRunCurrent({
+                    payload: input.abandonedProviderTurn,
+                  },
+                ]),
+            {
+              id: yield* allocateEventId(),
+              type: "run-attempt.updated" as const,
               threadId: input.run.threadId,
               runId: input.run.id,
-              activeAttemptId: writeIfRunCurrent.activeAttemptId,
-              expectedStatus: writeIfRunCurrent.expectedStatus,
-              ...(unlessInterruptRequested ? { unlessInterruptRequested: interruptSignalIds } : {}),
-              events,
-              effects: finalizationEffects,
-              // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
-              ...(persistedStatus === "failed"
-                ? {
-                    cancelUnsettledEffects: {
-                      effectTypes: ["provider-turn.steer"],
-                      reason: `Run ${input.run.id} failed during steer delivery.`,
+              nodeId: input.rootNode.id,
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: completedAt,
+              payload: finalizedAttempt,
+            },
+            ...(input.terminal.status === "interrupted" ? [yield* makeInterruptResultEvent()] : []),
+            // Codex reports a hook that stops the turn as completed; keep its reason visible.
+            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+              ? [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    nodeId: input.rootNode.id,
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: {
+                      id: idAllocator.derive.runSignalTurnItem({
+                        runId: input.run.id,
+                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                      }),
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      nodeId: input.rootNode.id,
+                      providerThreadId: input.providerThread.id,
+                      providerTurnId: input.rootNode.providerTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: input.run.ordinal * 100 + 98,
+                      status: "completed" as const,
+                      title: "Stopped by the provider",
+                      startedAt: completedAt,
+                      completedAt,
+                      updatedAt: completedAt,
+                      type: "system_notice" as const,
+                      level: "warning" as const,
+                      message: input.terminal.reason,
                     },
-                  }
-                : {}),
-              // Stored usage is never older than this run's snapshot, and a report that arrived
-              // after the turn settled may only be in the store.
-              keepStoredContextUsage: true,
-            });
+                  },
+                ]
+              : []),
+            ...(input.terminal.status === "failed" && !input.failureItemPersisted
+              ? [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    nodeId: input.rootNode.id,
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: makeProviderFailureTurnItem({
+                      ...(input.terminal.failureItemId === undefined
+                        ? {}
+                        : { id: input.terminal.failureItemId }),
+                      driver: input.terminal.driver,
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      nodeId: input.rootNode.id,
+                      providerThreadId: input.terminal.providerThreadId,
+                      providerTurnId: input.terminal.providerTurnId,
+                      itemOrdinal: input.terminal.failureItemOrdinal,
+                      failure: input.terminal.failure,
+                      occurredAt: completedAt,
+                    }),
+                  },
+                ]
+              : []),
+            {
+              id: runEventId,
+              type: "run.updated",
+              threadId: input.run.threadId,
+              runId: input.run.id,
+              nodeId: input.rootNode.id,
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: completedAt,
+              payload: finalizedRun,
+            },
+            {
+              id: nodeEventId,
+              type: "node.updated",
+              threadId: input.run.threadId,
+              runId: input.run.id,
+              nodeId: input.rootNode.id,
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: completedAt,
+              payload: finalizedRootNode,
+            },
+            {
+              id: providerThreadEventId,
+              type: "provider-thread.updated",
+              threadId: input.run.threadId,
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: completedAt,
+              payload: finalizedProviderThread,
+            },
+            ...restoredHandoffEvents,
+          ],
+        } satisfies Parameters<typeof eventSink.writeWithEffects>[0];
+        if (input.writeIfRunCurrent !== undefined) {
+          const failed = persistedStatus === "failed";
+          const write = {
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
+            expectedStatus: input.writeIfRunCurrent.expectedStatus,
+            events: finalization.events,
+            effects: finalization.effects,
+            // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
+            ...(failed
+              ? {
+                  cancelUnsettledEffects: {
+                    effectTypes: ["provider-turn.steer"],
+                    reason: `Run ${input.run.id} failed during steer delivery.`,
+                  },
+                }
+              : {}),
+            keepStoredContextUsage: true,
+          } satisfies Parameters<typeof eventSink.writeIfRunCurrent>[0];
+          let result = yield* eventSink.writeIfRunCurrent({
+            ...write,
+            ...(failed || input.writeIfRunCurrent.unlessInterruptRequested === true
+              ? {
+                  unlessInterruptRequested: {
+                    requestId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-request",
+                    }),
+                    resultId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-result",
+                    }),
+                  },
+                }
+              : {}),
           });
-          let result = yield* writeCurrent(
-            buildFinalizationEvents(initialInterruptResultEvents),
-            writeIfRunCurrent.unlessInterruptRequested === true || guardRacingInterrupt,
-          );
-          if (!result.committed && guardRacingInterrupt && result.rejectedByInterruptRequest) {
-            // An unpaired Stop request is stored; retry once with the paired interrupt result.
-            result = yield* writeCurrent(
-              buildFinalizationEvents([yield* makeInterruptResultEvent()]),
-              false,
-            );
+          // The run still fails, and its failure answers the Stop that was waiting on it.
+          if (failed && result.rejectedByInterruptRequest) {
+            result = yield* eventSink.writeIfRunCurrent({
+              ...write,
+              events: [yield* makeInterruptResultEvent(), ...write.events],
+            });
           }
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -1365,11 +1340,7 @@ export const layer: Layer.Layer<
             return false;
           }
         } else {
-          yield* eventSink.writeWithEffects({
-            keepStoredContextUsage: true,
-            effects: finalizationEffects,
-            events: buildFinalizationEvents(initialInterruptResultEvents),
-          });
+          yield* eventSink.writeWithEffects(finalization);
         }
         yield* turnAnalytics.runSettled({
           runId: input.run.id,
@@ -1457,14 +1428,10 @@ export const layer: Layer.Layer<
           failure,
           threadDisposition: "reusable",
         });
-        const runInterruptControls = {
-          ...(input.hasUnpairedRunInterruptRequest === undefined
+        const interruptReason =
+          input.loadRunInterruptReason === undefined
             ? {}
-            : { hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest }),
-          ...(input.loadRunInterruptReason === undefined
-            ? {}
-            : { loadRunInterruptReason: input.loadRunInterruptReason }),
-        };
+            : { loadRunInterruptReason: input.loadRunInterruptReason };
         const loadProviderThread = Effect.gen(function* () {
           if (input.loadPendingBackgroundTasks === undefined) return input.providerThread;
           const pendingBackgroundTasks = yield* input.loadPendingBackgroundTasks();
@@ -1502,7 +1469,7 @@ export const layer: Layer.Layer<
                 checkpointScope: input.checkpointScope,
                 providerThread: yield* loadProviderThread,
                 attempt: input.attempt,
-                ...runInterruptControls,
+                ...interruptReason,
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
                     cause: Cause.squash(cause),
@@ -1718,7 +1685,12 @@ export const layer: Layer.Layer<
                         unlessInterruptRequested: completingHandoff,
                       },
                     }),
-                ...runInterruptControls,
+                ...(input.hasUnpairedRunInterruptRequest === undefined
+                  ? {}
+                  : {
+                      hasUnpairedRunInterruptRequest: input.hasUnpairedRunInterruptRequest,
+                    }),
+                ...interruptReason,
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(handoffTool === undefined ? {} : { handoffTool }),
@@ -2930,7 +2902,7 @@ export const layer: Layer.Layer<
                             }
                           : providerThread,
                       attempt: input.attempt,
-                      ...runInterruptControls,
+                      ...interruptReason,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running",
@@ -3151,7 +3123,7 @@ export const layer: Layer.Layer<
                           checkpointScope: input.checkpointScope,
                           providerThread,
                           attempt: input.attempt,
-                          ...runInterruptControls,
+                          ...interruptReason,
                           writeIfRunCurrent: {
                             activeAttemptId: input.attempt.id,
                             expectedStatus: "running",

@@ -272,8 +272,7 @@ export const layer: Layer.Layer<
           }
           // A Stop accepted once the provider's turn had ended stored only its request: the
           // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
-          // A failed run whose terminal committed before Stop persisted its request keeps `failed`
-          // while pairing the unpaired request with its result item.
+          // A failed run stays failed and only gets the result its Stop is missing.
           const stopSignals =
             !legacyWaiting && currentRun.status !== "completed" && currentRun.status !== "failed"
               ? []
@@ -286,11 +285,7 @@ export const layer: Layer.Layer<
             ? undefined
             : stopSignals.find((item) => item.type === "run_interrupt_request");
           const settledStatus =
-            currentRun.status === "failed"
-              ? ("failed" as const)
-              : stopRequest === undefined
-                ? ("completed" as const)
-                : ("interrupted" as const);
+            stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
           const settlesRun =
             legacyWaiting || (stopRequest !== undefined && currentRun.status !== "failed");
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
