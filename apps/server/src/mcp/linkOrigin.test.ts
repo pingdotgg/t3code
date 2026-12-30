@@ -677,9 +677,19 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           report?: (joined: boolean | "unknown") => void,
         ) => Effect.Effect<A, E, R>,
       ) =>
-        parentShell.pipe(
-          Effect.flatMap((shell) =>
-            SpawnGroup.launchLinked(agent(true), threads, shell, laptopId, send, noFallback),
+        SpawnGroup.withReservedGroup(parent, (reserved) =>
+          parentShell.pipe(
+            Effect.flatMap((shell) =>
+              SpawnGroup.launchLinked(
+                agent(true),
+                threads,
+                shell,
+                reserved,
+                laptopId,
+                send,
+                noFallback,
+              ),
+            ),
           ),
         );
       const parentShell = projections.getThreadShell(parent).pipe(Effect.map((shell) => shell!));
@@ -756,15 +766,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         confirm: (group: ThreadGroup) => Effect.Effect<unknown, E>,
         asParent: typeof parentShell = parentShell,
       ) =>
-        asParent.pipe(
-          Effect.flatMap((shell) =>
-            SpawnGroup.launchLinked(
-              agent(true),
-              threads,
-              shell,
-              laptopId,
-              () => Effect.succeed({ threadId: ThreadId.make(id) }),
-              (_, group) => confirm(group),
+        SpawnGroup.withReservedGroup(parent, (reserved) =>
+          asParent.pipe(
+            Effect.flatMap((shell) =>
+              SpawnGroup.launchLinked(
+                agent(true),
+                threads,
+                shell,
+                reserved,
+                laptopId,
+                () => Effect.succeed({ threadId: ThreadId.make(id) }),
+                (_, group) => confirm(group),
+              ),
             ),
           ),
         );

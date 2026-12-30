@@ -80,6 +80,18 @@ const mayHaveLanded = (exit: Exit.Exit<unknown, unknown>) => {
   );
 };
 
+/** The launches in flight beside a linked one, and the group id reserved when it entered. */
+export type Reservation = { readonly batch: LaunchBatch; readonly groupId: string };
+
+/**
+ * Reserves the group id that a linked launch uses for an ungrouped parent. Read the parent inside
+ * it: a launch here that groups the parent after that read then used this same id.
+ */
+export const withReservedGroup = <A, E, R>(
+  parentId: ThreadId,
+  launch: (reservation: Reservation) => Effect.Effect<A, E, R>,
+) => inBatch(parentId, (batch) => launch({ batch, groupId: batch.groupId }));
+
 /**
  * Sends a launch to a linked machine with the parent's group. An ungrouped parent joins its new
  * group only once a worker is, or may be, in it, so a refused launch changes nothing here. An
@@ -92,6 +104,7 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
     OrchestrationV2ThreadShell,
     "id" | "title" | "group" | "lineage" | "delegatedFrom" | "workflowRun"
   >,
+  { batch, groupId }: Reservation,
   environmentId: EnvironmentId,
   forward: (
     group?: ThreadGroup,
@@ -100,56 +113,52 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
   legacyJoin: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
 ) {
   if (!scope.threadGroups || !canShareGroup(parent)) return yield* forward();
-  return yield* inBatch(
-    parent.id,
-    Effect.fnUntraced(function* (batch) {
-      const group = parent.group ?? newGroupFor(parent);
-      if (!group) return yield* forward();
-      // `expectedGroup` refuses the write when the user or another launch moved the parent.
-      const groupParent = (to: ThreadGroup, from: ThreadGroup | null, commandId: string) =>
-        threads
-          .dispatch({
-            type: "thread.group.set",
-            commandId: CommandId.make(commandId),
-            threadId: parent.id,
-            group: to,
-            expectedGroup: from,
-          })
-          .pipe(Effect.ensuring(Effect.sync(() => retireGroupId(batch, to.id))), Effect.ignore);
+  const made = newGroupFor(parent);
+  const group = parent.group ?? (made && { ...made, id: groupId });
+  if (!group) return yield* forward();
+  // `expectedGroup` refuses the write when the user or another launch moved the parent.
+  const groupParent = (to: ThreadGroup, from: ThreadGroup | null, commandId: string) =>
+    threads
+      .dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make(commandId),
+        threadId: parent.id,
+        group: to,
+        expectedGroup: from,
+      })
+      .pipe(Effect.ensuring(Effect.sync(() => retireGroupId(batch, to.id))), Effect.ignore);
 
-      let membership: boolean | "unknown" | undefined;
-      const result = yield* forward(group, (joined) => {
-        membership ??= joined;
-      }).pipe(
-        Effect.onExit((exit) =>
-          !parent.group &&
-          !batch.used.has(group.id) &&
-          (membership === undefined ? Exit.isFailure(exit) && mayHaveLanded(exit) : membership)
-            ? groupParent(group, null, `spawn-group:launch:${NodeCrypto.randomUUID()}`)
-            : Effect.void,
-        ),
-      );
-      if (membership !== undefined || !isLaunch(result)) return result;
-
-      // A retry looks like a first launch, so the key is one per thread.
-      const once = `spawn-group:launch:${environmentId}:${result.threadId}`;
-      if (yield* threads.hasReceipt(CommandId.make(once))) return result;
-      const wasGrouped = parent.group || batch.used.has(group.id);
-      const current = yield* threads.getThreadShell(parent.id).pipe(
-        Effect.map((shell) => shell?.group ?? null),
-        Effect.orElseSucceed(() => parent.group ?? null),
-      );
-      // The user took the parent out of the group while the launch ran.
-      if (!current && wasGrouped) return result;
-      const joined = current ?? group;
-      yield* legacyJoin(result.threadId, joined).pipe(
-        Effect.timeoutOption("3 seconds"),
-        Effect.onExit((exit) =>
-          mayHaveLanded(exit) ? groupParent(joined, current, once) : Effect.void,
-        ),
-        Effect.ignore,
-      );
-      return result;
-    }),
+  let membership: boolean | "unknown" | undefined;
+  const result = yield* forward(group, (joined) => {
+    membership ??= joined;
+  }).pipe(
+    Effect.onExit((exit) =>
+      !parent.group &&
+      !batch.used.has(group.id) &&
+      (membership === undefined ? Exit.isFailure(exit) && mayHaveLanded(exit) : membership)
+        ? groupParent(group, null, `spawn-group:launch:${NodeCrypto.randomUUID()}`)
+        : Effect.void,
+    ),
   );
+  if (membership !== undefined || !isLaunch(result)) return result;
+
+  // A retry looks like a first launch, so the key is one per thread.
+  const once = `spawn-group:launch:${environmentId}:${result.threadId}`;
+  if (yield* threads.hasReceipt(CommandId.make(once))) return result;
+  const wasGrouped = parent.group || batch.used.has(group.id);
+  const current = yield* threads.getThreadShell(parent.id).pipe(
+    Effect.map((shell) => shell?.group ?? null),
+    Effect.orElseSucceed(() => parent.group ?? null),
+  );
+  // The user took the parent out of the group while the launch ran.
+  if (!current && wasGrouped) return result;
+  const joined = current ?? group;
+  yield* legacyJoin(result.threadId, joined).pipe(
+    Effect.timeoutOption("3 seconds"),
+    Effect.onExit((exit) =>
+      mayHaveLanded(exit) ? groupParent(joined, current, once) : Effect.void,
+    ),
+    Effect.ignore,
+  );
+  return result;
 });

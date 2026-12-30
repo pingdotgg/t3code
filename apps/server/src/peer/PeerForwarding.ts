@@ -189,6 +189,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
     questionCursor?: string,
+    reservation?: SpawnGroup.Reservation,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -230,12 +231,12 @@ const make = Effect.gen(function* () {
         ...(sender === undefined ? {} : { sender }),
         success: success as Schema.Decoder<A>,
       });
-    if (toolName !== "t3_thread_launch" || !caller || args.delegatedFrom || args.workflowRun)
-      return yield* send();
+    if (!reservation || !caller || args.delegatedFrom || args.workflowRun) return yield* send();
     return yield* SpawnGroup.launchLinked(
       scope,
       threads,
       caller,
+      reservation,
       environmentId,
       send,
       (threadId, group) =>
@@ -313,8 +314,18 @@ const make = Effect.gen(function* () {
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
+      reservation?: SpawnGroup.Reservation,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        undefined,
+        reservation,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -328,9 +339,13 @@ const make = Effect.gen(function* () {
             }),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : newest === undefined
-        ? forwardTool(params)
-        : readNewestOrRetry(forwardTool, newest, params);
+      : tool.name === "t3_thread_launch" && scope.threadGroups && scope.thread
+        ? SpawnGroup.withReservedGroup(scope.thread.threadId, (reservation) =>
+            forwardTool(params, reservation),
+          )
+        : newest === undefined
+          ? forwardTool(params)
+          : readNewestOrRetry(forwardTool, newest, params);
     return Effect.andThen(requireEnabled, forwarded);
   };
 
