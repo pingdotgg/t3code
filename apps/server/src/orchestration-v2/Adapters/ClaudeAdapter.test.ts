@@ -7896,12 +7896,16 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("names an expired Claude login instead of the terminal API error", () =>
+  it.effect.each([false, true])("explains Claude auth failures (token set: %s)", (withToken) =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
       const cwd = NodePath.resolve("/synthetic/project");
+      const token = "expired-test-token";
       const h = yield* makeClaudeHarness({
-        environment: { CLAUDE_CONFIG_DIR: configDir },
+        environment: {
+          CLAUDE_CONFIG_DIR: configDir,
+          ...(withToken ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
+        },
         runtimePolicy: { cwd },
       });
       yield* h.startTurn("Continue.");
@@ -7912,6 +7916,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
+      if (withToken) {
+        assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
+        assert.notInclude(terminal.failure.message, token);
+        assert.notInclude(terminal.failure.message, "claude auth login");
+        return;
+      }
       assert.include(terminal.failure.message, "run `claude auth login`");
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, encodeJsonString(cwd));

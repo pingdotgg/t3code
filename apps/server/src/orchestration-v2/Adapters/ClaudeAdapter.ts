@@ -6724,6 +6724,7 @@ interface ClaudeLiveQueryContext {
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
+  readonly hasOAuthToken: boolean;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
@@ -7481,6 +7482,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
+      hasOAuthToken: Boolean(readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim()),
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -14839,10 +14841,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
               }
               if (message.error === "authentication_failed") {
-                context.authenticationFailureMessage = claudeSignedOutMessage({
-                  configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
-                  cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
-                });
+                context.authenticationFailureMessage = liveQuery.hasOAuthToken
+                  ? "Claude could not authenticate. Signing in won't replace `CLAUDE_CODE_OAUTH_TOKEN`. If you use this token, update or remove it where you set it (provider environment, `settings.json` or `--settings`)."
+                  : claudeSignedOutMessage({
+                      configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
+                      cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
+                    });
               }
             }
           }
@@ -17714,6 +17718,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
+            hasOAuthToken: startupEnvSettings.hasOAuthToken,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
