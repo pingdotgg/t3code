@@ -18,6 +18,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { cabricodeAuthStore } from "./cabricodeAuth";
+import { storeOrgDefaults } from "./cabricodeOrgDefaultsState";
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
@@ -44,6 +45,7 @@ async function resetRelayTokenCache(label: string): Promise<void> {
 
 // A failed route removal fails the switch, so the next account never activates over the old routes.
 async function cleanUpManagedRelayAccount(): Promise<void> {
+  storeOrgDefaults(null);
   const [removal] = await Promise.all([
     runAtomCommand(appAtomRegistry, environmentCatalog.removeRelayEnvironments, undefined, {
       reportFailure: false,

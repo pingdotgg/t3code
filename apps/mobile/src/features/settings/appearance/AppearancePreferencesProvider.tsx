@@ -8,6 +8,7 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
+import { resolveOrgMobileThemeIds } from "@t3tools/client-runtime/cabricode-mobile-org-defaults";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -28,6 +29,7 @@ import {
   type MobileMonoFontId,
 } from "../../../lib/fontFamilies";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { orgDefaults } from "../../../state/cabricodeOrgDefaults";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
@@ -224,7 +226,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+  const orgThemes = useAtomValue(orgDefaults.themesAtom);
+  const resolvedThemeIds = resolveOrgMobileThemeIds(
+    resolveMobileThemeIds(storedPreferences ?? {}),
+    orgThemes,
+  );
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],

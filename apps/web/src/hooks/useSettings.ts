@@ -53,6 +53,8 @@ import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import type { OrgModels } from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
+import { orgModels, orgModelsAtom } from "~/cloud/cabricodeOrgDefaultsState";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
 
@@ -325,9 +327,11 @@ export function useClientSettings<T = ClientSettings>(
 export function mergeEnvironmentSettings(
   serverSettings: ServerSettings,
   clientSettings: ClientSettings,
-): UnifiedSettings {
+): UnifiedSettings & { readonly orgModels: OrgModels | null } {
   // Older untyped adapters can return retired client keys; server values must win.
   return {
+    // Model lists read the org's part themselves. This makes the settings differ when it changes.
+    orgModels: orgModels(),
     ...clientSettings,
     ...serverSettings,
     ...resolveModelPreferences(serverSettings, clientSettings),
@@ -393,6 +397,7 @@ export function useMergedSettings<T = UnifiedSettings>(
   serverSettings: ServerSettings,
   selector?: (settings: UnifiedSettings) => T,
 ): T {
+  useAtomValue(orgModelsAtom);
   return useClientSettings((clientSettings) => {
     const merged = mergeEnvironmentSettings(serverSettings, clientSettings);
     return selector ? selector(merged) : (merged as T);

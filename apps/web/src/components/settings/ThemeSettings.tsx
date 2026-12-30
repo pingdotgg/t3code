@@ -41,6 +41,7 @@ import {
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { EnforcedThemeCard, useThemeEnforcer } from "./CabriCodeEnforcedTheme";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { useThemeEditorStore } from "./themeEditorStore";
@@ -568,6 +569,7 @@ export function ThemeLibrary({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
+  const enforcer = useThemeEnforcer();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
@@ -886,7 +888,7 @@ export function ThemeLibrary({
       {renderModeTiles()}
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
         <h3 className="text-base font-semibold text-foreground">{setting("theme").title}</h3>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2" hidden={enforcer !== null}>
           <Button
             size="xs"
             variant="outline"
@@ -908,7 +910,11 @@ export function ThemeLibrary({
           </Button>
         </div>
       </div>
-      {renderPairGrid()}
+      {enforcer === null ? (
+        renderPairGrid()
+      ) : (
+        <EnforcedThemeCard organization={enforcer} theme={theme} />
+      )}
       <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();

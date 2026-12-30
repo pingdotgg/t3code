@@ -1,0 +1,682 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "79e281d1-1ef4-4751-87e4-e672fb09c32a",
+  "prevIds": ["5420a48a-7098-485c-b79f-f0a484c3dcbe", "eccfb022-6360-4ff1-a76a-18ca86a5f26d"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_org_themes"],
+      "writes": [
+        "s|tbl|public.cabricode_org_themes",
+        "n|tbl|public.cabricode_org_themes",
+        "e|tbl|public.cabricode_org_themes",
+        "n|rel|public.cabricode_org_themes",
+        "n|type|public.cabricode_org_themes",
+        "n|rel|public.cabricode_org_themes_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "default_theme_id"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_theme_id",
+        "n|col|public.cabricode_org_settings.default_theme_id",
+        "e|col|public.cabricode_org_settings.default_theme_id"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "default_theme_set_at"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_theme_set_at",
+        "n|col|public.cabricode_org_settings.default_theme_set_at",
+        "e|col|public.cabricode_org_settings.default_theme_set_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "theme_locked"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.theme_locked",
+        "n|col|public.cabricode_org_settings.theme_locked",
+        "e|col|public.cabricode_org_settings.theme_locked"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "default_appearance"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_appearance",
+        "n|col|public.cabricode_org_settings.default_appearance",
+        "e|col|public.cabricode_org_settings.default_appearance"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_org_settings",
+        "default_appearance_set_at"
+      ],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_appearance_set_at",
+        "n|col|public.cabricode_org_settings.default_appearance_set_at",
+        "e|col|public.cabricode_org_settings.default_appearance_set_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_org_settings",
+        "default_sidebar_row_layout_json"
+      ],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_sidebar_row_layout_json",
+        "n|col|public.cabricode_org_settings.default_sidebar_row_layout_json",
+        "e|col|public.cabricode_org_settings.default_sidebar_row_layout_json"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_org_settings",
+        "default_sidebar_row_layout_set_at"
+      ],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_sidebar_row_layout_set_at",
+        "n|col|public.cabricode_org_settings.default_sidebar_row_layout_set_at",
+        "e|col|public.cabricode_org_settings.default_sidebar_row_layout_set_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "recommended_models_json"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.recommended_models_json",
+        "n|col|public.cabricode_org_settings.recommended_models_json",
+        "e|col|public.cabricode_org_settings.recommended_models_json"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "hidden_models_json"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.hidden_models_json",
+        "n|col|public.cabricode_org_settings.hidden_models_json",
+        "e|col|public.cabricode_org_settings.hidden_models_json"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "default_provider"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_provider",
+        "n|col|public.cabricode_org_settings.default_provider",
+        "e|col|public.cabricode_org_settings.default_provider"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "default_model"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.default_model",
+        "n|col|public.cabricode_org_settings.default_model",
+        "e|col|public.cabricode_org_settings.default_model"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_org_themes",
+        "cabricode_org_themes_org_theme_uidx"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_org_themes_org_theme_uidx",
+        "n|idx|public.cabricode_org_themes_org_theme_uidx",
+        "e|idx|public.cabricode_org_themes_org_theme_uidx",
+        "n|rel|public.cabricode_org_themes_org_theme_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_themes",
+        "n|sch|public",
+        "n|col|public.cabricode_org_themes.org_id",
+        "n|col|public.cabricode_org_themes.theme_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_themes"],
+      "writes": [
+        "s|fk|public.cabricode_org_themes.cabricode_org_themes_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_org_themes.cabricode_org_themes_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_org_themes.cabricode_org_themes_org_id_organization_id_fkey",
+        "n|con|public.cabricode_org_themes.cabricode_org_themes_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_themes",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_org_themes.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_themes"],
+      "writes": [
+        "s|fk|public.cabricode_org_themes.cabricode_org_themes_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_themes.cabricode_org_themes_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_themes.cabricode_org_themes_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_themes.cabricode_org_themes_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_themes",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_themes.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|ck|public.cabricode_org_settings.cabricode_org_settings_default_appearance",
+        "n|ck|public.cabricode_org_settings.cabricode_org_settings_default_appearance",
+        "e|ck|public.cabricode_org_settings.cabricode_org_settings_default_appearance",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_default_appearance"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.default_appearance"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|ck|public.cabricode_org_settings.cabricode_org_settings_theme_locked",
+        "n|ck|public.cabricode_org_settings.cabricode_org_settings_theme_locked",
+        "e|ck|public.cabricode_org_settings.cabricode_org_settings_theme_locked",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_theme_locked"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.theme_locked",
+        "n|col|public.cabricode_org_settings.default_theme_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|ck|public.cabricode_org_settings.cabricode_org_settings_default_model",
+        "n|ck|public.cabricode_org_settings.cabricode_org_settings_default_model",
+        "e|ck|public.cabricode_org_settings.cabricode_org_settings_default_model",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_default_model"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.default_model",
+        "n|col|public.cabricode_org_settings.default_provider"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_org_themes",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_theme_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_theme_set_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "theme_locked",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_appearance",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_appearance_set_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_sidebar_row_layout_json",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_sidebar_row_layout_set_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "recommended_models_json",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "hidden_models_json",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "default_model",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "theme_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "label",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "definition_json",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "cabricode_org_themes_org_theme_uidx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "theme_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "cabricode_org_themes_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "cabricode_org_themes_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "cabricode_org_themes_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_default_appearance",
+        "value": "\"default_appearance\" is null or \"default_appearance\" in ('light', 'dark', 'system')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_theme_locked",
+        "value": "not \"theme_locked\" or \"default_theme_id\" is not null",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_default_model",
+        "value": "\"default_model\" is null or \"default_provider\" is not null",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_themes",
+        "name": "cabricode_org_themes_theme_id",
+        "value": "\"theme_id\" ~ '^[a-z0-9][a-z0-9-]{0,62}$' and \"theme_id\" not in ('light', 'dark', 'system', 'ocean', 'grove', 'ember', 'iris', 'stock', 'default')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

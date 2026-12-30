@@ -171,6 +171,13 @@ export const mcpCatalogQuery = (orgId: CabriCodeOrgId) =>
       callAdmin((client) => client.mcpCatalog.get({ params: { orgId } }), signal),
   });
 
+export const orgThemesQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["org-themes", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.orgThemesAdmin.get({ params: { orgId } }), signal),
+  });
+
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
   queryOptions({
     queryKey: ["environments", query],

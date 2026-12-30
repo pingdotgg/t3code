@@ -1,3 +1,7 @@
+import {
+  getActiveOrgModels,
+  withOrgModels,
+} from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -73,10 +77,12 @@ export function findModelOption(
  * selected; each provider's saved order. The current selection is always listed.
  */
 export function buildModelOptions(
-  config: ServerConfig | null,
+  ownConfig: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
+  // shortcut: a list already on screen follows a change of the org's models when it next opens.
+  const config = withOrgModels(ownConfig, getActiveOrgModels());
   if (config === null) return computeModelOptions(config, current, projectId);
   let byArguments = modelOptionsCache.get(config);
   if (!byArguments) {

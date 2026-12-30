@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./cabricodeMobileOrgTheme": "./src/cabricodeMobileOrgTheme.ts",
+    "./cabricodeOrgTheme": "./src/cabricodeOrgTheme.ts",
     "./cabricodePkce": "./src/cabricodePkce.ts",
     "./cabricodeSharedText": "./src/cabricodeSharedText.ts",
     "./directoryEntries": "./src/directoryEntries.ts",

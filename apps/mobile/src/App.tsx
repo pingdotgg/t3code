@@ -53,6 +53,7 @@ import {
   installAppearanceRuntime,
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
+import { installOrgThemeAdoption } from "./features/cloud/cabricodeOrgTheme";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
@@ -290,6 +291,7 @@ const appServiceDisposers = [
   }),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
+  installOrgThemeAdoption(),
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),

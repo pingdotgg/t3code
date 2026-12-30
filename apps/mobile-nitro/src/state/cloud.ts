@@ -44,6 +44,7 @@ import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { openUrl, t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
+import { storeOrgDefaults } from "./cabricodeOrgDefaults.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { forgetRelayAccount, rememberRelayAccount } from "./relaySessionRestore.ts";
@@ -172,6 +173,7 @@ function deactivate(): void {
   forgetRelayAccount();
   setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
+  storeOrgDefaults(null);
   appAtomRegistry.set(cloudAccountAtom, null);
 }
 
@@ -269,6 +271,7 @@ export async function changeConnectOrganization(change: () => Promise<unknown>):
   await change();
   // Swapping the session in place would keep its readers, so it has to go away first.
   setManagedRelaySession(appAtomRegistry, null);
+  storeOrgDefaults(null);
   const [cleanUp] = await Promise.allSettled([dropRelayState()]);
   await readAccount();
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;

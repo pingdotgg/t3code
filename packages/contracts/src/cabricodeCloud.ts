@@ -666,6 +666,93 @@ export const CabriCodeSharedThreadListPage = Schema.Struct({
 });
 export type CabriCodeSharedThreadListPage = typeof CabriCodeSharedThreadListPage.Type;
 
+// Org themes and workspace defaults
+
+/** Not one of the built-in themes, which `cabricodeOrgTheme.ts` in `packages/shared` lists. */
+export const CabriCodeOrgThemeId = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/),
+);
+export const ORG_THEME_LABEL_MAX_LENGTH = 48;
+export const ORG_THEME_CSS_MAX_BYTES = 64 * 1024;
+
+const ThemeColorRecord = Schema.Record(
+  Schema.String.check(Schema.isMaxLength(64)),
+  Schema.String.check(Schema.isMaxLength(128)),
+);
+const ThemeSyntaxRecord = Schema.Record(
+  Schema.String.check(Schema.isMaxLength(128)),
+  Schema.Struct({
+    color: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
+    font_style: Schema.optionalKey(Schema.Literals(["italic", "normal"])),
+    font_weight: Schema.optionalKey(Schema.Literals([400, 700])),
+  }),
+);
+const byAppearance = <S extends Schema.Top>(schema: S) =>
+  Schema.Struct({ light: Schema.optionalKey(schema), dark: Schema.optionalKey(schema) });
+
+/** `ThemeDefinition` of `packages/shared`, without its id and label. */
+export const CabriCodeThemeDefinition = Schema.Struct({
+  appearance: Schema.Literals(["light", "dark"]),
+  /** By color role. A role left out gets the stock color. */
+  colors: ThemeColorRecord,
+  /** The other appearance's colors. Without them the theme has one appearance. */
+  variants: Schema.optionalKey(byAppearance(ThemeColorRecord)),
+  syntax: Schema.optionalKey(byAppearance(ThemeSyntaxRecord)),
+  /** For web and desktop. It can load no file and run no script. */
+  css: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(ORG_THEME_CSS_MAX_BYTES))),
+});
+export type CabriCodeThemeDefinition = typeof CabriCodeThemeDefinition.Type;
+
+export const CabriCodeOrgTheme = Schema.Struct({
+  /** Unique in the org. */
+  themeId: CabriCodeOrgThemeId,
+  label: TrimmedNonEmptyString,
+  definition: CabriCodeThemeDefinition,
+});
+export type CabriCodeOrgTheme = typeof CabriCodeOrgTheme.Type;
+
+export const CabriCodeAppearanceMode = Schema.Literals(["light", "dark", "system"]);
+export type CabriCodeAppearanceMode = typeof CabriCodeAppearanceMode.Type;
+
+/** A model's slug, or `<provider>/<slug>` for one provider's alone. */
+export const CabriCodeModelIdentifier = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(200),
+  Schema.isPattern(/^\P{Cc}+$/u),
+);
+
+/**
+ * What an org starts its members with. Clients apply each value once for every time it was set, and
+ * then leave it to the person, except a theme that is locked.
+ */
+export const CabriCodeWorkspaceDefaults = Schema.Struct({
+  /** Null is no default. An empty string is the stock theme. */
+  defaultThemeId: Schema.NullOr(Schema.String),
+  /** Also moves when the lock changes, and when the default is pushed again. */
+  defaultThemeSetAt: Schema.NullOr(IsoDateTime),
+  /** Everyone gets the default theme and cannot choose another. Light or dark stays their choice. */
+  themeLocked: Schema.Boolean,
+  defaultAppearance: Schema.NullOr(CabriCodeAppearanceMode),
+  defaultAppearanceSetAt: Schema.NullOr(IsoDateTime),
+  /** `StoredSidebarRowLayout` of `packages/shared`. */
+  defaultSidebarRowLayout: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  defaultSidebarRowLayoutSetAt: Schema.NullOr(IsoDateTime),
+  /** Listed first in model pickers. */
+  recommendedModels: Schema.Array(CabriCodeModelIdentifier),
+  /** Left out of model pickers. A thread that already uses one keeps it. */
+  hiddenModels: Schema.Array(CabriCodeModelIdentifier),
+  defaultProvider: Schema.NullOr(Schema.String),
+  defaultModel: Schema.NullOr(Schema.String),
+});
+export type CabriCodeWorkspaceDefaults = typeof CabriCodeWorkspaceDefaults.Type;
+
+export const CabriCodeOrgWorkspaceDefaults = Schema.Struct({
+  orgId: CabriCodeOrgId,
+  organizationName: TrimmedNonEmptyString,
+  themes: Schema.Array(CabriCodeOrgTheme),
+  ...CabriCodeWorkspaceDefaults.fields,
+});
+export type CabriCodeOrgWorkspaceDefaults = typeof CabriCodeOrgWorkspaceDefaults.Type;
+
 const OrgParams = { orgId: CabriCodeOrgId };
 const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
@@ -906,6 +993,17 @@ const BudgetsClientGroup = HttpApiGroup.make("budgetsClient")
   )
   .middleware(CabriCodeSessionAuth);
 
+/** For every role, and for a machine in the org it is linked to. */
+const OrgWorkspaceDefaultsGroup = HttpApiGroup.make("orgWorkspaceDefaults")
+  .add(
+    HttpApiEndpoint.get("get", "/v1/orgs/:orgId/workspace-defaults", {
+      params: OrgParams,
+      success: CabriCodeOrgWorkspaceDefaults,
+      error: ApiKeyReadErrors,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
 const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
   .add(
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
@@ -950,6 +1048,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   EnvironmentPostureGroup,
   UsageReportsGroup,
   BudgetsClientGroup,
+  OrgWorkspaceDefaultsGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
 );

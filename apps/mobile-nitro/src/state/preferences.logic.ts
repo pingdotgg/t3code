@@ -18,7 +18,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
+import { isMobileThemeId, type MobileThemeId } from "@t3tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 
@@ -154,9 +154,18 @@ export function resolveCodeSurfaceMetrics(codeFontSize: number): ResolvedCodeSur
 export const ThemePreference = Schema.Literals(["auto", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;
 
-/** apps/mobile's color themes, including Android Material You. */
-export const ThemeId = Schema.Literals(MOBILE_THEME_IDS);
+/** apps/mobile's color themes, including Android Material You and an organization's own. */
+export const ThemeId = Schema.declare(isMobileThemeId);
 export type ThemeId = MobileThemeId;
+
+const OrgDefaultsApplied = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    theme: Schema.optionalKey(Schema.String),
+    appearance: Schema.optionalKey(Schema.String),
+    layout: Schema.optionalKey(Schema.String),
+  }),
+);
 
 export const MobileFontId = Schema.Literals(["system", "dm-sans"]);
 export type MobileFontId = typeof MobileFontId.Type;
@@ -281,6 +290,10 @@ const Preferences = Schema.Struct({
   threadRowLayout: ThreadRowLayoutSchema,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
   threadRowLayoutSetAt: Schema.String,
+  /** The active organization's workspace defaults, kept for the next start. */
+  orgDefaults: Schema.NullOr(Schema.String),
+  /** Which of them were applied here, by organization. */
+  orgDefaultsApplied: OrgDefaultsApplied,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
@@ -357,6 +370,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
+  orgDefaults: null,
+  orgDefaultsApplied: {},
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
@@ -568,6 +583,8 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadRowLayoutSetAt,
       DEFAULT_PREFERENCES.threadRowLayoutSetAt,
     ),
+    orgDefaults: typeof record.orgDefaults === "string" ? record.orgDefaults : null,
+    orgDefaultsApplied: fieldOr(OrgDefaultsApplied, record.orgDefaultsApplied, {}),
     connectionTracesEnabled: boolOr(
       record.connectionTracesEnabled,
       DEFAULT_PREFERENCES.connectionTracesEnabled,

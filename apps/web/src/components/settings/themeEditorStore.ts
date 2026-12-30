@@ -6,6 +6,7 @@ import {
   type ThemeHalves,
   type ThemePreference,
 } from "../../themePalette";
+import { refuseEnforcedTheme } from "./CabriCodeEnforcedTheme";
 
 export type ThemeEditorSessionInput = {
   editingThemeId: string | null;
@@ -42,6 +43,7 @@ export function toggleThemeEditorForTheme(input: {
     store.closeThemeEditor();
     return;
   }
+  if (refuseEnforcedTheme()) return;
 
   const baseThemeId = getThemeDefinition(input.theme)?.id ?? null;
   const activeThemeId = input.themeHalves?.[input.initialAppearance] ?? baseThemeId;

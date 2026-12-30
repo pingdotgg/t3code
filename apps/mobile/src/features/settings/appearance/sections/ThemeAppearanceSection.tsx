@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { memo, useId } from "react";
 import { Pressable, View } from "react-native";
@@ -19,6 +20,7 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
+import { orgDefaults } from "../../../../state/cabricodeOrgDefaults";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
@@ -323,6 +325,11 @@ export function ThemeAppearanceSection() {
     themeMode,
     systemColorsAvailable,
   } = useAppearancePreferences();
+  const { themes: orgThemes, enforced } = useAtomValue(orgDefaults.themesAtom);
+  const themeOptions = [...orgThemes, ...MOBILE_THEME_OPTIONS];
+  const availableThemes = enforced
+    ? themeOptions.filter((theme) => theme.id === enforced.id)
+    : themeOptions.filter((theme) => theme.id !== "material-you" || systemColorsAvailable);
 
   return (
     <View className="gap-6">
@@ -345,12 +352,15 @@ export function ThemeAppearanceSection() {
 
       <View className="gap-3">
         <SectionLabel>{gt`Themes`}</SectionLabel>
+        {enforced ? (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Managed by ${{ organization: enforced.organization }}. You can still choose light or dark.`}
+          </Text>
+        ) : null}
         <View className="flex-row flex-wrap gap-3">
-          {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
-          ).map((theme) => (
+          {availableThemes.map((theme) => (
             <ThemeCard
-              disabled={!isReady}
+              disabled={!isReady || enforced !== null}
               key={theme.id}
               label={themeName(theme, m)}
               darkSelected={theme.id === themeIds.dark}

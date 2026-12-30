@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../../index.html?raw";
 import nginxConf from "../../nginx.conf?raw";
-import { getTheme, setTheme, startTheme } from "./theme";
+import { createVividThemeColors } from "./sharedThemes";
+import { getTheme, setOrgColors, setTheme, startTheme } from "./theme";
 
 const KEY = "cabricode:admin:theme";
 const prePaint = /<script>([\s\S]*?)<\/script>/u.exec(indexHtml)?.[1] ?? "";
@@ -16,7 +17,14 @@ const openBrowser = (stored: string | null, systemDark: boolean) => {
     if (stored === "blocked") throw new Error("Storage is blocked.");
   };
   const classes = new Set<string>();
-  const style = { colorScheme: "", backgroundColor: "" };
+  const tokens = new Map<string, string>();
+  const style = Object.assign(
+    Object.create({
+      setProperty: (name: string, value: string) => void tokens.set(name, value),
+      removeProperty: (name: string) => void tokens.delete(name),
+    }) as object,
+    { colorScheme: "", backgroundColor: "" },
+  );
   let themeColor = "";
   const system = Object.assign(new EventTarget(), { matches: systemDark });
   const matchMedia = () => system;
@@ -47,6 +55,7 @@ const openBrowser = (stored: string | null, systemDark: boolean) => {
   return {
     globals,
     store,
+    tokens,
     painted: () => ({ classes: [...classes], ...style, themeColor }),
     setSystemDark: (matches: boolean) => {
       system.matches = matches;
@@ -134,6 +143,22 @@ describe("choosing a theme", () => {
     const browser = start("blocked", false);
     setTheme("dark");
     expect(getTheme()).toBe("dark");
+    expect(browser.painted()).toEqual(DARK);
+  });
+
+  it("paints an org's theme where it has the appearance, and its own colors otherwise", () => {
+    const browser = start("dark", false);
+    const dark = createVividThemeColors("dark", "#101014", "#cc3300");
+    setOrgColors({ dark });
+    expect(browser.tokens.get("--background")).toBe(dark.canvas);
+    expect(browser.tokens.get("--primary")).toBe(dark.messageAction);
+    expect(browser.painted().themeColor).toBe(dark.canvas);
+    setTheme("light");
+    expect(browser.tokens.size).toBe(0);
+    expect(browser.painted()).toEqual(LIGHT);
+    setTheme("dark");
+    setOrgColors(null);
+    expect(browser.tokens.size).toBe(0);
     expect(browser.painted()).toEqual(DARK);
   });
 });

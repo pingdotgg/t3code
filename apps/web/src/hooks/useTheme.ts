@@ -3,6 +3,7 @@ import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+import { enforcedThemeId } from "../cloud/cabricodeOrgDefaultsState";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -206,6 +207,15 @@ export function readThemePreference(): Theme {
     return canonicalThemePreference(raw);
   }
   return DEFAULT_THEME_SNAPSHOT.theme;
+}
+
+/** The saved id, also when no theme here has it. */
+export function readStoredTheme(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function writeThemePreference(theme: Theme): void {
@@ -412,12 +422,15 @@ function getSnapshot(): ThemeSnapshot {
 // Paint and notify subscribers from the same storage read.
 function readSnapshot({
   onReadFailure,
-  theme = getStored(onReadFailure),
+  theme: chosenTheme = getStored(onReadFailure),
 }: { onReadFailure?: () => void; theme?: Theme } = {}): ThemeSnapshot {
-  const appearanceMode = readAppearanceModePreference(theme, onReadFailure);
+  const appearanceMode = readAppearanceModePreference(chosenTheme, onReadFailure);
+  // An organization can enforce its theme. The person's own stays saved for when it no longer does.
+  const enforced = enforcedThemeId();
+  const theme = enforced === null ? chosenTheme : enforced || appearanceMode;
   const followSystem = appearanceMode === "system";
   const systemDark = followSystem ? getSystemDark() : false;
-  const themeHalves = readStoredThemeHalves(onReadFailure);
+  const themeHalves = enforced === null ? readStoredThemeHalves(onReadFailure) : null;
 
   const resolvedTheme = resolveThemeAppearance(
     theme,

@@ -20,6 +20,7 @@ import * as AnalyticsAdminService from "./admin/AnalyticsAdminService.ts";
 import * as InstanceKeysAdminService from "./admin/InstanceKeysAdminService.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
 import * as McpCatalogService from "./admin/McpCatalogService.ts";
+import * as OrgThemeService from "./admin/OrgThemeService.ts";
 import * as PolicyAdminService from "./admin/PolicyAdminService.ts";
 import * as ScimAdminService from "./admin/ScimAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
@@ -70,6 +71,7 @@ export const layerServices = Layer.mergeAll(
   SsoAdminService.layer,
   PolicyAdminService.layer,
   McpCatalogService.layer,
+  OrgThemeService.layer,
   WebhookService.layer,
   AdminTokens.layer,
   AnalyticsAdminService.layer,

@@ -6,6 +6,7 @@ import {
   LayoutDashboardIcon,
   MessagesSquareIcon,
   MonitorIcon,
+  PaletteIcon,
   PlugIcon,
   ScrollTextIcon,
   ShieldCheckIcon,
@@ -52,6 +53,12 @@ const PAGES = [
     label: "Policies",
     icon: ShieldCheckIcon,
     keywords: "managed policy rules mdm signing keys deploy",
+  },
+  {
+    to: "/appearance",
+    label: "Appearance",
+    icon: PaletteIcon,
+    keywords: "themes colors branding dark light vs code import layout models defaults picker",
   },
   {
     to: "/users",

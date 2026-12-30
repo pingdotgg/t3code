@@ -172,6 +172,19 @@ Under **Policies → MCP catalog**, list the MCP servers your organization uses,
 - **Blocked** and disabled servers are left out. Only an allowlist keeps people from adding a blocked one themselves.
 - Publishing replaces all MCP servers in the policy, including any you wrote under **Advanced**, and keeps its other rules.
 
+## Give everyone your organization's look and models
+
+An organization's owners and admins set what people start with under **Appearance** in the dashboard. It reaches the web, desktop, and mobile apps of everyone who is signed in to the organization, within a few minutes.
+
+1. Under **Custom themes**, select **New theme** and pick a few colors, or **Import VS Code theme** and choose a color theme's `.json` file. Import its light and dark files one after the other to get one theme with both.
+2. Under **Default theme**, choose the theme, and whether it is **Suggested** or **Enforced**. Select **Save defaults**.
+
+- **Suggested** changes everyone's theme once. People can choose another afterwards, and **Re-push default to team** applies yours again.
+- **Enforced** keeps everyone on your theme. They can still choose light or dark, and they get their own theme back when you lift it or they leave.
+- Custom CSS works in the web and desktop apps, and can't load files from elsewhere. The mobile apps use a theme's colors.
+
+Under **Models**, list the models to show first and the ones to leave out of the model picker, and choose what new threads start with. Threads that already use a hidden model keep it. To forbid a provider, use a [policy](#manage-your-machines-with-a-policy).
+
 ## Keep shared machines when people leave
 
 A machine belongs to whoever linked it, and stops working in the organization when they leave. For a build server or another shared machine, open **Environments** in the dashboard, choose **Ownership**, and set it to **Org-owned**. When its owner leaves, it then goes to another owner of the organization, or to an admin if there is none, and everyone else keeps their access.

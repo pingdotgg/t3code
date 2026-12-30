@@ -70,6 +70,8 @@ import {
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
+import { isOrgThemeId } from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
+import { orgThemeDefinitionsAtom } from "./cloud/cabricodeOrgDefaultsState";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
@@ -379,14 +381,17 @@ function readStoredEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
 }
 
 /**
+ * The active organization's themes, and the environment's.
  * Falls back to the last published set while the server connects, so boot and the
  * first render paint the selected palette. Kept alive because theme lookups read it
  * outside React on every repaint.
  */
 export const environmentThemeDefinitionsAtom = Atom.make((get) => {
   const published = get(publishedThemesAtom);
-  const definitions =
-    published === null ? readStoredEnvironmentThemes() : publishedThemeDefinitions(published);
+  const definitions = [
+    ...get(orgThemeDefinitionsAtom),
+    ...(published === null ? readStoredEnvironmentThemes() : publishedThemeDefinitions(published)),
+  ];
   const previous = Option.getOrNull(get.self<ReadonlyArray<ThemeDefinition>>());
   return previous !== null && Equal.equals(previous, definitions) ? previous : definitions;
 }).pipe(Atom.keepAlive, Atom.withLabel("web-environment-theme-definitions"));
@@ -394,7 +399,10 @@ export const environmentThemeDefinitionsAtom = Atom.make((get) => {
 export function storePublishedEnvironmentThemes(definitions: ReadonlyArray<ThemeDefinition>) {
   if (appAtomRegistry.get(publishedThemesAtom) === null) return;
   try {
-    window.localStorage.setItem(ENVIRONMENT_THEMES_STORAGE_KEY, JSON.stringify(definitions));
+    window.localStorage.setItem(
+      ENVIRONMENT_THEMES_STORAGE_KEY,
+      JSON.stringify(definitions.filter(({ id }) => !isOrgThemeId(id))),
+    );
   } catch {
     // Without the stored copy the next launch paints stock colors until connect.
   }

@@ -15,6 +15,10 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import {
+  getActiveOrgModels,
+  withOrgModels,
+} from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
 import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -248,10 +252,11 @@ export function describeUnavailableModelSelection(
 }
 
 export function resolveSelectableModelSelection(
-  config: T3ServerConfig | null | undefined,
+  ownConfig: T3ServerConfig | null | undefined,
   selection: ModelSelection | null,
   projectId: ProjectId | null,
 ): ModelSelection | null {
+  const config = withOrgModels(ownConfig, getActiveOrgModels());
   if (!selection || !config) {
     return selection;
   }
@@ -346,12 +351,14 @@ export function withStoredThreadModelOptions(
 const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
 export function buildModelOptions(
-  config: T3ServerConfig | null | undefined,
+  ownConfig: T3ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
   projectId: ProjectId | null,
   includeHidden = false,
 ): ReadonlyArray<ModelOption> {
+  // shortcut: a list already on screen follows a change of the org's models when it next opens.
+  const config = withOrgModels(ownConfig, getActiveOrgModels());
   if (!config) {
     return computeModelOptions(
       config,

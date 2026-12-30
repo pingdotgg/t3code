@@ -15,6 +15,7 @@ import type {
   CabriCodeWorkflowStateKind,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type {
+  CabriCodeAppearanceMode,
   CabriCodeBudgetScopeType,
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
@@ -245,6 +246,18 @@ export const orgSettings = pgTable(
       .notNull()
       .default("unrestricted")
       .$type<CabriCodeOrgSettings["mcpPolicyMode"]>(),
+    /** Null is no default, and an empty string the stock theme. No foreign key: it may be built in. */
+    defaultThemeId: text("default_theme_id"),
+    defaultThemeSetAt: instant("default_theme_set_at"),
+    themeLocked: boolean("theme_locked").notNull().default(false),
+    defaultAppearance: text("default_appearance").$type<CabriCodeAppearanceMode>(),
+    defaultAppearanceSetAt: instant("default_appearance_set_at"),
+    defaultSidebarRowLayoutJson: text("default_sidebar_row_layout_json"),
+    defaultSidebarRowLayoutSetAt: instant("default_sidebar_row_layout_set_at"),
+    recommendedModelsJson: text("recommended_models_json").notNull().default("[]"),
+    hiddenModelsJson: text("hidden_models_json").notNull().default("[]"),
+    defaultProvider: text("default_provider"),
+    defaultModel: text("default_model"),
     updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
     updatedAt: updatedAt(),
   },
@@ -252,6 +265,18 @@ export const orgSettings = pgTable(
     check(
       "cabricode_org_settings_mcp_policy_mode",
       sql`${table.mcpPolicyMode} in ('unrestricted', 'allowlist')`,
+    ),
+    check(
+      "cabricode_org_settings_default_appearance",
+      sql`${table.defaultAppearance} is null or ${table.defaultAppearance} in ('light', 'dark', 'system')`,
+    ),
+    check(
+      "cabricode_org_settings_theme_locked",
+      sql`not ${table.themeLocked} or ${table.defaultThemeId} is not null`,
+    ),
+    check(
+      "cabricode_org_settings_default_model",
+      sql`${table.defaultModel} is null or ${table.defaultProvider} is not null`,
     ),
     check(
       "cabricode_org_settings_max_share_link_days",
@@ -388,6 +413,33 @@ export const orgMcpServers = pgTable(
     check(
       "cabricode_org_mcp_servers_policy_mode",
       sql`${table.policyMode} in ('approved', 'required', 'blocked')`,
+    ),
+  ],
+);
+
+/** The themes an org made for its members. Which one is the default is in `orgSettings`. */
+export const orgThemes = pgTable(
+  "cabricode_org_themes",
+  {
+    id: text("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    themeId: text("theme_id").notNull(),
+    label: text("label").notNull(),
+    /** A `ThemeDefinition` as `parseOrgTheme` returns it. */
+    definitionJson: text("definition_json").notNull(),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_org_themes_org_theme_uidx").on(table.orgId, table.themeId),
+    check(
+      "cabricode_org_themes_theme_id",
+      sql`${table.themeId} ~ '^[a-z0-9][a-z0-9-]{0,62}$' and ${table.themeId} not in ('light', 'dark', 'system', 'ocean', 'grove', 'ember', 'iris', 'stock', 'default')`,
     ),
   ],
 );

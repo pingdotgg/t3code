@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   DEFAULT_MOBILE_THEME_ID,
@@ -14,7 +13,7 @@ import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
-import { preferencesAtom } from "../state/preferences.ts";
+import { useActiveThemeId } from "../state/cabricodeOrgDefaults.ts";
 import type { ThemeId } from "../state/preferences.logic.ts";
 import {
   materialYouPaletteToMobileThemeVariables,
@@ -299,10 +298,7 @@ function getAppearance() {
 export function useTheme(): Theme {
   const appearance =
     useSyncExternalStore(subscribeAppearance, getAppearance) === "dark" ? "dark" : "light";
-  const themeId = useAtomValue(preferencesAtom, (preferences) =>
-    appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
-  );
-  return themeFor(themeId, appearance);
+  return themeFor(useActiveThemeId(appearance), appearance);
 }
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */

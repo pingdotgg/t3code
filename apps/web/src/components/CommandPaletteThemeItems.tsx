@@ -13,6 +13,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
+import { useThemeEnforcer } from "./settings/CabriCodeEnforcedTheme";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
@@ -65,7 +66,12 @@ export function useCommandPaletteThemeItems() {
     setTheme,
     setThemeHalf,
   } = useTheme();
-  const themeCards = useThemeCards();
+  const enforcer = useThemeEnforcer();
+  const allThemeCards = useThemeCards();
+  const themeCards =
+    enforcer === null
+      ? allThemeCards
+      : allThemeCards.filter(({ id }) => id === (getThemeDefinition(theme)?.id ?? null));
   const gt = useGT();
   const messages = useMessages();
 
@@ -86,11 +92,13 @@ export function useCommandPaletteThemeItems() {
           value: id === null ? "theme:standard" : `theme:palette:${id}`,
           title: label,
           description:
-            previews.length === 1
-              ? previews[0]!.mode === "light"
-                ? gt`For light mode`
-                : gt`For dark mode`
-              : undefined,
+            enforcer !== null
+              ? gt`Managed by ${{ organization: enforcer }}.`
+              : previews.length === 1
+                ? previews[0]!.mode === "light"
+                  ? gt`For light mode`
+                  : gt`For dark mode`
+                : undefined,
           searchTerms: [label, "theme", "appearance"],
           icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
           titleTrailingContent: (
@@ -113,6 +121,7 @@ export function useCommandPaletteThemeItems() {
             </span>
           ),
           run: async () => {
+            if (enforcer !== null) return;
             const saved =
               previews.length === 1 && id !== null
                 ? setThemeHalf(previews[0]!.mode, id)

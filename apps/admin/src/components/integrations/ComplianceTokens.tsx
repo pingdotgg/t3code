@@ -25,7 +25,7 @@ const READS: Record<CabriCodeAdminTokenScope, string> = {
   "audit:read": "Audit logs and their export",
   "environments:read": "Environments",
   "members:read": "Organizations and members",
-  "policies:read": "Managed policies",
+  "policies:read": "Policies, MCP servers, and appearance",
   "usage:read": "Usage analytics and their export",
 };
 

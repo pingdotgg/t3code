@@ -95,7 +95,7 @@ import {
   parseRoles,
   resetActiveOrg,
 } from "../auth/organizations.ts";
-import { loadOrgSettings } from "../auth/orgSettings.ts";
+import { loadOrgSettings, lockOrgSettings } from "../auth/orgSettings.ts";
 import * as CloudDb from "../db.ts";
 import { actorOf, isActiveGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
@@ -844,9 +844,8 @@ export const layer = Layer.effect(
         function* (caller, orgId, input) {
           yield* requireOrg(caller, orgId);
           return yield* transaction("admin-update-org-settings", async (tx) => {
-            // One at a time, so the audit log names what each change replaced. Not by locking the
-            // org's row, which much that has nothing to do with settings shares.
-            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 6))`);
+            // So the audit log names what each change replaced.
+            await lockOrgSettings(tx, orgId);
             const refused = await lockActiveOrg(tx, orgId);
             if (refused) return refused;
             const current = await lockManager(tx, caller, orgId);
