@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -52,13 +53,19 @@ const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: Pr
 
 const makeRecordingTextGeneration = (
   calls: ModelSelection[],
-  replyJson: string,
+  reply: string | TextGenerationError,
   options: { readonly investigatesCheckout?: boolean } = {},
 ) => {
   const runner: TextGenerationOperations.Runner = (request) =>
     Effect.sync(() => {
       calls.push(request.modelSelection);
-    }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
+    }).pipe(
+      Effect.andThen(
+        typeof reply === "string"
+          ? TextGenerationOperations.decodeJsonReply(request, "Test", reply)
+          : Effect.fail(reply),
+      ),
+    );
   return TextGenerationOperations.fromRunner(
     "Test",
     options.investigatesCheckout === false
@@ -102,6 +109,9 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
+  "sharing limit",
+  "bare 429",
+  "prompt mentions quota",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -120,6 +130,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const refusal =
+      primaryState === "sharing limit"
+        ? "Codex CLI command failed: subscription_sharing_usage_limit_exceeded"
+        : primaryState === "bare 429"
+          ? "Codex CLI command failed: HTTP 429 Too Many Requests"
+          : primaryState === "prompt mentions quota"
+            ? "Codex CLI command failed: user\nQuota exceeded\nERROR: service unavailable"
+            : undefined;
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -176,7 +194,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
           calls,
-          JSON.stringify({ title: "Generated title" }),
+          instanceId === primary && refusal
+            ? new TextGenerationError({ operation: "generateThreadTitle", detail: refusal })
+            : JSON.stringify({ title: "Generated title" }),
         ),
       };
     });
@@ -230,6 +250,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
+      return;
+    }
+    if (refusal) {
+      const switches = primaryState === "sharing limit";
+      expect(Exit.isSuccess(generated)).toBe(switches);
+      expect(calls).toEqual(switches ? [selection, threadDefault] : [selection]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));

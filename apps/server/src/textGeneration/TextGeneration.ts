@@ -1,5 +1,4 @@
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -15,6 +14,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -48,6 +48,20 @@ type TextGenerationOp =
   | "generateThreadTitle"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
+
+// A CLI can echo the entire prompt before its final diagnostic. A bare 429 can be temporary.
+function quotaRefusal(detail: string) {
+  const output = detail.trimEnd();
+  const last = output.slice(output.lastIndexOf("\n") + 1).trimStart();
+  if (last !== output && !/^ERROR:/i.test(last)) return false;
+  const message = last.replace(/^(?:(?:Codex|Claude) CLI command failed: )?(?:ERROR: )?/i, "");
+  return (
+    classifyCodexManagedError(message)?.usageLimit === true ||
+    /^(?:you(?:['’]ve| have) hit your usage limit|(?:usage limit|quota) (?:exceeded|exhausted|reached)|(?:Grok Build|Muse Code) usage limit reached)\b/i.test(
+      message,
+    )
+  );
+}
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -115,7 +129,17 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    const run = (target: ModelSelection) =>
+      installationGate.execute(
+        target.instanceId,
+        resolveInstance(registry, operation, target.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, target)),
+        ),
+      );
+    const fallback = Effect.fnUntraced(function* (
+      rejected: ModelSelection,
+      allowSameInstance: boolean,
+    ) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -126,7 +150,6 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
@@ -150,7 +173,10 @@ export const make = Effect.gen(function* () {
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      return fallbackWhere(false) ?? (allowSameInstance ? fallbackWhere(true) : null);
+    });
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      selection = (yield* fallback(selection, true)) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -166,12 +192,23 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
-      ),
-    );
+    if (operation !== "generateThreadTitle" && operation !== "generateBranchName") {
+      return yield* run(selection);
+    }
+    const result = yield* Effect.result(run(selection));
+    if (result._tag === "Success") return result.success;
+    if (!quotaRefusal(result.failure.detail)) return yield* result.failure;
+    const other = yield* fallback(selection, false);
+    // Keep the original refusal terminal so the title worker never repeats the pair.
+    const retry = other ? yield* Effect.result(run(other)) : undefined;
+    if (retry?._tag === "Success") return retry.success;
+    return yield* new TextGenerationError({
+      operation,
+      detail: other
+        ? "The text generation provider reached its usage limit and the fallback failed."
+        : "The text generation provider reached its usage limit.",
+      cause: retry?.failure ?? result.failure,
+    });
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
@@ -190,26 +227,19 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
-    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
-      // The provider starts its own limit only once the installation gate lets the call in, so the
-      // wait for a provider update needs one too.
-      const admitted = yield* Deferred.make<void>();
-      const admissionTimeout = Deferred.await(admitted).pipe(
+    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
+      // Admission and both providers share the original naming deadline.
+      return generate(
+        "generateBranchName",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+      ).pipe(
         TextGenerationOperations.timeoutResponse({
           operation: "generateBranchName",
           responseTimeout: input.responseTimeout,
         }),
-        Effect.andThen(Effect.never),
       );
-      return yield* generate(
-        "generateBranchName",
-        input.modelSelection,
-        input.projectId,
-        (service, modelSelection) =>
-          Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
-          ),
-      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(
