@@ -712,7 +712,8 @@ slices, and a second reader for a `cancel` op that sets `StopSignal` from the se
 ## Tidy screen and the board
 
 Each reply and callout carries its bubble id; a `reply` that says the subject changed clears that
-bubble's answer and callouts. Every client also gets a board view over the existing connection, so a
+bubble's answer and callouts. A finished bubble leaves the same way, with a session-log line: the
+orchestrator pops it when a new request moves on, never a timer. Every client also gets a board view over the existing connection, so a
 phone can watch and stop bubbles remotely.
 
 ## Today's Tandem-thread plumbing: replaced and reused

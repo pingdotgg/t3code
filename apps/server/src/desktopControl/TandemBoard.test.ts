@@ -120,6 +120,18 @@ describe("applyDecision", () => {
     ]);
   });
 
+  it("lets finished work go, with a log line, while the slip starts what comes next", () => {
+    const next = TandemBoard.applyDecision(
+      TandemBoard.landed(running(false), "b1", "Done"),
+      decision("d2", [{ kind: "pop", bubbleId: "b1" }], { action: "Open", target: "Shopify" }),
+      context(),
+    );
+    expect(kinds(next)).toEqual(["end", "log", "launch"]);
+    expect(next.effects[1]).toMatchObject({
+      entry: { bubbleId: "b1", outcome: { why: "Finished, and the subject moved on." } },
+    });
+  });
+
   it("holds words for a bubble until its thread exists, without those a rewrite replaced", () => {
     const started = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),

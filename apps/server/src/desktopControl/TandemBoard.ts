@@ -146,7 +146,10 @@ const end = (
   outcome: TandemSessionLogEntry["outcome"],
   now: string,
 ): Applied => {
-  const quiet = outcome.kind === "popped" && state.work.get(bubble.id)?.stepped !== true;
+  const quiet =
+    outcome.kind === "popped" &&
+    bubble.state !== "landed" &&
+    state.work.get(bubble.id)?.stepped !== true;
   return {
     state: withoutBubble(state, bubble.id),
     effects: [
@@ -289,7 +292,14 @@ const applyAction = (
         : end(
             state,
             bubble,
-            { kind: "popped", why: action.why ?? "The user's words changed." },
+            {
+              kind: "popped",
+              why:
+                action.why ??
+                (bubble.state === "landed"
+                  ? "Finished, and the subject moved on."
+                  : "The user's words changed."),
+            },
             context.now,
           );
     }
@@ -398,8 +408,8 @@ export const applyDecision = (
     effects.push(...applied.effects);
   }
   if (decision.slip === undefined) return { state: next, effects };
-  // Any other action already says what the words mean, so the slip starts nothing next to it.
-  if (decision.actions.some(({ kind }) => kind !== "keep")) {
+  // Any other action already says what the new words ask for, so the slip starts nothing.
+  if (decision.actions.some(({ kind }) => kind !== "keep" && kind !== "pop")) {
     return {
       state:
         started === undefined
@@ -408,7 +418,8 @@ export const applyDecision = (
       effects,
     };
   }
-  return applySlip(next, decision.slip, decision.id, context);
+  const slipped = applySlip(next, decision.slip, decision.id, context);
+  return { state: slipped.state, effects: [...effects, ...slipped.effects] };
 };
 
 /** The bubble's thread exists, so what waited for it goes out. */

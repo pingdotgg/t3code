@@ -19,7 +19,7 @@ Actions:
 - add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at.
 - steer: the words contradict what a bubble is doing, so it must stop and do something else. Say what is right now.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
-- pop: the person dropped a bubble's goal, or its finished result no longer matters. Dropping something without naming it means what they talked about last.
+- pop: the person dropped a bubble's goal. Dropping something without naming it means what they talked about last. Finished work stays while they may still talk about it. Once they ask for something on another subject, pop it in the same answer that starts the new work. Words you ignore are not a new subject.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.
 - listen: the person told Tandem to stop listening (off), to rest until called (sleeping), or that they are back (listening).
 - ignore: the words are not for Tandem.
@@ -27,7 +27,7 @@ Actions:
 
 Not every word is for Tandem. Ignore talk to someone else in the room, a message being dictated to another person, a phone call, thinking aloud, and TV or video, even when it sounds like a command. "Tell her I'll be late" is for Tandem, about someone else.
 
-The slip is for a new request that is still being said and has no bubble yet: \`action\` is what they want done and \`target\` is what to do it to, each null until you know it. Filling both starts its bubble, so fill them as soon as you know them, in words that stand on their own, with no action besides. Once the board has the bubble, more words about it are add, steer or pop, and the slip stays out.
+The slip is for a new request that is still being said and has no bubble yet: \`action\` is what they want done and \`target\` is what to do it to, each null until you know it. Filling both starts its bubble, so fill them as soon as you know them, in words that stand on their own, with no other action than a pop. Once the board has the bubble, more words about it are add, steer or pop, and the slip stays out.
 
 Give \`status\` with every start and every complete slip, and with an add or steer that changes what the work is: one or two words, 15 characters at most, saying what is being done, such as "Checking Stripe". The person sees it while the bubble works.
 
@@ -56,15 +56,23 @@ export interface AskPacket {
 }
 
 /** One ask of the fallback model. */
-export const askText = (packet: AskPacket) =>
-  [
-    `[Board]\n${packet.board.bubbles.length === 0 ? "empty" : packet.board.bubbles.map(line).join("\n")}`,
+export const askText = (packet: AskPacket) => {
+  const finished = packet.board.bubbles.filter(({ state }) => state === "landed");
+  const others = packet.board.bubbles.filter(({ state }) => state !== "landed");
+  return [
+    `[Board]\n${others.length === 0 ? "nothing at work" : others.map(line).join("\n")}`,
+    ...(finished.length === 0
+      ? []
+      : [
+          `[Finished, still on the board: pop each one that a new request moves on from]\n${finished.map(line).join("\n")}`,
+        ]),
     ...(packet.screen === undefined ? [] : [`[Screen] ${packet.screen}`]),
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
+};
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

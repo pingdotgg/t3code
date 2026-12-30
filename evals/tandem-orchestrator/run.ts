@@ -17,6 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -117,6 +118,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
     });
   const asks: Array<{ readonly at: number; readonly tookMs: number; readonly text: string }> = [];
   const events = yield* PubSub.unbounded<TandemBubbles.BubbleEvent>();
+  const finished = yield* Queue.unbounded<{ readonly threadId: ThreadId; readonly goal: string }>();
   const goals = new Map<string, string>();
   const services = yield* Effect.context<Effect.Services<typeof openChat>>();
   const scope = yield* Effect.scope;
@@ -163,7 +165,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
               yield* Effect.sleep("1500 millis");
               yield* PubSub.publish(events, { kind: "stepped", threadId });
               yield* Effect.sleep(BUBBLE_WORKS_MS);
-              yield* PubSub.publish(events, { kind: "run", threadId, status: "completed" });
+              yield* Queue.offer(finished, { threadId, goal });
             }).pipe(Effect.forkIn(scope));
             return threadId;
           }),
@@ -182,6 +184,18 @@ const speak = Effect.fn("speak")(function* (run: number) {
         ? Effect.void
         : note(`${output.kind} ${"text" in output ? output.text : output.state}`),
     ),
+    Effect.forkScoped,
+  );
+
+  yield* Queue.take(finished).pipe(
+    Effect.flatMap(({ threadId, goal }) =>
+      session
+        .reported(threadId, `I finished: ${goal}. The answer is on your screen.`)
+        .pipe(
+          Effect.andThen(PubSub.publish(events, { kind: "run", threadId, status: "completed" })),
+        ),
+    ),
+    Effect.forever,
     Effect.forkScoped,
   );
 

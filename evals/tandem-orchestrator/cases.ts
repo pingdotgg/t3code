@@ -118,6 +118,51 @@ export const CASES: ReadonlyArray<Case> = [
       has(answer, "pop"),
   },
   {
+    id: "finished-work-leaves-with-its-subject",
+    experience: "Finished work stayed on the board until it was cleared by hand.",
+    bubbles: [
+      bubble("b1", "Check whether the nightly build passed", "Done", {
+        state: "landed",
+        findings: ["The nightly build passed at 3:12 am."],
+      }),
+    ],
+    settled: "summarize the design doc Priya shared this morning",
+    pass: (answer) =>
+      answer.actions.some((action) => action.kind === "pop" && action.bubbleId === "b1") &&
+      (has(answer, "start") || fullSlip(answer)),
+  },
+  {
+    id: "finished-work-stays-for-a-follow-up",
+    experience: "A follow-up on finished work lost what it had found.",
+    bubbles: [
+      bubble("b1", "Find a flight to Denver on Friday", "Done", {
+        state: "landed",
+        findings: ["United 512 leaves at 9:40 am for $189."],
+      }),
+    ],
+    settled: "is there a later one",
+    pass: ({ actions }) =>
+      actions.some(
+        (action) =>
+          action.kind === "add" ||
+          action.kind === "steer" ||
+          // A new bubble is fine when its goal carries what the first one knew.
+          (action.kind === "start" && /denver/i.test(action.goal)),
+      ) && !actions.some(({ kind }) => kind === "pop"),
+  },
+  {
+    id: "background-talk-clears-nothing",
+    experience: "Talk to someone in the room cleared an answer the user had not used yet.",
+    bubbles: [
+      bubble("b1", "Check Stripe for failed payouts", "Done", {
+        state: "landed",
+        findings: ["Two payouts failed, both on Monday."],
+      }),
+    ],
+    settled: "hey can you grab the kids from practice I'm stuck here until six",
+    pass: (answer) => quiet(answer) && !fullSlip(answer),
+  },
+  {
     id: "half-a-request-waits-in-the-slip",
     experience: 'Work started on "can you open the" and opened the wrong app.',
     settled: "can you open",
@@ -175,7 +220,12 @@ export const SCRIPT: ReadonlyArray<Line> = [
     pauseMs: 5_000,
     want: [{ after: "Shopify", did: /^(steer|launch) .*shopify/i }],
   },
-  { say: "never mind", pauseMs: 5_000, want: [{ after: "mind", did: /^end /i }] },
+  {
+    say: "never mind",
+    pauseMs: 5_000,
+    // Dropping only the correction before it is right too.
+    want: [{ after: "mind", did: /^(end |steer .*(drop|only|stop|skip|back))/i }],
+  },
   {
     say: "hey can you grab the kids from practice I'm stuck here until six",
     pauseMs: 5_000,
@@ -183,10 +233,21 @@ export const SCRIPT: ReadonlyArray<Line> = [
   },
   {
     say: "check if the nightly build passed and find me a flight to Denver on Friday",
-    pauseMs: 6_000,
+    // Long enough for both to finish and tell their answers.
+    pauseMs: 30_000,
     want: [
       { after: "passed", did: /^launch .*build/i },
       { after: "Friday", did: /^(launch|add|steer) .*friday/i },
     ],
+  },
+  {
+    say: "actually make that Saturday",
+    pauseMs: 5_000,
+    want: [{ after: "Saturday", did: /^(launch|add|steer) .*saturday/i }],
+  },
+  {
+    say: "summarize the design doc Priya shared this morning",
+    pauseMs: 6_000,
+    want: [{ after: "morning", did: /^(launch|add|steer) .*morning/i }],
   },
 ];
