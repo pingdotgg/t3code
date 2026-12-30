@@ -981,7 +981,8 @@ describe("sidebar rename", () => {
     };
 
     await rename(idle);
-    await userEvent.keyboard("New");
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{End}{${modifier}>}a{/${modifier}}New`);
     await screen.rerender(show(running, other));
     await userEvent.keyboard("er");
     await expect.element(title).toHaveValue("Newer");
@@ -995,6 +996,42 @@ describe("sidebar rename", () => {
     await vi.waitFor(() => expect(row(other)).not.toBeNull());
     expect(title.query()).toBeNull();
   });
+});
+
+it("keeps sidebar Select All from creating a document selection", async () => {
+  const activeProject = project("demo");
+  vi.mocked(useProjects).mockReturnValue([activeProject]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("settled"),
+      title: "Review test results",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    }),
+  ]);
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([activeProject.environmentId]));
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      <main>Text outside the sidebar</main>
+    </SidebarProvider>,
+  );
+  const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!;
+  if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+  await act(() => shelf.focus());
+  const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${modifier}>}a{/${modifier}}`);
+  expect(document.getSelection()?.toString()).toBe("");
+  const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  shelf.dispatchEvent(menu);
+  expect(menu.defaultPrevented).toBe(true);
+
+  const row = screen.container.querySelector<HTMLElement>('[data-sidebar-row="local:settled"]')!;
+  await act(() => row.focus());
+  await userEvent.keyboard(`{${modifier}>}a{/${modifier}}`);
+  expect(document.getSelection()?.toString()).toBe("");
 });
 
 describe("sidebar settled pagination", () => {
