@@ -64,6 +64,15 @@ export class DesktopLifecycle extends Context.Service<
     readonly register: (
       isInstallActive: Effect.Effect<boolean>,
     ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
+    /**
+     * Call once Electron is ready: it replaces the signal handlers installed before that, and its
+     * own quit would ask the person about unsaved changes, which a signal must not wait for.
+     */
+    readonly registerSignals: Effect.Effect<
+      void,
+      never,
+      Scope.Scope | DesktopLifecycleRegistrationServices
+    >;
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
@@ -378,30 +387,6 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       { prepend: true },
     );
 
-    if (environment.platform !== "win32") {
-      // Electron's own signal handling asks the person like any other quit, and it replaces what
-      // was installed before ready. Node reinstalls its handler only for a signal's first listener,
-      // so the dead one that `runMain` added has to go first.
-      yield* electronApp.whenReady.pipe(
-        Effect.andThen(
-          Effect.forEach(
-            QUIT_SIGNALS,
-            (signal) =>
-              Effect.sync(() => process.removeAllListeners(signal)).pipe(
-                Effect.andThen(
-                  addScopedListener(process, signal, () => {
-                    quitFromSignal(signal, runEffect, quit);
-                  }),
-                ),
-              ),
-            { discard: true },
-          ),
-        ),
-        Effect.ignoreCause,
-        Effect.forkScoped,
-      );
-    }
-
     // Unscoped: the app scope closes before Electron exits, and every exit path must run this.
     if (environment.platform === "linux" && Option.isSome(environment.appImagePath)) {
       yield* Effect.sync(() => {
@@ -409,6 +394,20 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       });
     }
   }),
+  registerSignals: Effect.gen(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform === "win32") return;
+    const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
+    const runEffect = Effect.runPromiseWith(context);
+    for (const signal of QUIT_SIGNALS) {
+      // Node reinstalls its handler only for a signal's first listener, so the one `runMain` added,
+      // which Electron disabled, has to go first.
+      yield* Effect.sync(() => process.removeAllListeners(signal));
+      yield* addScopedListener(process, signal, () => {
+        quitFromSignal(signal, runEffect, quit);
+      });
+    }
+  }).pipe(Effect.withSpan("desktop.lifecycle.registerSignals")),
 });
 
 export const layer = Layer.sync(DesktopLifecycle, () =>

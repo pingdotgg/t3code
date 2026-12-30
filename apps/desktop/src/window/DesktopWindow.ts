@@ -111,8 +111,9 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
-// Lets the save that a closing page starts finish, so only text that stays unsaved asks.
-const CLOSE_SAVE_GRACE_MS = 500;
+// Lets the save that a closing page starts finish, so only text that stays unsaved asks. The first
+// retry comes early, because most saves take milliseconds.
+const CLOSE_RETRY_DELAYS_MS = [50, 150, 300] as const;
 // Normally milliseconds. A hung page never answers, and quitting must not wait for it.
 const QUIT_CLOSE_TIMEOUT_MS = 1_000;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
@@ -600,7 +601,9 @@ export const make = Effect.gen(function* () {
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   // Set while a quit that the person can still cancel closes the main window.
-  let quitClose: { pageAnswered: boolean; readonly closed: Deferred.Deferred<boolean> } | undefined;
+  let quitClose:
+    | { answers: number; asking: boolean; readonly closed: Deferred.Deferred<boolean> }
+    | undefined;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
   // process and state. One IPC call from the app's top frame buys one window with that name.
@@ -1232,7 +1235,8 @@ export const make = Effect.gen(function* () {
       sessionEnding = true;
     });
     let trayHostCheck: "none" | "pending" | "missing" = "none";
-    let closeAttempt: "none" | "first" | "retry" = "none";
+    // Set while the window closes, to the number of retries so far. A reload has none.
+    let closeRetries: number | undefined;
     let closeRetryFiber: Fiber.Fiber<void, never> | undefined;
     window.webContents.on("will-prevent-unload", (event) => {
       // Nobody can cancel a logoff, a signal or an update install, so these must not wait.
@@ -1240,11 +1244,15 @@ export const make = Effect.gen(function* () {
         event.preventDefault();
         return;
       }
-      if (quitClose) quitClose.pageAnswered = true;
-      if (closeAttempt === "first") {
-        closeAttempt = "retry";
+      if (closeRetryFiber) runFork(Fiber.interrupt(closeRetryFiber));
+      closeRetryFiber = undefined;
+      if (quitClose) quitClose.answers += 1;
+      const retryInMs =
+        closeRetries === undefined ? undefined : CLOSE_RETRY_DELAYS_MS[closeRetries];
+      if (closeRetries !== undefined && retryInMs !== undefined) {
+        closeRetries += 1;
         closeRetryFiber = runFork(
-          Effect.sleep(CLOSE_SAVE_GRACE_MS).pipe(
+          Effect.sleep(retryInMs).pipe(
             Effect.andThen(
               Effect.sync(() => {
                 closeRetryFiber = undefined;
@@ -1255,14 +1263,18 @@ export const make = Effect.gen(function* () {
         );
         return;
       }
-      if (closeRetryFiber) runFork(Fiber.interrupt(closeRetryFiber));
-      closeRetryFiber = undefined;
-      closeAttempt = "none";
+      closeRetries = undefined;
       // Hold-to-quit made the windows transparent, and a quit can reach a hidden window.
       for (const shown of [window, ...threadPopouts.values()]) shown.setOpacity(1);
       if (window.isMinimized()) window.restore();
       if (!window.isVisible()) window.show();
-      if (runSync(confirmLeavePage(electronDialog, environment.platform, window))) {
+      if (quitClose) quitClose.asking = true;
+      const leave = runSync(confirmLeavePage(electronDialog, environment.platform, window));
+      if (quitClose) {
+        quitClose.asking = false;
+        quitClose.answers += 1;
+      }
+      if (leave) {
         event.preventDefault();
         return;
       }
@@ -1272,7 +1284,7 @@ export const make = Effect.gen(function* () {
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
       if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) {
-        if (closeAttempt === "none") closeAttempt = "first";
+        closeRetries ??= 0;
         return;
       }
       event.preventDefault();
@@ -1725,16 +1737,21 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(main)) return true;
       const window = main.value;
       const closed = yield* Deferred.make<boolean>();
-      const attempt = { pageAnswered: false, closed };
+      const attempt = { answers: 0, asking: false, closed };
       quitClose = attempt;
       window.once("closed", () => Deferred.doneUnsafe(closed, Effect.succeed(true)));
       window.close();
-      const inTime = yield* Deferred.await(closed).pipe(
-        Effect.timeoutOption(QUIT_CLOSE_TIMEOUT_MS),
-      );
-      if (Option.isSome(inTime)) return inTime.value;
-      // The page answered, so the person is reading the question or the last save is running.
-      if (attempt.pageAnswered) return yield* Deferred.await(closed);
+      // Each answer from the page starts the wait again. Only the person may take longer.
+      let seenAnswers: number;
+      let answers = 0;
+      do {
+        seenAnswers = answers;
+        const inTime = yield* Deferred.await(closed).pipe(
+          Effect.timeoutOption(QUIT_CLOSE_TIMEOUT_MS),
+        );
+        if (Option.isSome(inTime)) return inTime.value;
+        answers = attempt.answers;
+      } while (attempt.asking || answers !== seenAnswers);
       window.destroy();
       return true;
     }).pipe(

@@ -47,6 +47,7 @@ function layerLifecycle(relaunchReasons: Array<string>) {
           relaunchReasons.push(reason);
         }),
       register: () => Effect.void,
+      registerSignals: Effect.void,
     }),
   );
 }

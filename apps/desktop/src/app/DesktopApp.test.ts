@@ -153,6 +153,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         ),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
           register: () => Effect.void,
+          registerSignals: Effect.void,
           relaunch: () => Effect.void,
         }),
         Effect.provideService(DesktopClerk.DesktopClerk, {

@@ -120,6 +120,7 @@ function makeFakeBrowserWindow() {
 
   const window = {
     close: vi.fn(),
+    destroy: vi.fn(),
     focus: vi.fn(),
     getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
@@ -161,6 +162,7 @@ function makeFakeBrowserWindow() {
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     close: window.close,
+    destroy: window.destroy,
     hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
@@ -983,7 +985,7 @@ describe("DesktopWindow", () => {
         assert.equal(confirmLeave.mock.calls.length, 0);
         yield* TestClock.adjust("500 millis");
         assert.equal(confirmLeave.mock.calls.length, 1);
-        assert.deepEqual(unloads, ["stays", "stays"]);
+        assert.deepEqual(new Set(unloads), new Set(["stays"]));
 
         const quit = yield* Effect.forkChild(desktopWindow.closeMainForQuit, {
           startImmediately: true,
@@ -1002,6 +1004,36 @@ describe("DesktopWindow", () => {
         yield* Ref.set(state.quitting, true);
         assert.equal(refuseUnload(), "unloads");
         assert.equal(confirmLeave.mock.calls.length, 3);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("a quit does not wait for a page that hangs after refusing the first close", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const confirmLeave = vi.fn(() => false);
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow, confirmLeave });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        fakeWindow.close.mockImplementationOnce(() => {
+          fakeWindow.windowListeners.get("close")?.({ preventDefault: vi.fn() });
+          fakeWindow.webContentsListeners.get("will-prevent-unload")?.({ preventDefault: vi.fn() });
+        });
+
+        const quit = yield* Effect.forkChild(desktopWindow.closeMainForQuit, {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal(fakeWindow.close.mock.calls.length, 2);
+        assert.equal(fakeWindow.destroy.mock.calls.length, 0);
+        yield* TestClock.adjust("1 second");
+        assert.equal(fakeWindow.destroy.mock.calls.length, 1);
+        assert.isTrue(yield* Fiber.join(quit));
+        assert.equal(confirmLeave.mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
   );
