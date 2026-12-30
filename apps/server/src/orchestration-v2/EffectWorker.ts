@@ -29,7 +29,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
-import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
+import type { LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1186,7 +1186,6 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   Effect.scoped(
     Effect.gen(function* () {
       const worker = yield* OrchestrationEffectWorkerV2;
-      const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
       const scope = yield* Effect.scope;
       const requestedLivenessPollIntervalMs =
         options.livenessPollIntervalMs ?? DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
@@ -1202,11 +1201,11 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
         // Parked starts keep a hard permit. Leave room for other providers and a foreground turn.
-        const delegateFilter = Effect.fnUntraced(function* (free: number) {
+        const delegateFilter = (free: number) => {
           if (lane !== "turns" || config.hardCap <= 1) return;
           if (free <= 1) return "foreground" as const;
-          if (free === 2 && config.hardCap > 2) return launches ? yield* launches.quotaBlocks : [];
-        });
+          if (free === 2 && config.hardCap > 2) return [];
+        };
         let inFlight = 0;
 
         const runWorker = Effect.gen(function* () {
@@ -1222,7 +1221,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                   worker
                     .runOnce({
                       lane,
-                      delegateFilter: yield* delegateFilter(free),
+                      delegateFilter: delegateFilter(free),
                       launchSlot:
                         lane === "turns"
                           ? {
@@ -1279,7 +1278,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             const nextClaimableAt = yield* worker
               .nextClaimableAt({
                 lane,
-                delegateFilter: yield* delegateFilter(config.hardCap - inFlight),
+                delegateFilter: delegateFilter(config.hardCap - inFlight),
               })
               .pipe(
                 Effect.catchCause((cause) =>

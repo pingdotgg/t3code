@@ -867,6 +867,7 @@ export const layer: Layer.Layer<
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
         readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
+        readonly observeLimit?: boolean;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -930,6 +931,16 @@ export const layer: Layer.Layer<
         );
         if (input.beforeWrite !== undefined && !(yield* input.beforeWrite))
           return "unused" as const;
+        if (
+          status === "failed" &&
+          input.observeLimit !== false &&
+          item.type === "error" &&
+          item.failure.class === "usage_limit"
+        ) {
+          yield* launches.observe(run.providerInstanceId, item, {
+            model: run.modelSelection.model,
+          });
+        }
         const written = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
@@ -1253,6 +1264,9 @@ export const layer: Layer.Layer<
         }
       }
       captureStartingRun(run);
+      const delegated = isDelegatedAppThread(projection.thread);
+      const boundStart = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        delegated ? DelegateLaunches.boundDelegatedTurnStart(effect) : effect;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1918,30 +1932,32 @@ export const layer: Layer.Layer<
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
       const sessionResult = yield* Effect.result(
-        providerSessions.open({
-          threadId: projection.thread.id,
-          initialTurnAllowsPromptSuggestions: canSuggestPrompt({
-            appThread: projection.thread,
-            message,
-            resume: manualResume,
-            restartContinuationOfRunId: run.restartContinuationOfRunId,
+        boundStart(
+          providerSessions.open({
+            threadId: projection.thread.id,
+            initialTurnAllowsPromptSuggestions: canSuggestPrompt({
+              appThread: projection.thread,
+              message,
+              resume: manualResume,
+              restartContinuationOfRunId: run.restartContinuationOfRunId,
+            }),
+            providerSessionId,
+            modelSelection: run.modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+            ...(existingSessionProjection === undefined
+              ? {}
+              : { resumeFromSession: existingSessionProjection }),
+            ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
+            ...(requireExistingSession ? { requireExistingSession } : {}),
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
           }),
-          providerSessionId,
-          modelSelection: run.modelSelection,
-          runtimePolicy: resolvedRuntimePolicy,
-          expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
-          ...(existingSessionProjection === undefined
-            ? {}
-            : { resumeFromSession: existingSessionProjection }),
-          ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
-          ...(requireExistingSession ? { requireExistingSession } : {}),
-          ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-            ? {}
-            : {
-                initialProviderItemIdentityVersion:
-                  providerThread.nativeMetadata.itemIdentityVersion,
-              }),
-        }),
+        ),
       );
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
@@ -1950,7 +1966,15 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        const usageLimit = makeProviderFailure({ cause: failure }).class === "usage_limit";
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          !usageLimit &&
+          failure._tag !== "DelegatedTurnStartTimeout"
+        )
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
@@ -2227,9 +2251,15 @@ export const layer: Layer.Layer<
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
       ) {
-        const loaded = yield* Effect.result(load);
+        const loaded = yield* Effect.result(boundStart(load));
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        const usageLimit = makeProviderFailure({ cause: loaded.failure }).class === "usage_limit";
+        if (
+          input.willRetry === true &&
+          loaded.failure._tag !== "DelegatedTurnStartTimeout" &&
+          !outcomeUnknown(loaded.failure) &&
+          !usageLimit
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -4309,12 +4339,59 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
+        const failQuotaBlockedStart = Effect.fn("ProviderTurnStartService.failQuotaBlockedStart")(
+          function* (runId: RunId, quota: DelegateLaunches.DelegateQuotaBlock) {
+            const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
+            const run = projection.runs.find((candidate) => candidate.id === runId);
+            if (
+              run === undefined ||
+              run.status !== "starting" ||
+              run.activeAttemptId === null ||
+              run.rootNodeId === null
+            ) {
+              return;
+            }
+            const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+            const attempt = projection.attempts.find(
+              (candidate) => candidate.id === run.activeAttemptId,
+            );
+            if (rootNode === undefined || attempt === undefined) return;
+            const now = yield* DateTime.now;
+            const message =
+              quota.resetsAt !== null
+                ? `Provider ${run.providerInstanceId} reached its usage limit and resets at ${quota.resetsAt}.`
+                : `Provider ${run.providerInstanceId} reached its usage limit.`;
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "provider-usage-limit",
+              status: "failed",
+              now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: run.providerThreadId,
+              observeLimit: false,
+              item: {
+                type: "error",
+                title: "Usage limit reached",
+                failure: makeProviderFailure({
+                  class: "usage_limit",
+                  code: "quota_exhausted",
+                  message,
+                  retryable: true,
+                  resetAt: quota.resetsAt,
+                }),
+              },
+            });
+          },
+        );
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
-          if (input.launchSlot && isDelegatedAppThread(thread)) {
+          if (isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
               ["runs", "messages"],
@@ -4332,14 +4409,29 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
-              admission = yield* launches.acquire(
-                run.providerInstanceId,
-                thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
-                run.activeAttemptId,
-                input.launchSlot,
-                run.modelSelection.model,
-                thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-              );
+              if (input.launchSlot !== undefined) {
+                admission = yield* launches.acquire(
+                  run.providerInstanceId,
+                  thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
+                  run.activeAttemptId,
+                  input.launchSlot,
+                  run.modelSelection.model,
+                  thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                );
+                if (admission.outcome.kind === "quota_exhausted") {
+                  yield* failQuotaBlockedStart(input.runId, admission.outcome.quota);
+                  return;
+                }
+              } else {
+                const blocked = yield* launches.activeQuotaLimit(
+                  run.providerInstanceId,
+                  run.modelSelection.model,
+                );
+                if (blocked !== undefined) {
+                  yield* failQuotaBlockedStart(input.runId, blocked);
+                  return;
+                }
+              }
             }
           }
           const admissionValid = admission?.valid;
@@ -4389,7 +4481,11 @@ export const layer: Layer.Layer<
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
-              yield* admission.retry;
+              const retried = yield* admission.retry;
+              if (retried.kind === "quota_exhausted") {
+                yield* failQuotaBlockedStart(input.runId, retried.quota);
+                return;
+              }
             } else if (providerTurn === NATIVE_FORK_PENDING) {
               yield* nativeFork.settled;
               thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;

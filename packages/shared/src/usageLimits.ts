@@ -54,6 +54,22 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+export function antigravityWindowPool(windowId: string): "gemini" | "3p" | undefined {
+  const pool = /^(gemini|3p)-/.exec(windowId)?.[1];
+  return pool === "gemini" || pool === "3p" ? pool : undefined;
+}
+
+export function antigravityModelPool(
+  provider: Pick<ServerProvider, "models"> | undefined,
+  model: string,
+): "gemini" | "3p" | undefined {
+  // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+  // A saved default is an alias of the model the instance advertises as its default.
+  const slug = provider?.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -100,14 +116,16 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
-        const requiredPools =
-          windows.some(({ id }) => id.startsWith("gemini-")) &&
-          windows.some(({ id }) => id.startsWith("3p-"))
-            ? 2
-            : 1;
+        const hasGeminiPool =
+          windows.some(({ id }) => id.startsWith("gemini-")) ||
+          provider.models.some((entry) => antigravityModelPool(provider, entry.slug) === "gemini");
+        const has3pPool =
+          windows.some(({ id }) => id.startsWith("3p-")) ||
+          provider.models.some((entry) => antigravityModelPool(provider, entry.slug) === "3p");
+        const requiredPools = hasGeminiPool && has3pPool ? 2 : 1;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
-          const pool = /^(gemini|3p)-/.exec(id)?.[1];
+          const pool = antigravityWindowPool(id);
           if (!pool) return true;
           pools.add(pool);
           return pools.size === requiredPools;
@@ -131,17 +149,10 @@ export function exhaustedUsageWindow(
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+      const modelPool = antigravityModelPool(provider, model);
       return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
+        const pool = antigravityWindowPool(window.id);
+        return pool === undefined || modelPool === undefined || pool === modelPool;
       });
     }
     case "opencode":

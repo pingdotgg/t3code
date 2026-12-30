@@ -10,7 +10,7 @@ import {
   type ProviderTurnId,
   type RunAttemptId,
   type ThreadId,
-  type TurnItemId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -2589,7 +2589,17 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* launches.finish(
+              input.attempt.id,
+              event.status === "completed",
+              input.session.isUsageLoginCurrent?.() === false || input.attempt.startedAt === null
+                ? undefined
+                : {
+                    instanceId: input.run.providerInstanceId,
+                    model: input.run.modelSelection.model,
+                    startedAt: DateTime.toEpochMillis(input.attempt.startedAt),
+                  },
+            );
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -2605,6 +2615,19 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
+        const delegated = isDelegatedAppThread(input.appThread);
+        const firstTurnDeadline = DelegateLaunches.boundDelegatedTurnStart(Effect.never).pipe(
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              if (
+                (yield* Ref.get(latestRootProviderTurn)) !== null ||
+                (yield* Ref.get(terminalEvent)) !== null
+              )
+                return yield* Effect.never;
+              return yield* error;
+            }),
+          ),
+        );
         const consumeEvents = eventSink
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
@@ -2654,9 +2677,10 @@ export const layer: Layer.Layer<
               }
               return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
             }),
-            { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
+            { threadId: input.run.threadId, delegated },
           )
           .pipe(
+            (ingestion) => (delegated ? Effect.raceFirst(ingestion, firstTurnDeadline) : ingestion),
             Effect.ensuring(closeIdleFlush),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
@@ -3092,7 +3116,10 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
-        yield* Effect.andThen(shouldStart, startTurn).pipe(
+        yield* Effect.andThen(
+          shouldStart,
+          delegated ? DelegateLaunches.boundDelegatedTurnStart(startTurn) : startTurn,
+        ).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>
             Deferred.succeed(
@@ -3116,37 +3143,51 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
-                        }),
-                      ),
-                    ),
-                  ),
-                ),
+              Effect.andThen(
+                Effect.gen(function* () {
+                  const providerThread = yield* Ref.get(latestProviderThread);
+                  const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+                  const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+                  const startFailure = makeProviderFailure({
+                    cause: Cause.squash(cause),
+                    class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                  });
+                  if (startFailure.class === "usage_limit") {
+                    const failedAt = yield* DateTime.now;
+                    yield* launches.observe(
+                      input.run.providerInstanceId,
+                      {
+                        id: TurnItemId.make(`start-failure:${input.run.id}`),
+                        providerThreadId: providerThread.id,
+                        startedAt: failedAt,
+                        status: "failed",
+                        retry: undefined,
+                        failure: startFailure,
+                        updatedAt: failedAt,
+                      },
+                      {
+                        timedRetries,
+                        isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                        model: input.run.modelSelection.model,
+                      },
+                    );
+                  }
+                  return yield* writeFinalRunEvents({
+                    run: input.run,
+                    rootNode: input.rootNode,
+                    checkpointScope: input.checkpointScope,
+                    providerThread,
+                    attempt: input.attempt,
+                    writeIfRunCurrent: {
+                      activeAttemptId: input.attempt.id,
+                      expectedStatus: "running",
+                    },
+                    openRunOwnedSubagents: openSubagents,
+                    terminal: makeFailedTerminalEvent(startFailure, latestItemOrdinal + 1),
+                    failureItemPersisted: false,
+                    refreshAfterTurn,
+                  });
+                }),
               ),
               Effect.mapError(
                 (writeCause) =>

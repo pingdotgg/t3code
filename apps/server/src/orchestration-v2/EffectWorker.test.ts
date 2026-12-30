@@ -12,7 +12,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +197,141 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("blocks only Antigravity third-party delegates until quota resets", () =>
+  Effect.gen(function* () {
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const codexId = ProviderInstanceId.make("codex");
+    const antigravityProvider: ServerProvider = {
+      instanceId: antigravityId,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(yield* DateTime.now),
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+        {
+          slug: "claude-sonnet-5-5",
+          name: "Claude Sonnet 5.5",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    };
+    const codexProvider: ServerProvider = {
+      ...antigravityProvider,
+      instanceId: codexId,
+      driver: ProviderDriverKind.make("codex"),
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+    };
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      const slot = { capacity: 2, release: Effect.void };
+
+      yield* launches.observe(
+        antigravityId,
+        {
+          id: TurnItemId.make("agy-3p-limit"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          retry: undefined,
+          failure: {
+            class: "usage_limit",
+            code: "QUOTA_EXHAUSTED",
+            message: "Antigravity 3p quota exhausted.",
+            retryable: true,
+            resetAt,
+          },
+          updatedAt: now,
+        },
+        { timedRetries: new Map(), model: "claude-opus-5-5" },
+      );
+
+      assert.isUndefined(
+        yield* launches.activeQuotaLimit(antigravityId, null, antigravityProvider),
+      );
+      assert.isUndefined(
+        yield* launches.activeQuotaLimit(antigravityId, "gemini-4-neon", antigravityProvider),
+      );
+      assert.deepEqual(
+        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", antigravityProvider),
+        { resetsAt: resetAt },
+      );
+      assert.deepEqual(
+        yield* launches.activeQuotaLimit(antigravityId, "claude-sonnet-5-5", antigravityProvider),
+        { resetsAt: resetAt },
+      );
+
+      const blocked3p = yield* launches
+        .acquire(antigravityId, threadId, RunAttemptId.make("agy-3p"), slot, "claude-opus-5-5")
+        .pipe(Effect.scoped);
+      assert.equal(blocked3p.outcome.kind, "quota_exhausted");
+
+      const allowedGemini = yield* launches
+        .acquire(antigravityId, threadId, RunAttemptId.make("agy-gem"), slot, "gemini-4-neon")
+        .pipe(Effect.scoped);
+      assert.equal(allowedGemini.outcome.kind, "granted");
+
+      yield* TestClock.adjust("10 minutes");
+      assert.isUndefined(
+        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", antigravityProvider),
+      );
+
+      const t1 = yield* DateTime.now;
+      yield* launches.observe(
+        codexId,
+        {
+          id: TurnItemId.make("codex-undated-limit"),
+          providerThreadId,
+          startedAt: t1,
+          status: "failed",
+          retry: undefined,
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "Weekly usage limit reached.",
+            retryable: true,
+            resetAt: null,
+          },
+          updatedAt: t1,
+        },
+        { timedRetries: new Map(), model: "gpt-5.4" },
+      );
+      assert.deepEqual(yield* launches.activeQuotaLimit(codexId, null, codexProvider), {
+        resetsAt: null,
+      });
+      yield* TestClock.adjust("1 second");
+      const turnStartedAt = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* launches.finish(RunAttemptId.make("codex-ok"), true, {
+        instanceId: codexId,
+        model: "gpt-5.4",
+        startedAt: turnStartedAt,
+      });
+      assert.isUndefined(yield* launches.activeQuotaLimit(codexId, null, codexProvider));
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              ProviderInstanceRegistry.layerEmpty,
+              ProviderRegistryMock.layer([antigravityProvider, codexProvider]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
 );
 
 const lockedIndexMessage =

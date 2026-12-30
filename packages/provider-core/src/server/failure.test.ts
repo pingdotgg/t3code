@@ -135,6 +135,37 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
+it("recognizes quota errors from ACP and Codex before the first provider turn", () => {
+  const resetAt = "2030-01-02T03:04:05.000Z";
+  for (const request of [
+    {
+      _tag: "AcpRequestError",
+      code: -32003,
+      errorMessage: "Private diagnostics",
+      data: { resetsAt: resetAt },
+    },
+    {
+      _tag: "CodexAppServerRequestError",
+      code: -32603,
+      errorMessage: "HTTP 429 Too Many Requests. Private diagnostics.",
+      data: { resetAt },
+    },
+  ]) {
+    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("codex"),
+      providerSessionId: ProviderSessionId.make("provider-session:quota"),
+      cause: request,
+    });
+    assert.deepEqual(makeProviderFailure({ cause }), {
+      class: "usage_limit",
+      message: "The provider reached its usage limit.",
+      code: "quota_exhausted",
+      retryable: true,
+      resetAt,
+    });
+  }
+});
+
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
   const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({

@@ -71,6 +71,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import {
+  ClaudeCodeLaunchQuotaError,
+  ClaudeProviderCapabilities,
+} from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -104,7 +108,7 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
@@ -6251,6 +6255,466 @@ describe("OrchestratorMcpService thread stop", () => {
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "surfaces provider and per-pool quota exhaustion in orchestrator_capabilities, rejects exhausted targets, and clears after reset",
+    () =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:quota-cap-parent");
+        const parentRunId = RunId.make("run:quota-cap-parent");
+        const codexInstanceId = ProviderInstanceId.make("codex");
+        const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
+        const checkedAt = DateTime.formatIso(now);
+
+        const codexExhausted: ServerProvider = {
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "primary",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 100,
+                resetsAt: resetAt,
+              },
+            ],
+          },
+        };
+        const antigravityPartial: ServerProvider = {
+          instanceId: antigravityInstanceId,
+          driver: ProviderDriverKind.make("antigravity"),
+          displayName: "Antigravity",
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [
+            { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "gemini-5h",
+                kind: "session",
+                label: "Session",
+                usedPercent: 15,
+                resetsAt: resetAt,
+              },
+              {
+                id: "3p-5h",
+                kind: "session",
+                label: "Claude and GPT session",
+                usedPercent: 100,
+                resetsAt: resetAt,
+              },
+            ],
+          },
+        };
+
+        const parentProjection = makeThreadProjection(parentThreadId, {
+          thread: {
+            modelSelection: { instanceId: antigravityInstanceId, model: "gemini-4-neon" },
+          },
+          runs: [
+            makeRun({
+              id: parentRunId,
+              threadId: parentThreadId,
+              providerInstanceId: antigravityInstanceId,
+              modelSelection: { instanceId: antigravityInstanceId, model: "gemini-4-neon" },
+              rootNodeId: NodeId.make("node:quota-cap-parent-root"),
+              status: "running",
+            }),
+          ],
+        });
+        const scope: McpInvocationScope = {
+          environmentId: defaultEnvDescriptor.environmentId,
+          requestNamespace: "provider-session:quota-cap",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:quota-cap",
+            providerInstanceId: antigravityInstanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const capabilities = yield* service.capabilities(scope);
+          const codexEntry = capabilities.providers.find(
+            (provider) => provider.providerInstanceId === codexInstanceId,
+          )!;
+          assert.isFalse(codexEntry.canRunChildTask);
+          assert.isFalse(codexEntry.canRunCrossProviderChildTask);
+          assert.deepEqual(codexEntry.constraints, [`Usage limit reached. Resets at ${resetAt}.`]);
+
+          const agyEntry = capabilities.providers.find(
+            (provider) => provider.providerInstanceId === antigravityInstanceId,
+          )!;
+          assert.isTrue(agyEntry.canRunChildTask);
+          assert.deepEqual(agyEntry.constraints, []);
+          const geminiModel = agyEntry.models.find((model) => model.id === "gemini-4-neon")!;
+          const claudeModel = agyEntry.models.find((model) => model.id === "claude-opus-5-5")!;
+          assert.isUndefined(geminiModel.unavailableReason);
+          assert.equal(claudeModel.unavailableReason, `Usage limit reached. Resets at ${resetAt}.`);
+
+          const exhaustedProviderFailure = yield* service
+            .delegateTask(scope, {
+              task: "Run on exhausted Codex",
+              target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(exhaustedProviderFailure.code, "quota_exhausted");
+          assert.include(exhaustedProviderFailure.message, resetAt);
+
+          const exhaustedModelFailure = yield* service
+            .delegateTask(scope, {
+              task: "Run on exhausted Antigravity 3p Claude",
+              target: { providerInstanceId: antigravityInstanceId, model: "claude-opus-5-5" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(exhaustedModelFailure.code, "quota_exhausted");
+          assert.include(exhaustedModelFailure.message, resetAt);
+
+          yield* TestClock.adjust("31 minutes");
+          const recovered = yield* service.capabilities(scope);
+          const codexAfter = recovered.providers.find(
+            (provider) => provider.providerInstanceId === codexInstanceId,
+          )!;
+          assert.isTrue(codexAfter.canRunChildTask);
+          assert.deepEqual(codexAfter.constraints, []);
+          const claudeAfter = recovered.providers
+            .find((provider) => provider.providerInstanceId === antigravityInstanceId)!
+            .models.find((model) => model.id === "claude-opus-5-5")!;
+          assert.isUndefined(claudeAfter.unavailableReason);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [codexExhausted, antigravityPartial],
+              adapterInstanceIds: [codexInstanceId, antigravityInstanceId],
+              settings: {
+                providerInstances: {
+                  [antigravityInstanceId]: {
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                  },
+                },
+              },
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: () => Effect.succeed(parentProjection),
+                }),
+            }).pipe(Layer.provide(layerMcpSupportBase)),
+          ),
+        );
+      }),
+  );
+
+  it.effect.each(["quota", "open stalls", "no first turn", "cancel while opening"] as const)(
+    "settles a delegated start and its parent when %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const parentDriver = ProviderDriverKind.make("antigravity");
+        const parentInstanceId = ProviderInstanceId.make("antigravity");
+        const claudeDriver = ProviderDriverKind.make("claudeAgent");
+        const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+        const cwd = yield* checkpointWorkspace("delegate-startup-quota");
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+        const checkedAt = DateTime.formatIso(now);
+
+        const parentTurns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const parentAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: parentInstanceId,
+          driver: parentDriver,
+          model: "gemini-4-neon",
+          cwd,
+          capabilities: CodexProviderCapabilities,
+          turns: parentTurns,
+        });
+        const childStarting = yield* Deferred.make<void>();
+        const childClosed = yield* Deferred.make<void>();
+        const parentContinuation =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        let claudeOpenAttempts = 0;
+        const scriptedClaude = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: claudeInstanceId,
+          driver: claudeDriver,
+          model: "claude-opus-5-5",
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns: [],
+        });
+        const claudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+          ...scriptedClaude,
+          openSession: (input) =>
+            Effect.gen(function* () {
+              claudeOpenAttempts++;
+              if (scenario === "quota") {
+                return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: claudeDriver,
+                  providerSessionId: input.providerSessionId,
+                  cause: new ClaudeCodeLaunchQuotaError({
+                    resetAt,
+                    cause: new Error("Weekly usage limit reached"),
+                  }),
+                });
+              }
+              yield* Effect.addFinalizer(() => Deferred.succeed(childClosed, undefined));
+              if (scenario !== "no first turn") {
+                yield* Deferred.succeed(childStarting, undefined);
+                return yield* Effect.never;
+              }
+              const runtime = yield* scriptedClaude.openSession(input);
+              return {
+                ...runtime,
+                startTurn: () => Deferred.succeed(childStarting, undefined).pipe(Effect.asVoid),
+              };
+            }),
+        };
+        const providers: ReadonlyArray<ServerProvider> = [
+          {
+            instanceId: parentInstanceId,
+            driver: parentDriver,
+            displayName: "Antigravity",
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: [
+              { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+          {
+            instanceId: claudeInstanceId,
+            driver: claudeDriver,
+            displayName: "Claude",
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: [
+              {
+                slug: "claude-opus-5-5",
+                name: "Claude Opus 5.5",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ];
+        const layerTest = OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(
+            McpToolkitSupport.makeMcpTestBaseLayer({
+              prefix: "t3-delegate-startup-quota-",
+              name: "delegate-startup-quota",
+              adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+                parentAdapter,
+                claudeAdapter,
+              ]),
+              providerRegistry: ProviderRegistryMock.layer(providers),
+              settings: {
+                autoResumeLimitedThreads: false,
+                providerInstances: {
+                  [parentInstanceId]: { driver: parentDriver, enabled: true },
+                  [claudeInstanceId]: { driver: claudeDriver, enabled: true },
+                },
+              },
+              environmentDescriptor: defaultEnvDescriptor,
+              onContinuation: (request) =>
+                request.delegatedCompletion === undefined
+                  ? Effect.void
+                  : Deferred.succeed(parentContinuation, request).pipe(Effect.asVoid),
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const parentThreadId = ThreadId.make("thread:delegate-startup-quota-parent");
+          const projectId = ProjectId.make("project:delegate-startup-quota");
+
+          const watch = (predicate: (event: OrchestrationV2StoredEvent["event"]) => boolean) =>
+            orchestrator
+              .streamDomainEventsFrom(0)
+              .pipe(Stream.filter(predicate), Stream.take(1), Stream.runDrain, Effect.forkScoped);
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent"),
+            threadId: parentThreadId,
+            projectId,
+            title: "Parent",
+            modelSelection: { instanceId: parentInstanceId, model: "gemini-4-neon" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* watch(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-parent"),
+            text: "Delegate to Claude",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+
+          const scope: McpInvocationScope = {
+            environmentId: defaultEnvDescriptor.environmentId,
+            requestNamespace: "provider-session:delegate-startup-quota",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:delegate-startup-quota",
+              providerInstanceId: parentInstanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+
+          const delegated = yield* service.delegateTask(scope, {
+            task: "Investigate bug",
+            target: { providerInstanceId: claudeInstanceId, model: "claude-opus-5-5" },
+            mode: "async",
+            clientRequestId: "delegate-claude-1",
+          });
+          const started = yield* worker.drain().pipe(Effect.forkScoped);
+          if (scenario !== "quota") yield* Deferred.await(childStarting);
+          if (scenario === "cancel while opening") {
+            const cancelled = yield* service.cancelTask(scope, { taskId: delegated.taskId });
+            assert.equal(cancelled.status, "cancel_requested");
+            yield* Deferred.await(childClosed);
+            yield* Fiber.join(started);
+            const cancelledTask = yield* service.taskStatus(scope, delegated.taskId);
+            assert.include(["cancelled", "interrupted"], cancelledTask.status);
+            assert.isFalse(cancelledTask.hasPendingChildRuns);
+            return;
+          }
+          if (scenario !== "quota") yield* TestClock.adjust("31 seconds");
+          const wake = yield* Deferred.await(parentContinuation);
+          assert.equal(wake.threadId, parentThreadId);
+          yield* Fiber.join(started);
+          assert.equal(claudeOpenAttempts, 1);
+
+          const failedStatus = yield* service.taskStatus(scope, delegated.taskId);
+          assert.equal(failedStatus.status, "failed");
+          assert.equal(failedStatus.workState, "result_available");
+          assert.equal(failedStatus.executedModel, null);
+          if (scenario !== "quota") {
+            assert.equal(failedStatus.failure?.code, "provider_start_timeout");
+            yield* worker.drain();
+            yield* Deferred.await(childClosed);
+            return;
+          }
+
+          assert.equal(failedStatus.failure?.class, "usage_limit");
+          assert.equal(failedStatus.failure?.code, "quota_exhausted");
+          assert.equal(failedStatus.failure?.resetAt, resetAt);
+          assert.isNotNull(failedStatus.summary);
+          assert.include(failedStatus.summary!, "no usage is left");
+
+          const capsAfter = yield* service.capabilities(scope);
+          const claudeCap = capsAfter.providers.find(
+            (provider) => provider.providerInstanceId === claudeInstanceId,
+          )!;
+          assert.isFalse(claudeCap.canRunChildTask);
+          assert.deepEqual(claudeCap.constraints, [`Usage limit reached. Resets at ${resetAt}.`]);
+
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+          const siblingSettled = yield* watch(
+            (event) =>
+              event.threadId === parentThreadId &&
+              event.type === "subagent.updated" &&
+              event.payload.status === "failed" &&
+              event.payload.id !== delegated.taskId,
+          );
+          const dispatchedSibling = yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-claude-2"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Sibling task during quota cooldown",
+            modelSelection: { instanceId: claudeInstanceId, model: "claude-opus-5-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          const siblingTask = dispatchedSibling.storedEvents.find(
+            (stored) =>
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.origin === "app_owned",
+          );
+          assert.isDefined(siblingTask);
+          const siblingTaskId =
+            siblingTask!.event.type === "subagent.updated"
+              ? siblingTask!.event.payload.id
+              : (assert.fail("expected subagent.updated") as never);
+
+          yield* worker.runOnce({
+            launchSlot: { capacity: 1, release: Effect.void },
+          });
+          yield* worker.drain();
+          assert.equal(claudeOpenAttempts, 1);
+
+          yield* Fiber.join(siblingSettled);
+          const siblingStatus = yield* service.taskStatus(scope, siblingTaskId);
+          assert.equal(siblingStatus.status, "failed");
+          assert.equal(siblingStatus.workState, "result_available");
+          assert.include(siblingStatus.summary ?? "", resetAt);
         }).pipe(Effect.provide(layerTest));
       }),
   );

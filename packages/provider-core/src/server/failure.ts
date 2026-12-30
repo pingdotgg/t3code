@@ -125,6 +125,29 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
   "process_exited",
 ]);
 
+const PROVIDER_REQUEST_QUOTA =
+  /\b(?:HTTP(?: status)?[ :]+429|429 Too Many Requests|RESOURCE_EXHAUSTED|rate.limit.exceeded|usage.limit.reached|hit your usage limit|quota.{0,32}(?:exhausted|exceeded|reached))\b/iu;
+
+function protocolQuotaFailure(cause: object) {
+  const request = cause as Record<string, unknown>;
+  const message = stringField(request, "errorMessage") ?? "";
+  const details = stringField(request.data, "details") ?? "";
+  if (
+    request.code !== 429 &&
+    !(request._tag === "AcpRequestError" && request.code === -32003) &&
+    !PROVIDER_REQUEST_QUOTA.test(message) &&
+    !PROVIDER_REQUEST_QUOTA.test(details)
+  ) {
+    return undefined;
+  }
+  return {
+    known: "The provider reached its usage limit.",
+    class: "usage_limit" as const,
+    code: "quota_exhausted",
+    resetAt: stringField(request.data, "resetsAt") ?? stringField(request.data, "resetAt"),
+  };
+}
+
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error T3 raised itself;
@@ -170,11 +193,19 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
+        case "DelegatedTurnStartTimeout":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            class: "transport_error",
+            code: "provider_start_timeout",
+          };
         case "ClaudeCodeLaunchQuotaError":
           return {
             known: stringField(cause, "message"),
             category: categoryMessage(),
             class: "usage_limit",
+            code: "quota_exhausted",
             resetAt: stringField(cause, "resetAt"),
           };
         case "AcpModelSelectionError":
@@ -196,6 +227,8 @@ function curatedCauseMessages(cause: unknown): {
         case "ProviderCompactionUnsupportedError":
           return { known: stringField(cause, "message"), category: categoryMessage() };
         case "CodexAppServerRequestError": {
+          const quota = protocolQuotaFailure(cause);
+          if (quota !== undefined) return { ...quota, category: categoryMessage() };
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
           const rejection = stringField(cause, "message");
@@ -254,6 +287,8 @@ function curatedCauseMessages(cause: unknown): {
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError": {
+          const quota = protocolQuotaFailure(cause);
+          if (quota !== undefined) return { ...quota, category: categoryMessage() };
           const request = cause as Record<string, unknown>;
           if (
             (request.code === -32602 || request.code === -32603) &&
@@ -341,7 +376,7 @@ export function knownProviderFailureMessage(cause: unknown): string | undefined 
 
 function stringField(
   value: unknown,
-  key: "message" | "errorMessage" | "code" | "details" | "resetAt",
+  key: "message" | "errorMessage" | "code" | "details" | "resetAt" | "resetsAt",
 ): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
@@ -442,7 +477,9 @@ export function makeProviderFailure(input: {
     class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
+    retryable: requestTooLarge
+      ? false
+      : (input.retryable ?? (failureClass === "usage_limit" ? true : null)),
     ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
