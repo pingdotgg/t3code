@@ -196,13 +196,17 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const [query, setQuery] = useState("");
   const pages = useBranchPages(project, sanitizeNewRefName(query.trim()));
   const [switching, setSwitching] = useState<string | null>(null);
-  const selected = worktree ? context.baseBranch : context.currentBranch;
+  const selected = worktree
+    ? props.draft.pullRequestReference
+      ? null
+      : context.baseBranch
+    : context.currentBranch;
 
   const select = async (branch: VcsRef) => {
     if (switching !== null || project === null) return;
     dismissKeyboard();
     if (worktree) {
-      updateNewChat({ baseBranch: branch.name });
+      updateNewChat({ baseBranch: branch.name, pullRequestReference: undefined });
       navigation.goBack();
       return;
     }
