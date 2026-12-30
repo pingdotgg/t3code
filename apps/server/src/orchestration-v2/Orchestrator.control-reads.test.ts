@@ -2739,7 +2739,7 @@ it.effect("a bubble ignores list state and becomes a thread when it is given las
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: null,
+        worktreePath: "/scratch/bubble",
         createdBy: "user",
         creationSource: "web",
       });
@@ -2754,6 +2754,15 @@ it.effect("a bubble ignores list state and becomes a thread when it is given las
       threadId: linked,
     });
     assert.deepEqual(yield* projections.getThread(linked), before);
+    // Its launch records the scratch folder it was created with again.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("launch-bubble:workspace"),
+      threadId: linked,
+      branch: null,
+      worktreePath: before.worktreePath,
+    });
+    assert.equal((yield* projections.getThread(linked)).kind, "bubble");
 
     const link = {
       type: "thread.metadata.update",

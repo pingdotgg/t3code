@@ -307,11 +307,10 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
       assert.isAtLeast(indexReadsBeforeTable.length, 4);
       // The scored fields come from one multi-path extract, not one parse of payload_json each.
-      // The others are the eligibility checks: workflow step, handoff state and thread kind.
       const payloadExtracts = olderSettled.filter(
         (row) => row.opcode.includes("Function") && row.p4?.startsWith("json_extract("),
       );
-      assert.isAtMost(payloadExtracts.length, 4);
+      assert.isAtMost(payloadExtracts.length, 3);
     }),
   );
 

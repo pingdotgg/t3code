@@ -1,11 +1,20 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isBubbleThread,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import type { OrchestratorV2Shape } from "./Orchestrator.ts";
+
+/** Read from migration fork 024's index, which holds bubbles alone, so no payload is parsed. */
+export const BUBBLE_THREAD_IDS_SQL = `
+  SELECT bubble.thread_id FROM orchestration_v2_projection_threads bubble
+    INDEXED BY orchestration_v2_projection_threads_bubble_idx
+  WHERE CASE WHEN json_valid(bubble.payload_json)
+    THEN json_extract(bubble.payload_json, '$.kind') END = 'bubble'
+`;
 
 /** For what makes a thread lasting without a command of its own, such as a Ping share. */
 export const promoteIfBubble = Effect.fn("bubbleThreads.promoteIfBubble")(function* <E>(
@@ -60,6 +69,15 @@ export const bubbleToPromote = (command: OrchestrationV2ServerCommand): ThreadId
       return undefined;
   }
 };
+
+/** A launch records the scratch folder its bubble already has, which opens no worktree. */
+export const keepsWorkspace = (
+  command: OrchestrationV2ServerCommand,
+  bubble: Pick<OrchestrationV2AppThread, "worktreePath">,
+): boolean =>
+  command.type === "thread.metadata.update" &&
+  command.linkedPullRequest == null &&
+  command.worktreePath === bubble.worktreePath;
 
 const LIST_STATE_COMMANDS: ReadonlySet<OrchestrationV2ServerCommand["type"]> = new Set([
   "thread.settle",

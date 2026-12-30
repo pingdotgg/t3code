@@ -3909,6 +3909,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly worktreePath?: string | null;
   readonly archived?: boolean;
   readonly deleted?: boolean;
+  readonly kind?: "bubble";
 }) {
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
@@ -3918,6 +3919,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     providerInstanceId: input.instanceId,
     modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
     worktreePath: input.worktreePath ?? null,
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
     lineage: {
       parentThreadId,
       relationshipToParent: parentThreadId === null ? null : "subagent",
@@ -4071,6 +4073,25 @@ it.effect(
       assert.deepEqual(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
+      );
+
+      // Clients merge a family into their lists, so a bubble's holds its subagents alone.
+      const bubbleId = ThreadId.make("thread:family-bubble");
+      const bubbleAgentId = ThreadId.make("thread:family-bubble-agent");
+      yield* seedOmittableShellThread({ id: bubbleId, projectId, instanceId, kind: "bubble" });
+      yield* seedOmittableShellThread({
+        id: bubbleAgentId,
+        projectId,
+        instanceId,
+        parentThreadId: bubbleId,
+        rootThreadId: bubbleId,
+      });
+      const bubbleFamily = yield* decodeWireThreadFamily(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, { threadId: bubbleId }),
+      );
+      assert.deepEqual(
+        bubbleFamily.threads.map((thread) => thread.id),
+        [bubbleAgentId],
       );
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );

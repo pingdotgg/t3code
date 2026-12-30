@@ -83,6 +83,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import { BUBBLE_THREAD_IDS_SQL } from "./bubbleThreads.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -1042,7 +1043,7 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
   >;
-  /** Threads that are not deleted, archived ones included. */
+  /** Threads that are not deleted, archived ones included, without the Tandem bubbles. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
@@ -1894,6 +1895,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   Pick<
     OrchestrationV2ThreadShell,
     | "projectId"
+    | "kind"
     | "creationSource"
     | "latestRunCompletedAt"
     | "archivedAt"
@@ -7699,12 +7701,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // One list for the whole read, from migration fork 024's index, which holds bubbles alone. A
     // bubble's subagents share its root, and both thread list indexes store the root.
-    const bubbleThreadIds = sql.literal(`
-      SELECT bubble.thread_id FROM orchestration_v2_projection_threads bubble
-        INDEXED BY orchestration_v2_projection_threads_bubble_idx
-      WHERE CASE WHEN json_valid(bubble.payload_json)
-        THEN json_extract(bubble.payload_json, '$.kind') END = 'bubble'
-    `);
+    const bubbleThreadIds = sql.literal(BUBBLE_THREAD_IDS_SQL);
     const notBubble = sql`(CASE WHEN json_valid(t.payload_json)
       THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END IN (${bubbleThreadIds})) IS NOT 1`;
 
@@ -13744,7 +13741,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
-            }${omitBubbles || awarenessOnly ? sql` AND ${notBubble}` : sql``}
+            }${omitBubbles || (awarenessOnly && threadId === undefined) ? sql` AND ${notBubble}` : sql``}
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 
@@ -14965,6 +14962,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             Effect.map((state): AgentAwarenessThread => ({
               id: state.thread.id,
               projectId: state.thread.projectId,
+              ...(state.thread.kind === undefined ? {} : { kind: state.thread.kind }),
               creationSource: state.thread.creationSource,
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
@@ -15061,8 +15059,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads t
-        WHERE t.deleted_at IS NULL AND ${notBubble}
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL AND thread_id NOT IN (${bubbleThreadIds})
       `;
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));

@@ -3263,13 +3263,19 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       ) {
         const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
           sql,
-          readThreads: threadManagement.readShellSnapshot({ ...options, omitBubbles: true }),
+          readThreads: threadManagement.readShellSnapshot(options),
           listProjects: Effect.succeed([]),
           latestSequence: applicationEvents.latestApplicationSequence,
         }).pipe(
           Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
         );
-        return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
+        return {
+          snapshotSequence,
+          // Its transcript lists its subagents, but clients merge these rows into their thread lists.
+          threads: [...threads.threads, ...threads.archivedThreads].filter(
+            (thread) => !isBubbleThread(thread),
+          ),
+        };
       },
     );
     return OrchestrationReadWsRpcGroup.of({

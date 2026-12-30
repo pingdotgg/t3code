@@ -155,6 +155,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
       number: 42,
       url: "https://github.com/acme/app/pull/42",
     },
+    kind: "bubble",
     linkOrigin: { sessionId: "forged", label: "Somewhere else" },
     delegatedFrom: {
       environmentId: EnvironmentId.make("environment:elsewhere"),
@@ -181,6 +182,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
   expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
+  expect(stamped).not.toHaveProperty("kind");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");

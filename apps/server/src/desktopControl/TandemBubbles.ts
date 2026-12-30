@@ -136,7 +136,7 @@ export class TandemBubbles extends Context.Service<
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
-    /** Stops the bubble's work and puts its thread away. */
+    /** Stops the bubble's work and puts its thread away; nothing once it is a normal thread. */
     readonly end: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Every thread's steps and runs; the session keeps those of its own bubbles. */
     readonly events: Stream.Stream<BubbleEvent>;
@@ -250,7 +250,12 @@ const make = Effect.gen(function* () {
         location: "active",
         threadIds,
       });
-      const unused = shells.find((shell) => isBubbleThread(shell) && shell.latestRunId === null);
+      const unused = shells.find(
+        (shell) =>
+          isBubbleThread(shell) &&
+          shell.latestRunId === null &&
+          shell.lineage.parentThreadId === null,
+      );
       if (unused !== undefined) yield* Ref.set(spare, unused.id);
     }).pipe(
       Effect.catchCause((cause) =>
@@ -417,6 +422,9 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("The Hub could not make the bubble a normal thread.")));
     }),
     end: Effect.fn("TandemBubbles.end")(function* (threadId, reason) {
+      // It may have become a normal thread before the board heard.
+      const shell = yield* shellOf(threadId);
+      if (shell === null || !isBubbleThread(shell)) return;
       yield* interrupt(threadId, reason);
       yield* threads
         .dispatch({

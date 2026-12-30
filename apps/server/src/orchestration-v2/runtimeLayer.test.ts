@@ -76,6 +76,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -5807,6 +5809,45 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
       yield* complete("before-fresh");
       yield* send("fresh", undefined, true);
       yield* refused("fresh");
+    }),
+  );
+});
+
+const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(TandemTaskLedger.layer),
+  Layer.provide(layerThreadLaunchBase),
+  Layer.provide(ManagedProjectFolders.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      ProviderRegistry.layerEmpty,
+      layerTerminalManagerTest,
+      layerCheckpointStoreTest,
+      layerGitWorkflowTest,
+      SqlitePersistence.layerMemory,
+      ServerSettings.layerTest({ defaultModelSelection: modelSelection }),
+    ),
+  ),
+  Layer.provideMerge(layerProjectDeletionTest),
+);
+
+it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
+  it.effect("a bubble the user kept is no longer the session's to end", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* bubbles.warm;
+      const [spare, ...others] = yield* threads.listBubbleThreadIds();
+      assert.isDefined(spare);
+      assert.lengthOf(others, 0);
+      yield* bubbles.warm;
+      assert.deepEqual(yield* threads.listBubbleThreadIds(), [spare]);
+
+      yield* bubbles.promote(spare);
+      // The board had not heard yet when a pop ended it.
+      yield* bubbles.end(spare, "Its goal left the Tandem board.");
+      const kept = yield* threads.getThreadShell(spare);
+      assert.equal(kept?.kind, "thread");
+      assert.isNull(kept?.archivedAt);
     }),
   );
 });

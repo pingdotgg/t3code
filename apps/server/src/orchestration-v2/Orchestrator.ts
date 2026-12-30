@@ -323,7 +323,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { bubbleToPromote, isBubbleExemptCommand } from "./bubbleThreads.ts";
+import { bubbleToPromote, isBubbleExemptCommand, keepsWorkspace } from "./bubbleThreads.ts";
 import { canShareGroup, newGroupFor, TANDEM_THREAD_GROUP } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -21612,7 +21612,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const promotes = bubbleToPromote(command);
     if (promotes !== undefined) {
       const bubble = yield* findThread(promotes);
-      if (bubble !== null && bubble.deletedAt === null && isBubbleThread(bubble)) {
+      if (
+        bubble !== null &&
+        bubble.deletedAt === null &&
+        isBubbleThread(bubble) &&
+        !keepsWorkspace(command, bubble)
+      ) {
         // Before the command, so it finds an ordinary thread. Its own id keeps both retryable.
         yield* threadDispatch.withLock(
           promotes,
