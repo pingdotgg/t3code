@@ -41,6 +41,34 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("prefers the stable t3code Local State over a stale Alpha profile on Windows", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-both-" });
+    const alphaDir = path.join(directory, "T3 Code (Alpha)");
+    const stableDir = path.join(directory, "t3code");
+    const destination = path.join(directory, "t3code-v2");
+    const alphaState = '{"os_crypt":{"encrypted_key":"stale-alpha-key"}}';
+    const stableState = '{"os_crypt":{"encrypted_key":"stable-t3code-key"}}';
+
+    yield* fs.makeDirectory(alphaDir, { recursive: true });
+    yield* fs.makeDirectory(stableDir, { recursive: true });
+    yield* fs.writeFileString(path.join(alphaDir, "Local State"), alphaState);
+    yield* fs.writeFileString(path.join(stableDir, "Local State"), stableState);
+
+    yield* resolveUserDataPath({
+      appDataDirectory: directory,
+      isDevelopment: false,
+      platform: "win32",
+    });
+
+    assert.equal(yield* fs.readFileString(path.join(destination, "Local State")), stableState);
+    assert.equal(yield* fs.readFileString(path.join(alphaDir, "Local State")), alphaState);
+    assert.equal(yield* fs.readFileString(path.join(stableDir, "Local State")), stableState);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const gpuCacheDirectories = [
   "GPUCache",
   "GrShaderCache",

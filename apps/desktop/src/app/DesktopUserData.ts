@@ -63,11 +63,15 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.platform !== "win32") return destinationPath;
     const destinationState = path.join(destinationPath, "Local State");
     if (yield* inspect(destinationState)) return destinationPath;
+    // Prefer the stable V1 profile over an older Alpha profile when both exist.
+    const stableState = path.join(input.appDataDirectory, "t3code", "Local State");
     const legacyState = path.join(legacyPath, "Local State");
-    const sourceState = (yield* inspect(legacyState))
-      ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
-    if (!(yield* inspect(sourceState))) return destinationPath;
+    const sourceState = (yield* inspect(stableState))
+      ? stableState
+      : (yield* inspect(legacyState))
+        ? legacyState
+        : null;
+    if (sourceState === null) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs
       .readFileString(sourceState)
