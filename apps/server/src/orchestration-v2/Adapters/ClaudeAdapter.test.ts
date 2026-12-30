@@ -7062,15 +7062,28 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             serverName: "computer-use",
             message: 'Allow Computer Use to use "Calculator"?',
           } satisfies ElicitationRequest;
+          const schemaGrant = yield* h.claude
+            .requestElicitation({
+              ...calculatorAccess,
+              requestedSchema: sessionOffer.requestedSchema,
+            })
+            .pipe(Effect.forkScoped);
+          const reqSchemaGrant = yield* nextReq();
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqSchemaGrant.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(schemaGrant), granted);
+
+          // The schema form's grant does not answer the empty form with the same text
           const appAccess = yield* h.claude
             .requestElicitation(calculatorAccess)
             .pipe(Effect.forkScoped);
           const reqApp = yield* nextReq();
+          assert.isUndefined(appAccess.pollUnsafe());
           const appCard = yield* h.harness.awaitEventOf(
             "turn_item.updated",
-            (e) =>
-              e.turnItem.type === "approval_request" &&
-              e.turnItem.prompt === calculatorAccess.message,
+            (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === reqApp.id,
           );
           assert.deepInclude(appCard.turnItem, {
             options: [
