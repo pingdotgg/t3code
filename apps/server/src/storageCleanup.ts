@@ -1182,6 +1182,43 @@ const make = Effect.gen(function* () {
     return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
   });
 
+  const deleteShippedBranch = Effect.fn("StorageCleanup.deleteShippedBranch")(
+    function* (
+      repository: string,
+      branch: string,
+      commit: string,
+      members: ReadonlyArray<{ readonly id: ThreadId }>,
+    ) {
+      const ref = `refs/heads/${branch}`;
+      const run = (args: ReadonlyArray<string>, options?: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        git.execute({
+          operation: "StorageCleanup.deleteShippedBranch",
+          cwd: repository,
+          args,
+          ...options,
+        });
+      // Matched by name alone, so a same-named branch of another repository also keeps this one.
+      const { threads } = yield* readThreads();
+      if (
+        threads.some(
+          (other) => other.branch === branch && !members.some((member) => member.id === other.id),
+        )
+      )
+        return;
+      if ((yield* git.resolveCommit({ cwd: repository, revision: ref })).commitSha !== commit)
+        return;
+      // Git refuses this while a worktree has the branch checked out or is rebasing it.
+      const { stdout } = yield* run(["-c", "core.abbrev=no", "branch", "-D", "--", branch], {
+        writesSharedConfig: true,
+      });
+      // It does not refuse a branch that moved since the check, so that one is put back.
+      const deleted = stdout.match(/[0-9a-f]{40,64}/g)?.at(-1);
+      if (deleted !== undefined && deleted !== commit) yield* run(["update-ref", ref, deleted, ""]);
+    },
+    Effect.uninterruptible,
+    Effect.ignoreCause({ log: true }),
+  );
+
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
     cwd: string,
     rules: WorktreeCleanupRules,
@@ -1929,6 +1966,20 @@ const make = Effect.gen(function* () {
     const defaultBranches = new Map<string, string | null>();
     // Pre-lease screening caches project realPaths per sweep; under-lease checks always resolve afresh.
     const projectRealPaths = new Map<string, string>();
+    const askDefaultBranch = (repositoryCwd: string, remote: string) =>
+      git
+        .execute({
+          operation: "StorageCleanup.resolveDefaultBranch",
+          cwd: repositoryCwd,
+          args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+          timeoutMs: 20_000,
+        })
+        .pipe(
+          Effect.map(
+            (result) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
+          ),
+          Effect.orElseSucceed(() => null),
+        );
     const resolveDefaultBranch = Effect.fnUntraced(function* (
       repositoryCwd: string,
       remote: string,
@@ -1939,24 +1990,50 @@ const make = Effect.gen(function* () {
       branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
       // Without a local HEAD ref, only the remote can identify its default;
       // a conventional name may be a feature branch.
-      if (branch === null) {
-        branch = yield* git
-          .execute({
-            operation: "StorageCleanup.resolveDefaultBranch",
-            cwd: repositoryCwd,
-            args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-            timeoutMs: 20_000,
-          })
-          .pipe(
-            Effect.map(
-              (result) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(result.stdout)?.[1] ?? null,
-            ),
-            Effect.orElseSucceed(() => null),
-          );
-      }
+      if (branch === null) branch = yield* askDefaultBranch(repositoryCwd, remote);
       defaultBranches.set(defaultBranchKey, branch);
       return branch;
     });
+    // Asked and fetched once a sweep: a local `<remote>/HEAD` can still name the old default.
+    const fetchCurrentDefault = Effect.fnUntraced(function* (repository: string) {
+      const remoteName = yield* git.resolvePrimaryRemoteName(repository);
+      const remoteBranch = yield* askDefaultBranch(repository, remoteName);
+      if (remoteBranch === null) return null;
+      yield* git.fetchRemoteTrackingBranch({ cwd: repository, remoteName, remoteBranch });
+      return { remoteName, remoteBranch };
+    });
+    const currentDefaults = new Map<
+      string,
+      Exit.Exit<Effect.Success<ReturnType<typeof fetchCurrentDefault>>, GitCommandError>
+    >();
+    // Whether T3 created the branch and the remote's default has it. A failed read keeps it.
+    const branchShipped = Effect.fnUntraced(
+      function* (repository: string, branch: string, commit: string) {
+        const config = (key: string) => git.readConfigValue(repository, `branch.${branch}.${key}`);
+        if ((yield* config("t3-created")) !== "true") return false;
+        // Deletion drops this key, and a resumed thread could then pick another pushed copy.
+        if ((yield* config("pushRemote")) !== null) return false;
+        const current =
+          currentDefaults.get(repository) ?? (yield* Effect.exit(fetchCurrentDefault(repository)));
+        currentDefaults.set(repository, current);
+        const target = yield* current;
+        if (target === null || target.remoteBranch === branch) return false;
+        // In another clone a resumed thread starts from the pushed copy, so that must be current too.
+        const pushed = yield* git.resolvePublishedBranchRef(repository, branch);
+        for (const ref of [`refs/remotes/${target.remoteName}/${target.remoteBranch}`, pushed]) {
+          if (ref === null) continue;
+          const contained = yield* git.execute({
+            operation: "StorageCleanup.branchShipped",
+            cwd: repository,
+            args: ["merge-base", "--is-ancestor", commit, ref],
+            allowNonZeroExit: true,
+          });
+          if (contained.exitCode !== 0) return false;
+        }
+        return true;
+      },
+      Effect.orElseSucceed(() => false),
+    );
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupiesKey = (
       worktreeKeys: ReadonlyArray<string>,
@@ -2827,6 +2904,13 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
+        // The project can have moved to another clone, whose branches say nothing about this one.
+        const repository = yield* worktreeRepository(worktreePath);
+        // Before the lease too: this can fetch.
+        const shipped =
+          thread.branch !== null &&
+          !detached &&
+          (yield* branchShipped(repository, thread.branch, head.commitSha));
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2856,7 +2940,6 @@ const make = Effect.gen(function* () {
               const changes = yield* localChangesReason(worktreePath, settings);
               if (changes !== null) return keep(changes);
             }
-            const repository = yield* worktreeRepository(worktreePath);
             const adminDir = yield* worktreeAdminDir(worktreePath);
             const removal = removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
@@ -2870,8 +2953,14 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             yield* deleted
               ? removal
-              : git.removeKeepingHead({ path: worktreePath, branch: thread.branch }, removal);
+              : git.removeKeepingHead(
+                  // A branch that may be deleted below needs the record to come back.
+                  { path: worktreePath, branch: shipped ? null : thread.branch },
+                  removal,
+                );
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
+            if (thread.branch !== null && shipped)
+              yield* deleteShippedBranch(repository, thread.branch, head.commitSha, members);
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // The thread's branch and path, and the head kept above, let a resume recreate it.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });

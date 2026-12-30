@@ -150,19 +150,28 @@ export const addSavedCheckout = Effect.fn("restoreMissingWorktree.addSavedChecko
   input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
   createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
 ) {
-  const { cwd, worktreePath } = input;
+  const { cwd, worktreePath, branch } = input;
   const saved = yield* gitWorkflow.findSavedWorktreeHead({ cwd, path: worktreePath });
   if (saved === null) return null;
   const { refName, savedRef } = saved;
-  // Git detaches HEAD for a ref outside refs/heads.
+  // Saved as `refs/t3/removed-worktrees/<key>/heads/<branch>`: cleanup deleted the thread's branch.
+  const deletedBranch =
+    refName === savedRef && savedRef.split("/").slice(4).join("/") === `heads/${branch}`;
+  const newBranch = deletedBranch
+    ? {
+        newRefName: branch,
+        baseRefName: `refs/remotes/${yield* gitWorkflow.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => "origin"))}/HEAD`,
+      }
+    : {};
+  // Git detaches HEAD for any other ref outside refs/heads.
   yield* gitWorkflow
-    .createWorktree({ cwd, refName, path: worktreePath }, createWorktreeOptions)
+    .createWorktree({ cwd, refName, path: worktreePath, ...newBranch }, createWorktreeOptions)
     .pipe(
       Effect.mapError(
         (cause) =>
           new WorktreeRecreateError({
             worktreePath,
-            branch: refName === savedRef ? input.branch : refName,
+            branch: refName === savedRef ? branch : refName,
             cause,
           }),
       ),
