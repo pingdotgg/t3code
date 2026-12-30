@@ -146,7 +146,7 @@ object AgentNotifications {
       channels(context, labels)
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       val alerted = showAlert(context, prefs, scheme, data, labels)
-      updateActivity(context, prefs, data, updatedAt, alerted, labels)
+      updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
 
@@ -299,7 +299,7 @@ object AgentNotifications {
     val labels = AgentNotificationLabels.load(context)
     channels(context, labels)
     data["alert_id"]?.let { postAlert(context, scheme, data, it, labels) }
-    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS, labels)
+    showActivity(context, scheme, data, data["active"] == "true", RUNNING_LIFETIME_MS)
   }
 
   private fun updateActivity(
@@ -307,8 +307,7 @@ object AgentNotifications {
     prefs: SharedPreferences,
     data: Map<String, String>,
     updatedAt: Long,
-    alerted: Boolean,
-    labels: AgentNotificationLabels
+    alerted: Boolean
   ) {
     val terminal = singleTerminal(data)
     // Only a one-row card on the alert's own thread is known to show nothing more
@@ -341,7 +340,7 @@ object AgentNotifications {
       cancelActivity(context)
     } else {
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
-      showActivity(context, scheme, data, active, remainingMs, labels)
+      showActivity(context, scheme, data, active, remainingMs)
     }
   }
 
@@ -371,8 +370,7 @@ object AgentNotifications {
     scheme: String,
     data: Map<String, String>,
     active: Boolean,
-    remainingMs: Long,
-    labels: AgentNotificationLabels
+    remainingMs: Long
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -380,6 +378,7 @@ object AgentNotifications {
       Intent(context, AgentActivityDismissReceiver::class.java),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+    val labels = AgentNotificationLabels.load(context)
     val presentation = ActivityPresentation(data, active, labels)
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     // Retained results still need Android's ongoing flag to remain promoted.

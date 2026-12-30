@@ -6,15 +6,11 @@ import org.json.JSONObject
 private const val COUNT = "{count}"
 private val STATUS_PREFIX = Regex("^(Connecting|Working|Approval|Input|Waiting|Done|Failed): ")
 private val ACTIVE_AGENTS = Regex("^(\\d+) active agents?(?: · (\\d+) needs? attention)?$")
-private val AGENTS_FINISHED = Regex("^(\\d+) agents finished$")
-private val AGENTS_NEED_ATTENTION = Regex("^(\\d+) agents need attention$")
+private val AGENTS_ALERT = Regex("^(\\d+) agents (finished|need attention)$")
 
-/** Localized copy resolved by JS in the app's language, with English for missing labels. */
-internal class AgentNotificationLabels private constructor(
-  private val values: Map<String, String>
-) {
-  fun text(key: String, fallback: String): String =
-    values[key]?.takeIf { it.isNotBlank() } ?: fallback
+/** Copy resolved by JS in the app's language, with English for missing labels. */
+internal class AgentNotificationLabels private constructor(private val values: JSONObject) {
+  fun text(key: String, fallback: String): String = values.optString(key).ifBlank { fallback }
 
   fun count(key: String, fallback: String, count: String): String =
     text(key, fallback).replace(COUNT, count)
@@ -29,21 +25,6 @@ internal class AgentNotificationLabels private constructor(
   companion object {
     private const val STORE = "t3-agent-notification-labels"
     private const val KEY = "labels"
-    val Empty = AgentNotificationLabels(emptyMap())
-
-    fun parse(json: String?): AgentNotificationLabels {
-      if (json.isNullOrBlank()) return Empty
-      val obj = runCatching { JSONObject(json) }.getOrNull() ?: return Empty
-      val values = buildMap {
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-          val key = keys.next()
-          val value = obj.optString(key, "").takeIf { it.isNotBlank() } ?: continue
-          put(key, value)
-        }
-      }
-      return AgentNotificationLabels(values)
-    }
 
     fun load(context: Context): AgentNotificationLabels =
       parse(context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(KEY, null))
@@ -51,6 +32,10 @@ internal class AgentNotificationLabels private constructor(
     fun store(context: Context, json: String) {
       context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
     }
+
+    private fun parse(json: String?) = AgentNotificationLabels(
+      runCatching { JSONObject(json.orEmpty()) }.getOrDefault(JSONObject())
+    )
   }
 }
 
@@ -62,28 +47,27 @@ internal fun localizeStatusPrefixed(raw: String, labels: AgentNotificationLabels
     .replace("{detail}", raw.substring(match.value.length))
 }
 
-internal fun localizeRelayActivityTitle(raw: String, labels: AgentNotificationLabels): String {
+internal fun localizeRelayActivityTitle(raw: String, labels: AgentNotificationLabels): String =
   when (raw) {
-    "Agent work failed" -> return labels.text("summary.workFailed", raw)
-    "Agent work completed" -> return labels.text("summary.workCompleted", raw)
-    "Agent activity" -> return labels.text("summary.agentActivity", raw)
+    "Agent work failed" -> labels.text("summary.workFailed", raw)
+    "Agent work completed" -> labels.text("summary.workCompleted", raw)
+    "Agent activity" -> labels.text("summary.agentActivity", raw)
+    else -> ACTIVE_AGENTS.matchEntire(raw)?.let {
+      val (active, attention) = it.destructured
+      listOfNotNull(
+        if (active == "1") {
+          labels.text("summary.activeAgent", "1 active agent")
+        } else {
+          labels.count("summary.activeAgents", "$COUNT active agents", active)
+        },
+        when (attention) {
+          "" -> null
+          "1" -> labels.text("summary.needsAttention", "1 needs attention")
+          else -> labels.count("summary.needAttention", "$COUNT need attention", attention)
+        }
+      ).joinToString(" · ")
+    } ?: raw
   }
-  val match = ACTIVE_AGENTS.matchEntire(raw) ?: return raw
-  val activeCount = match.groupValues[1]
-  val active = if (activeCount == "1") {
-    labels.text("summary.activeAgent", "1 active agent")
-  } else {
-    labels.count("summary.activeAgents", "$COUNT active agents", activeCount)
-  }
-  val attentionCount = match.groupValues[2]
-  if (attentionCount.isEmpty()) return active
-  val attention = if (attentionCount == "1") {
-    labels.text("summary.needsAttention", "1 needs attention")
-  } else {
-    labels.count("summary.needAttention", "$COUNT need attention", attentionCount)
-  }
-  return "$active · $attention"
-}
 
 internal fun localizeAlertTitle(
   raw: String,
@@ -91,18 +75,13 @@ internal fun localizeAlertTitle(
   labels: AgentNotificationLabels
 ): String {
   // A single-thread alert title is the user's thread title.
-  if (!multiThread) return raw
-  AGENTS_NEED_ATTENTION.matchEntire(raw)?.let {
-    return labels.count(
-      "summary.agentsNeedAttention",
-      "$COUNT agents need attention",
-      it.groupValues[1]
-    )
+  val match = AGENTS_ALERT.matchEntire(raw)?.takeIf { multiThread } ?: return raw
+  val (count, outcome) = match.destructured
+  return if (outcome == "finished") {
+    labels.count("summary.agentsFinished", "$COUNT agents finished", count)
+  } else {
+    labels.count("summary.agentsNeedAttention", "$COUNT agents need attention", count)
   }
-  AGENTS_FINISHED.matchEntire(raw)?.let {
-    return labels.count("summary.agentsFinished", "$COUNT agents finished", it.groupValues[1])
-  }
-  return raw
 }
 
 internal fun localizeAlertBody(

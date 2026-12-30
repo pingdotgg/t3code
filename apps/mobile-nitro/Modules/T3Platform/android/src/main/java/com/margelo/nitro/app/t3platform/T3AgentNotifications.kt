@@ -140,7 +140,7 @@ object T3AgentNotifications {
       channels(context, labels)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       val alerted = showAlert(context, prefs, scheme, data, labels)
-      updateActivity(context, prefs, data, updatedAt, alerted, labels)
+      updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
 
@@ -281,7 +281,6 @@ object T3AgentNotifications {
     data: Map<String, String>,
     updatedAt: Long,
     alerted: Boolean,
-    labels: AgentNotificationLabels,
   ) {
     val terminal = singleTerminal(data)
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
@@ -307,7 +306,7 @@ object T3AgentNotifications {
       cancelActivity(context)
     } else {
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
-      showActivity(context, scheme, data, active, remainingMs, labels)
+      showActivity(context, scheme, data, active, remainingMs)
     }
   }
 
@@ -338,7 +337,6 @@ object T3AgentNotifications {
     data: Map<String, String>,
     active: Boolean,
     remainingMs: Long,
-    labels: AgentNotificationLabels,
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
@@ -346,6 +344,7 @@ object T3AgentNotifications {
       Intent(context, T3AgentActivityDismissReceiver::class.java),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+    val labels = AgentNotificationLabels.load(context)
     val presentation = ActivityPresentation(data, active, labels)
     val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
     val ongoing = active || Build.VERSION.SDK_INT >= 36

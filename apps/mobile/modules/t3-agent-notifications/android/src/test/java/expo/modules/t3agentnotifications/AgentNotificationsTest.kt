@@ -660,79 +660,6 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, message)
     assertEquals(2, manager.activeNotifications.size)
   }
-
-  @Test
-  fun storedLabelsTranslateNativeCopyButNotUserText() {
-    lifecycle.currentState = Lifecycle.State.RESUMED
-    AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    AgentNotifications.setLabels(
-      context,
-      """
-      {
-        "channel.alerts": "智能体提醒",
-        "status.Working": "工作中",
-        "status.Done": "完成",
-        "status.line": "{status}：{detail}",
-        "action.Approve": "查看审批",
-        "action.Dismiss": "忽略",
-        "chip.Approve": "待审批",
-        "summary.needYou": "{count} 项待处理",
-        "summary.agentsFinished": "{count} 个智能体已完成"
-      }
-      """,
-    )
-    if (Build.VERSION.SDK_INT >= 26) {
-      assertEquals("智能体提醒", manager.getNotificationChannel("agent-alerts").name.toString())
-    }
-
-    AgentNotifications.receive(
-      context,
-      update("attention", true) + mapOf(
-        "activity_line_0" to "Approval\tDone\tWorking",
-        "activity_line_1" to "Working\tFix {count}\tProject",
-        "activity_phase" to "waiting_for_approval",
-        "activity_attention_count" to "2",
-      ),
-    )
-    val card = manager.activeNotifications.single().notification
-    assertEquals("2 项待处理", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-    // A label missing from the store keeps its English text.
-    assertEquals(
-      "Approval Done · Working\n工作中 Fix {count} · Project",
-      card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
-    )
-    assertEquals(listOf("查看审批", "忽略"), card.actions.map { it.title.toString() })
-    assertEquals("待审批", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
-
-    AgentNotifications.receive(
-      context,
-      update("thread-alert", false) + mapOf(
-        "alert_path" to "/threads/other/other",
-        "alert_title" to "5 agents finished",
-        "alert_body" to "Done: Working: {status}",
-      ),
-    )
-    val thread = manager.activeNotifications.single {
-      it.tag.startsWith("t3-agent-alert-thread:")
-    }.notification
-    assertEquals("5 agents finished", thread.extras.getString(Notification.EXTRA_TITLE))
-    assertEquals(
-      "完成：Working: {status}",
-      thread.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-    )
-
-    AgentNotifications.receive(
-      context,
-      update("group-alert", false) - "alert_group" + mapOf(
-        "alert_path" to "/",
-        "alert_title" to "5 agents finished",
-        "alert_body" to "Done: one, two",
-      ),
-    )
-    val group = manager.activeNotifications.single { it.tag == "t3-agent-alert" }.notification
-    assertEquals("5 个智能体已完成", group.extras.getString(Notification.EXTRA_TITLE))
-    assertEquals("Done: one, two", group.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-  }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -910,5 +837,82 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
     assertEquals(1, manager.activeNotifications.size)
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
+class AgentNotificationLabelsTest : AgentNotificationsFixture() {
+  @Test
+  fun storedLabelsTranslateNativeCopyButNotUserText() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
+    AgentNotifications.setLabels(
+      context,
+      """
+      {
+        "channel.alerts": "智能体提醒",
+        "status.Working": "工作中",
+        "status.Done": "完成",
+        "status.line": "{status}：{detail}",
+        "action.Approve": "查看审批",
+        "action.Dismiss": "忽略",
+        "chip.Approve": "待审批",
+        "summary.needYou": "{count} 项待处理",
+        "summary.agentsFinished": "{count} 个智能体已完成"
+      }
+      """,
+    )
+    if (Build.VERSION.SDK_INT >= 26) {
+      assertEquals("智能体提醒", manager.getNotificationChannel("agent-alerts").name.toString())
+    }
+
+    AgentNotifications.receive(
+      context,
+      update("attention", true) + mapOf(
+        "activity_line_0" to "Approval\tDone\tWorking",
+        "activity_line_1" to "Working\tFix {count}\tProject",
+        "activity_phase" to "waiting_for_approval",
+        "activity_attention_count" to "2",
+      ),
+    )
+    val card = manager.activeNotifications.single().notification
+    assertEquals("2 项待处理", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    // A label missing from the store keeps its English text.
+    assertEquals(
+      "Approval Done · Working\n工作中 Fix {count} · Project",
+      card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+    )
+    assertEquals(listOf("查看审批", "忽略"), card.actions.map { it.title.toString() })
+    assertEquals("待审批", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+
+    AgentNotifications.receive(
+      context,
+      update("thread-alert", false) + mapOf(
+        "alert_path" to "/threads/other/other",
+        "alert_title" to "5 agents finished",
+        "alert_body" to "Done: Working: {status}",
+      ),
+    )
+    val thread = manager.activeNotifications.single {
+      it.tag.startsWith("t3-agent-alert-thread:")
+    }.notification
+    assertEquals("5 agents finished", thread.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals(
+      "完成：Working: {status}",
+      thread.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+    )
+
+    AgentNotifications.receive(
+      context,
+      update("group-alert", false) - "alert_group" + mapOf(
+        "alert_path" to "/",
+        "alert_title" to "5 agents finished",
+        "alert_body" to "Done: one, two",
+      ),
+    )
+    val group = manager.activeNotifications.single { it.tag == "t3-agent-alert" }.notification
+    assertEquals("5 个智能体已完成", group.extras.getString(Notification.EXTRA_TITLE))
+    assertEquals("Done: one, two", group.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
   }
 }
