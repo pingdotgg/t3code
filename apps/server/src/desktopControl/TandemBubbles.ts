@@ -45,6 +45,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
+import { sendOnce } from "./SendOnce.ts";
 import { TANDEM_BUBBLE_RULES } from "./TandemRules.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
@@ -339,12 +340,14 @@ const make = Effect.gen(function* () {
     readonly projectId: ProjectId;
     readonly text: string;
     readonly notes: ReadonlyArray<string>;
-    readonly finished: boolean;
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
     readonly mode: "auto" | "restart";
   }) {
     yield* threads.sendToThread({
       projectId: input.projectId,
-      ...(yield* messageIds(input.finished)),
+      commandId: input.commandId,
+      messageId: input.messageId,
       threadId: input.threadId,
       text: input.text,
       ...(input.notes.length === 0
@@ -409,14 +412,18 @@ const make = Effect.gen(function* () {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
       );
-      yield* say({
-        threadId,
-        projectId,
-        text: goal,
-        notes: [rules, TANDEM_BUBBLE_RULES, ...(approved === undefined ? [] : [approved])],
-        finished,
-        mode: "auto",
-      }).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
+      const ids = yield* messageIds(finished);
+      yield* sendOnce(threads, ids.commandId, (commandId) =>
+        say({
+          threadId,
+          projectId,
+          text: goal,
+          notes: [rules, TANDEM_BUBBLE_RULES, ...(approved === undefined ? [] : [approved])],
+          commandId,
+          messageId: ids.messageId,
+          mode: "auto",
+        }),
+      ).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
       yield* Effect.forkIn(warm, scope);
       return threadId;
     }),
@@ -426,13 +433,17 @@ const make = Effect.gen(function* () {
         return yield* new TandemBubbleError({ reason: "The bubble's thread is gone." });
       }
       if (goal !== undefined && isBubbleThread(shell)) yield* name(threadId, goal);
-      const dispatch = (mode: "auto" | "restart") =>
-        say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
+      const ids = yield* messageIds(finished);
+      const { messageId } = ids;
+      const { projectId, activeRunId } = shell;
+      const dispatch = (mode: "auto" | "restart") => (commandId: CommandId) =>
+        say({ threadId, projectId, text, notes: [], commandId, messageId, mode });
       // `auto` makes words for a turn that is still starting a turn of their own after it.
-      const join = Effect.fn("TandemBubbles.join")(function* (targetRunId: RunId) {
-        yield* threads.dispatch({
+      const join = (targetRunId: RunId) => (commandId: CommandId) =>
+        threads.dispatch({
           type: "message.dispatch",
-          ...(yield* messageIds(finished)),
+          commandId,
+          messageId,
           threadId,
           text,
           attachments: [],
@@ -441,16 +452,13 @@ const make = Effect.gen(function* () {
           createdBy: "user",
           creationSource: "server",
         });
-      });
-      const { activeRunId } = shell;
-      const gentle =
-        activeRunId === null
-          ? dispatch("auto")
-          : join(activeRunId).pipe(Effect.catch(() => dispatch("auto")));
+      const auto = dispatch("auto");
       yield* (
-        restart && activeRunId !== null
-          ? dispatch("restart").pipe(Effect.catch(() => gentle))
-          : gentle
+        activeRunId === null
+          ? sendOnce(threads, ids.commandId, auto)
+          : restart
+            ? sendOnce(threads, ids.commandId, dispatch("restart"), join(activeRunId), auto)
+            : sendOnce(threads, ids.commandId, join(activeRunId), auto)
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,

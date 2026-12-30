@@ -5816,7 +5816,35 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
   );
 });
 
+/**
+ * In a message: it is taken, and then the send reports that the thread could not be read back. No
+ * provider runs here to restart, so a correction is taken like any other message.
+ */
+const REPLY_LOST = "(reply lost)";
+const layerRepliesLost = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
+  Effect.map(ThreadManagementService.ThreadManagementService, (threads) => ({
+    ...threads,
+    sendToThread: (input: ThreadManagementService.ThreadManagementSendInput) =>
+      threads
+        .sendToThread(input.text.includes(REPLY_LOST) ? { ...input, mode: "auto" } : input)
+        .pipe(
+          Effect.filterOrFail(
+            () => !input.text.includes(REPLY_LOST),
+            (cause) =>
+              new ThreadManagementService.ThreadManagementProjectionLoadError({
+                projectId: input.projectId,
+                threadId: input.threadId,
+                afterDispatch: true,
+                cause,
+              }),
+          ),
+        ),
+  })),
+);
+
 const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(layerRepliesLost),
   Layer.provide(TandemTaskLedger.layer),
   Layer.provide(layerThreadLaunchBase),
   Layer.provide(ManagedProjectFolders.layer),
@@ -5877,6 +5905,21 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("a goal or correction that was taken is not sent again when its reply is lost", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: `Mail Kim ${REPLY_LOST}`, finished: true });
+      const text = `No, mail Sam ${REPLY_LOST}`;
+      yield* bubbles.send({ threadId, text, restart: true, finished: true });
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(
+        messages.filter((message) => message.text === text),
+        1,
+      );
+    }),
   );
 
   it.effect("only edits to someone's files make a bubble lasting work, not the agent's own", () =>

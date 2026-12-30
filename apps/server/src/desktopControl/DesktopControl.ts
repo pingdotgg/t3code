@@ -79,6 +79,7 @@ import * as TandemCards from "./TandemCards.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
+import { sendOnce } from "./SendOnce.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemTurns from "./TandemTurns.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
@@ -776,35 +777,36 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
-      const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
-        const id = yield* random.uuidV4();
-        const messageId =
-          utterance === undefined
-            ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
-            : utteranceMessageId(utterance);
-        const commandId =
-          utterance === undefined
-            ? CommandId.make(`desktop-pill:${id}`)
-            : utteranceCommandId(utterance);
-        yield* threads.sendToThread({
-          projectId: shell.projectId,
-          commandId,
-          threadId,
-          messageId,
-          ...pillMessage({ text, utterance, revises, tasks: yield* ledger.summaryForPrompt }),
-          attachments: [],
-          mode,
-          createdBy: "user",
-          creationSource: "server",
+      const id = yield* random.uuidV4().pipe(Effect.mapError(couldNot("send")));
+      const messageId =
+        utterance === undefined
+          ? MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`)
+          : utteranceMessageId(utterance);
+      const firstCommandId =
+        utterance === undefined
+          ? CommandId.make(`desktop-pill:${id}`)
+          : utteranceCommandId(utterance);
+      const dispatch = (mode: "auto" | "restart") =>
+        Effect.fnUntraced(function* (commandId: CommandId) {
+          yield* threads.sendToThread({
+            projectId: shell.projectId,
+            commandId,
+            threadId,
+            messageId,
+            ...pillMessage({ text, utterance, revises, tasks: yield* ledger.summaryForPrompt }),
+            attachments: [],
+            mode,
+            createdBy: "user",
+            creationSource: "server",
+          });
         });
-        return { messageId, dispatchedAt: yield* Clock.currentTimeMillis };
-      });
       // Real-time revisions never restart; careful revisions restart if active.
-      const delivery = yield* (
+      yield* (
         utterance === undefined && revises === true && shell.activeRunId !== null
-          ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
-          : dispatch("auto")
+          ? sendOnce(threads, firstCommandId, dispatch("restart"), dispatch("auto"))
+          : sendOnce(threads, firstCommandId, dispatch("auto"))
       ).pipe(Effect.mapError(couldNot("send")));
+      const delivery = { messageId, dispatchedAt: yield* Clock.currentTimeMillis };
       yield* snooze(threadId);
       return delivery;
     }),
