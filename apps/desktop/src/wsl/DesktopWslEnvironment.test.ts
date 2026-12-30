@@ -21,6 +21,7 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   DesktopWslEnvironment,
   layer as wslEnvironmentLayer,
+  buildWslRuntimeDownloadScript,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
@@ -130,7 +131,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       [
         `HOME=${sh(`${work}/home`)}`,
         "export HOME",
-        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home),
+        buildWslRuntimeInstallScript(archive, runtimeId, sha, t3Home, "x64"),
       ].join("\n");
     return {
       work,
@@ -243,6 +244,40 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(leftovers.stdout.trim()).toBe("");
   });
 
+  it("installs a verified download when the distro has another architecture", () => {
+    const fixture = createFixture("#!/bin/sh\nexit 126\n");
+    const bundled = runShell(`uname() { echo aarch64; }\n${fixture.installScript()}`);
+    expect(bundled.status).toBe(1);
+    expect(readField(bundled.stdout, "distroArch")).toBe("arm64");
+
+    const release = createFixture();
+    const downloadScript = buildWslRuntimeDownloadScript({
+      runtimeId: fixture.runtimeId,
+      t3Home: `${fixture.work}/home/.t3`,
+      fileName: "wsl-runtime.tar.gz",
+      archiveUrl: `file://${release.archivePath}`,
+      checksumsUrl: `file://${release.work}/SHA256SUMS`,
+    });
+    const publish = (sha: string) =>
+      runShell(`echo ${sh(`${sha}  wsl-runtime.tar.gz`)} > ${sh(`${release.work}/SHA256SUMS`)}`);
+
+    publish("e".repeat(64));
+    const tampered = runShell(downloadScript);
+    expect(tampered.stderr).toContain("Checksum mismatch");
+    expect(tampered.stdout).toBe("");
+
+    publish(release.archiveSha);
+    const download = runShell(downloadScript);
+    expect(download.status, download.stderr).toBe(0);
+    const installed = fixture.install(
+      readField(download.stdout, "archivePath"),
+      readField(download.stdout, "archiveSha"),
+    );
+    expect(installed.status, installed.stderr).toBe(0);
+    // The next launch still offers the bundled archive, and must not download again.
+    expect(parseWslRuntimeRoot(fixture.install().stdout)).toBe(fixture.runtimeRoot);
+  });
+
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
     const result = runShell(
       [
@@ -288,7 +323,7 @@ const STORE_SERVICE = "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService";
 const INBOX_SERVICE = "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager";
 const SERVICES_ROOT = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
 
-const registrySpawner = (keys: ReadonlyArray<string>) =>
+const registrySpawner = (keys: ReadonlyArray<string>, failureExitCode = 1) =>
   ChildProcessSpawner.make((command) =>
     Effect.succeed(
       ChildProcessSpawner.makeHandle({
@@ -302,7 +337,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
               command.command === "reg.exe" &&
               [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
               ? 0
-              : 1,
+              : failureExitCode,
           ),
         ),
         exitStatus: Effect.succeed({
@@ -312,7 +347,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
               command.command === "reg.exe" &&
               [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
               ? 0
-              : 1,
+              : failureExitCode,
           ),
         }),
         isRunning: Effect.succeed(false),
@@ -462,6 +497,56 @@ describe("makeIsAvailable", () => {
   );
 });
 
+const environmentLayer = DesktopEnvironment.layer({
+  dirname: "/repo/apps/desktop/src",
+  homeDirectory: "/home/test",
+  platform: "win32",
+  processArch: "x64",
+  appVersion: "1.2.3",
+  appPath: "/repo",
+  isPackaged: true,
+  resourcesPath: "/missing/resources",
+  runningUnderArm64Translation: false,
+}).pipe(
+  Layer.provide(
+    Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" })),
+  ),
+);
+
+describe("staged runtime", () => {
+  it.effect("retries when wsl.exe itself fails, not only when it cannot be reached", () =>
+    Effect.gen(function* () {
+      const wsl = yield* DesktopWslEnvironment;
+      const probe = yield* wsl.probeRuntime("Ubuntu");
+      const install = yield* wsl.prepareRuntime(
+        "Ubuntu",
+        { windowsPath: "C:\\app.tar.gz", runtimeId: "sha256-a", sha256: "a", arch: "x64" },
+        null,
+      );
+
+      assert.isTrue(!probe.ok && probe.retryable);
+      assert.isTrue(!install.ok && install.retryable);
+    }).pipe(
+      Effect.provide(
+        wslEnvironmentLayer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              environmentLayer,
+              FileSystem.layerNoop({ exists: () => Effect.succeed(false) }),
+              DesktopManagedPolicy.layerTest(),
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                registrySpawner([], 0xffffffff),
+              ),
+              Layer.succeed(HostProcess.Environment, { WINDIR: "/windows" }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
 describe("recheckAvailability", () => {
   it.effect("keeps using the in-process registry reader after the layer is built", () => {
     const spawned: Array<string> = [];
@@ -475,24 +560,6 @@ describe("recheckAvailability", () => {
       "SYSTEM\\CurrentControlSet\\Services": 0,
       "SYSTEM\\CurrentControlSet\\Services\\WSLService": 0,
     });
-    const environmentLayer = DesktopEnvironment.layer({
-      dirname: "/repo/apps/desktop/src",
-      homeDirectory: "/home/test",
-      platform: "win32",
-      processArch: "x64",
-      appVersion: "1.2.3",
-      appPath: "/repo",
-      isPackaged: true,
-      resourcesPath: "/missing/resources",
-      runningUnderArm64Translation: false,
-    }).pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" }),
-        ),
-      ),
-    );
     // The reader reaches only the layer's construction, as in main.ts.
     const testLayer = wslEnvironmentLayer.pipe(
       Layer.provide(

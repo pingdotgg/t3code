@@ -138,7 +138,8 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
   if (input.wslRuntime !== undefined) {
-    const stem = wslRuntimeArchiveStem(input.targetArch ?? "x64");
+    const targetArch = input.targetArch ?? "x64";
+    const stem = wslRuntimeArchiveStem(targetArch);
     const sourceArchivePath =
       input.wslRuntime === "loose-server-tree"
         ? yield* makeLinuxCliArchiveFixture({
@@ -153,13 +154,16 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
             ...(input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
               ? { omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`] }
               : {}),
-            ...(input.ptyPrebuildArch !== undefined
-              ? {
-                  extraMembers: [
+            extraMembers: [
+              `${stem}/node_modules/@yuuang/ffi-rs-linux-${targetArch}-gnu/package.json`,
+              `${stem}/node_modules/@ff-labs/fff-bin-linux-${targetArch}-gnu/package.json`,
+              `${stem}/node_modules/@koromix/koffi-linux-${targetArch}/package.json`,
+              ...(input.ptyPrebuildArch !== undefined
+                ? [
                     `${stem}/node_modules/node-pty/prebuilds/linux-${input.ptyPrebuildArch}/pty.node`,
-                  ],
-                }
-              : {}),
+                  ]
+                : []),
+            ],
           });
     const archivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
     const hashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
