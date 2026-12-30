@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the cluster call has heard, as utterances the session can take, and where in the audio its
-/// settled words end, so that hearing on this Mac can go on from there. Held in memory only.
+/// What the cluster call has heard, as utterances the session can take, and where in its audio their
+/// words are, so that hearing on this Mac can go on from there. The desktop app's own copy is
+/// packages/client-runtime/src/tandemCallHearing.ts. Held in memory only.
 struct TandemCallWords {
   struct Utterance: Equatable {
     let id: String
@@ -14,13 +15,22 @@ struct TandemCallWords {
 
   /// Where hearing goes on when the call ends.
   struct Rest: Equatable {
-    /// The utterance being said, or nil between two of them.
-    let id: String?
-    /// Its words that stand; the audio after `fromMs` holds the ones after these.
-    let stands: String
-    /// How many words after `stands` the call had shown.
-    let pending: Int
+    /// What was being said, if anything.
+    let unfinished: Utterance?
+    /// The audio from `fromMs` on holds all of it. Otherwise the call's words have to stand.
+    let isHeardAgain: Bool
     let fromMs: Int
+  }
+
+  /// The least there has to be between two words, by the call's times, to go on in between. Below it
+  /// the two mostly turn out to touch. Measured on the cluster, as is how early it can say a word ended.
+  private static let gapMs = 240
+  private static let endsEarlyMs = 400
+
+  private struct Word {
+    let text: String
+    /// Where it is in the call's audio, if the call said.
+    let at: (startMs: Int, endMs: Int)?
   }
 
   private struct Span {
@@ -31,29 +41,31 @@ struct TandemCallWords {
   }
 
   private let callId: String
-  private var words: [String] = []
+  private var words: [Word] = []
   private var settled = 0
   private var spans: [Span] = []
   private var count = 0
-  /// How many words the call had at a moment, and where in the audio the last of them ended.
-  private var marks: [(words: Int, ms: Int)] = []
-  /// The newest mark that settled words reached. The audio before it is no longer kept.
-  private var passed = (words: 0, ms: 0)
+  private var audioMs = 0
 
   init(callId: String) { self.callId = callId }
 
-  mutating func take(keep: Int, settled added: [String], tail: [String], audioMs: Int) -> [Utterance] {
+  /// `starts` and `ends` have a time for every word of `added` and then `tail`, or none count.
+  mutating func take(
+    keep: Int, settled added: [String], tail: [String], audioMs: Int, starts: [Int] = [],
+    ends: [Int] = []
+  ) -> [Utterance] {
     let before = words
     let kept = min(keep, words.count)
-    words = Array(words.prefix(kept)) + added + tail
+    let new = added + tail
+    let isTimed = starts.count == new.count && ends.count == new.count
+    words =
+      before.prefix(kept)
+      + new.enumerated().map { at, text in
+        Word(text: text, at: isTimed ? (starts[at], ends[at]) : nil)
+      }
     settled = kept + added.count
-    let same = zip(before, words).prefix { $0 == $1 }.count
-    marks.removeAll { $0.words > same }
-    marks.append((words.count, audioMs))
-    if let last = marks.lastIndex(where: { $0.words <= settled }) {
-      passed = marks[last]
-      marks.removeFirst(last + 1)
-    }
+    self.audioMs = audioMs
+    let same = zip(before, words).prefix { $0.text == $1.text }.count
 
     var changed: [Utterance] = []
     while let last = spans.last, spans.count > 1, last.start > same || last.start >= words.count {
@@ -75,21 +87,42 @@ struct TandemCallWords {
     guard let last = spans.last else { return changed }
     let final = tail.isEmpty && words.count > last.start
     if final { spans[spans.count - 1].end = words.count }
-    changed.append(
-      Utterance(
-        id: last.id, text: words[min(last.start, words.count)...].joined(separator: " "),
-        settled: max(0, settled - last.start), final: final))
+    changed.append(utterance(last, final: final))
     return changed
   }
 
-  var rest: Rest {
-    guard let last = spans.last, last.end == nil, last.start <= words.count else {
-      return Rest(id: nil, stands: "", pending: 0, fromMs: passed.ms)
+  /// Nothing before this has to be heard again.
+  var finishedMs: Int {
+    spans.last { $0.end != nil }?.end.flatMap { words[$0 - 1].at?.endMs } ?? 0
+  }
+
+  /// In audio that is kept from `keptMs` on. A finished utterance is never heard again. An unfinished
+  /// one is when the call's times show a gap before its first word, so that all of it is heard. That
+  /// word has to be settled, as its time still moves until then.
+  func rest(keptMs: Int) -> Rest {
+    let untoldMs = words.last.map { $0.at?.endMs ?? audioMs } ?? 0
+    guard let last = spans.last, last.end == nil, last.start < words.count else {
+      return Rest(unfinished: nil, isHeardAgain: false, fromMs: untoldMs)
     }
-    let stands = max(min(passed.words, words.count), last.start)
+    let from = gap(before: last.start, keptMs: keptMs)
     return Rest(
-      id: last.id, stands: words[last.start..<stands].joined(separator: " "),
-      pending: words.count - stands, fromMs: passed.ms)
+      unfinished: utterance(last, final: true), isHeardAgain: from != nil, fromMs: from ?? untoldMs)
+  }
+
+  private func gap(before start: Int, keptMs: Int) -> Int? {
+    if start == 0, keptMs == 0 { return 0 }
+    guard start < settled, let ended = start == 0 ? 0 : words[start - 1].at?.endMs,
+      let begins = words[start].at?.startMs
+    else { return nil }
+    let from = max(ended, keptMs)
+    let gap = begins - from
+    return gap < Self.gapMs ? nil : from + min(gap / 2, Self.endsEarlyMs)
+  }
+
+  private func utterance(_ span: Span, final: Bool) -> Utterance {
+    Utterance(
+      id: span.id, text: words.dropFirst(span.start).map(\.text).joined(separator: " "),
+      settled: max(0, settled - span.start), final: final)
   }
 
   private mutating func begin(at start: Int) {
@@ -100,7 +133,25 @@ struct TandemCallWords {
   }
 }
 
-/// Where the microphone's audio goes, and the part of it that no settled word covers yet. The
+/// Tells when the Mac has heard all the audio a call left. Until then its words are not sent: one that
+/// came late would be a new command. Seconds in the audio the recognizer was given.
+struct TandemCatchUp {
+  /// Where the audio that the call left ends, and all of it so far.
+  let replayEnd: TimeInterval
+  let given: TimeInterval
+  /// How far its words go, and how far they can no longer change.
+  let heard: TimeInterval
+  let final: TimeInterval
+
+  /// `quiet`: how long ago a voice was last heard. `isOpen`: it shows words that can still change.
+  /// It is never asked to finish: Apple's recognizer then often loses what is said next.
+  func isDone(quiet: TimeInterval, isOpen: Bool) -> Bool {
+    if !isOpen, final >= given - quiet { return true }
+    return heard >= replayEnd + 1 || given >= replayEnd + 3
+  }
+}
+
+/// Where the microphone's audio goes, and the part of it that no finished utterance covers. The
 /// microphone's thread asks for every buffer, so nothing is lost or heard twice when it changes.
 final class TandemCallAudio {
   enum Route {
@@ -118,8 +169,8 @@ final class TandemCallAudio {
   }
 
   static let bytesPerMs = 32
-  /// While nobody speaks there is no word to move the start of what is kept.
-  private static let keptWhileQuietMs = 30_000
+  /// While nothing is finished there is no word to move the start of what is kept.
+  private static let mostKeptMs = 30_000
 
   private let lock = NSLock()
   private let now: () -> TimeInterval
@@ -134,8 +185,8 @@ final class TandemCallAudio {
   private var send: ((Data) -> Void)?
   private var replayFrom: TimeInterval?
 
-  /// When the audio the Mac last had to hear again was first heard.
-  var replayedFrom: TimeInterval? { lock.withLock { replayFrom } }
+  /// Where in the call's audio the part that is kept begins.
+  var keptFromMs: Int { lock.withLock { before / Self.bytesPerMs } }
   var goesToCall: Bool { lock.withLock { route == .call } }
   var isHeld: Bool { lock.withLock { route == .held } }
 
@@ -166,7 +217,7 @@ final class TandemCallAudio {
         sent += pcm.count
         send?(pcm)
       }
-      let most = Self.keptWhileQuietMs * Self.bytesPerMs
+      let most = Self.mostKeptMs * Self.bytesPerMs
       if kept.count > most { drop(kept.count - most) }
       return .taken
     }
@@ -179,6 +230,7 @@ final class TandemCallAudio {
       before = sent
       heard.removeAll { $0.end > sent }
       replay = Data()
+      replayFrom = nil
     }
   }
 
@@ -200,7 +252,7 @@ final class TandemCallAudio {
     }
   }
 
-  /// Everything up to here is in settled words.
+  /// Everything up to here is in words that are not heard again.
   func settled(throughMs ms: Int) {
     lock.withLock {
       if route == .call { drop(ms * Self.bytesPerMs - before) }
@@ -220,6 +272,14 @@ final class TandemCallAudio {
     }
   }
 
+  /// Since when the Mac has to hear again, asked once after each call.
+  func takeReplayStart() -> TimeInterval? {
+    lock.withLock {
+      defer { replayFrom = nil }
+      return replayFrom
+    }
+  }
+
   /// What is left to hear on the Mac, when no more buffers are coming.
   func takeReplay() -> Data {
     lock.withLock {
@@ -235,6 +295,7 @@ final class TandemCallAudio {
       before = sent
       heard.removeAll { $0.end > sent }
       replay = Data()
+      replayFrom = nil
     }
   }
 
