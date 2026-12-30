@@ -3,6 +3,7 @@ import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { themeColorToHex } from "@t3tools/shared/themeColors";
+import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -49,6 +50,8 @@ export const ThemeColorPickerMessage = UiSchema.TaggedEnum({
   MovedColor: { color: Schema.String },
   PickedColor: { color: Schema.String },
   UpdatedHex: { text: Schema.String },
+  /** Enter or a blur settles the hex field: shorthand `#rgb` applies then, as apps/web. */
+  SettledHex: { enter: Schema.Boolean },
   UpdatedRgb: { text: Schema.String },
   BlurredText: {},
 });
@@ -108,13 +111,25 @@ export const ThemeColorPicker = Html.component({
       ),
     UpdatedHex: ($, { text }) => {
       const next = $.evolve({ hexDraft: text, rgbDraft: null });
-      return /^#[0-9a-f]{6}$/i.test(text)
-        ? next.emit(
-            ThemeColorPickerEvents.ChangedColor({
-              value: text.toLowerCase() + alphaSuffix($.props.value),
-            }),
-          )
-        : next;
+      const color = typedHexColor(text);
+      return color === null
+        ? next
+        : next.emit(
+            ThemeColorPickerEvents.ChangedColor({ value: color + alphaSuffix($.props.value) }),
+          );
+    },
+    // Shorthand is usually a longer hex mid-typing, so it waits for Enter or a blur.
+    SettledHex: ($, { enter }) => {
+      const draft = $.model.hexDraft;
+      const color = draft === null ? null : shortHexColor(draft);
+      // Enter leaves text that is no colour to keep editing.
+      if (enter && color === null && (draft === null || typedHexColor(draft) === null)) return $;
+      const settled = $.evolve({ hexDraft: null, rgbDraft: null });
+      return color === null
+        ? settled
+        : settled.emit(
+            ThemeColorPickerEvents.ChangedColor({ value: color + alphaSuffix($.props.value) }),
+          );
     },
     UpdatedRgb: ($, { text }) => {
       const color = rgbToHex(text);
@@ -202,7 +217,12 @@ export const ThemeColorPicker = Html.component({
                         .on("input", ({ value }) =>
                           ThemeColorPickerMessage.UpdatedHex({ text: value }),
                         )
-                        .on("blur", () => ThemeColorPickerMessage.BlurredText()),
+                        .on("keydown", ({ key, composing }) =>
+                          key === "Enter" && !composing
+                            ? ThemeColorPickerMessage.SettledHex({ enter: true })
+                            : undefined,
+                        )
+                        .on("blur", () => ThemeColorPickerMessage.SettledHex({ enter: false })),
                     ),
                   ),
                   h.label.class("grid min-w-0 gap-1").children(

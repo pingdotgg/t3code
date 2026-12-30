@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Plus, X } from "lucide";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -21,7 +22,10 @@ export const AccentColorPickerMessage = UiSchema.TaggedEnum({
   MovedColor: { color: Schema.String },
   PickedColor: { color: Schema.String },
   UpdatedHex: { text: Schema.String },
-  BlurredHex: {},
+  /** Enter or a blur settles the hex field: shorthand `#rgb` applies then, as apps/web. */
+  SettledHex: { enter: Schema.Boolean },
+  /** Escape closes the popover, and the blur that follows must not apply the draft. */
+  EscapedHex: {},
   PressedAdd: {},
   PressedClear: {},
 });
@@ -101,15 +105,29 @@ export const AccentColorPicker = Html.component({
       return $.evolve({ hexDraft: null, draft: saved.draft }).emit(saved.event);
     },
     UpdatedHex: ($, { text }) => {
-      if (!/^#[\da-f]{6}$/i.test(text)) return $.evolve({ hexDraft: text });
-      const saved = commit($.props.value, text);
+      const color = typedHexColor(text);
+      if (color === null) return $.evolve({ hexDraft: text });
+      const saved = commit($.props.value, color);
       return $.evolve({ hexDraft: text, draft: saved.draft }).emit(saved.event);
     },
-    BlurredHex: ($) => $.evolve({ hexDraft: null }),
+    // Shorthand is usually a longer hex mid-typing, so it waits for Enter, a blur or Add color.
+    SettledHex: ($, { enter }) => {
+      const draft = $.model.hexDraft;
+      const color = draft === null ? null : shortHexColor(draft);
+      // Enter leaves text that is no colour to keep editing.
+      if (enter && color === null && (draft === null || typedHexColor(draft) === null)) return $;
+      if (color === null) return $.evolve({ hexDraft: null });
+      const saved = commit($.props.value, color);
+      return $.evolve({ hexDraft: null, draft: saved.draft }).emit(saved.event);
+    },
+    EscapedHex: ($) => $.evolve({ hexDraft: null }),
     PressedAdd: ($) => {
+      const short = $.model.hexDraft === null ? null : shortHexColor($.model.hexDraft);
       const saved = commit(
         $.props.value,
-        normalizeProviderAccentColor(shownAccent($.model, $.props.value)) ?? FALLBACK_ACCENT_COLOR,
+        short ??
+          normalizeProviderAccentColor(shownAccent($.model, $.props.value)) ??
+          FALLBACK_ACCENT_COLOR,
       );
       return $.evolve({ open: false, hexDraft: null, draft: saved.draft }).emit(saved.event);
     },
@@ -188,13 +206,26 @@ export const AccentColorPicker = Html.component({
                   })
                     .attr("aria-label", m(msg("Custom hex accent color")))
                     .attr("spellcheck", "false")
-                    .on("blur", () => AccentColorPickerMessage.BlurredHex()),
+                    .on("keydown", ({ key, composing }) =>
+                      composing
+                        ? undefined
+                        : key === "Escape"
+                          ? AccentColorPickerMessage.EscapedHex()
+                          : key === "Enter"
+                            ? AccentColorPickerMessage.SettledHex({ enter: true })
+                            : undefined,
+                    )
+                    .on("blur", () => AccentColorPickerMessage.SettledHex({ enter: false })),
                   normalized
                     ? null
                     : Button(h, {
                         size: "compact",
                         onPress: AccentColorPickerMessage.PressedAdd(),
-                      }).children(m(msg("Add color"))),
+                      })
+                        // Blurring the field applies shorthand, which would remove this button
+                        // mid-click.
+                        .on("mousedown", () => undefined, { preventDefault: "always" })
+                        .children(m(msg("Add color"))),
                 ),
               ),
               normalized

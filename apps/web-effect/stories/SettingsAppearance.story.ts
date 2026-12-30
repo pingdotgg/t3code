@@ -148,3 +148,20 @@ it.effect("duplicating a theme keeps its light and dark palettes, as apps/web (#
     }
   }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
 );
+
+it.effect("a theme color takes bare hex at once and shorthand on Enter, as apps/web (#68392)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    const row = Locator.attr("data-theme-color-role", "canvas");
+    yield* play.click(HtmlLocator.label("Choose Background color"));
+    const hex = HtmlLocator.label("Background picker hex value");
+    yield* play.type(hex, "123456");
+    yield* play.expect(row).toHaveText(/#123456/);
+    // Three digits is usually a longer hex mid-typing, so it waits for Enter.
+    yield* play.type(hex, "abc");
+    yield* play.expect(row).toHaveText(/#123456/);
+    yield* play.keydown(hex, "Enter");
+    yield* play.expect(row).toHaveText(/#aabbcc/);
+  }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);
