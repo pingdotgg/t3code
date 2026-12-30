@@ -65,4 +65,24 @@ describe("filterPullRequestList", () => {
     expect(numbers({ filters: { labels: [["bug", "DOCS"]] } })).toEqual([1, 3]);
     expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
   });
+
+  it("matches pull requests without a review decision only for no reviews", () => {
+    const unreviewed = entry(1, "2026-01-01T00:00:00Z", "2026-02-02T00:00:00Z");
+    const approved: PullRequestListEntry = {
+      ...entry(2, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"),
+      reviewDecision: "approved",
+    };
+    const filtered = (query: string) =>
+      filterPullRequestList(
+        [unreviewed, approved],
+        DEFAULT_PR_LIST_CONTROLS,
+        {},
+        query,
+        new Set(),
+      ).map((pullRequest) => pullRequest.number);
+
+    expect(filtered("review:approved")).toEqual([2]);
+    expect(filtered("review:changes-requested")).toEqual([]);
+    expect(filtered("review:none")).toEqual([1]);
+  });
 });

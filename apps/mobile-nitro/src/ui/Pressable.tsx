@@ -110,7 +110,7 @@ export function Pressable(
   );
 }
 
-/** A Nitro View takes no accessibility label, so clear text filling its parent carries the name. */
+/** A Nitro View takes no accessibility label, so clear text over its parent carries it. */
 export function AccessibilityTitle(props: { readonly title: string }) {
   return (
     <Text
