@@ -89,8 +89,10 @@ export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,
   {
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
-    /** Read the current token without repeating the connection's session check. */
-    readonly httpBearerToken?: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
+    /** Set when the platform can sign in again after the server refuses a token. */
+    readonly replaceBearerToken?: (
+      rejectedToken: string,
+    ) => Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 

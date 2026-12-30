@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -103,16 +104,24 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       bearerToken: bearerToken.value,
       connectionMethod: "direct",
     });
+    const { replaceBearerToken } = auth;
+    if (replaceBearerToken === undefined) {
+      return { ...authorized, target } satisfies PreparedConnection;
+    }
+    const current = yield* Ref.make(bearerToken.value);
     return {
       ...authorized,
       httpAuthorization: {
-        _tag: "Bearer" as const,
+        _tag: "Bearer",
         token: bearerToken.value,
-        currentToken: (auth.httpBearerToken ?? auth.bearerToken).pipe(
-          Effect.flatMap((token) =>
-            Effect.fromOption(token, () => credentialMissingError(target.environmentId)),
-          ),
-        ),
+        renewal: {
+          current: Ref.get(current),
+          replace: (rejectedToken) =>
+            replaceBearerToken(rejectedToken).pipe(
+              Effect.flatMap(Effect.fromOption(() => credentialMissingError(target.environmentId))),
+              Effect.tap((token) => Ref.set(current, token)),
+            ),
+        },
       },
       target,
     } satisfies PreparedConnection;

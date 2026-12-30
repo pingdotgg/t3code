@@ -749,6 +749,7 @@ export const makeFakePlatform = Effect.fn("ClientTestkit.makeFakePlatform")(func
         ClientCapabilities.PrimaryEnvironmentAuth,
         ClientCapabilities.PrimaryEnvironmentAuth.of({
           bearerToken: Effect.sync(() => Option.fromNullishOr(primaryBearerToken)),
+          replaceBearerToken: () => Effect.sync(() => Option.fromNullishOr(primaryBearerToken)),
         }),
       ),
       Layer.succeed(
