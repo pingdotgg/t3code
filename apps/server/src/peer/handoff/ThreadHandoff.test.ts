@@ -1233,7 +1233,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         "# first bad commit",
       );
 
-      // A result still owed to the copy left behind follows the thread after a restart.
+      // A result still owed to the copy left behind follows the thread after a restart, archived or not.
       const left = yield* a.orchestrator.getThreadProjection(threadId);
       const owed = left.subagents.find((subagent) => subagent.id === task!.id)!;
       yield* a.sink.write({
@@ -1271,6 +1271,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
             },
           },
         ],
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:late:archive"),
+        threadId,
       });
       yield* a.handoff.start_();
       yield* until(b.orchestrator, moved.threadId, (projection) =>

@@ -446,6 +446,9 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
   }
 }
 
+const isMovingOrMoved = ({ handoff }: Pick<OrchestrationV2AppThread, "handoff">) =>
+  handoff?.state === "departing" || handoff?.state === "departed";
+
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
   {
@@ -7650,18 +7653,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
-      // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
-      // put a run back in the queue or undo the interrupt.
-      const runs = yield* holdRunAwaitingCapture(archive.runs);
-      yield* disposeAllDelegatedCompletionCohorts({
-        command,
-        events,
-        projection: {
-          runs: runs.map((run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run),
-          subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
-        },
-        now,
-      });
+      // A moving or moved thread still owes its results to the copy that continues.
+      if (!isMovingOrMoved(thread)) {
+        // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
+        // put a run back in the queue or undo the interrupt.
+        const runs = yield* holdRunAwaitingCapture(archive.runs);
+        yield* disposeAllDelegatedCompletionCohorts({
+          command,
+          events,
+          projection: {
+            runs: runs.map(
+              (run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run,
+            ),
+            subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
+          },
+          now,
+        });
+      }
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
@@ -18755,7 +18763,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = input.parentRun?.delegatedCompletion;
     if (
       input.parentRun === undefined ||
-      input.parentProjection.thread.archivedAt !== null ||
+      (input.parentProjection.thread.archivedAt !== null &&
+        !isMovingOrMoved(input.parentProjection.thread)) ||
       input.parentProjection.thread.deletedAt !== null ||
       (cohort !== undefined && cohort.disposition !== "open")
     ) {
@@ -21087,6 +21096,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "notification.delivery.accept" ||
+      // A move that failed while its thread was archived left results to deliver here.
+      command.type === "thread.unarchive" ||
       // A restart or cancellation can reserve a new wake for a sibling.
       ((command.type === "message.dispatch" ||
         command.type === "queued-run.cancel" ||

@@ -87,9 +87,9 @@ const resendBackoff = Schedule.min([
   Schedule.spaced("5 minutes"),
 ]);
 
-/** Ended after the move began, so it is sent on its own: the import must not bring it too. */
-const isLate = ({ completedAt }: OrchestrationV2Subagent, began: DateTime.Utc | undefined) =>
-  completedAt !== null && (began === undefined || DateTime.isGreaterThan(completedAt, began));
+/** No turn here took its result, so it is sent on its own: the import must not bring it too. */
+const isOwed = ({ completionDelivery }: OrchestrationV2Subagent) =>
+  completionDelivery?.state === "claimed";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -481,21 +481,6 @@ const make = Effect.gen(function* () {
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
 
-  const moveBegan = (threadId: ThreadId, handoffId: string) =>
-    receipts
-      .getByCommandId(CommandId.make(`command:handoff:${threadId}:${handoffId}:departing`))
-      .pipe(
-        Effect.map((receipt) => Option.getOrUndefined(receipt)?.acceptedAt),
-        Effect.mapError(
-          (cause) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The start of the move could not be read.",
-              cause,
-            }),
-        ),
-      );
-
   /** The thread's subagents, newest last, each with the thread it ran in. */
   const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
     const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]).pipe(
@@ -543,7 +528,6 @@ const make = Effect.gen(function* () {
   const subagentReports = (
     { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
-    began: DateTime.Utc | undefined,
   ) => {
     if (listed.length === 0 && extras.length === 0) return [];
     const work = new Map(extras.map((extra) => [extra.cwd, extra]));
@@ -554,12 +538,12 @@ const make = Effect.gen(function* () {
     // Newest first: when there are too many to carry in full, the older ones keep one line.
     for (const { subagent, child, last } of listed.toReversed()) {
       const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
-      const late = isLate(subagent, began);
-      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${late ? "running" : subagent.status})`;
+      const owed = isOwed(subagent);
+      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${owed ? "running" : subagent.status})`;
       const where = checkoutReport(moved);
       const task = subagent.prompt.trim();
       const said =
-        (!late && subagent.result?.trim()) ||
+        (!owed && subagent.result?.trim()) ||
         last ||
         subagent.progress?.trim() ||
         "It reported nothing.";
@@ -1022,13 +1006,12 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
-      const began = yield* moveBegan(threadId, handoff.handoffId);
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
       const messagesToMove = yield* conversation(
         threadId,
         handoff,
-        subagentReports(subagents, extras, began),
+        subagentReports(subagents, extras),
       );
       const importArgs = {
         source: {
@@ -1276,8 +1259,8 @@ const make = Effect.gen(function* () {
   const sendOpenResults = Effect.fn("ThreadHandoff.sendOpenResults")(function* (id: ThreadId) {
     const thread = yield* threads.getThreadShell(id);
     const handoff = thread?.handoff;
-    // Unarchiving comes back here, and a policy that turns links off lasts until a restart.
-    if (!thread || thread.archivedAt || thread.deletedAt || links.disabled) return;
+    // A policy that turns links off lasts until a restart.
+    if (!thread || thread.deletedAt || links.disabled) return;
     if (handoff?.state !== "departed") return;
     const { runs } = yield* threads.getThreadRecords(id, ["runs"], {
       delegatedDeliveriesOnly: true,
@@ -1286,7 +1269,6 @@ const make = Effect.gen(function* () {
       owed?.disposition === "open" ? (owed.delivery?.taskIds ?? []) : [],
     );
     if (subagentIds.length === 0) return;
-    const began = yield* moveBegan(id, handoff.handoffId);
     const { subagents } = yield* threads.getThreadRecords(id, ["subagents"], { subagentIds });
     const sendResult = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
       if (task.completedAt === null) return yield* Effect.fail("The task runs again.");
@@ -1300,7 +1282,7 @@ const make = Effect.gen(function* () {
           observedByRunId: task.runId,
         });
       });
-      if (!isLate(task, began)) return yield* close("acknowledge");
+      if (!isOwed(task)) return yield* close("acknowledge");
       const scope = { ...scopeFor(thread), requestNamespace: `handoff-result:${key}` };
       const sent = yield* Effect.suspend(() =>
         forwarding.call(scope, ThreadSendTool, handoff.environmentId, {
@@ -1333,8 +1315,8 @@ const make = Effect.gen(function* () {
     sendOpenResults(threadId).pipe(
       sendSlots.withPermits(1),
       Effect.tapError((cause) => Effect.logWarning("A result waits to follow its thread", cause)),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- a machine can be off for weeks; it ends once the link or the thread there is gone
-      Effect.retry(resendBackoff),
+      // About a week. What is still open then is asked again when the server starts.
+      Effect.retry({ schedule: resendBackoff, times: 2_000 }),
       FiberMap.run(sending, threadId),
       Effect.asVoid,
     );
