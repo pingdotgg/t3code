@@ -1315,12 +1315,16 @@ export async function openEpub(archive: JSZip) {
       for (const child of node.children)
         children += await render(child, base, childMode, insideLink || htmlLink);
       if (!allowed) return children;
-      // An SVG picture is parsed as XML, where one label with a bare attribute would lose it all.
-      if (svgLabel && svgDepth && !tryParseXmlFast(`<p>${children}</p>`)) return "";
+      // An SVG picture is parsed as XML, where one label with a bare attribute or a forbidden
+      // character would lose it all. The fast parser lets U+FFFE and U+FFFF through.
+      if (svgLabel && svgDepth) {
+        const label = `<${tag}${props}>${children}</${tag}>`;
+        if (/[\ufffe\uffff]/.test(label) || !tryParseXmlFast(label)) return "";
+      }
       const element = htmlLink && insideLink ? "epub-nested-link" : tag;
       // The HTML parser removes a leading line break that XHTML keeps.
       const lineBreak =
-        (tag === "pre" || tag === "textarea") && /^[\r\n]/.test(children) ? "\n" : "";
+        !svgDepth && (tag === "pre" || tag === "textarea") && /^[\r\n]/.test(children) ? "\n" : "";
       bounded(`<${element}${props}>${lineBreak}</${element}>`);
       return `<${element}${props}>${lineBreak}${children}</${element}>`;
     }
