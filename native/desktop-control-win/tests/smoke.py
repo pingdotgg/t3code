@@ -213,6 +213,12 @@ def main(exe):
     check("a cancelled batch holds no key", user32.GetAsyncKeyState(0x10) & 0x8000 == 0)
     after = helper.call("act", steps=[{"kind": "wait", "seconds": 0.1}], generation=0)
     check("the batch after a cancel runs", "stopped" not in after, str(after))
+    user32.SetCursorPos(700, 500)
+    helper.call("act", steps=[{"kind": "move", "at": {"x": 150, "y": 150}, "preset": "fast"}], generation=0)
+    helper.call("pointer-home")
+    home = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(home))
+    check("pointer-home gives the cursor back", (home.x, home.y) == (700, 500), str((home.x, home.y)))
 
     # A person's mouse move while the agent holds the pointer ends the batch and keeps their cursor.
     request_id = helper.send("act", steps=[{"kind": "move", "at": {"x": 400, "y": 400}, "preset": "fast"}, {"kind": "wait", "seconds": 8}], generation=0)

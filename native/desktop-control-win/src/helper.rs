@@ -93,6 +93,10 @@ fn dispatch(op: &str, request: &Value, number: u64) -> Result<Map<String, Value>
             state::session_end();
             Ok(result)
         }
+        "pointer-home" => {
+            state::release_pointer();
+            Ok(Map::new())
+        }
         "status" => {
             state::track(request.get("working").and_then(Value::as_bool) == Some(true));
             Ok(Map::new())
