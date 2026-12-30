@@ -31,7 +31,7 @@ function report(message: string): void {
   }
 }
 
-function leaveWayland(socketFailed = false): void {
+function leaveWayland(): void {
   const problem = socketFailed ? "the display connection failed" : "no display is connected";
   if (canRestart) {
     report(`${problem}. Restarting on X11.`);
@@ -63,15 +63,14 @@ const socket = NodeNet.connect(
 let received = Buffer.alloc(0);
 let grace: NodeJS.Timeout | undefined;
 let hasOutput = false;
-const scheduleLeave = (socketFailed: boolean) => {
+let socketFailed = false;
+// Node always emits close after an error.
+socket.on("error", () => undefined);
+socket.on("close", () => {
   if (hasOutput) return;
-  grace ??= setTimeout(() => {
-    socket.destroy();
-    leaveWayland(socketFailed);
-  }, OUTPUT_GRACE_MS);
-};
-socket.on("error", () => scheduleLeave(true));
-socket.on("close", () => scheduleLeave(true));
+  socketFailed = true;
+  grace ??= setTimeout(leaveWayland, OUTPUT_GRACE_MS);
+});
 socket.on("connect", () => socket.write(LIST_GLOBALS));
 socket.on("data", (chunk) => {
   received = Buffer.concat([received, chunk]);
@@ -80,6 +79,6 @@ socket.on("data", (chunk) => {
     clearTimeout(grace);
     socket.destroy();
   } else if (received.includes(LIST_DONE)) {
-    scheduleLeave(false);
+    grace ??= setTimeout(leaveWayland, OUTPUT_GRACE_MS);
   }
 });
