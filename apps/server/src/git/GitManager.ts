@@ -1384,11 +1384,26 @@ export const make = Effect.gen(function* () {
       const remoteUrl = yield* readRemoteUrl(cwd, trackedRemote);
       const key = pullRequestRepositoryKey(pullRequest.url);
       if (remoteUrl && key && sourceControlDefinitions.recognizeRemote(remoteUrl)) {
+        const remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+        const prKey = sourceControlDefinitions.canonicalRepositoryKey(key);
+        if (sourceControlDefinitions.canonicalRepositoryKey(remoteKey) === prKey) return false;
+
+        // A transfer or rename can leave the old repository name in the clone's remote.
+        const { host } = pullRequestHostOptions(pullRequest.url);
+        if (!host || !remoteKey.startsWith(`${host}/`)) return true;
+        const provider = yield* changeRequestProvider(cwd, pullRequest.url);
+        const current = yield* provider
+          .getRepositoryCloneUrls({
+            cwd,
+            host,
+            repository: remoteKey.slice(host.length + 1),
+          })
+          .pipe(Effect.option);
         return (
-          sourceControlDefinitions.canonicalRepositoryKey(key) !==
+          Option.isNone(current) ||
           sourceControlDefinitions.canonicalRepositoryKey(
-            sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
-          )
+            sourceControlDefinitions.repositoryKeyFromRemote(current.value.url),
+          ) !== prKey
         );
       }
       const repository = resolveHeadRepositoryNameWithOwner(pullRequest);

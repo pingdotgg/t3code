@@ -5634,6 +5634,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
+    { localBranch: "renamed", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "fork", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
@@ -5671,7 +5672,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           );
           yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
         }
-        if (localBranch === "ahead" || localBranch === "fork") {
+        if (localBranch === "renamed") {
+          yield* configureVisibleRemoteUrlWithLocalRewrite(
+            repoDir,
+            "origin",
+            "https://github.com/previous/codething-mvp.git",
+            remoteDir,
+          );
+        }
+        if (localBranch === "ahead" || localBranch === "fork" || localBranch === "renamed") {
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "My unpublished commit"]);
@@ -5749,6 +5758,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             },
             repositoryCloneUrls: {
               "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+              "previous/codething-mvp": {
+                url: "https://github.com/pingdotgg/codething-mvp",
+                sshUrl: "git@github.com:pingdotgg/codething-mvp.git",
+              },
             },
           },
         });
