@@ -455,7 +455,7 @@ function encodeFffLiteralQuery(query: string, caseSensitive: boolean): string {
     const word = match[0];
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
-    if (isPlainGrepFilterWord(word, wordCount)) {
+    if (isPlainGrepFilterWord(caseSensitive ? word : word.toLowerCase(), wordCount)) {
       const filterStart = runStart >= 0 ? wordStart - 1 : index;
       if (runStart >= 0) flushRun(filterStart);
       const filter = query.slice(filterStart, wordEnd);
@@ -522,7 +522,7 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 function foldsCase(query: string): boolean {
   const words = [...query.matchAll(/\P{White_Space}+/gu)].map(([word]) => word);
   for (const word of words) {
-    if (isPlainGrepFilterWord(word, words.length)) continue;
+    if (isPlainGrepFilterWord(word.toLowerCase(), words.length)) continue;
     for (const letter of word) {
       if (letter > "\x7f" && caseForms(letter).length > 1) return true;
     }
@@ -684,9 +684,28 @@ function buildWholeWordPrefilter(
 
 // Patterns that only match word characters need the exact outer boundaries. Other patterns can
 // match punctuation at either edge, so include the native boundary assertion for those matches.
-function buildWholeWordRegex(searchQuery: string, wordOnly: boolean): string {
-  if (wordOnly) return `${WORD_START}(?:${searchQuery})${WORD_END}`;
-  return `(?:(?u:\\b)|${WORD_START})(?:${searchQuery})(?:(?u:\\b)|${WORD_END})`;
+function buildWholeWordRegex(
+  searchQuery: string,
+  wordOnly: boolean,
+  encodedLiteral = false,
+): string {
+  const words = [...searchQuery.matchAll(/\P{White_Space}+/gu)].map(([word]) => word);
+  const filters: string[] = [];
+  const patternWords: string[] = [];
+  for (const word of words) {
+    if (!isLonePathSearchWord(word, words.length) && isGrepFilterWord(word)) {
+      filters.push(word);
+    } else {
+      patternWords.push(word);
+    }
+  }
+  if (patternWords.length === 0) return searchQuery;
+  const pattern = patternWords.join(encodedLiteral ? "\\x20" : " ");
+  const wrapped = wordOnly
+    ? `${WORD_START}(?:${pattern})${WORD_END}`
+    : `(?:(?u:\\b)|${WORD_START})(?:${pattern})(?:(?u:\\b)|${WORD_END})`;
+  const guarded = `\\x00{0}${wrapped}`;
+  return filters.length > 0 ? `${filters.join(" ")} ${guarded}` : guarded;
 }
 
 // Edges for the search itself, so lines that hold the regex only inside longer words do not use up
@@ -3020,13 +3039,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         )
       ) {
         // A plain query is checked as the same text, escaped, with the case rule plain search takes.
+        const literalSearch = !input.useRegex || regexFallbackError !== undefined;
         const confirmationQuery =
           wholeWordPrefilter?.exact ??
           buildWholeWordRegex(
-            regexMode
-              ? searchQuery
-              : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
+            regexMode ? searchQuery : encodeFffLiteralQuery(input.query, input.caseSensitive),
             wordRegex !== undefined,
+            literalSearch,
           );
         const confirmation =
           confirmationQuery === searchQuery
