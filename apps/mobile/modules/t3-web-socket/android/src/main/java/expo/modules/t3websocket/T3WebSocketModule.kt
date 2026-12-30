@@ -29,9 +29,6 @@ class T3WebSocketModule : Module() {
           .dispatcher(dispatcher)
           // OkHttp stops counting this once the socket opens.
           .callTimeout(HANDSHAKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-          // Browsers do not follow a redirect here either. It would send the request's proof to
-          // another address.
-          .followRedirects(false)
           .addInterceptor { chain ->
             val request = chain.request()
             if (request.tag()?.let(cancelled::remove) == true) throw IOException("Canceled")
@@ -44,7 +41,9 @@ class T3WebSocketModule : Module() {
     Function("cancelConnecting") { socketId: Int ->
       cancelled.add(socketId)
       for (call in dispatcher.queuedCalls() + dispatcher.runningCalls()) {
-        if (call.request().tag() == socketId) call.cancel()
+        if (call.request().tag() != socketId) continue
+        call.cancel()
+        cancelled.remove(socketId)
       }
     }
   }

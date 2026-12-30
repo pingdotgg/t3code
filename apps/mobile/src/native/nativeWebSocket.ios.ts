@@ -3,8 +3,6 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
-import * as ReactNativeWebSocket from "./reactNativeWebSocket";
-
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -206,8 +204,8 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
-export const supportsHeaders = native === null || typeof native.connectWithHeaders === "function";
+export const supportsHeaders = typeof native?.connectWithHeaders === "function";
 
-// A dev client built before this module shipped still has SocketRocket, which accepts 3rd-arg headers.
+// A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
-  native === null ? ReactNativeWebSocket.layer : layerFromModule(native);
+  native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);

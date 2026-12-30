@@ -201,14 +201,6 @@ private final class SessionDelegate: NSObject, URLSessionWebSocketDelegate {
     module?.didClose(task: webSocketTask, code: closeCode, reason: reason)
   }
 
-  /// Browsers do not follow a redirect here either. It would send the request's proof to another address.
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
-  }
-
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     module?.didComplete(task: task, error: error)
   }
