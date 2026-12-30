@@ -2,11 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentThread,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link, useNavigate } from "@tanstack/react-router";
+import * as Atom from "effect/reactivity/Atom";
 import { MessagesSquareIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
@@ -33,8 +37,8 @@ const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.projectId;
 const selectShellSideKind = (shell: EnvironmentThreadShell | null) =>
   shell === null ? "unlisted" : sideThreadKindOf(shell);
-const selectShellParentId = (shell: EnvironmentThreadShell | null) =>
-  shell === null ? null : shell.lineage.parentThreadId;
+/** A chip outside a conversation, such as in the composer, loads no thread to compare with. */
+const NO_HOST_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
 
 /**
  * Whether the chip's thread is a subagent or side chat that can open beside `panelRef`, the thread
@@ -46,23 +50,23 @@ function useOpensBeside(threadRef: ScopedThreadRef, panelRef: ScopedThreadRef | 
     environmentThreadShells.quietThreadShellAtom(threadRef),
     selectShellSideKind,
   );
-  const host = panelRef ?? threadRef;
-  const parentId = useAtomValue(
-    environmentThreadShells.quietThreadShellAtom(host),
-    selectShellParentId,
+  const host =
+    panelRef?.environmentId === environmentId && panelRef.threadId !== threadId ? panelRef : null;
+  // The shell leaves out finished subagents, as host or as target. The host's loaded thread names
+  // both its parent and the subagents it started.
+  const relation = useAtomValue(
+    host === null ? NO_HOST_THREAD_ATOM : environmentThreadDetails.quietThreadAtom(host),
+    (thread) => {
+      if (thread === null) return null;
+      const { projection } = thread;
+      if (projection.thread.lineage.parentThreadId === threadId) return "parent";
+      return projection.subagents.some((subagent) => subagent.childThreadId === threadId)
+        ? "child"
+        : null;
+    },
   );
-  // The shell leaves out finished subagents; the thread that started one still names it.
-  const startedHere = useAtomValue(
-    environmentThreadDetails.quietThreadAtom(host),
-    (thread) =>
-      thread?.projection.subagents.some((subagent) => subagent.childThreadId === threadId) ?? false,
-  );
-  return (
-    host.environmentId === environmentId &&
-    host.threadId !== threadId &&
-    parentId !== threadId &&
-    (kind === "unlisted" ? startedHere : kind !== null)
-  );
+  if (host === null || relation === "parent") return false;
+  return kind === "unlisted" ? relation === "child" : kind !== null;
 }
 
 export function ThreadContextChip(props: {

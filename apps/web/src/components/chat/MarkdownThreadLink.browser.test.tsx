@@ -13,6 +13,7 @@ import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { ThreadContextChip } from "../ThreadContextChip";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
@@ -41,6 +42,7 @@ const state = vi.hoisted(() => ({
   remote: null as unknown,
   cached: null as unknown,
   here: null as unknown,
+  detailReads: 0,
   linkedLinksAtom: null as Atom.Writable<
     AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
   > | null,
@@ -52,7 +54,12 @@ vi.mock(import("../../state/threads"), async () => {
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
   const hereAtom = EffectAtom.make(() => state.here);
   return {
-    environmentThreadDetails: { quietThreadAtom: () => hereAtom } as never,
+    environmentThreadDetails: {
+      quietThreadAtom: () => {
+        state.detailReads += 1;
+        return hereAtom;
+      },
+    } as never,
     environmentThreadShells: {
       quietThreadShellAtom: (ref: { environmentId: string }) => {
         let atom = byEnvironment.get(ref.environmentId);
@@ -177,6 +184,7 @@ function setup() {
   state.reply = reply;
   state.cached = null;
   state.here = null;
+  state.detailReads = 0;
   registry.set(state.linkedLinksAtom!, AsyncResult.success({ links: [] }));
   registry.set(state.catalogAtom!, {
     isReady: true,
@@ -305,7 +313,12 @@ it("opens a finished subagent where a click, a middle click or the menu asks", a
   const environmentId = EnvironmentId.make("environment");
   const threadId = ThreadId.make("child");
   // The shell leaves it out, so only the thread that started it says what it is.
-  state.here = { projection: { subagents: [{ childThreadId: threadId }] } };
+  state.here = {
+    projection: {
+      thread: { lineage: { parentThreadId: null } },
+      subagents: [{ childThreadId: threadId }],
+    },
+  };
   registry.set(
     reply,
     AsyncResult.success({
@@ -349,6 +362,57 @@ it("opens a finished subagent where a click, a middle click or the menu asks", a
   await screen.getByRole("link", { name: "Thread, Other thread" }).click();
   await vi.waitFor(() => expect(path()).toBe("/environment/other"));
   expect(panel().surfaces).toHaveLength(0);
+});
+
+it("opens a finished subagent's own parent in place, though the shell omits the subagent", async () => {
+  const { registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("remote");
+  const threadId = ThreadId.make("older-thread");
+  const grandparent = ThreadId.make("grandparent");
+  // The parent is itself a listed subagent, so its kind alone would let it open beside.
+  state.remote = {
+    ...(state.remote as object),
+    lineage: {
+      rootThreadId: grandparent,
+      parentThreadId: grandparent,
+      relationshipToParent: "subagent",
+    },
+  };
+  state.here = {
+    projection: { thread: { lineage: { parentThreadId: threadId } }, subagents: [] },
+  };
+  const host = scopeThreadRef(environmentId, ThreadId.make("finished"));
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <ThreadContextChip record={{ environmentId, threadId, title: "Parent" }} panelRef={host} />
+    </RegistryContext>,
+  );
+  await screen.getByRole("link", { name: "Thread, Remote thread" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/remote/older-thread"),
+  );
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host).surfaces,
+  ).toHaveLength(0);
+});
+
+it("loads no thread for a chip outside a conversation", async () => {
+  const { registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <ThreadContextChip
+        record={{
+          environmentId: EnvironmentId.make("remote"),
+          threadId: ThreadId.make("older-thread"),
+          title: "Remote thread",
+        }}
+      />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByRole("link", { name: "Thread, Remote thread" })).toBeVisible();
+  expect(state.detailReads).toBe(0);
 });
 
 it("skips re-renders on unrelated environment changes while tracking its target environment", async () => {
