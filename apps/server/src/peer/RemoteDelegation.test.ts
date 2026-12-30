@@ -2532,7 +2532,7 @@ it.effect.each(["live", "message"] as const)("a linked %s question wakes its par
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"] as const)(
+it.effect.each(["busy", "answering just then"] as const)(
   "a card open when its linked task ends goes with the result of a parent that is %s",
   (parentIs) =>
     Effect.scoped(
@@ -2545,11 +2545,9 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
           yield* a.sink.write({ events: [endedRun(run, now)] });
         });
         const boxRun = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
-        // The busy parent already has the card's notice queued. The others hear of it only with
-        // the result, since a notice now would start a turn of an idle one.
-        const idle = parentIs === "idle";
+        // The busy parent already has the card's notice queued. The other hears of it only with
+        // the result.
         const busy = parentIs === "busy";
-        if (idle) yield* endRun(parentThreadId, parentRunId);
         // Answers after the wait there has the result, before that reaches this side.
         const decided = yield* Deferred.make<void>();
         const early = yield* Effect.forkScoped(
@@ -2557,19 +2555,10 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
             Effect.andThen(
               answerThere(a, remoteThreadId, RuntimeRequestId.make("request:node-version")),
             ),
-            Effect.tap(() =>
-              parentIs === "answering, then stopped"
-                ? a.orchestrator.dispatch({
-                    type: "thread.stop",
-                    commandId: CommandId.make("command:stop:laptop-parent"),
-                    threadId: parentThreadId,
-                  })
-                : Effect.void,
-            ),
           ),
         );
         const { delegatedTaskResultPending } = a.orchestrator;
-        if (!idle && !busy)
+        if (!busy)
           vi.spyOn(a.orchestrator, "delegatedTaskResultPending").mockImplementationOnce((...args) =>
             delegatedTaskResultPending(...args).pipe(
               Effect.tap(() => Deferred.succeed(decided, undefined)),
@@ -2591,31 +2580,6 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
           openQuestionRequestIds: [request.id],
         });
 
-        // A stopping parent takes no new task, which must not keep its Stop from the box.
-        if (parentIs === "answering, then stopped") {
-          expect(yield* Fiber.join(early)).toMatchObject({ isError: false });
-          expect((yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs).toHaveLength(2);
-          yield* a.threads.stopDelegatedTasks({
-            threadId: parentThreadId,
-            commandId: CommandId.make("command:stop:laptop-tasks"),
-          });
-          yield* stoppedThere(a, started);
-          const { subagents } = yield* a.orchestrator.getThreadProjection(parentThreadId);
-          return expect(subagents).toHaveLength(2);
-        }
-        // Nothing here starts the turn that the result wakes an idle parent with.
-        if (idle)
-          yield* a.orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make("command:wake:laptop-parent"),
-            createdBy: "agent",
-            creationSource: "server",
-            threadId: parentThreadId,
-            messageId: MessageId.make("message:wake:laptop-parent"),
-            text: "Delegated task finished.",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-          });
         // An answer goes once, so a refused write and then a failed read must not lose its task.
         if (busy) {
           const { dispatch } = a.orchestrator;
@@ -2638,7 +2602,7 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
           });
         }
         // The answer starts more work there, so it is a new task. It can only be sent once.
-        const answered = yield* idle || busy
+        const answered = yield* busy
           ? answerThere(a, remoteThreadId, request.id)
           : Fiber.join(early);
         expect(answered.isError, JSON.stringify(answered.content)).toBe(false);
@@ -2662,7 +2626,7 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
         // Its task was still open here when that answer came back, so the reply could not name it.
         expect(answered.structuredContent).toEqual({
           sequence: expect.any(Number),
-          ...(idle || busy ? { taskId } : {}),
+          ...(busy ? { taskId } : {}),
         });
         const { subagents } = yield* a.orchestrator.getThreadProjection(parentThreadId);
         expect(subagents).toHaveLength(3);

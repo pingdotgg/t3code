@@ -497,7 +497,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
+  const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
     function* (scope, environmentId, request, sent) {
       // A steer joins a run that is already some task's, or no one's.
       if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
@@ -543,7 +543,7 @@ const make = Effect.gen(function* () {
           // just before the answer. Its follower knows which once the task ends here.
           const record = resultLocks.withLock(
             canonicalJsonDigest([parentThreadId, environmentId, sent.threadId, sent.runId]),
-            Effect.suspend(() => followUp(scope, environmentId, request, sent)),
+            Effect.suspend(() => trackRun(scope, environmentId, request, sent)),
           );
           for (const { id } of open) {
             lateAnswers.push({ taskId: id, answeredRequestId, record });
@@ -607,6 +607,16 @@ const make = Effect.gen(function* () {
       if (taskId === undefined) return sent;
       yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
       return { ...sent, taskId };
+    },
+  );
+
+  const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
+    function* (scope, environmentId, request, sent) {
+      const record = trackRun(scope, environmentId, request, sent);
+      // An answer cannot be sent again, so retry in case the parent's run ended just now.
+      return yield* request.answeredRequestId === undefined
+        ? record
+        : Effect.retry(record, { times: 2 });
     },
   );
 
