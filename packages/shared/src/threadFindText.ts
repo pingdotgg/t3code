@@ -200,7 +200,7 @@ function markdownThreadFindText(
   const tree = renderer.runSync(renderer.parse(markdown), markdown) as TextTree;
   const labelText = (node: TextTree): string =>
     node.value ?? (node.children ?? []).map(labelText).join("");
-  const resolveNodeFileChip = (node: TextTree, inPre: boolean, inAnchor: boolean) => {
+  const resolveNodeFileChip = (node: TextTree, parentIsPre: boolean, inAnchor: boolean) => {
     const href = node.properties?.href ?? node.properties?.src;
     let candidate: string | null = null;
     if (node.tagName === "a" && typeof href === "string") {
@@ -220,7 +220,7 @@ function markdownThreadFindText(
       }
     } else if (
       node.tagName === "code" &&
-      !inPre &&
+      !parentIsPre &&
       !inAnchor &&
       (!userMessage || node.properties?.dataInlineCode !== undefined)
     ) {
@@ -241,13 +241,13 @@ function markdownThreadFindText(
   };
   const paths: string[] = [];
   const resolvedByNode = new Map<TextTree, NonNullable<ReturnType<typeof resolveNodeFileChip>>>();
-  const collectFileChips = (node: TextTree, inPre = false, inAnchor = false) => {
+  const collectFileChips = (node: TextTree, parentIsPre = false, inAnchor = false) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) return;
     if (node.tagName === "a" && typeof href === "string" && parseAssistantCitationHref(href)) {
       return;
     }
-    const chip = resolveNodeFileChip(node, inPre, inAnchor);
+    const chip = resolveNodeFileChip(node, parentIsPre, inAnchor);
     if (chip) {
       resolvedByNode.set(node, chip);
       // A chip inside a link would nest links, so ChatMarkdown shows alt text and skips naming it.
@@ -255,16 +255,16 @@ function markdownThreadFindText(
         paths.push(chip.resolved.position.path);
       }
       if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), chip.candidate)) {
-        node.children?.forEach((child) => collectFileChips(child, inPre, true));
+        node.children?.forEach((child) => collectFileChips(child, false, true));
       }
       return;
     }
     const { className } = node.properties ?? {};
     if (Array.isArray(className) && className.includes("sr-only")) return;
     if (artifactTemplateFromHastProperties(node.properties)) return;
-    const childInPre = inPre || node.tagName === "pre";
+    const childParentIsPre = node.tagName === "pre";
     const childInAnchor = inAnchor || node.tagName === "a";
-    node.children?.forEach((child) => collectFileChips(child, childInPre, childInAnchor));
+    node.children?.forEach((child) => collectFileChips(child, childParentIsPre, childInAnchor));
   };
   collectFileChips(tree);
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);

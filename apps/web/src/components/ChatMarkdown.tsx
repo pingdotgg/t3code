@@ -2527,6 +2527,12 @@ interface FinishedMarkdownBlocks {
   readonly elements: ReadonlyArray<React.ReactElement>;
 }
 
+interface PreviousFinishedMarkdownBlocks {
+  readonly sources: ReadonlyArray<string>;
+  readonly markdown: MarkdownParseOptions;
+  readonly result: FinishedMarkdownBlocks;
+}
+
 const EMPTY_MARKDOWN_ELEMENTS: ReadonlyArray<React.ReactElement> = [];
 const EMPTY_FINISHED_MARKDOWN_BLOCKS: FinishedMarkdownBlocks = {
   trees: EMPTY_TREES,
@@ -2536,42 +2542,89 @@ const finishedMarkdownBlocksCache = new WeakMap<
   ReadonlyArray<string>,
   WeakMap<MarkdownParseOptions, FinishedMarkdownBlocks>
 >();
+const previousFinishedMarkdownBlocksByOwner = new WeakMap<object, PreviousFinishedMarkdownBlocks>();
 
 function getFinishedMarkdownBlocks(
-  finishedBlocks: ReadonlyArray<string>,
+  finishedBlocks: ReadonlyArray<string> | null,
   markdown: MarkdownParseOptions,
-): FinishedMarkdownBlocks {
-  if (finishedBlocks.length === 0) return EMPTY_FINISHED_MARKDOWN_BLOCKS;
+  ownerKey: object,
+): FinishedMarkdownBlocks | null {
+  if (finishedBlocks === null) {
+    previousFinishedMarkdownBlocksByOwner.delete(ownerKey);
+    return null;
+  }
+  if (finishedBlocks.length === 0) {
+    previousFinishedMarkdownBlocksByOwner.delete(ownerKey);
+    return EMPTY_FINISHED_MARKDOWN_BLOCKS;
+  }
   let byOptions = finishedMarkdownBlocksCache.get(finishedBlocks);
   const cached = byOptions?.get(markdown);
-  if (cached !== undefined) return cached;
-  const render = markdownRenderer(markdown);
-  const trees: Array<HastRoot> = [];
-  const elements: Array<React.ReactElement> = [];
-  let offset = 0;
-  for (let index = 0; index < finishedBlocks.length; index += 1) {
-    const source = finishedBlocks[index]!;
-    const entry = render.parse(source, offset);
-    trees.push(entry.tree);
-    elements.push(
-      <MarkdownSource
-        // Blocks only change at the end, so the index keeps every finished block mounted.
-        key={index}
-        text={source}
-        offset={offset}
-        markdown={markdown}
-        entry={entry}
-        cache
-      />,
-    );
-    offset += source.length;
+  if (cached !== undefined) {
+    previousFinishedMarkdownBlocksByOwner.set(ownerKey, {
+      sources: finishedBlocks,
+      markdown,
+      result: cached,
+    });
+    return cached;
   }
-  const result: FinishedMarkdownBlocks = { trees, elements };
+  const previous = previousFinishedMarkdownBlocksByOwner.get(ownerKey);
+  const canReusePrefix = previous !== undefined && previous.markdown === markdown;
+  let reusedCount = 0;
+  let offset = 0;
+  if (canReusePrefix) {
+    const maxPrefix = Math.min(previous.sources.length, finishedBlocks.length);
+    while (
+      reusedCount < maxPrefix &&
+      previous.sources[reusedCount] === finishedBlocks[reusedCount]
+    ) {
+      offset += finishedBlocks[reusedCount]!.length;
+      reusedCount += 1;
+    }
+  }
+  let result: FinishedMarkdownBlocks;
+  if (
+    canReusePrefix &&
+    reusedCount === finishedBlocks.length &&
+    previous.sources.length === finishedBlocks.length
+  ) {
+    result = previous.result;
+  } else {
+    const render = markdownRenderer(markdown);
+    const trees: Array<HastRoot> = canReusePrefix
+      ? previous.result.trees.slice(0, reusedCount)
+      : [];
+    const elements: Array<React.ReactElement> = canReusePrefix
+      ? previous.result.elements.slice(0, reusedCount)
+      : [];
+    for (let index = reusedCount; index < finishedBlocks.length; index += 1) {
+      const source = finishedBlocks[index]!;
+      const entry = render.parse(source, offset);
+      trees.push(entry.tree);
+      elements.push(
+        <MarkdownSource
+          // Blocks only change at the end, so the index keeps every finished block mounted.
+          key={index}
+          text={source}
+          offset={offset}
+          markdown={markdown}
+          entry={entry}
+          cache
+        />,
+      );
+      offset += source.length;
+    }
+    result = { trees, elements };
+  }
   if (byOptions === undefined) {
     byOptions = new WeakMap();
     finishedMarkdownBlocksCache.set(finishedBlocks, byOptions);
   }
   byOptions.set(markdown, result);
+  previousFinishedMarkdownBlocksByOwner.set(ownerKey, {
+    sources: finishedBlocks,
+    markdown,
+    result,
+  });
   return result;
 }
 
@@ -2593,6 +2646,7 @@ function ChatMarkdown({
   const keepBlocks = isStreaming || (streamingId !== undefined && streamedId === streamingId);
   const nextId = keepBlocks ? streamingId : undefined;
   if (streamedId !== nextId) setStreamedId(nextId);
+  const [finishedBlockCacheKey] = useState(() => ({}));
   const [textAtMount] = useState(text);
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
@@ -2626,10 +2680,9 @@ function ChatMarkdown({
         : text.includes("★ Insight")),
   });
   const render = tree ? null : markdownRenderer(markdown);
-  const finishedBlocks =
-    render && streamingBlocks !== null
-      ? getFinishedMarkdownBlocks(streamingBlocks.finished, markdown)
-      : null;
+  const finishedBlocks = render
+    ? getFinishedMarkdownBlocks(streamingBlocks?.finished ?? null, markdown, finishedBlockCacheKey)
+    : null;
   const singleEntry = render && streamingBlocks === null ? render.parse(text, 0) : null;
   const tailEntry =
     render && streamingBlocks !== null

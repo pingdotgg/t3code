@@ -48,6 +48,16 @@ it("selects the theme-matching picture source when disambiguating file chips", (
       .join("\0");
   expect(textFor("dark")).toBe("index.ts · repo/dark and index.ts · repo/server");
   expect(textFor("light")).toBe("index.ts · repo/light and index.ts · repo/server");
+  expect(
+    shownText("<pre><b><code>src/index.ts</code></b></pre>\n\n<code>lib/index.ts</code>")
+      .split("\0")
+      .filter((part) => part.trim()),
+  ).toEqual(["index.ts · repo/src", "index.ts · repo/lib"]);
+  expect(
+    shownText("```\nsrc/index.ts\n```\n\n`lib/index.ts`")
+      .split("\0")
+      .filter((part) => part.trim()),
+  ).toEqual(["src/index.ts\n", "index.ts"]);
 });
 
 it.each([

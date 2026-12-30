@@ -1973,6 +1973,11 @@ describe("ChatMarkdown file chip disambiguation", () => {
       labels: ["index.ts · project/src", "index.ts · project/lib"],
     },
     {
+      name: "inline code nested inside raw HTML pre",
+      text: "<pre><b><code>src/index.ts</code></b></pre>\n\n<code>lib/index.ts</code>",
+      labels: ["index.ts · project/src", "index.ts · project/lib"],
+    },
+    {
       name: "raw HTML anchor chips",
       text: 'See <a href="/repo/web/index.ts">index.ts</a> and <a href="/repo/server/index.ts">index.ts</a>',
       labels: ["index.ts · repo/web", "index.ts · repo/server"],
@@ -2045,6 +2050,56 @@ describe("ChatMarkdown file chip disambiguation", () => {
       </MarkdownFindContext>,
     );
     expect(parsedSources).toEqual([]);
+  });
+
+  it("reuses oversized finished blocks when later streamed blocks close", async () => {
+    setup();
+    // Single paragraph above markdownRenderer's ~125k per-entry cache cap so renderer.remember skips it.
+    const oversizedBlock = "Plain sentence without math markers. ".repeat(3600).trimEnd();
+    expect(oversizedBlock.length).toBeGreaterThan(130_000);
+
+    await using screen = await render(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={`${oversizedBlock}\n\nBlock two`}
+        isStreaming
+        streamingId="stream-large-prefix"
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(parsedSources.some((source) => source.length > 100_000)).toBe(true),
+    );
+    parsedSources.length = 0;
+
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={`${oversizedBlock}\n\nBlock two\n\nBlock three`}
+        isStreaming
+        streamingId="stream-large-prefix"
+      />,
+    );
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={`${oversizedBlock}\n\nBlock two\n\nBlock three\n\nTail`}
+        isStreaming
+        streamingId="stream-large-prefix"
+      />,
+    );
+    expect(parsedSources.some((source) => source.length > 100_000)).toBe(false);
+
+    // Changing parse options must still reparse the oversized finished prefix.
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={`${oversizedBlock}\n\nBlock two\n\nBlock three\n\nTail`}
+        isStreaming
+        streamingId="stream-large-prefix"
+        lineBreaks
+      />,
+    );
+    expect(parsedSources.some((source) => source.length > 100_000)).toBe(true);
   });
 
   it("indexes offscreen picture file chips in ChunkedMarkdown find using the active theme", async () => {
