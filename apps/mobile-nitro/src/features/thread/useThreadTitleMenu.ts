@@ -38,14 +38,14 @@ export function useThreadTitleMenu(
   if (!thread || denied || !config) return undefined;
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
-  const pin =
-    menu.pin === "pinThread"
-      ? { id: menu.pin, title: m(msg({ context: "verb, thread action" })`Pin`), systemImage: "pin" }
-      : menu.pin && {
-          id: menu.pin,
-          title: m(msg({ context: "verb, thread action" })`Unpin`),
-          systemImage: "pin.slash",
-        };
+  const pin = menu.pin && {
+    id: menu.pin,
+    title:
+      menu.pin === "pinThread"
+        ? m(msg({ context: "verb, thread action" })`Pin`)
+        : m(msg({ context: "verb, thread action" })`Unpin`),
+    systemImage: menu.pin === "pinThread" ? "pin" : "pin.slash",
+  };
   const settle = {
     id: "settleThread" as const,
     title: m(msg({ context: "verb, thread action" })`Settle`),

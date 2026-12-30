@@ -21,6 +21,8 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
+import type { ThreadInspectorPreviewTarget } from "./features/thread/threadInspectorContext.ts";
+
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
   Tabs:
@@ -77,6 +79,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly subtitle: string;
+    readonly inspector?: ThreadInspectorPreviewTarget;
   };
   PullRequest: {
     readonly environmentId: EnvironmentId;

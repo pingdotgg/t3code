@@ -494,7 +494,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const split = useOptionalSplitView();
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
-  const [previewTarget, setPreviewTarget] = useState<ThreadInspectorPreviewTarget | null>(null);
+  const previewTarget = params.inspector ?? null;
   const environmentLabel = useAtomValue(
     settingsTargetsAtom,
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
@@ -654,11 +654,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         split.hideInspector();
         return;
       }
-      setPreviewTarget(target);
+      navigation.setParams({ inspector: target });
       setChosenInspectorMode("preview");
       split.showInspector();
     },
-    [canUseInspectorColumn, environmentId, split, threadId],
+    [canUseInspectorColumn, environmentId, navigation, split, threadId],
   );
 
   const threadInspectorShortcuts = useMemo(

@@ -149,6 +149,15 @@ describe("Android workspace navigation", () => {
     expect(names(state)).toEqual(["Home", "Thread", "Thread", "ThreadFiles"]);
     leaveRemovedThread(navigation, child, "archive", () => null);
     expect(state.routes).toEqual(parent.routes);
+    const remote = { environmentId: EnvironmentId.make("remote"), threadId: child.threadId };
+    state = apply(parent, CommonActions.setParams({ inspector: { type: "thread", ...remote } }));
+    const preview = state;
+    state = apply(state, StackActions.push("Thread", child));
+    leaveRemovedThread(navigation, child, "archive", () => null);
+    expect(state.routes).toEqual(preview.routes);
+    state = apply(state, StackActions.push("Thread", remote));
+    leaveRemovedThread(navigation, remote, "delete", () => null);
+    expect(state.routes).toEqual(parent.routes);
     leaveRemovedThread(navigation, thread.params, "archive", () => null);
     expect(names(state)).toEqual(["Home"]);
   });

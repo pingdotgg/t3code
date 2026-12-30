@@ -80,7 +80,8 @@ export function leaveRemovedThread(
   const routes = routesAfterThreadRemoval(state.routes, thread, action, lookup);
   if (!routes) return;
   if (!routes.length) return resetAndroidWorkspace(navigation);
-  if (routes.length === state.index) return navigation.goBack();
+  if (routes.length === state.index && routes.every((route, i) => route === state.routes[i]))
+    return navigation.goBack();
   resetRootStack(navigation, () => ({ ...state, index: routes.length - 1, routes }));
 }
 

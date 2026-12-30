@@ -193,62 +193,63 @@ export function routesAfterThreadRemoval<
   action: "archive" | "delete",
   lookup: (id: ThreadId) => Pick<EnvironmentThreadShell, "lineage"> | null,
 ) {
-  const scopedParams = (route: Route) => {
-    const params = route.params as
-      | (Partial<ScopedThreadRef> & { readonly conversationThreadId?: ThreadId })
-      | undefined;
-    return params?.environmentId === thread.environmentId ? params : undefined;
-  };
   const top = routes.at(-1);
+  const target = top?.params as ScopedThreadRef | undefined;
   if (
-    !top ||
-    (top.name !== "Thread" && top.name !== "ThreadFiles") ||
-    scopedParams(top)?.threadId !== thread.threadId
+    (top?.name !== "Thread" && top?.name !== "ThreadFiles") ||
+    target?.environmentId !== thread.environmentId ||
+    target.threadId !== thread.threadId
   )
     return null;
-  const keep = (id: ThreadId) => {
-    if (id === thread.threadId) return false;
-    if (action === "archive") {
-      // Leave the parent's side-chat screens even when the server keeps a delegated task running.
-      const child = lookup(id);
-      return !child?.lineage.sideChat || child.lineage.parentThreadId !== thread.threadId;
-    }
+  const removed = (id: ThreadId) => {
     const seen = new Set<ThreadId>();
-    let current: ThreadId = id;
-    while (!seen.has(current)) {
+    let current = id;
+    while (current !== thread.threadId) {
+      if (seen.has(current)) return false;
       seen.add(current);
       const lineage = lookup(current)?.lineage;
-      if (
-        !lineage?.parentThreadId ||
-        (lineage.relationshipToParent !== "subagent" && !lineage.sideChat)
-      )
-        return true;
-      if (lineage.parentThreadId === thread.threadId) return false;
+      if (!lineage?.parentThreadId) return false;
+      // Archive closes direct side chats even when delegated work continues.
+      if (action === "archive")
+        return lineage.sideChat === true && lineage.parentThreadId === thread.threadId;
+      if (lineage.relationshipToParent !== "subagent" && !lineage.sideChat) return false;
       current = lineage.parentThreadId;
     }
     return true;
   };
-  return routes.filter((route) => {
-    const params = scopedParams(route);
-    if (!params?.threadId) return true;
+  type PageParams = Partial<ScopedThreadRef> & {
+    conversationThreadId?: ThreadId;
+    inspector?: ScopedThreadRef & { type: string };
+  };
+  const remaining: Route[] = [];
+  for (const route of routes) {
     const { name } = route;
-    if (name === "McpApp" || name === "ThreadMcpApp") {
-      // A fork can show an app whose stored tool call belongs to its ancestor.
-      if (params.conversationThreadId && params.conversationThreadId !== params.threadId) {
-        if (!keep(params.conversationThreadId)) return false;
-        if (action === "archive") return true;
+    const params = route.params as PageParams | undefined;
+    if (params?.environmentId === thread.environmentId && params.threadId) {
+      const { threadId, conversationThreadId } = params;
+      if (name === "McpApp" || name === "ThreadMcpApp") {
+        // A fork can show an app whose stored tool call belongs to its ancestor.
+        if (conversationThreadId && removed(conversationThreadId)) continue;
+        if ((!conversationThreadId || action === "delete") && removed(threadId)) continue;
+      } else if (
+        name.startsWith("Thread") ||
+        name.startsWith("Git") ||
+        name === "HtmlRender" ||
+        name === "NativeChildWork"
+      ) {
+        if (removed(threadId)) continue;
       }
-      return keep(params.threadId);
     }
+    const preview = params?.inspector;
     if (
-      name.startsWith("Thread") ||
-      name.startsWith("Git") ||
-      name === "HtmlRender" ||
-      name === "NativeChildWork"
+      preview?.type === "thread" &&
+      preview.environmentId === thread.environmentId &&
+      removed(preview.threadId)
     )
-      return keep(params.threadId);
-    return true;
-  });
+      remaining.push({ ...route, params: { ...params, inspector: undefined } });
+    else remaining.push(route);
+  }
+  return remaining;
 }
 
 export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
