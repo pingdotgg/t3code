@@ -483,7 +483,10 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   ReadPanelFront: { preview: Schema.Boolean },
   MovedSelection: { delta: Schema.Number },
   /** `primaryModifier` (Mod+Enter) submits a typed path over the highlighted folder row. */
-  PressedEnter: { primaryModifier: Schema.optional(Schema.Boolean) },
+  PressedEnter: {
+    primaryModifier: Schema.optional(Schema.Boolean),
+    repeat: Schema.optional(Schema.Boolean),
+  },
   /** Tab while a path is typed: the field it completes to, or null to hold Tab while folders load. */
   PressedTab: { query: Schema.NullOr(Schema.String) },
   PressedBack: {},
@@ -3282,7 +3285,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.query.trim() === query
         ? $.evolve({ messageOrder: messageOrderNow($, true) })
         : $.model,
-    PressedEnter: ($, { primaryModifier }) => {
+    PressedEnter: ($, { primaryModifier, repeat }) => {
+      if (repeat === true) return $.model;
       // apps/web opens no match until the search answers, so Enter can't open a stale one.
       if (contentSearchBusy($.model)) return $.model;
       const mode = $.model.inputMode;
@@ -4081,6 +4085,10 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                           case "ArrowUp":
                             return CommandPaletteMessage.MovedSelection({ delta: -1 });
                           case "Enter":
+                            // A held Enter must not accept the next step, such as the proposed
+                            // clone destination; it is still claimed, so no row takes it.
+                            if (press.repeat)
+                              return CommandPaletteMessage.PressedEnter({ repeat: true });
                             return CommandPaletteMessage.PressedEnter({
                               primaryModifier: isMacPlatform(currentPlatform())
                                 ? press.meta && !press.ctrl
