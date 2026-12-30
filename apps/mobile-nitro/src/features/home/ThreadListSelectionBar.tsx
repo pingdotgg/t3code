@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
@@ -9,6 +11,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Application, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
@@ -23,7 +27,8 @@ const NOOP_SELECT = () => {};
 
 export function ThreadListSelectionBar(props: {
   readonly plan: BulkThreadActionsPlan;
-  readonly selectedCount: number;
+  readonly selectedThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly canOperateSelected: boolean;
   readonly visibleCount: number;
   readonly allVisibleSelected: boolean;
   readonly busy?: boolean;
@@ -39,6 +44,7 @@ export function ThreadListSelectionBar(props: {
   readonly onUnpin: () => void;
   readonly onRegenerateTitles: () => void;
   readonly onMarkUnread: () => void;
+  readonly onGroup: (id: string) => void;
   readonly onArchive: () => void;
   readonly onDelete: () => void;
   readonly onClearanceChange?: (clearance: number) => void;
@@ -68,7 +74,8 @@ export function ThreadListSelectionBar(props: {
     };
   }, [clearance, onClearanceChange]);
 
-  const { plan, selectedCount } = props;
+  const { plan, selectedThreads } = props;
+  const selectedCount = selectedThreads.length;
   const busy = props.busy === true;
   const isSubset = (targetCount: number) =>
     selectedCount > 0 && targetCount > 0 && targetCount < selectedCount;
@@ -180,6 +187,28 @@ export function ThreadListSelectionBar(props: {
     !busy && (secondaryIsWake ? plan.unsnooze.length > 0 : plan.snooze.length > 0);
   const secondaryLabel = secondaryIsWake ? wakeLabel : snoozeLabel;
 
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const listedGroups = useAtomValue(environmentThreadShells.listedThreadGroupsAtom);
+  const canGroup =
+    props.canOperateSelected &&
+    selectedThreads.every(
+      (thread) => configs.get(thread.environmentId)?.settings.threadGroupsEnabled === true,
+    );
+  const grouped = selectedThreads.some((thread) => thread.group);
+  // MenuOverlay has no submenus, so the groups are a titled section of the menu.
+  const groupSection = {
+    group: grouped
+      ? m(msg({ context: "submenu, moves a thread into another thread group" })`Move to group`)
+      : m(msg({ context: "submenu, adds a thread to a thread group" })`Add to group`),
+    on: false,
+  };
+  const groupItems: MenuItem[] = [
+    ...listedGroups
+      .filter((group) => selectedThreads.some((thread) => thread.group?.id !== group.id))
+      .map(({ id, name }) => ({ ...groupSection, id: `group:join:${id}`, title: name })),
+    { ...groupSection, id: "group:new", title: m(msg("New group…")), systemImage: "plus" },
+  ];
+
   const moreItems: MenuItem[] = [
     ...(plan.primaryAction !== "unsettle" && plan.unsettle.length > 0
       ? [
@@ -226,6 +255,17 @@ export function ThreadListSelectionBar(props: {
           },
         ]
       : []),
+    ...(canGroup && grouped
+      ? [
+          {
+            id: "group:remove",
+            title: m(msg("Remove from group")),
+            systemImage: "minus",
+            group: "",
+            on: false,
+          },
+        ]
+      : []),
     ...(plan.primaryAction !== "archive" && plan.archive.length > 0
       ? [{ id: "archive", title: archiveLabel, systemImage: "archivebox", group: "", on: false }]
       : []),
@@ -241,6 +281,7 @@ export function ThreadListSelectionBar(props: {
           },
         ]
       : []),
+    ...(canGroup && selectedCount > 0 ? groupItems : []),
   ];
 
   const handleMoreSelect = (id: string) => {
@@ -252,6 +293,7 @@ export function ThreadListSelectionBar(props: {
     else if (id === "mark-unread") props.onMarkUnread();
     else if (id === "archive") props.onArchive();
     else if (id === "delete") props.onDelete();
+    else if (id.startsWith("group:")) props.onGroup(id);
     else if (id.startsWith("snooze:")) handleSnoozeSelection(id);
   };
 

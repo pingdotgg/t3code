@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -40,34 +41,19 @@ import {
   DEFAULT_THREAD_ROW_PERMISSIONS,
   type ThreadRowPermissions,
 } from "../../state/thread-row-permissions";
+import { environmentThreadShells } from "../../state/threads";
 import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
 import {
   useHardwareKeyboardCommand,
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-
-export interface BulkThreadListHandlers {
-  readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly snoozeThreads: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string,
-  ) => Promise<number>;
-  readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly unpinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly regenerateThreadTitles: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-  ) => Promise<number>;
-  readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly confirmDeleteThreads: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-    onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
-    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
-  ) => void;
-}
+import {
+  addThreadsToNewGroup,
+  joinThreadGroup,
+  removeThreadsFromGroup,
+  type BulkThreadListHandlers,
+} from "./threadGroupActions";
 
 export interface ThreadListSelectionEnvironments {
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -248,6 +234,18 @@ export function useThreadListSelection(input: {
     cancelSelection();
     void input.actions.markThreadsUnread(plan.markUnread);
   };
+  const groupThreads = selectedThreads.every(
+    (thread) => input.rowPermissionsByEnvironmentId.get(thread.environmentId)?.canGroupThreads,
+  )
+    ? selectedThreads
+    : EMPTY_THREADS;
+  const handleGroup = (event: string) => {
+    if (deleting || groupThreads.length === 0) return;
+    cancelSelection();
+    if (event === "group:new") addThreadsToNewGroup(groupThreads, m);
+    else if (event === "group:remove") removeThreadsFromGroup(groupThreads, m);
+    else joinThreadGroup(groupThreads, event.slice("group:join:".length), m);
+  };
   const handleArchive = () => {
     if (deleting || plan.archive.length === 0) return;
     cancelSelection();
@@ -262,6 +260,7 @@ export function useThreadListSelection(input: {
   const selectionBar = selectionMode ? (
     <ThreadListSelectionBar
       plan={plan}
+      groupThreads={groupThreads}
       selectedCount={selectedThreads.length}
       visibleCount={input.visibleThreads.length}
       allVisibleSelected={allVisibleSelected}
@@ -278,6 +277,7 @@ export function useThreadListSelection(input: {
       onUnpin={handleUnpin}
       onRegenerateTitles={handleRegenerateTitles}
       onMarkUnread={handleMarkUnread}
+      onGroup={handleGroup}
       onArchive={handleArchive}
       onDelete={handleDelete}
     />
@@ -304,6 +304,8 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 
 function ThreadListSelectionBar(props: {
   readonly plan: BulkThreadActionsPlan;
+  /** The selected threads, or none when a machine among them can't group threads. */
+  readonly groupThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly selectedCount: number;
   readonly visibleCount: number;
   readonly allVisibleSelected: boolean;
@@ -320,6 +322,7 @@ function ThreadListSelectionBar(props: {
   readonly onUnpin: () => void;
   readonly onRegenerateTitles: () => void;
   readonly onMarkUnread: () => void;
+  readonly onGroup: (event: string) => void;
   readonly onArchive: () => void;
   readonly onDelete: () => void;
 }) {
@@ -327,7 +330,14 @@ function ThreadListSelectionBar(props: {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
-  const { plan, selectedCount, busy } = props;
+  const { plan, groupThreads, selectedCount, busy } = props;
+  const joinableGroups = useAtomValue(environmentThreadShells.listedThreadGroupsAtom).filter(
+    (group) => groupThreads.some((thread) => thread.group?.id !== group.id),
+  );
+  const grouped = groupThreads.some((thread) => thread.group);
+  const groupTitle = grouped
+    ? gt({ context: "submenu, moves a thread into another thread group" })`Move to group`
+    : gt({ context: "submenu, adds a thread to a thread group" })`Add to group`;
   const borderRadius = Platform.OS === "ios" ? 24 : MOBILE_SHAPE.toast;
 
   const isSubset = (targetCount: number) =>
@@ -451,6 +461,22 @@ function ThreadListSelectionBar(props: {
     ...(plan.markUnread.length > 0
       ? [{ id: "mark-unread", title: markUnreadLabel, image: "envelope.badge" }]
       : []),
+    ...(groupThreads.length === 0
+      ? []
+      : joinableGroups.length === 0
+        ? [{ id: "group:new", title: `${groupTitle}…`, image: "list.bullet.indent" }]
+        : [
+            {
+              id: "group-menu",
+              title: groupTitle,
+              image: "list.bullet.indent",
+              subactions: [
+                ...joinableGroups.map(({ id, name }) => ({ id: `group:join:${id}`, title: name })),
+                { id: "group:new", title: gt`New group…`, image: "plus" },
+              ],
+            },
+          ]),
+    ...(grouped ? [{ id: "group:remove", title: gt`Remove from group`, image: "minus" }] : []),
     ...(plan.primaryAction !== "archive" && plan.archive.length > 0
       ? [{ id: "archive", title: archiveLabel, image: "archivebox" }]
       : []),
@@ -480,6 +506,7 @@ function ThreadListSelectionBar(props: {
     else if (event === "mark-unread") props.onMarkUnread();
     else if (event === "archive") props.onArchive();
     else if (event === "delete") props.onDelete();
+    else if (event.startsWith("group:")) props.onGroup(event);
     else if (event.startsWith("snooze:")) handleSnoozeEvent(event);
   };
 
