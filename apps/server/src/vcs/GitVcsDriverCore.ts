@@ -12052,17 +12052,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Status hides ignored files, and read-tree replaces one at a path the target starts to track.
   // The checkout is clean, so whatever is there and not tracked now is ignored.
   const wouldReplaceIgnoredFile = Effect.fn("GitVcsDriver.wouldReplaceIgnoredFile")(function* (
-    cwd: string,
+    root: string,
     from: string,
     to: string,
   ) {
-    const root = (yield* runGitStdout("GitVcsDriver.wouldReplaceIgnoredFile.root", cwd, [
-      "rev-parse",
-      "--show-toplevel",
-    ])).replace(/\n$/, "");
     const diff = yield* executeGit(
       "GitVcsDriver.wouldReplaceIgnoredFile.diff",
-      cwd,
+      root,
       ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--diff-filter=AD", from, to],
       {
         maxOutputBytes: 16 * 1024 * 1024,
@@ -12089,7 +12085,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             operation: "GitVcsDriver.wouldReplaceIgnoredFile.lookUp",
             command: "lstat",
-            cwd,
+            cwd: root,
             detail: "Could not check for ignored files before moving the checkout.",
             cause,
           }),
@@ -12102,35 +12098,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const other = yield* lookUp(tracked);
       return other !== null && other.ino === info.ino && other.dev === info.dev;
     });
-    const folders = new Map<string, "folder" | "free" | "ignored">([["", "folder"]]);
-    const folderState = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
-      let state: "folder" | "free" | "ignored" = "folder";
-      for (let depth = 1; depth <= names.length && state === "folder"; depth++) {
-        const name = names.slice(0, depth).join("/");
-        const known = folders.get(name);
-        if (known !== undefined) {
-          state = known;
-          continue;
-        }
-        const info = yield* lookUp(name);
-        if (info === null) state = "free";
-        else if (!info.isDirectory()) state = (yield* isRemoved(name, info)) ? "free" : "ignored";
-        folders.set(name, state);
-      }
-      return state;
-    });
+    const isFolder = new Map<string, boolean>();
     for (const { name, isSubmodule } of added) {
-      const state = yield* folderState(name.split("/").slice(0, -1));
-      if (state === "ignored") return true;
-      if (state === "free") continue;
-      const info = yield* lookUp(name);
-      if (info === null) continue;
-      if (!info.isDirectory()) {
-        if (yield* isRemoved(name, info)) continue;
-        return true;
+      // Stops at the first part of the path that is not a folder: nothing can be below it.
+      let end = 0;
+      let blocked = false;
+      while (!blocked && end < name.length) {
+        const slash = name.indexOf("/", end + 1);
+        end = slash === -1 ? name.length : slash;
+        const part = name.slice(0, end);
+        if (!isFolder.has(part)) {
+          const info = yield* lookUp(part);
+          if (info !== null && !info.isDirectory() && !(yield* isRemoved(part, info))) return true;
+          isFolder.set(part, info?.isDirectory() ?? false);
+        }
+        blocked = !isFolder.get(part);
       }
       // Git leaves what is in the folder of a submodule it adds.
-      if (isSubmodule) continue;
+      if (blocked || isSubmodule) continue;
       const inside = yield* runGitStdoutWithOptions(
         "GitVcsDriver.wouldReplaceIgnoredFile.folder",
         root,
@@ -12225,14 +12210,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "Git index is locked by another command.",
           cause,
         });
+      const [root = "", gitIndexPath = ""] = (yield* runGitStdout(
+        "GitVcsDriver.refreshCheckedOutBranch.indexPath",
+        input.cwd,
+        ["rev-parse", "--show-toplevel", "--git-path", "index"],
+      )).split(/\r?\n/);
       // Git's relative paths use the physical cwd, even when the project uses a symlink.
       const indexPath = path.resolve(
         yield* fileSystem.realPath(input.cwd).pipe(Effect.mapError(lockFailed)),
-        yield* runGitStdout("GitVcsDriver.refreshCheckedOutBranch.indexPath", input.cwd, [
-          "rev-parse",
-          "--git-path",
-          "index",
-        ]).pipe(Effect.map((stdout) => stdout.trim())),
+        gitIndexPath,
       );
       const lockPath = `${indexPath}.lock`;
       let lockHeld = false;
@@ -12261,7 +12247,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
         }
-        if (yield* wouldReplaceIgnoredFile(input.cwd, headCommit, input.targetCommit)) {
+        if (yield* wouldReplaceIgnoredFile(root, headCommit, input.targetCommit)) {
           return { headCommit, moved: false, onTarget: false };
         }
 
