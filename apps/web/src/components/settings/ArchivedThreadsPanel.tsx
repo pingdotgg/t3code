@@ -347,9 +347,6 @@ export function ArchivedThreadsPanel() {
         onContextMenu={
           canOperate
             ? (event) => {
-                if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
-                  return;
-                }
                 event.preventDefault();
                 void handleContextMenu(
                   thread,
