@@ -563,7 +563,8 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
 // link then never reached textTapped:, and UIKit acted on the link by itself.
 static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
 
-// Enriched Markdown builds VoiceOver row labels from this template, including tables in quotes.
+// Enriched Markdown builds VoiceOver labels for table rows and formulas from these templates.
+// A formula in a link crashes without one.
 static ENRMAccessibilityLabels *T3MarkdownAccessibilityLabels()
 {
   static ENRMAccessibilityLabels *labels;
@@ -571,6 +572,7 @@ static ENRMAccessibilityLabels *T3MarkdownAccessibilityLabels()
   dispatch_once(&once, ^{
     labels = [[ENRMAccessibilityLabels alloc] init];
     labels.tableRow = @"{content}";
+    labels.mathEquation = @"{speech}";
   });
   return labels;
 }
@@ -821,6 +823,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     if (text.config != _config) {
       text.config = _config;
     }
+    text.accessibilityLabels = T3MarkdownAccessibilityLabels();
     text.visibleArea = _visibleArea;
     text.textView.delegate = self;
     T3BindTextTapRecognizer(text, self, @selector(textTapped:));
