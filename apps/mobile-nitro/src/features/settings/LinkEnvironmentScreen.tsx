@@ -222,14 +222,14 @@ export function LinkEnvironmentScreen() {
                         title: candidate.label,
                         ...(status === null ? {} : { subtitle: status }),
                         systemImage: MACHINE_SYMBOLS[candidate.machine],
-                        group: "machine",
+                        group: "",
                         on: candidate.environmentId === selected,
                       };
                     }),
                     {
                       id: ANOTHER_ADDRESS,
                       title: m(msg("Another address…")),
-                      group: "address",
+                      group: "",
                       on: selected === ANOTHER_ADDRESS,
                     },
                   ]}
