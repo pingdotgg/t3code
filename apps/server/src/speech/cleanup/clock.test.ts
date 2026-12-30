@@ -27,6 +27,25 @@ it("does not leak a sentence-ending version lead into a split range", () => {
   expect(format("Ship the release from 18 to 20, 30.")).toBe("Ship the release from 18 to 20, 30.");
 });
 
+it("keeps a split number range whose third number starts the next clause", () => {
+  expect(format("Bump the retries from 5 to 10, 15 is too many.")).toBe(
+    "Bump the retries from 5 to 10, 15 is too many.",
+  );
+  expect(format("We raised the limit from 10 to 20, 30 won't fit.")).toBe(
+    "We raised the limit from 10 to 20, 30 won't fit.",
+  );
+});
+
+it("formats a split range in the subject of the verb that follows it", () => {
+  expect(format("The meeting from 18 to 20, 30 is cancelled.")).toBe(
+    "The meeting from 18:00 to 20:30 is cancelled.",
+  );
+  expect(format("Okay, my shift from 18 to 20, 30 works for me.")).toBe(
+    "Okay, my shift from 18:00 to 20:30 works for me.",
+  );
+  expect(format("From 18 to 20, 30 works for me.")).toBe("From 18:00 to 20:30 works for me.");
+});
+
 it("does not leak meet across a sentence boundary into a dotted clock", () => {
   expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
 });
