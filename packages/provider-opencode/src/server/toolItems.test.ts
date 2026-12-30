@@ -290,7 +290,7 @@ describe("openCodeToolTurnItem", () => {
       ],
     });
 
-    const error = "Error:\n    at /repo/search.js:12:34";
+    const error = "Search failed at /repo/search.js:12:34";
     expect(
       openCodeToolTurnItem(
         { ...base, status: "failed" },

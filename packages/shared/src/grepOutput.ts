@@ -25,12 +25,14 @@ const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
 
-function inlineMatch(line: string, searchedFile: string | undefined) {
+function inlineMatch(line: string, searchedFile: string | undefined, inFileGroup: boolean) {
   // `-H` repeats the searched file's name, which may itself hold `:N:`.
   if (searchedFile !== undefined && line.startsWith(`${searchedFile}:`)) {
     const named = /^(\d+):(.*)$/.exec(line.slice(searchedFile.length + 1));
     if (named) return { fileName: searchedFile, line: Number(named[1]), text: named[2] ?? "" };
   }
+  // Indented text under a file heading or in parentheses is prose, not a path with a leading space.
+  if (/^\s/.test(line) && (inFileGroup || NOTE_LINE.test(line.trim()))) return undefined;
   const inline = PATH_LINE_TEXT.exec(line);
   if (!inline) return undefined;
   const match = Number(inline[2]) === 0 ? (PATH_POSITIVE_LINE_TEXT.exec(line) ?? inline) : inline;
@@ -87,7 +89,11 @@ export function parseGrepOutput(
       continue;
     }
     const nextLine = lines[index + 1] ?? "";
-    const inline = inlineMatch(line, options?.searchedFile === true ? root : undefined);
+    const inline = inlineMatch(
+      line,
+      options?.searchedFile === true ? root : undefined,
+      file !== undefined,
+    );
     // Check for path-N-text context before a numeric filename can be read as a line number.
     if (
       inline &&

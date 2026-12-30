@@ -2701,11 +2701,11 @@ describe("AcpAdapter", () => {
           {
             status: "failed",
             rawInput: { pattern: "needle", path: "src" },
-            rawOutput: "Error:\n    at /repo/search.js:12:34",
+            rawOutput: "Search failed at /repo/search.js:12:34",
           },
           {
             pattern: "needle",
-            results: [{ fileName: "src", preview: "Error:\n    at /repo/search.js:12:34" }],
+            results: [{ fileName: "src", preview: "Search failed at /repo/search.js:12:34" }],
           },
         ],
         [

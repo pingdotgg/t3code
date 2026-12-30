@@ -2529,7 +2529,7 @@ function buildAcpStandardToolTurnItem(input: {
       }
       const pathIsQuery = resolvedPathInfo(toolCall)?.fromQuery === true;
       const searchOutput = textFromUnknown(rawOutput);
-      // A stack frame reads as a grep match, so an error stays raw.
+      // An error naming `file:12:34` reads as a grep match, so it stays raw.
       const grepResults =
         toolCall.status === "failed" || path === undefined || searchOutput === undefined
           ? undefined

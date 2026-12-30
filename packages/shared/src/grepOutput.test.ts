@@ -29,6 +29,12 @@ describe("parseGrepOutput", () => {
     expect(
       parseGrepOutput("Found 1 matches\n/tmp/a:12:b.txt:\n  Line 2: needle second\n", "/tmp"),
     ).toEqual([{ fileName: "/tmp/a:12:b.txt", line: 2, preview: "needle second" }]);
+    for (const match of ["src/a.ts:\n  Line 3: needle", "src/a.ts:3:needle"]) {
+      expect(parseGrepOutput(`${match}\n  (Results truncated at 12:34:56)`, "src")).toEqual([
+        { fileName: "src/a.ts", line: 3, preview: "needle" },
+        { fileName: "src", preview: "(Results truncated at 12:34:56)" },
+      ]);
+    }
   });
 
   it("reads ripgrep's inline and heading forms", () => {
@@ -154,6 +160,7 @@ describe("parseGrepOutput", () => {
   it.each([
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],
+    ["an indented stack frame under a heading", "Error:\n    at /repo/search.js:12:34"],
   ])("leaves %s raw", (_name, output) => {
     expect(parseGrepOutput(output, "/repo")).toBeUndefined();
   });
