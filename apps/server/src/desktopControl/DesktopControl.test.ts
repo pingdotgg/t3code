@@ -432,6 +432,7 @@ const idleSession = TandemSession.TandemSession.of({
   pop: () => Effect.void,
   listens: () => Effect.void,
   workingThreads: Effect.succeed([]),
+  promote: () => Effect.succeed(false),
   stop: Effect.void,
   board: Effect.succeed(emptyState("fallback").board),
   boards: Stream.never,
