@@ -231,7 +231,7 @@ function nativeCommands(
 }
 
 /** Offer a bundled skill only when agy lists it, since agy leaves most of them inactive. */
-function offeredSkills(
+export function offeredSkills(
   skills: ServerProvider["skills"],
   slashCommands: ServerProvider["slashCommands"],
 ): ServerProvider["skills"] {

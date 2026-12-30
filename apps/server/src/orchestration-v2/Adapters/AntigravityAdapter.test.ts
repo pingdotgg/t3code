@@ -35,6 +35,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
@@ -382,6 +386,7 @@ interface OpenAgyOptions {
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
+  readonly discoverSkills?: AntigravityAdapterOptions["discoverSkills"];
   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
   readonly enableContinuation?: boolean;
   readonly ensureThread?: boolean;
@@ -432,6 +437,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
     ...(options.onSessionEvent ? { onSessionEvent: options.onSessionEvent } : {}),
+    ...(options.discoverSkills ? { discoverSkills: options.discoverSkills } : {}),
     ...(options.enableContinuation === false
       ? {}
       : {
@@ -545,6 +551,8 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   commandInput: Record<string, unknown>,
   options: {
     readonly profileDirectory?: string;
+    readonly discoverSkills?: AntigravityAdapterOptions["discoverSkills"];
+    readonly enableContinuation?: boolean;
     readonly detachedChild?: boolean;
     readonly agentVersion?: string;
     readonly holdsFirstPrompt?: boolean;
@@ -577,6 +585,10 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
 
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
+    ...(options.discoverSkills ? { discoverSkills: options.discoverSkills } : {}),
+    ...(options.enableContinuation !== undefined
+      ? { enableContinuation: options.enableContinuation }
+      : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
     ...(options.hasPendingReply
       ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
@@ -1095,6 +1107,95 @@ describe("AntigravityAdapter profile MCP wait", () => {
       assert.deepEqual(yield* Fiber.join(first), { stopReason: "cancelled" });
       assert.deepEqual(sent, ["A"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("AntigravityAdapter skill mentions", () => {
+  it.effect(
+    "inlines skills the user mentioned, not ones in inline handoff history or quoted replies",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fileSystem.makeTempDirectoryScoped();
+        const skillPath = path.join(userHome, ".gemini", "config", "skills", "ship", "SKILL.md");
+        yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
+        yield* fileSystem.writeFileString(skillPath, "Deploy with ./ship.sh.\n");
+        let discoverCalls = 0;
+        const sentPrompts: Array<string> = [];
+        const agy = yield* openAgyHarness({
+          enableContinuation: false,
+          discoverSkills: () =>
+            Effect.sync(() => {
+              discoverCalls += 1;
+              return [
+                {
+                  name: "ship",
+                  path: skillPath,
+                  scope: "user",
+                  enabled: true,
+                  userInvocationOnly: true,
+                },
+              ];
+            }),
+          runtime: {
+            onPrompt: (payload) =>
+              Effect.sync(() => {
+                sentPrompts.push(
+                  payload.prompt
+                    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                    .join("\n"),
+                );
+                return END_TURN;
+              }),
+          },
+        });
+        const history = "<history>\nuser: $ship\n</history>\n\n";
+        const expectedBlock = `\n\nThe user invoked these skills. Follow their instructions:\n\n<skill name="ship" path="${skillPath}">\nDeploy with ./ship.sh.\n</skill>`;
+
+        yield* agy.thread.turn(`${history}fix the typo`, { inlineContextLength: history.length });
+        yield* agy.thread.turn(`${history}costs $50`, { inlineContextLength: history.length });
+        yield* agy.thread.turn(`${history}Fix X. $ship`, {
+          createdBy: "agent",
+          inlineContextLength: history.length,
+        });
+        assert.equal(discoverCalls, 0);
+        for (const prompt of sentPrompts) {
+          assert.notInclude(prompt, `<skill name="ship"`);
+        }
+
+        yield* agy.thread.turn(`${history}Fix X. $ship and $ship`, {
+          inlineContextLength: history.length,
+        });
+        yield* agy.thread.turn(`${history}Fix X. €ship`, { inlineContextLength: history.length });
+        assert.equal(discoverCalls, 2);
+        assert.include(sentPrompts[3]!, `${history}Fix X. $ship and $ship${expectedBlock}`);
+        assert.lengthOf(sentPrompts[3]!.split(`<skill name="ship"`), 2);
+        assert.include(sentPrompts[4]!, `${history}Fix X. €ship${expectedBlock}`);
+
+        const cite = (text: string, comment: string) =>
+          expandAssistantCitationsForProvider(
+            serializeAssistantCitation({
+              version: 1,
+              environmentId: EnvironmentId.make("environment:cited"),
+              threadId: ThreadId.make("thread:cited"),
+              messageId: MessageId.make("message:cited"),
+              text,
+              start: 0,
+              end: text.length,
+              prefix: "",
+              suffix: "",
+              comment,
+            }),
+          );
+        const quotedMention = cite("I could not run $ship here.", "Why?");
+        yield* agy.thread.turn(quotedMention);
+        assert.include(sentPrompts[5]!, quotedMention);
+        assert.notInclude(sentPrompts[5]!, `<skill name="ship"`);
+        const commentMention = cite("The build passed.", "$ship it");
+        yield* agy.thread.turn(commentMention);
+        assert.include(sentPrompts[6]!, `${commentMention}${expectedBlock}`);
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 
@@ -2101,7 +2202,30 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
   it.effect("steers a running prompt with the next one and leaves its work running", () =>
     Effect.gen(function* () {
-      const agy = yield* openRunningCommand({}, { agentVersion: "1.5.11", holdsFirstPrompt: true });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const skillDir = yield* fileSystem.makeTempDirectoryScoped();
+      const skillPath = path.join(skillDir, "ship", "SKILL.md");
+      yield* fileSystem.makeDirectory(path.dirname(skillPath), { recursive: true });
+      yield* fileSystem.writeFileString(skillPath, "Deploy with ./ship.sh.\n");
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          agentVersion: "1.5.11",
+          holdsFirstPrompt: true,
+          enableContinuation: false,
+          discoverSkills: () =>
+            Effect.succeed([
+              {
+                name: "ship",
+                path: skillPath,
+                scope: "user",
+                enabled: true,
+                userInvocationOnly: true,
+              },
+            ]),
+        },
+      );
       assert.isTrue(agy.harness.capabilities.turns.supportsActiveSteering);
       const turn = yield* agy.thread.startTurn("chart");
       yield* agy.harness.awaitEventOf(
@@ -2114,11 +2238,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           Prompt: "Paint the scooter",
         }),
       );
-      yield* turn.steer("Use opus subagents from now on");
+      yield* turn.steer("Use opus subagents from now on. $ship");
       assert.equal(agy.controller().cancels(), 0);
       assert.lengthOf(agy.prompts, 2);
       assert.deepEqual(agy.prompts[1]!.prompt, [
-        { type: "text", text: "Use opus subagents from now on" },
+        {
+          type: "text",
+          text: `Use opus subagents from now on. $ship\n\nThe user invoked these skills. Follow their instructions:\n\n<skill name="ship" path="${skillPath}">\nDeploy with ./ship.sh.\n</skill>`,
+        },
       ]);
       assert.isTrue(yield* Deferred.isDone(agy.prompts[0]!.released!));
       yield* TestClock.adjust("10 seconds");
