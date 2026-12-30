@@ -681,6 +681,7 @@ const launchesThread = McpToolAccess.startsThreads(
             threadId,
             instanceId: modelSelection.instanceId,
             model: modelSelection.model,
+            cwd: Effect.succeed(cwd),
             newLaunch: true,
           })
           .pipe(Effect.mapError(OrchestrationMcp.launchRefused));

@@ -787,6 +787,19 @@ export interface StableMessagesTimelineRowsState {
   result: MessagesTimelineRow[];
 }
 
+// Rows between the selected ones are covered too, even if not mounted right now.
+export function timelineRowSpanIndices(
+  rows: ReadonlyArray<{ readonly id: string }>,
+  rowIds: ReadonlyArray<string>,
+): number[] {
+  if (rowIds.length === 0) return [];
+  const selected = new Set(rowIds);
+  const first = rows.findIndex((row) => selected.has(row.id));
+  const last = rows.findLastIndex((row) => selected.has(row.id));
+  if (first < 0) return [];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+}
+
 function workGroupId(timelineEntryId: string): string {
   return `work-group:${timelineEntryId}`;
 }

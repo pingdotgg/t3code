@@ -41,6 +41,7 @@ const observe = Effect.fnUntraced(function* (
   options: {
     readonly retryDelayMs?: number;
     readonly modelResetAt?: string;
+    readonly cwd?: string;
     readonly startedSignIn?: DelegateLaunches.StartedSignIn;
   } = {},
 ) {
@@ -68,6 +69,10 @@ const observe = Effect.fnUntraced(function* (
     {
       timedRetries: new Map(),
       startedSignIn: options.startedSignIn,
+      ...(options.cwd !== undefined && {
+        cwd: options.cwd,
+        isUsageReportCurrent: () => Effect.succeed(true),
+      }),
       model: "opus",
       ...(options.modelResetAt === undefined
         ? {}
@@ -344,13 +349,17 @@ describe("DelegateLaunches", () => {
   );
 
   /** One Claude instance whose sign-in is whatever `auth` says at each read. */
-  const layerSignIn = (auth: () => ServerProvider["auth"]) => {
+  const layerSignIn = (
+    auth: () => ServerProvider["auth"],
+    usageLimitKeyForCwd?: ProviderInstance["usageLimitKeyForCwd"],
+  ) => {
     const driver = ProviderDriverKind.make("claudeAgent");
     let reads = 0;
     const instance = {
       instanceId,
       driverKind: driver,
       auth: { credentialBinding: { owner: "provider", key: "cli" } },
+      usageLimitKeyForCwd,
       snapshot: {
         getSnapshot: Effect.sync(() => ({
           instanceId,
@@ -375,6 +384,34 @@ describe("DelegateLaunches", () => {
       ),
     );
   };
+
+  it.effect("a checkout with a credential of its own is refused only for that one's limit", () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const ownKey = { ...launch("own-key"), cwd: Effect.succeed("own-key") };
+      const reset = { class: "usage_limit", code: null, resetAt: at(3_600_000) } as const;
+      const expected = { reason: "usage_limit", retryAt: at(3_600_000) } as const;
+
+      yield* observe(reset);
+      assert.deepEqual(yield* refusal(launches.reserve(launch("saved-login"))), expected);
+      yield* Effect.scoped(launches.reserve(ownKey));
+      const admission = yield* launches.acquire(attempt("own-key"), ownKey);
+      assert.isTrue(yield* admission.valid);
+
+      yield* observe(reset, { cwd: "own-key" });
+      assert.isFalse(yield* admission.valid);
+      assert.deepEqual(yield* refusal(launches.reserve(ownKey)), expected);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerSignIn(
+          () => ({ status: "authenticated", type: "max", email: "a@example.com" }),
+          (cwd) =>
+            Effect.succeed(cwd === "own-key" ? { key: "own", usageLimits: undefined } : undefined),
+        ),
+      ),
+    ),
+  );
 
   it.effect("gives up on a sign-in that changes on every check, and says so", () => {
     let reads = 0;

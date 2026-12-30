@@ -33,6 +33,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -121,6 +122,7 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import { SNOOZED_WAKE_NOTE } from "./pullRequestWatch.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -2334,10 +2336,19 @@ export const layer: Layer.Layer<
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const request =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+      // Added here, not to the stored wake: the snooze can start or end while the wake is queued.
+      const wakeSource = providerMessage.notification?.source;
+      const userText =
+        wakeSource?.kind === "monitor" &&
+        wakeSource.pullRequest !== undefined &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
+          ? `${request}\n\n${SNOOZED_WAKE_NOTE}`
+          : request;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
@@ -4352,92 +4363,6 @@ export const layer: Layer.Layer<
       },
     );
 
-    const failStartingRun: ProviderTurnStartServiceV2Shape["failStartingRun"] = Effect.fn(
-      "ProviderTurnStartService.failStartingRun",
-    )(
-      function* ({
-        threadId,
-        runId,
-        attemptId,
-        rootNodeId,
-        message,
-        cause,
-        refused,
-        unreleasedProviderThread,
-      }) {
-        const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-        const run = projection.runs.find((candidate) => candidate.id === runId);
-        if (
-          run === undefined ||
-          run.status !== "starting" ||
-          run.activeAttemptId !== attemptId ||
-          run.rootNodeId !== rootNodeId
-        )
-          return;
-        const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-        const attempt = projection.attempts.find(
-          (candidate) => candidate.id === run.activeAttemptId,
-        );
-        if (rootNode === undefined || attempt === undefined) {
-          return yield* new ProviderTurnStartRunStateMissingError({ runId });
-        }
-        const now = yield* DateTime.now;
-        const providerThread =
-          unreleasedProviderThread === undefined
-            ? undefined
-            : projection.providerThreads.find(
-                (candidate) => candidate.id === unreleasedProviderThread.id,
-              );
-        yield* writeBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: refused === undefined ? "provider-turn-start-failure" : "launch-refused",
-          refusal: refused?.refusal,
-          status: "failed",
-          now,
-          ...(unreleasedProviderThread === undefined || providerThread === undefined
-            ? {}
-            : {
-                providerThreadUpdate: {
-                  ...providerThread,
-                  providerInstanceId: unreleasedProviderThread.providerInstanceId,
-                  providerSessionId: unreleasedProviderThread.providerSessionId,
-                  updatedAt: now,
-                },
-              }),
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: run.providerThreadId,
-          item: {
-            type: "error",
-            title: "Turn failed to start",
-            failure:
-              refused === undefined
-                ? makeProviderFailure({ message: message ?? startGaveUpMessage(cause) })
-                : makeProviderFailure({
-                    message: refused.message,
-                    class:
-                      refused.reason === "usage_limit" || refused.reason === "model_usage_limit"
-                        ? "usage_limit"
-                        : "provider_error",
-                    code: refused.reason,
-                    retryable: true,
-                    resetAt: refused.retryAt ?? null,
-                  }),
-          },
-        });
-      },
-      (effect, { runId }) =>
-        effect.pipe(
-          Effect.mapError((cause) =>
-            isProviderTurnStartRunStateMissingError(cause)
-              ? cause
-              : new ProviderTurnStartError({ runId, cause }),
-          ),
-        ),
-    );
-
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -4473,6 +4398,16 @@ export const layer: Layer.Layer<
                 threadId: input.threadId,
                 instanceId: run.providerInstanceId,
                 model: run.modelSelection.model,
+                cwd: runtimePolicy
+                  .resolve({
+                    thread,
+                    modelSelection: run.modelSelection,
+                    includeWorkspace: false,
+                  })
+                  .pipe(
+                    Effect.map((policy) => policy.cwd),
+                    Effect.orElseSucceed(() => null),
+                  ),
                 // T3's own prompts, such as a finished subagent's wake, carry on accepted work.
                 newLaunch: input.newLaunch === true && prompt.creationSource === "mcp",
               });
@@ -4560,7 +4495,7 @@ export const layer: Layer.Layer<
               const { activeAttemptId: attemptId, rootNodeId } = startingRun ?? {};
               return attemptId == null || rootNodeId == null
                 ? Effect.fail(new ProviderTurnStartError({ runId: input.runId, cause: refused }))
-                : failStartingRun({
+                : service.failStartingRun({
                     threadId: input.threadId,
                     runId: input.runId,
                     attemptId,
@@ -4596,9 +4531,92 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    return ProviderTurnStartServiceV2.of({
+    const service: ProviderTurnStartServiceV2Shape = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
-      failStartingRun,
+      failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
+        function* ({
+          threadId,
+          runId,
+          attemptId,
+          rootNodeId,
+          message,
+          cause,
+          refused,
+          unreleasedProviderThread,
+        }) {
+          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+          const run = projection.runs.find((candidate) => candidate.id === runId);
+          if (
+            run === undefined ||
+            run.status !== "starting" ||
+            run.activeAttemptId !== attemptId ||
+            run.rootNodeId !== rootNodeId
+          )
+            return;
+          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+          const attempt = projection.attempts.find(
+            (candidate) => candidate.id === run.activeAttemptId,
+          );
+          if (rootNode === undefined || attempt === undefined) {
+            return yield* new ProviderTurnStartRunStateMissingError({ runId });
+          }
+          const now = yield* DateTime.now;
+          const providerThread =
+            unreleasedProviderThread === undefined
+              ? undefined
+              : projection.providerThreads.find(
+                  (candidate) => candidate.id === unreleasedProviderThread.id,
+                );
+          yield* writeBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: refused === undefined ? "provider-turn-start-failure" : "launch-refused",
+            refusal: refused?.refusal,
+            status: "failed",
+            now,
+            ...(unreleasedProviderThread === undefined || providerThread === undefined
+              ? {}
+              : {
+                  providerThreadUpdate: {
+                    ...providerThread,
+                    providerInstanceId: unreleasedProviderThread.providerInstanceId,
+                    providerSessionId: unreleasedProviderThread.providerSessionId,
+                    updatedAt: now,
+                  },
+                }),
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: run.providerThreadId,
+            item: {
+              type: "error",
+              title: "Turn failed to start",
+              failure:
+                refused === undefined
+                  ? makeProviderFailure({ message: message ?? startGaveUpMessage(cause) })
+                  : makeProviderFailure({
+                      message: refused.message,
+                      class:
+                        refused.reason === "usage_limit" || refused.reason === "model_usage_limit"
+                          ? "usage_limit"
+                          : "provider_error",
+                      code: refused.reason,
+                      retryable: true,
+                      resetAt: refused.retryAt ?? null,
+                    }),
+            },
+          });
+        },
+        (effect, { runId }) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isProviderTurnStartRunStateMissingError(cause)
+                ? cause
+                : new ProviderTurnStartError({ runId, cause }),
+            ),
+          ),
+      ),
     });
+    return service;
   }),
 );
