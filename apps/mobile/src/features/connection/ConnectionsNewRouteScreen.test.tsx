@@ -205,22 +205,26 @@ it("fills the form from a pairing link in release builds and connects only on su
     expect([field("Address"), field("Code")]).toEqual(["https://a.example", "a.example-code"]);
     expect(harness.connectPress).not.toHaveBeenCalled();
 
-    // Another link during a pairing takes the form, and that pairing still reports its failure.
+    // Another link during a pairing takes the form: that pairing's failure is not about its fields.
     submit();
     open("b.example", 1);
     expect([field("Address"), field("Code")]).toEqual(["https://b.example", "b.example-code"]);
     await act(async () => settle[0]!({ ok: false, error: "Connection refused" }));
+    expect(container.textContent).not.toContain("Connection refused");
+
+    submit();
+    await act(async () => settle[1]!({ ok: false, error: "Connection refused" }));
     expect(container.textContent).toContain("Connection refused");
 
     // A pairing that succeeds after the form took another link must not close it.
     submit();
     open("c.example", 2);
-    await act(async () => settle[1]!({ ok: true, error: null }));
+    await act(async () => settle[2]!({ ok: true, error: null }));
     expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
 
     submit();
     open("c.example", 3);
-    await act(async () => settle[2]!({ ok: true, error: null }));
+    await act(async () => settle[3]!({ ok: true, error: null }));
     expect(harness.leaveSettingsPage).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());

@@ -46,19 +46,26 @@ export function AddEnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // A pairing link (`t3code://pair?pairingUrl=…`) fills the form; it never connects.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl ?? "";
   const linkNonce = params?.linkNonce;
   const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
-  const openLinkRef = useRef<string | null>(linkedPairingUrl);
-  // Lets a pairing that settles later see that this form is gone (null) or now holds another link.
+  // The pairing last submitted from the form or put in it by a later link, so one that settles later sees
+  // that a link has since filled the form with another.
+  const formPairingRef = useRef("");
   useEffect(() => {
-    openLinkRef.current = linkedPairingUrl;
-    return () => {
-      openLinkRef.current = null;
-    };
-  }, [linkedPairingUrl]);
+    if (linkNonce === undefined || linkedPairingUrl === "") return;
+    const pairing = parsePairingUrl(linkedPairingUrl);
+    formPairingRef.current = buildPairingUrl(pairing.host, pairing.code);
+  }, [linkNonce, linkedPairingUrl]);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -149,6 +156,7 @@ export function AddEnvironmentScreen() {
     setConnecting(true);
     setError(null);
     const pairingUrl = buildPairingUrl(host, code);
+    formPairingRef.current = pairingUrl;
     const paired =
       routeFor === undefined
         ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)
@@ -157,15 +165,14 @@ export function AddEnvironmentScreen() {
             expectedEnvironmentId: routeFor,
           });
     void paired.then((result) => {
-      if (openLinkRef.current === null) return;
+      if (!mountedRef.current) return;
       setConnecting(false);
+      if (formPairingRef.current !== pairingUrl) return;
       if (result._tag !== "Success") {
         setError(firstError(result.cause));
         return;
       }
-      // A link without a pairing URL leaves the form as it was, so it does not take it over.
-      const tookOver = openLinkRef.current !== "" && openLinkRef.current !== linkedPairingUrl;
-      if (tookOver || !navigation.isFocused()) return;
+      if (!navigation.isFocused()) return;
       navigation.goBack();
     });
   };

@@ -57,11 +57,10 @@ export function ConnectionsNewRouteScreen({
   const routePairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
-  const Form = hasCloudPublicConfig() ? CloudPairingForm : PairingForm;
+  const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
   return (
     <Form
       key={linked?.environmentId ?? ""}
-      direct={params.mode === "direct"}
       routePairingUrl={routePairingUrl}
       linkNonce={params.linkNonce}
       routeFor={params.routeFor ?? linked?.environmentId}
@@ -71,7 +70,6 @@ export function ConnectionsNewRouteScreen({
 }
 
 type PairingFormProps = {
-  readonly direct: boolean;
   readonly routePairingUrl: string;
   readonly linkNonce: number | undefined;
   readonly routeFor: EnvironmentId | undefined;
@@ -83,9 +81,7 @@ function CloudPairingForm(props: PairingFormProps) {
   return (
     <PairingForm
       {...props}
-      account={
-        props.direct ? undefined : isSignedIn ? "signed-in" : isLoaded ? "signed-out" : "loading"
-      }
+      account={isSignedIn ? "signed-in" : isLoaded ? "signed-out" : "loading"}
     />
   );
 }
@@ -96,9 +92,7 @@ function PairingForm({
   routeFor,
   linked,
   account,
-}: PairingFormProps & {
-  readonly account?: "loading" | "signed-in" | "signed-out" | undefined;
-}) {
+}: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
@@ -122,14 +116,22 @@ function PairingForm({
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
-  const openLinkRef = useRef<string | null>(routePairingUrl);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a pairing that settles later see that this form is gone (null) or now holds another link
+  const mountedRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
   useEffect(() => {
-    openLinkRef.current = routePairingUrl;
+    mountedRef.current = true;
     return () => {
-      openLinkRef.current = null;
+      mountedRef.current = false;
     };
-  }, [routePairingUrl]);
+  }, []);
+  // The pairing last submitted from the form or put in it by a later link.
+  const formPairingRef = useRef("");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a pairing that settles later see that a link has since filled the form with another one
+  useEffect(() => {
+    if (linkNonce === undefined || routePairingUrl === "") return;
+    const pairing = parsePairingUrl(routePairingUrl);
+    formPairingRef.current = buildPairingUrl(pairing.host, pairing.code);
+  }, [linkNonce, routePairingUrl]);
   const [scannerLocked, setScannerLocked] = useState(false);
   const addsRoute = routeFor !== undefined && linked === null;
   const showSignIn = !addsRoute && (account === "signed-out" || account === "loading");
@@ -230,9 +232,11 @@ function PairingForm({
     setSubmitError(null);
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
+    formPairingRef.current = pairingUrl;
     const outcome = await onConnectPress(pairingUrl, routeFor);
-    if (openLinkRef.current === null) return;
+    if (!mountedRef.current) return;
     setIsSubmitting(false);
+    if (formPairingRef.current !== pairingUrl) return;
     setSubmitError(outcome.error);
     if (!navigation.isFocused()) return;
     void Haptics.notificationAsync(
@@ -240,9 +244,7 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
-    // A link without a pairing URL leaves the form as it was, so it does not take it over.
-    const tookOver = openLinkRef.current !== "" && openLinkRef.current !== routePairingUrl;
-    if (outcome.ok && !tookOver) {
+    if (outcome.ok) {
       // Replacing with Home would nest it inside any sheet below; return to the opener.
       if (!navigation.canGoBack()) {
         navigation.dispatch(StackActions.replace("Home"));
