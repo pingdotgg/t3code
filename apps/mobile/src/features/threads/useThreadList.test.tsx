@@ -4,8 +4,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { OlderSettledShelfEnvironment } from "@t3tools/client-runtime/state/threads";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
@@ -291,7 +293,17 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
     new Map(hostIds.map((id, index) => [id, makeServerConfig(index + 1)])),
   );
   const connectedAtom = Atom.make<ReadonlyArray<EnvironmentId>>([]);
-  const environmentsAtom = createThreadListEnvironmentsAtom(configsAtom, connectedAtom);
+  const operateSessionAtom = Atom.make(
+    AsyncResult.success({
+      authenticated: true,
+      permissions: [AuthOrchestrationOperateScope],
+    } as unknown as AuthSessionState),
+  );
+  const environmentsAtom = createThreadListEnvironmentsAtom(
+    configsAtom,
+    connectedAtom,
+    () => operateSessionAtom,
+  );
 
   // Only the last two hosts hold pinned rows; the first ten hold only active rows.
   const threads = hostIds.flatMap((environmentId, hostIndex) =>

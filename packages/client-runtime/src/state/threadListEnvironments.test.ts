@@ -1,6 +1,13 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -39,7 +46,41 @@ function makeConfig(
   } as unknown as ServerConfig;
 }
 
+const makeSession = (scope: AuthEnvironmentScope) =>
+  AsyncResult.success({
+    authenticated: true,
+    permissions: [scope],
+  } as unknown as AuthSessionState);
+const operateSessionAtom = Atom.make(makeSession(AuthOrchestrationOperateScope));
+
 describe("createThreadListEnvironmentsAtom", () => {
+  it("reorders only connected hosts whose session may change threads", () => {
+    const hostId = EnvironmentId.make("host");
+    const sessionAtom = Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(AsyncResult.initial());
+    const environmentsAtom = createThreadListEnvironmentsAtom(
+      Atom.make<ReadonlyMap<EnvironmentId, ServerConfig>>(new Map([[hostId, makeConfig()]])),
+      Atom.make<ReadonlyArray<EnvironmentId>>([hostId]),
+      () => sessionAtom,
+    );
+    const registry = AtomRegistry.make();
+    registry.mount(environmentsAtom);
+    try {
+      const expectReorderable = (expected: boolean) => {
+        const environments = registry.get(environmentsAtom);
+        expect(environments.pinReorderEnvironmentIds.has(hostId)).toBe(expected);
+        expect(environments.activeReorderEnvironmentIds.has(hostId)).toBe(expected);
+        expect(environments.pinningEnvironmentIds.has(hostId)).toBe(true);
+      };
+      expectReorderable(false);
+      registry.set(sessionAtom, makeSession(AuthOrchestrationOperateScope));
+      expectReorderable(true);
+      registry.set(sessionAtom, makeSession(AuthOrchestrationReadScope));
+      expectReorderable(false);
+    } finally {
+      registry.dispose();
+    }
+  });
+
   it("keeps the 8 unaffected collections stable as 12 hosts connect one at a time", () => {
     const hostIds = Array.from({ length: 12 }, (_, index) =>
       EnvironmentId.make(`host-${String(index + 1).padStart(2, "0")}`),
@@ -64,7 +105,11 @@ describe("createThreadListEnvironmentsAtom", () => {
       new Map(hostIds.map((id, index) => [id, configFor(index)])),
     );
     const connectedAtom = Atom.make<ReadonlyArray<EnvironmentId>>([]);
-    const environmentsAtom = createThreadListEnvironmentsAtom(configsAtom, connectedAtom);
+    const environmentsAtom = createThreadListEnvironmentsAtom(
+      configsAtom,
+      connectedAtom,
+      () => operateSessionAtom,
+    );
     const registry = AtomRegistry.make();
     registry.mount(environmentsAtom);
     try {
@@ -143,7 +188,11 @@ describe("createThreadListEnvironmentsAtom", () => {
       ]),
     );
     const connectedAtom = Atom.make<ReadonlyArray<EnvironmentId>>([hostA]);
-    const environmentsAtom = createThreadListEnvironmentsAtom(configsAtom, connectedAtom);
+    const environmentsAtom = createThreadListEnvironmentsAtom(
+      configsAtom,
+      connectedAtom,
+      () => operateSessionAtom,
+    );
     const registry = AtomRegistry.make();
     registry.mount(environmentsAtom);
     try {

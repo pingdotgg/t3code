@@ -1,3 +1,8 @@
+import {
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
@@ -5,6 +10,7 @@ import {
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 export type ThreadListProvider = Pick<
@@ -26,7 +32,7 @@ function acpRegistryAgentIdFor(config: ServerConfig, provider: ServerProvider) {
 
 interface ListEnvironment {
   readonly config: ServerConfig;
-  readonly isConnected: boolean;
+  readonly isReorderable: boolean;
   readonly providers: ReadonlyArray<ThreadListProvider>;
   readonly machineKind: EnvironmentMachineKind;
   readonly threadAutoSettleOptOut: boolean;
@@ -87,11 +93,11 @@ function sameSet<T>(left: ReadonlySet<T>, right: ReadonlySet<T>) {
 
 function selectEnvironment(
   config: ServerConfig,
-  isConnected: boolean,
+  isReorderable: boolean,
   prior: ListEnvironment | undefined,
 ): ListEnvironment {
   if (prior !== undefined && prior.config === config) {
-    return prior.isConnected === isConnected ? prior : { ...prior, isConnected };
+    return prior.isReorderable === isReorderable ? prior : { ...prior, isReorderable };
   }
   const selectedProviders = config.providers.map((provider) => ({
     instanceId: provider.instanceId,
@@ -114,7 +120,7 @@ function selectEnvironment(
       : config.settings.snoozePresets;
   return {
     config,
-    isConnected,
+    isReorderable,
     providers,
     machineKind,
     threadAutoSettleOptOut,
@@ -151,14 +157,14 @@ function collectEnvironments(
   >();
   for (const [
     id,
-    { providers, machineKind, threadAutoSettleOptOut, isConnected, snoozePresets },
+    { providers, machineKind, threadAutoSettleOptOut, isReorderable, snoozePresets },
   ] of environments) {
     nextProvidersByEnvironmentId.set(id, providers);
     nextSnoozePresetsByEnvironmentId.set(id, snoozePresets);
     nextMachineByEnvironmentId.set(id, machineKind);
     nextLoadedEnvironmentIds.add(id);
     if (threadAutoSettleOptOut) nextAutoSettleOptOutEnvironmentIds.add(id);
-    if (isConnected) nextReorderableEnvironmentIds.add(id);
+    if (isReorderable) nextReorderableEnvironmentIds.add(id);
   }
   const providersByEnvironmentId =
     previous !== undefined &&
@@ -213,9 +219,21 @@ function collectEnvironments(
   };
 }
 
+function sessionCanOperate(result: AsyncResult.AsyncResult<AuthSessionState, unknown>) {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return (
+    result._tag !== "Failure" &&
+    session !== null &&
+    sessionGrantsScope(session, AuthOrchestrationOperateScope)
+  );
+}
+
 export function createThreadListEnvironmentsAtom(
   configsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>,
   connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>,
+  sessionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>,
 ) {
   let previous = new Map<EnvironmentId, ListEnvironment>();
   let result = collectEnvironments(previous);
@@ -226,12 +244,14 @@ export function createThreadListEnvironmentsAtom(
     let changed = configs.size !== previous.size;
     for (const [id, config] of configs) {
       const prior = previous.get(id);
-      const selected = selectEnvironment(config, connectedEnvironmentIds.has(id), prior);
+      const isReorderable =
+        connectedEnvironmentIds.has(id) && sessionCanOperate(get(sessionStateAtom(id)));
+      const selected = selectEnvironment(config, isReorderable, prior);
       const unchanged =
         prior !== undefined &&
         prior.providers === selected.providers &&
         prior.machineKind === selected.machineKind &&
-        prior.isConnected === selected.isConnected &&
+        prior.isReorderable === selected.isReorderable &&
         prior.snoozePresets === selected.snoozePresets &&
         prior.threadAutoSettleOptOut === selected.threadAutoSettleOptOut;
       next.set(id, selected);

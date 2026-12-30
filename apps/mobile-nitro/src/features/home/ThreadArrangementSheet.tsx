@@ -221,7 +221,6 @@ export function ThreadArrangementSheet() {
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
-  const canOperate = (id: EnvironmentId) => operateScopes.get(id)?.canOperate === true;
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
@@ -293,14 +292,12 @@ export function ThreadArrangementSheet() {
         allThreads: threads,
         section,
         reorderableEnvironmentIds: new Set(
-          [...reorderable].filter(
-            (id) => !holdingEnvironmentIds.has(id) && operateScopes.get(id)?.canOperate === true,
-          ),
+          [...reorderable].filter((id) => !holdingEnvironmentIds.has(id)),
         ),
       });
     };
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds, operateScopes]);
+  }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
 
   const rows = useMemo(() => {
     const result: Row[] = [];
@@ -521,7 +518,7 @@ export function ThreadArrangementSheet() {
               const canMoveUp = thread ? planner?.(item.key, "up") != null : false;
               const canMoveDown = thread ? planner?.(item.key, "down") != null : false;
               const menuItems: MenuEntry[] = [];
-              if (thread && canOperate(thread.environmentId)) {
+              if (thread && operateScopes.get(thread.environmentId)?.canOperate) {
                 if (canMoveUp) {
                   menuItems.push({
                     id: "up",
@@ -591,8 +588,7 @@ export function ThreadArrangementSheet() {
                 dropBusy ||
                 pendingOrder !== null ||
                 (thread !== undefined &&
-                  (!canOperate(thread.environmentId) ||
-                    (item.section === "pinned" && thread.pinnedAt == null) ||
+                  ((item.section === "pinned" && thread.pinnedAt == null) ||
                     holdingEnvironmentIds.has(thread.environmentId) ||
                     (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
                       !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))));

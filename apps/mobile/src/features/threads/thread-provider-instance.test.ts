@@ -1,6 +1,8 @@
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -23,6 +25,13 @@ function makeConfig(
   } as unknown as ServerConfig;
 }
 
+const operateSessionAtom = Atom.make(
+  AsyncResult.success({
+    authenticated: true,
+    permissions: [AuthOrchestrationOperateScope],
+  } as unknown as AuthSessionState),
+);
+
 describe("thread list reorder availability", () => {
   it.each(["active", "pinned"] as const)(
     "updates %s moves on disconnect and reconnect without changing cached config",
@@ -37,7 +46,11 @@ describe("thread list reorder availability", () => {
         ]),
       );
       const connected = Atom.make<ReadonlyArray<EnvironmentId>>([onlineId, offlineId]);
-      const environments = createThreadListEnvironmentsAtom(configs, connected);
+      const environments = createThreadListEnvironmentsAtom(
+        configs,
+        connected,
+        () => operateSessionAtom,
+      );
       const registry = AtomRegistry.make();
       registry.mount(environments);
       try {

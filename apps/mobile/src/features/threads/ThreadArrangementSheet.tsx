@@ -1,7 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -202,7 +201,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const configs = useAtomValue(environmentServerConfigsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissions = useAtomValue(threadRowPermissionsAtom);
-  const canOperate = (id: EnvironmentId) => rowPermissions.get(id)?.canOperateThread === true;
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
@@ -256,8 +254,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
   const planners = useMemo(() => {
-    const writable = (ids: ReadonlySet<EnvironmentId>) =>
-      new Set([...ids].filter((id) => rowPermissions.get(id)?.canOperateThread === true));
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
         ordered: section === "pinned" ? sections.arrangeablePinned : sections.active,
@@ -265,13 +261,13 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         section,
         reorderableEnvironmentIds:
           section === "pinned"
-            ? writable(listEnvironments.pinReorderEnvironmentIds)
+            ? listEnvironments.pinReorderEnvironmentIds
             : activeAutoSorted
               ? new Set()
-              : writable(listEnvironments.activeReorderEnvironmentIds),
+              : listEnvironments.activeReorderEnvironmentIds,
       });
     return { pinned: planner("pinned"), active: planner("active") };
-  }, [sections, threads, listEnvironments, activeAutoSorted, rowPermissions]);
+  }, [sections, threads, listEnvironments, activeAutoSorted]);
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
@@ -539,7 +535,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                           name: "pinned" | "active" | "settled";
                           label: string;
                         }>((section) => {
-                          if (!canOperate(thread.environmentId)) return [];
+                          if (!rowPermissions.get(thread.environmentId)?.canOperateThread)
+                            return [];
                           if (section === item.section) return [];
                           const label = threadDragAction(item.section, section, m);
                           if (!label) return [];
@@ -591,7 +588,6 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 dropBusy ||
                                 pendingOrder !== null ||
                                 holdingRows ||
-                                !canOperate(thread.environmentId) ||
                                 (item.section === "pinned" && thread.pinnedAt == null) ||
                                 (!listEnvironments.pinReorderEnvironmentIds.has(
                                   thread.environmentId,

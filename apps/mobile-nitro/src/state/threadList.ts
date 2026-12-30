@@ -88,6 +88,7 @@ export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
   connectedEnvironmentIdsAtom,
+  environmentSession.sessionStateAtom,
 );
 
 export const workspaceConnections = createWorkspaceConnectionAtoms({
