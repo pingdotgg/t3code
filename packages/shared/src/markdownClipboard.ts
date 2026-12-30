@@ -433,28 +433,22 @@ function matchPastedSegments(
     const seg = segments[s]!;
     const remainingExtra = totalPlain - p - (totalHtml - htmlOffset[s]!);
     if (remainingExtra < 0) return [];
-    let skipP: number | null = null;
-    let horizontalSpaceAfter = false;
-    if (seg.canSkipMarker && remainingExtra > 0 && p < totalPlain) {
+    const keepOk = matchesAt(seg.chars, p);
+    if (seg.canSkipMarker && remainingExtra > 0) {
       LIST_MARKER.lastIndex = plainPositions[p]!;
       const marker = LIST_MARKER.exec(plain);
       if (marker && marker[0].length <= remainingExtra) {
-        const after = plain[LIST_MARKER.lastIndex];
-        horizontalSpaceAfter = after !== "\n" && after !== "\r";
         const candidate = p + marker[0].length;
-        if (matchesAt(seg.chars, candidate)) skipP = candidate;
+        if (matchesAt(seg.chars, candidate)) {
+          if (!keepOk) return [candidate];
+          const horizontalSpaceAfter = !/[\r\n]/.test(
+            plain.slice(LIST_MARKER.lastIndex, plainPositions[candidate]!),
+          );
+          return horizontalSpaceAfter ? [candidate, p] : [p, candidate];
+        }
       }
     }
-    const keepOk = matchesAt(seg.chars, p);
-    const candidates: number[] = [];
-    if (horizontalSpaceAfter) {
-      if (skipP !== null) candidates.push(skipP);
-      if (keepOk) candidates.push(p);
-    } else {
-      if (keepOk) candidates.push(p);
-      if (skipP !== null) candidates.push(skipP);
-    }
-    return candidates;
+    return keepOk ? [p] : [];
   };
 
   const stride = totalExtra + 1;

@@ -144,6 +144,18 @@ describe("restoring pasted Markdown links", () => {
       expected: "[-](https://example.com/dash)\n- [Docs](https://example.com/docs)",
     },
     {
+      case: "links when a dash item without a marker has trailing space before a bulleted item",
+      plain: "- \n- Docs",
+      html: '<ul><li><a href="https://example.com/dash">-</a> </li><li><a href="https://example.com/docs">Docs</a></li></ul>',
+      expected: "[-](https://example.com/dash) \n- [Docs](https://example.com/docs)",
+    },
+    {
+      case: "links when a numbered item without a marker has trailing space before the next item",
+      plain: "1. \n1. Docs",
+      html: '<ol><li><a href="https://example.com/one">1.</a> </li><li><a href="https://example.com/docs">Docs</a></li></ol>',
+      expected: "[1.](https://example.com/one) \n1. [Docs](https://example.com/docs)",
+    },
+    {
       case: "links beside SVG metadata and icon-only anchors",
       plain: "Read the docs",
       html: '<p>Read the <a href="https://example.com/icon"><svg><title>Edit</title></svg></a><a href="https://example.com/docs">docs<svg><title>External link</title><desc>Opens in new tab</desc><metadata>rdf</metadata><path d="M0 0"/></svg></a></p>',
