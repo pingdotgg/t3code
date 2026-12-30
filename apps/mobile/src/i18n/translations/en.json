@@ -5375,6 +5375,8 @@
   "53207498f814efe0": "Mixed · Set off",
   "fd569def3acc6750": "Mixed · Set on",
   "8068c7a69e78a089": "Dismiss message",
+  "9f0ccef22ee3b818": "Could not add template",
+  "be6c523bc0d50e82": "This template would make the message too long to send. Shorten the draft.",
   "95e2dbc011342486": ["Decrease ", ["label"]],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": ["Increase ", ["label"]],

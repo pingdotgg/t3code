@@ -5857,6 +5857,8 @@
   "53207498f814efe0": "Mixto · Desactivar",
   "fd569def3acc6750": "Mixto · Activar",
   "8068c7a69e78a089": "Descartar mensaje",
+  "9f0ccef22ee3b818": "No se pudo añadir la plantilla",
+  "be6c523bc0d50e82": "Con esta plantilla el mensaje sería demasiado largo para enviarlo. Acorta el borrador.",
   "95e2dbc011342486": ["Reducir ", ["label"]],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],

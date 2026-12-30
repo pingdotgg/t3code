@@ -5821,6 +5821,8 @@
   "53207498f814efe0": "Misto · Desativar",
   "fd569def3acc6750": "Misto · Ativar",
   "8068c7a69e78a089": "Dispensar mensagem",
+  "9f0ccef22ee3b818": "Não foi possível adicionar o modelo",
+  "be6c523bc0d50e82": "Com este modelo, a mensagem ficaria longa demais para enviar. Encurte o rascunho.",
   "95e2dbc011342486": ["Diminuir ", ["label"]],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": ["Aumentar ", ["label"]],

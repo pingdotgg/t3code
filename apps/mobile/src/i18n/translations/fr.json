@@ -5885,6 +5885,8 @@
   "53207498f814efe0": "Mixte · Désactiver",
   "fd569def3acc6750": "Mixte · Activer",
   "8068c7a69e78a089": "Ignorer le message",
+  "9f0ccef22ee3b818": "Impossible d’ajouter le modèle",
+  "be6c523bc0d50e82": "Avec ce modèle, le message serait trop long pour être envoyé. Raccourcissez le brouillon.",
   "95e2dbc011342486": ["Diminuer ", ["label"]],
   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
   "878dfa56ffa95ed2": ["Augmenter ", ["label"]],

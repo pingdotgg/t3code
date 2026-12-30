@@ -5999,6 +5999,8 @@
   "53207498f814efe0": "Gemischt · Ausschalten",
   "fd569def3acc6750": "Gemischt · Einschalten",
   "8068c7a69e78a089": "Nachricht schließen",
+  "9f0ccef22ee3b818": "Vorlage konnte nicht hinzugefügt werden",
+  "be6c523bc0d50e82": "Mit dieser Vorlage wäre die Nachricht zu lang zum Senden. Kürze den Entwurf.",
   "95e2dbc011342486": [["label"], " verringern"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": [["label"], " erhöhen"],

@@ -892,7 +892,13 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     if (fenceMatch !== null) {
       const marker = fenceMatch[1]!;
       if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      else if (
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        line.slice(fenceMatch[0].length).trim() === ""
+      ) {
+        fence = null;
+      }
       continue;
     }
     if (fence !== null) continue;

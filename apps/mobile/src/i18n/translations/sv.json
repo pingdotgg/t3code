@@ -5627,6 +5627,8 @@
   "53207498f814efe0": "Blandat · Slå av",
   "fd569def3acc6750": "Blandat · Slå på",
   "8068c7a69e78a089": "Stäng meddelandet",
+  "9f0ccef22ee3b818": "Det gick inte att lägga till mallen",
+  "be6c523bc0d50e82": "Med den här mallen blir meddelandet för långt för att skicka. Korta ner utkastet.",
   "95e2dbc011342486": ["Minska ", ["label"]],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": ["Öka ", ["label"]],

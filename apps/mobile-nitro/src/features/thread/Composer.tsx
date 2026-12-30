@@ -667,6 +667,13 @@ export function appendComposerTemplate(
   const prompt = codexArtifactTemplatePromptToAppend(current, template);
   if (prompt !== null) {
     const next = `${current}${leadingBoundary(current, current.length)}${prompt}`;
+    if (!assistantCitationDraftWithinLimit(next)) {
+      void showAlert(
+        mNow(msg("Could not add template")),
+        mNow(msg("This template would make the message too long to send. Shorten the draft.")),
+      );
+      return;
+    }
     if (loader) loader.replace(next);
     else setComposerDraftText(draftKey, next);
   }
