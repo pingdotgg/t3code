@@ -19,7 +19,6 @@ import {
   activateWindowsForeground,
   isWindowsShellHostedForeground,
   loadWindowsForegroundApi,
-  type WindowsForegroundActivationRefusedCode,
 } from "./WindowsForeground.ts";
 import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThread.ts";
 
@@ -110,20 +109,6 @@ export class ElectronWindowOperationError extends Schema.TaggedError<ElectronWin
     const channel = this.channel === null ? "" : ` on channel ${JSON.stringify(this.channel)}`;
     return `Electron window operation ${JSON.stringify(this.operation)} failed${window}${channel} on ${this.platform}.`;
   }
-}
-
-const isElectronWindowOperationError = Schema.is(ElectronWindowOperationError);
-const WINDOWS_FOREGROUND_ACTIVATION_REFUSED_CODE: WindowsForegroundActivationRefusedCode =
-  "WINDOWS_FOREGROUND_ACTIVATION_REFUSED";
-
-export function isWindowsForegroundActivationRefusal(cause: unknown): boolean {
-  return (
-    isElectronWindowOperationError(cause) &&
-    cause.operation === "reveal-window" &&
-    cause.cause instanceof Error &&
-    "code" in cause.cause &&
-    cause.cause.code === WINDOWS_FOREGROUND_ACTIVATION_REFUSED_CODE
-  );
 }
 
 export class ElectronWindow extends Context.Service<
@@ -322,15 +307,8 @@ export const make = Effect.gen(function* () {
           const shellHostedForeground =
             captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
-          if (window.isDestroyed()) {
-            return;
-          }
-
           if (window.isMinimized()) {
             window.restore();
-            if (window.isDestroyed()) {
-              return;
-            }
           }
 
           if (captureReveal) {
@@ -339,9 +317,6 @@ export const make = Effect.gen(function* () {
 
           if (captureReveal || !window.isVisible()) {
             window.show();
-            if (window.isDestroyed()) {
-              return;
-            }
           }
 
           if (captureReveal) {
@@ -350,10 +325,6 @@ export const make = Effect.gen(function* () {
 
           if (platform === "darwin") {
             Electron.app.focus({ steal: true });
-          }
-
-          if (window.isDestroyed()) {
-            return;
           }
 
           window.focus();

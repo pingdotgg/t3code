@@ -38,7 +38,6 @@ const DesktopSshPromptPresentationOperation = Schema.Literals([
   "register-window-close-listener",
   "send-prompt-request",
   "check-window-after-send",
-  "reveal-window",
   "check-window-after-reveal",
   "remove-window-close-listener",
   "send-prompt-settled",
@@ -452,20 +451,8 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
             stage: "after-send",
           });
         }
-        yield* electronWindow.reveal(window.value).pipe(
-          Effect.catchDefect((cause) =>
-            ElectronWindow.isWindowsForegroundActivationRefusal(cause)
-              ? Effect.void
-              : Effect.fail(
-                  new DesktopSshPromptPresentationError({
-                    requestId,
-                    destination: input.destination,
-                    operation: "reveal-window",
-                    cause,
-                  }),
-                ),
-          ),
-        );
+        // Best effort: Windows may refuse foreground focus, and the prompt can still be answered.
+        yield* electronWindow.reveal(window.value).pipe(Effect.ignoreCause);
         const unavailableAfterReveal = yield* runPresentationOperation(
           "check-window-after-reveal",
           () => window.value.isDestroyed(),
