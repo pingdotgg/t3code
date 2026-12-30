@@ -291,6 +291,7 @@ describe("Antigravity usage limits", () => {
                       remaining_fraction: 0.9,
                       reset_time: "2026-12-02T20:37:12Z",
                     },
+                    { id: "3p-daily", name: "Daily", window: "daily", remaining_fraction: 1 },
                   ],
                 },
                 USAGE_OUTPUT.command.data.groups[0],
@@ -307,6 +308,7 @@ describe("Antigravity usage limits", () => {
           ["gemini-weekly", "Weekly"],
           ["3p-5h", "Claude and GPT session"],
           ["3p-weekly", "Claude and GPT weekly"],
+          ["3p-daily", "Claude and GPT Daily"],
         ]);
       }).pipe(Effect.scoped),
     );

@@ -137,7 +137,7 @@ function antigravityUsageOutputToLimits(
           : undefined;
       // Accounts without pooled quota, such as Pay-as-you-go, get a full per-model bucket with
       // no window or reset for every model. Those rows measure nothing.
-      if (!window && !resetsAt && fraction >= 1) {
+      if (!bucket.window && !resetsAt && fraction >= 1) {
         skipped = true;
         continue;
       }
