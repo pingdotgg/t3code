@@ -804,7 +804,7 @@ const make = Effect.gen(function* () {
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
             projectId: input.projectId,
-            threadProviderInstanceId: input.modelSelection.instanceId,
+            threadModelSelection: input.modelSelection,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },

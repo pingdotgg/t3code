@@ -1,12 +1,17 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -87,7 +92,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
-    naming?: Pick<BranchNameGenerationInput, "threadProviderInstanceId" | "responseTimeout">,
+    naming?: Pick<BranchNameGenerationInput, "threadModelSelection" | "responseTimeout">,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -104,10 +109,17 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const sources =
-      operation === "generateThreadTitle" || operation === "generateBranchName"
-        ? yield* currentUsageSources
-        : [];
+    const sources = naming ? yield* currentUsageSources : [];
+    const spentHub = (choice: ModelSelection) =>
+      UsageLimitSources.hubPoolExhausted(
+        snapshots.find((provider) => provider.instanceId === choice.instanceId),
+        sources,
+        choice.model,
+        now,
+      );
+    if (naming?.threadModelSelection && spentHub(naming.threadModelSelection)) {
+      naming = { responseTimeout: naming.responseTimeout };
+    }
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
@@ -115,29 +127,67 @@ export const make = Effect.gen(function* () {
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
         (selected !== undefined && !investigates(selected.instanceId)));
-    const spentHub = UsageLimitSources.hubPoolExhausted(selected, sources, selection.model, now);
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
       cannotInvestigate ||
       selectedDisabled ||
-      spentHub ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
           selected.models.find((model) => model.slug === selection.model)
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
+    const settingsForFallback = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const eligible = (provider: ServerProvider | undefined, model: string, at: number) =>
+      provider?.enabled === true &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.status !== "error" &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+        false &&
+      !exhaustedUsageWindow(provider, at, model);
+
+    const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
+      const target = naming?.threadModelSelection;
+      if (!target || target.instanceId === selection.instanceId) return yield* failure;
+      const remaining =
+        Duration.toMillis(Duration.fromInputUnsafe(naming?.responseTimeout ?? "45 seconds")) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - now);
+      if (remaining <= 0) return yield* failure;
+      // The model slug can select an upstream account within the thread's provider.
+      const backup = Effect.gen(function* () {
+        const settings = yield* settingsForFallback;
+        if (!resolveProjectProviderInstanceEnabled(settings, projectId ?? null, target.instanceId))
+          return yield* failure;
+        const instance = yield* registry.getInstance(target.instanceId);
+        if (!instance) return yield* failure;
+        const provider = yield* instance.snapshot.getSnapshot;
+        if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+          return yield* failure;
+        return yield* invoke(instance.textGeneration, {
+          instanceId: target.instanceId,
+          model: target.model,
+        });
+      });
+      return yield* installationGate.execute(target.instanceId, backup).pipe(
+        Effect.timeout(remaining),
+        Effect.mapError(() => failure),
       );
+    });
+
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      const settings = yield* settingsForFallback;
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -146,19 +196,9 @@ export const make = Effect.gen(function* () {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              (!spentHub || instanceId === naming?.threadProviderInstanceId) &&
-              provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model) &&
-              !UsageLimitSources.hubPoolExhausted(provider, sources, model, now)
+              eligible(provider, model, now)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
@@ -166,11 +206,13 @@ export const make = Effect.gen(function* () {
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
-    if (spentHub && selection.instanceId === rejectedId) {
-      return yield* new TextGenerationError({
-        operation,
-        detail: "The naming provider has reached its usage limit.",
-      });
+    if (naming && spentHub(selection)) {
+      return yield* tryThreadModel(
+        new TextGenerationError({
+          operation,
+          detail: "The naming provider has reached its usage limit.",
+        }),
+      );
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({

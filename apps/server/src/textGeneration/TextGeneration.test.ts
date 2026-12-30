@@ -120,6 +120,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
+    const threadModelSelection = { instanceId: fallback, model: "work/naming-model" };
     const threadDefault = {
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
@@ -276,7 +277,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      threadProviderInstanceId: fallback,
+      threadModelSelection,
       cwd: "/tmp",
       message: "hello",
       linkedContext: "",
@@ -296,7 +297,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     if (primaryState === "exhausted hub") {
       hubUsedPercent = 35;
       yield* generate;
-      expect(calls).toEqual([threadDefault, selection]);
+      expect(calls).toEqual([threadModelSelection, selection]);
       return;
     }
     expect(calls).toEqual([
