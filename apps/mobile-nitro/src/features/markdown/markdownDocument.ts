@@ -1,3 +1,4 @@
+import { appLinkIcon } from "@t3tools/client-runtime/app-links";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
@@ -28,8 +29,8 @@ const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
 
 /**
  * One entry of the native view's `linksJson`. `icon` is a path in the module's bundled `icons`
- * folder. With a `pill` the link is one unbreakable box showing `label`; without, it keeps its
- * own text behind the icon and wraps.
+ * folder or a signed host icon URL. With a `pill` the link is one unbreakable box showing
+ * `label`. Without one, it keeps its own text behind the icon and wraps.
  */
 export interface MarkdownLinkEntry {
   readonly url: string;
@@ -39,6 +40,7 @@ export interface MarkdownLinkEntry {
   readonly fontFamily?: string;
   readonly icon?: string;
   readonly iconTint?: string;
+  readonly appLink?: true;
   readonly pill?: {
     readonly label: string;
     readonly radius: number;
@@ -285,12 +287,23 @@ export const markdownLinkUrls = cached(linkUrls);
 const MAX_CACHED_LINK_ENTRIES = 2048;
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
+export function markdownAppLink(url: string, color: string, icon?: string): MarkdownLinkEntry {
+  return {
+    url,
+    color,
+    appLink: true,
+    icon: icon ?? "context-chip-icons/app-window.png",
+    ...(icon ? {} : { iconTint: color }),
+  };
+}
+
 /** One `linksJson` entry, or "" when `url` is not a file link. */
 function fileLinkEntryJson(url: string, fileColor: string): string {
   const href = normalizeMarkdownLinkDestination(url);
   const target =
     SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href) ? null : parseMarkdownFileLink(href);
   if (target === null) return "";
+  if (appLinkIcon(target.path)) return JSON.stringify(markdownAppLink(url, fileColor));
   const entry: MarkdownLinkEntry = {
     url,
     color: fileColor,
