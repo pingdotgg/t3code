@@ -51,6 +51,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -803,6 +804,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const MODEL_DISCOVERY_WINDOW_MS = 20_000;
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
@@ -1033,6 +1035,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
+    const listedModels = new Map<string, ReadonlySet<string>>();
+    // Until then a folder may still list only startup models; later, a missing model is really missing.
+    const discoveryEnds = new Map<string, number>();
     const runModelRefresh = Effect.fnUntraced(function* (
       key: string,
       directory: string,
@@ -1057,6 +1062,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               contextWindows.set(key, windows);
               modelVariants.set(key, variants);
+              listedModels.set(key, new Set(variants.keys()));
             }),
           ),
           Effect.ignore({ log: true }),
@@ -1069,9 +1075,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
     const startModelRefresh = (directory: string, markStaleIfInFlight = false) =>
-      Effect.suspend(() => {
+      Effect.clockWith((clock) => {
         const key = directoryKey(directory);
         if (!modelDirectories.has(key)) modelDirectories.set(key, directory);
+        if (!discoveryEnds.has(key)) {
+          discoveryEnds.set(key, clock.currentTimeMillisUnsafe() + MODEL_DISCOVERY_WINDOW_MS);
+        }
         const inFlight = modelRefreshes.get(key);
         if (inFlight !== undefined) {
           if (markStaleIfInFlight) modelStale.add(key);
@@ -1099,6 +1108,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ? Effect.void
         : readModels(directory);
     };
+    // OpenCode fails a prompt whose model it has not discovered yet, and no event marks the end of
+    // discovery, so only the model being listed proves the prompt can run.
+    const awaitListedModel = Effect.fnUntraced(function* (
+      directory: string,
+      model: string,
+      abandoned: () => boolean,
+    ) {
+      const key = directoryKey(directory);
+      const ready = () => abandoned() || listedModels.get(key)?.has(model) === true;
+      if (ready()) return;
+      yield* readModels(directory);
+      const remaining = (discoveryEnds.get(key) ?? 0) - (yield* Clock.currentTimeMillis);
+      if (ready() || remaining <= 0) return;
+      // A model.updated refresh may have listed it meanwhile.
+      yield* Effect.suspend(() => (ready() ? Effect.void : readModels(directory))).pipe(
+        Effect.delay("250 millis"),
+        Effect.repeat({ until: ready }),
+        Effect.timeoutOption(remaining),
+      );
+    });
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
     const childOwners = new Map<string, ThreadState>();
@@ -5249,6 +5278,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ));
       connection = next;
       client = next.client;
+      if (serverExited) {
+        // The new process discovers its models again.
+        listedModels.clear();
+        discoveryEnds.clear();
+      }
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -6488,11 +6522,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* readGoal(state).pipe(cutOff);
         return yield* finishControl;
       }
+      const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
+      yield* awaitListedModel(
+        location.directory,
+        turnInput.modelSelection.model,
+        () => state.active !== turn || turn.interrupted,
+      );
       if (bare && text === "/compact") {
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid, cutOff);
       }
-      const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
