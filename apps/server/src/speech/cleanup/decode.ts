@@ -277,41 +277,43 @@ function render(
     const nextCore = next === undefined ? undefined : items[next]!.core;
     const right = next ?? actions.length;
     const seam = right > i + 1;
-    const features = new Float32Array(131);
-    features.set(Array.from(logits[i]!.left), 0);
-    if (next !== undefined) features.set(Array.from(logits[next]!.right), 64);
-    features[128] = seam ? 1 : 0;
-    features[129] =
-      atom.core.endsWith(",") ||
-      containsAny(atom.trailingSep, DASHES) ||
-      atom.trailingSep.includes("--")
+    const hasRawPunct = rawPunct(atom.core, atom.trailingSep);
+    const locked = surfaceLocked(core) || run.some((a) => surfaceLocked(a.core));
+    let punct = 0;
+    if (!locked && (seam || (punctuated ? hasRawPunct : !hasRawPunct))) {
+      const features = new Float32Array(131);
+      features.set(logits[i]!.left, 0);
+      if (next !== undefined) features.set(logits[next]!.right, 64);
+      features[128] = seam ? 1 : 0;
+      features[129] =
+        atom.core.endsWith(",") ||
+        containsAny(atom.trailingSep, DASHES) ||
+        atom.trailingSep.includes("--")
+          ? 1
+          : 0;
+      features[130] = items
+        .slice(i + 1, right)
+        .some((a) => endsWithAny(trimEndChars(a.core, QUOTE_CLOSERS), ".?!"))
         ? 1
         : 0;
-    features[130] = items
-      .slice(i + 1, right)
-      .some((a) => endsWithAny(trimEndChars(a.core, QUOTE_CLOSERS), ".?!"))
-      ? 1
-      : 0;
-    const hasRawPunct = rawPunct(atom.core, atom.trailingSep);
-    const scores = pair.weight.map((row, edit) => {
-      let sum = -0;
-      for (let k = 0; k < 131; k += 1) sum = Math.fround(sum + Math.fround(row[k]! * features[k]!));
-      const allowed =
-        edit === 0 ||
-        (punctuated
-          ? (seam || hasRawPunct) && edit >= 1 && edit <= 4
-          : seam || (!hasRawPunct && edit >= 2 && edit <= 4));
-      return allowed && !(next === undefined && (edit === 7 || edit === 8))
-        ? Math.fround(pair.bias[edit]! + sum)
-        : Number.NEGATIVE_INFINITY;
-    });
-    const locked = surfaceLocked(core) || run.some((a) => surfaceLocked(a.core));
-    let punct = locked
-      ? 0
-      : winner(
-          scores,
-          punctuated && !seam ? decode.minNonseamPunctEditProb : decode.minPunctEditProb,
-        );
+      const scores = pair.weight.map((row, edit) => {
+        const allowed =
+          edit === 0 ||
+          (punctuated
+            ? (seam || hasRawPunct) && edit >= 1 && edit <= 4
+            : seam || (!hasRawPunct && edit >= 2 && edit <= 4));
+        if (!allowed || (next === undefined && (edit === 7 || edit === 8)))
+          return Number.NEGATIVE_INFINITY;
+        let sum = -0;
+        for (let k = 0; k < 131; k += 1)
+          sum = Math.fround(sum + Math.fround(row[k]! * features[k]!));
+        return Math.fround(pair.bias[edit]! + sum);
+      });
+      punct = winner(
+        scores,
+        punctuated && !seam ? decode.minNonseamPunctEditProb : decode.minPunctEditProb,
+      );
+    }
     if (
       !seam &&
       !hasRawPunct &&

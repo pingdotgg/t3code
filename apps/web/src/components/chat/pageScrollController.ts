@@ -32,8 +32,8 @@ function canScrollInDirection(
 
 export function getTimelinePageScrollKey({
   altKey,
-  caretAtBoundary,
   clientHeight,
+  composerEmpty,
   ctrlKey,
   defaultPrevented,
   isComposing,
@@ -45,8 +45,8 @@ export function getTimelinePageScrollKey({
   shiftKey,
 }: {
   altKey: boolean;
-  caretAtBoundary: boolean;
   clientHeight: number;
+  composerEmpty: boolean;
   ctrlKey: boolean;
   defaultPrevented: boolean;
   isComposing: boolean;
@@ -72,7 +72,7 @@ export function getTimelinePageScrollKey({
     return null;
   }
 
-  if ((key === "Home" || key === "End") && !caretAtBoundary) return null;
+  if ((key === "Home" || key === "End") && !composerEmpty) return null;
   return canScrollInDirection({ clientHeight, scrollHeight, scrollTop }, key) ? null : key;
 }
 

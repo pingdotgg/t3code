@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 
 import {
   tokenCount,
@@ -116,7 +116,7 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
     for (const [model, raw] of Object.entries(modelUsage as Record<string, unknown>)) {
       if (model.length === 0) continue;
       const totals = readGrokUsageTotals(raw);
-      if (totals === null) continue;
+      if (totals === null || totalTokens(grokTotalsToUsage(totals)) === 0) continue;
       modelEntries.push({ model, totals });
     }
   }
@@ -144,7 +144,6 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   let untickedTokenDenominator = 0;
   for (const entry of modelEntries) {
     const tokens = totalTokens(grokTotalsToUsage(entry.totals));
-    if (tokens === 0) continue;
     if (entry.totals.costUsdTicks !== null) {
       usedTickedCostUsd += grokCostTicksToUsd(entry.totals.costUsdTicks) ?? 0;
     } else {
@@ -157,7 +156,6 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   const results: UsageRecord[] = [];
   for (const entry of modelEntries) {
     const totals = grokTotalsToUsage(entry.totals);
-    if (totalTokens(totals) === 0) continue;
 
     let reportedCostUsd = grokCostTicksToUsd(entry.totals.costUsdTicks);
     if (reportedCostUsd === null && remainingCostUsd !== null && untickedTokenDenominator > 0) {

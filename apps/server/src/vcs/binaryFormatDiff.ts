@@ -1,4 +1,4 @@
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
 import { filePreviewKind, type FilePreviewKind } from "@t3tools/shared/filePreview";
 
 const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([
@@ -19,9 +19,9 @@ const BINARY_FILE_KINDS: ReadonlySet<FilePreviewKind> = new Set([
 ]);
 
 // Git counts a file as binary only when its first 8 KB hold a NUL byte, so a PDF or image with a
-// text-looking header would get a line count. SVG is the one text image format.
+// text-looking header would get a line count. .svg is XML; .db is shared with plain-text formats.
 export function isBinaryFormat(path: string): boolean {
-  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.svg$/i.test(path);
+  return BINARY_FILE_KINDS.has(filePreviewKind({ name: path })) && !/\.(?:svg|db)$/i.test(path);
 }
 
 const patchPathToken = (line: string) => (line.endsWith("\t") ? line.slice(0, -1) : line);
@@ -43,8 +43,11 @@ export function collapseBinaryFormatPatches(output: string): string {
       skipping = false;
     } else if (skipping) {
       continue;
-    } else if (inHeader && /^(?:index .*|(?:new|deleted) file mode) 120000$/.test(line)) {
-      // A symlink's hunk is its target path, even when the link is named like an image.
+    } else if (
+      inHeader &&
+      /^(?:index .*|(?:new|deleted) file mode) (?:120000|160000)$/.test(line)
+    ) {
+      // A symlink's target path or a gitlink's commit ID is text even for image-like names.
       inHeader = false;
     } else if (line.startsWith("@@")) {
       inHeader = false;

@@ -1,5 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
-import { AuthSourceControlWriteScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -61,8 +62,8 @@ function setup() {
   onCancel.mockReset();
 }
 
-async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
-  return render(
+function editor(options?: { value?: string; allowEmpty?: boolean }) {
+  return (
     <PullRequestMarkdownEditor
       value={options?.value ?? "Original description"}
       cwd="/repo"
@@ -77,9 +78,11 @@ async function openEditor(options?: { value?: string; allowEmpty?: boolean }) {
       allowEmpty={options?.allowEmpty ?? false}
       onSave={onSave}
       onCancel={onCancel}
-    />,
+    />
   );
 }
+
+const openEditor = async (options?: Parameters<typeof editor>[0]) => render(editor(options));
 
 function button(screen: Screen, label: string) {
   const match = [...screen.container.querySelectorAll("button")].find(
@@ -116,7 +119,20 @@ it("keeps an edited draft through revocation and saves it after access returns w
   expect(onSave).toHaveBeenCalledExactlyOnceWith("Keep these unsaved edits");
 });
 
-it("completes @mentions and !references on Enter, and Escape closes the list until the next keystroke", async () => {
+it("follows a refreshed value until something is typed, then keeps the draft", async () => {
+  setup();
+  permissions.allowed.add(secondary);
+  await using screen = await openEditor({ value: "First" });
+  const textarea = screen.container.querySelector("textarea")!;
+  await screen.rerender(editor({ value: "Second" }));
+  expect(textarea.value).toBe("Second");
+
+  await userEvent.type(textarea, " and mine");
+  await screen.rerender(editor({ value: "Third" }));
+  expect(textarea.value).toBe("Second and mine");
+});
+
+it("completes @mentions, also in parentheses, and !references on Enter, and Escape closes the list until the next keystroke", async () => {
   setup();
   permissions.allowed.add(secondary);
   await using screen = await openEditor({ value: "" });
@@ -139,6 +155,15 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
+
+  await userEvent.type(textarea, "()");
+  await userEvent.keyboard("{ArrowLeft}");
+  await userEvent.type(textarea, "@th");
+  await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  expect(textarea.value).toBe("Thanks @julius and @t fixes !12 (@theo)");
+  expect(textarea.selectionStart).toBe(textarea.value.length - 1);
+  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();
 });

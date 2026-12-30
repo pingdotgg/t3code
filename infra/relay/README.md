@@ -82,6 +82,10 @@ Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK
 (with Alchemy stage env configured) to run a full Alchemy deploy → verify → destroy cycle
 (`NO_DESTROY=1` keeps the stage for debugging).
 
+Use your own user, never the one the deploy workflow uses: a tunnel your run leaves behind counts
+against that user's limit and can block deploys. Local runs all link the same environment, so run one
+at a time per user and stage.
+
 Before considering a change complete, run the repository-wide checks from the root:
 
 ```sh
@@ -107,6 +111,11 @@ file from the relay directory. Runtime secrets include Clerk, APNs, and optional
 `APNS_ENABLED=false` for an Android-only development deployment without Apple credentials. Production adopts
 the configured API and tunnel DNS zones as retained Cloudflare resources. Personal stages reference
 the production-owned zones.
+
+Secrets in the stack's Alchemy state are sealed with the KMS key from
+[`infra/state-key`](../state-key/README.md), so deploying or reading them needs AWS credentials
+allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
+environment's `ALCHEMY_STATE_ROLE_ARN` variable.
 
 The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
 stable and nightly clients. Every other stage references that database and provisions an isolated
@@ -159,6 +168,8 @@ The repository must define these Actions secrets shared by relay deployments:
 
 The `production` GitHub environment must define these Actions variables:
 
+- `ALCHEMY_STATE_ROLE_ARN`, the `production` role from `infra/state-key` (also set on
+  `relay-staging`, `relay-preview` and `relay-preview-cleanup` with their own roles)
 - `RELAY_API_ZONE_NAME`
 - `RELAY_TUNNEL_ZONE_NAME`
 - `RELAY_DOMAIN` if overriding the derived production relay domain

@@ -41,6 +41,21 @@ function text(value: unknown): string {
 // OpenCode provider IDs whose bare model IDs LiteLLM prices under its own prefix.
 const LITELLM_PREFIXES = new Map([["opencode-go", "opencode_go"]]);
 const OPENCODE_GATEWAYS = new Set(["opencode", "opencode-go"]);
+// Free gateway models whose IDs lack the usual `-free` suffix.
+const FREE_GATEWAY_MODELS = new Set(["opencode/big-pickle", "opencode-go/beam-contributor"]);
+// LiteLLM lists NVIDIA's vendor-namespaced IDs (z-ai/glm-5.3-flash) unpriced, so they take the
+// model maker's own rate; bare names are ambiguous across resellers.
+const NVIDIA_MAKER_PREFIXES = new Map([
+  ["minimaxai", "minimax"],
+  ["moonshotai", "moonshot"],
+  ["z-ai", "zai"],
+]);
+
+function nvidiaRateModel(model: string): string | undefined {
+  const slash = model.indexOf("/");
+  const maker = NVIDIA_MAKER_PREFIXES.get(model.slice(0, slash));
+  return slash === -1 || maker === undefined ? undefined : `${maker}${model.slice(slash)}`;
+}
 
 function parseOpenCodeMessage(
   source: string,
@@ -73,24 +88,30 @@ function parseOpenCodeMessage(
     outputTokens: tokens(usage.output) + reasoningTokens,
     reasoningTokens,
   };
-  if (totalTokens(totals) === 0) return null;
   const id = fallback.id || text(message.id);
   const cost = message.cost;
+  const paid = typeof cost === "number" && Number.isFinite(cost) && cost > 0;
+  if (totalTokens(totals) === 0 && !paid) return null;
   const prefix = LITELLM_PREFIXES.get(providerId);
-  const free = OPENCODE_GATEWAYS.has(providerId) && model.endsWith("-free");
+  const rateModel =
+    prefix !== undefined && !model.includes("/")
+      ? `${prefix}/${model}`
+      : providerId === "nvidia"
+        ? nvidiaRateModel(model)
+        : undefined;
+  const free =
+    OPENCODE_GATEWAYS.has(providerId) &&
+    (model.endsWith("-free") || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
   return {
     provider: "opencode",
     timestampMs,
     model,
-    ...(prefix !== undefined && !model.includes("/") ? { rateModel: `${prefix}/${model}` } : {}),
+    ...(rateModel ? { rateModel } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
     // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
     // gateways' free models report zero; shared pricing estimates every other zero.
-    reportedCostUsd:
-      typeof cost === "number" && Number.isFinite(cost) && (cost > 0 || (free && cost === 0))
-        ? cost
-        : null,
+    reportedCostUsd: paid || (free && cost === 0) ? cost : null,
     speed: "standard",
     dedupeKey: id ? `opencode:${id}` : null,
   };
@@ -108,7 +129,22 @@ interface CachedRow {
   readonly size: unknown;
   readonly created: unknown;
   readonly record: UsageRecord | null;
+  // An OpenCode 1 reply older than its own session: a fork copied it from another session.
+  readonly forkCopy: boolean;
 }
+
+// What an OpenCode 1 fork keeps of a reply it copies under a new id.
+const copiedUsageKey = (record: UsageRecord) =>
+  [
+    record.timestampMs,
+    record.model,
+    record.totals.uncachedInputTokens,
+    record.totals.cachedInputTokens,
+    record.totals.cacheCreationTokens,
+    record.totals.outputTokens,
+    record.totals.reasoningTokens,
+    record.reportedCostUsd,
+  ].join("\0");
 
 interface CachedDatabaseSnapshot {
   readonly fullStamp: string;
@@ -126,7 +162,9 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_CACHE_VERSION = 5 as const;
+// Version 4 counted OpenCode 1 fork copies. Its snapshots stay usable unless one repeats a reply.
+const OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES = 4 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
@@ -223,8 +261,9 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
     readonly databases?: unknown;
   };
   const strings = root.strings;
+  const beforeForkCopies = root.version === OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES;
   if (
-    root.version !== OPENCODE_CACHE_VERSION ||
+    (root.version !== OPENCODE_CACHE_VERSION && !beforeForkCopies) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -241,6 +280,7 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
       continue;
     }
     const records: UsageRecord[] = [];
+    const usageKeys = new Set<string>();
     let valid = true;
     for (const row of entry.r) {
       if (!Array.isArray(row) || row.length !== 11) {
@@ -296,6 +336,14 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
         speed: "standard",
         dedupeKey,
       });
+      if (beforeForkCopies) {
+        const key = copiedUsageKey(records.at(-1)!);
+        if (usageKeys.has(key)) {
+          valid = false;
+          break;
+        }
+        usageKeys.add(key);
+      }
     }
     if (!valid) continue;
     snapshots.set(dbPath, {
@@ -322,6 +370,13 @@ const loadDiskCacheForStateDir = Effect.fn("openCodeUsageReader.loadDiskCache")(
   );
   for (const [dbPath, snapshot] of decodeOpenCodeCache(document)) {
     if (!dbSnapshotCache.has(dbPath)) dbSnapshotCache.set(dbPath, snapshot);
+  }
+  // Save the checked snapshots under the current version so the check runs once.
+  if (
+    (document as { readonly version?: unknown } | null)?.version ===
+    OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES
+  ) {
+    yield* schedulePersistForStateDir(stateDir);
   }
 });
 
@@ -497,10 +552,12 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       const sql = yield* SqlClient.SqlClient;
       // Fail promptly on live-writer locks instead of stalling the server.
       yield* sql.unsafe("PRAGMA busy_timeout = 100");
-      const tables = new Set(
-        (yield* sql.unsafe<{ readonly name: unknown }>(
-          "SELECT name FROM sqlite_master WHERE type = 'table'",
-        )).map((row) => row.name),
+      const schema = yield* sql.unsafe<{ readonly name: unknown; readonly sql: unknown }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table'",
+      );
+      const tables = new Set(schema.map((row) => row.name));
+      const sessionsRecordCreation = schema.some(
+        (row) => row.name === "session" && text(row.sql).includes("time_created"),
       );
       if (!tables.has("message") && !tables.has("session_message")) {
         error = true;
@@ -568,6 +625,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         return `${session}:${seq}`;
       };
       const originals = new Set<string>();
+      const droppedCopies = new Set<string>();
       for (const table of ["message", "session_message"] as const) {
         if (!tables.has(table)) continue;
         const columns = yield* columnsOf(table);
@@ -603,12 +661,20 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         const reusable = previous?.version === version ? previous.rows : undefined;
         const cached = new Map<number, CachedRow>();
         const misses: typeof listed = [];
+        let forkCopies = false;
         for (const row of listed) {
           const hit = reusable?.get(row.row_id);
-          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id)
+          if (hit && hit.updated === row.updated && hit.size === row.size && hit.id === row.id) {
             cached.set(row.row_id, hit);
-          else misses.push(row);
+            forkCopies ||= hit.forkCopy;
+          } else misses.push(row);
         }
+        // OpenCode 1 records no fork origin. Its fork copies each message under a new id and
+        // keeps the creation time, so a copied reply predates the session that holds it.
+        const sessionCreated =
+          table === "message" && sessionsRecordCreation
+            ? "(SELECT time_created FROM session WHERE session.id = message.session_id)"
+            : "NULL";
         // Filter and project in SQLite: user diffs and assistant bodies can be hundreds of MB.
         const validAssistant = `CASE WHEN typeof(data) = 'text' AND json_valid(data)
           THEN json_type(data, '$.role') IS NULL OR data ->> '$.role' = 'assistant' END`;
@@ -623,8 +689,10 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               readonly session_id: unknown;
               readonly data: unknown;
               readonly created: unknown;
+              readonly session_created: unknown;
             }>(
-              `SELECT rowid AS row_id, id, session_id, ${timestamp} AS created, json_object(
+              `SELECT rowid AS row_id, id, session_id, ${timestamp} AS created,
+                 ${sessionCreated} AS session_created, json_object(
                  'tokens', data -> '$.tokens', 'cost', data -> '$.cost',
                  'model', data -> '$.model', 'modelID', data -> '$.modelID',
                  'providerID', data -> '$.providerID',
@@ -637,15 +705,22 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
             )
             .pipe(Effect.withTracerEnabled(false));
           const parsed = new Map<number, UsageRecord | null>();
+          const copied = new Set<number>();
           for (const row of rows) {
-            parsed.set(
-              row.row_id,
-              parseOpenCodeMessage(text(row.data), {
-                id: text(row.id),
-                sessionId: text(row.session_id),
-                ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
-              }),
-            );
+            const record = parseOpenCodeMessage(text(row.data), {
+              id: text(row.id),
+              sessionId: text(row.session_id),
+              ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
+            });
+            parsed.set(row.row_id, record);
+            if (
+              record !== null &&
+              typeof row.session_created === "number" &&
+              record.timestampMs < row.session_created
+            ) {
+              copied.add(row.row_id);
+              forkCopies = true;
+            }
           }
           // Rows the SQL filter dropped are cached as empty so they are not read again either.
           for (const row of page) {
@@ -655,12 +730,40 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
               size: row.size,
               created: row.created,
               record: parsed.get(row.row_id) ?? null,
+              forkCopy: copied.has(row.row_id),
             });
           }
           yield* Effect.yieldNow;
         }
+        // A copy is dropped only while the reply it repeats is here too, so a fork whose
+        // source session was deleted still counts once. Skipped unless a fork is listed.
+        const counted = new Set<string>();
+        if (forkCopies) {
+          const copiedKeys = new Set<string>();
+          for (const row of listed) {
+            const entry = cached.get(row.row_id)!;
+            if (entry.forkCopy && entry.record) copiedKeys.add(copiedUsageKey(entry.record));
+          }
+          for (const row of listed) {
+            const entry = cached.get(row.row_id)!;
+            if (entry.forkCopy || entry.record === null) continue;
+            const key = copiedUsageKey(entry.record);
+            if (copiedKeys.has(key)) counted.add(key);
+          }
+        }
         for (const row of listed) {
-          const record = cached.get(row.row_id)!.record;
+          const { record, forkCopy } = cached.get(row.row_id)!;
+          if (record !== null && record.dedupeKey !== null) {
+            if (droppedCopies.has(record.dedupeKey)) continue;
+            if (forkCopy) {
+              const key = copiedUsageKey(record);
+              if (counted.has(key)) {
+                droppedCopies.add(record.dedupeKey);
+                continue;
+              }
+              counted.add(key);
+            }
+          }
           if (record !== null && typeof row.seq === "number") {
             const copyOf = original(record.sessionId, row.seq, record.timestampMs);
             if (originals.has(copyOf)) continue;
