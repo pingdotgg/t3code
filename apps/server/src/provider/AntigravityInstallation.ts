@@ -45,7 +45,12 @@ import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { commandCandidates, isAntigravityCli, makeDeleteUnusedReleases } from "./managedRelease.ts";
+import {
+  commandCandidates,
+  isAntigravityCli,
+  makeDeleteUnusedReleases,
+  withoutEmptyPathEntries,
+} from "./managedRelease.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
@@ -900,7 +905,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   // Every PATH match, so a candidate that is not the CLI falls through to later entries.
   const cliCandidates = (command: string, processEnvironment = environment) =>
-    commandCandidates(command, processEnvironment, () => false).pipe(
+    commandCandidates(
+      command,
+      withoutEmptyPathEntries(processEnvironment, platform),
+      () => false,
+    ).pipe(
       Effect.map((candidates) => candidates.map((candidate) => path.resolve(candidate))),
       Effect.provideService(HostProcess.Platform, platform),
       Effect.provideService(FileSystem.FileSystem, fs),

@@ -62,6 +62,10 @@ export function isAntigravityCli(...candidates: ReadonlyArray<string>) {
 const searchesPath = (command: string, platform: NodeJS.Platform) =>
   !command.includes("/") && !(platform === "win32" && command.includes("\\"));
 
+/** Antigravity skips empty PATH entries. The other CLIs read them as the current folder. */
+export const withoutEmptyPathEntries = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  platform === "win32" ? env : { PATH: env.PATH?.split(":").filter(Boolean).join(":") };
+
 /**
  * Executables a command can mean, in PATH order up to the first that `until` accepts. Not cached: a
  * stale hit or miss can hide the executable a new process would start.
@@ -93,7 +97,8 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
     const configured = hasBinaryPath(config) ? config.binaryPath.trim() : "";
     const binaryPath = expandHomePath(configured || (driver === CODEX ? "codex" : ""), home);
     if (!binaryPath) continue;
-    // Managed Codex starts T3 Code's own executable and only carries the default name.
+    // Managed Codex starts T3 Code's own executable and only carries the default name. A custom path
+    // still counts: turning managed setup off keeps it, and Codex then starts from it.
     if (driver === CODEX && binaryPath === "codex" && usesManagedSetup(config)) continue;
     const hasSecretPath = environment?.some(
       ({ name, value }) =>
@@ -105,7 +110,8 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
     );
     // Antigravity skips PATH entries that are not its CLI; the others start the first one.
     const until = driver === ANTIGRAVITY ? isAntigravityCli : () => true;
-    paths.push(binaryPath, ...(yield* commandCandidates(binaryPath, env, until)));
+    const searched = driver === ANTIGRAVITY ? withoutEmptyPathEntries(env, platform) : env;
+    paths.push(binaryPath, ...(yield* commandCandidates(binaryPath, searched, until)));
   }
   return paths;
 });
