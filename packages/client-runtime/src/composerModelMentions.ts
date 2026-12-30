@@ -157,7 +157,7 @@ export function composerModelMentionSources(text: string): ReadonlyArray<string>
   ].sort();
 }
 
-const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
+const LINK_TAIL = "(?:’s|[.;:!?”’])";
 
 /**
  * Regex source matching the known mention `sources` where `collectComposerModelMentions` and its
@@ -169,14 +169,11 @@ export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string 
     .map(escapeRegExp)
     .join("|");
   // ICU and java.util.regex need a bounded lookbehind. Past the bound, a known mention links.
-  const closed = (open: string, close: string) => {
-    const escapedOpen = escapeRegExp(open);
-    const escapedClose = escapeRegExp(close);
-    return `${LINK_TAIL}*(?<=${escapedOpen}${DIRECTION_MARK}{0,8}model:[^\\s,"'${escapedOpen}${escapedClose}]{1,256})${escapedClose}`;
-  };
+  const closed = (open: string, close: string) =>
+    `${LINK_TAIL}*(?<=${open}${DIRECTION_MARK}{0,8}model:[^\\s,"'${open}${close}]{1,256})${close}`;
   // apps/mobile's renderer ignores a pattern with a quantifier in its first lookbehind.
   const inWord = `[^\\s,(\\["'“‘\\u200E\\u200F]`;
-  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")}|${closed("(", ")")}|${closed("[", "]")})`;
+  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${LINK_TAIL}*[)\\]]|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
