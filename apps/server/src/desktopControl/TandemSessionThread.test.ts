@@ -359,6 +359,7 @@ it.effect("an old draft sent again isn't among the words before Stop", () =>
     yield* made.says("u1", "open the map", false);
     yield* made.pill.take(draft);
     yield* made.session.stop;
+    yield* TestClock.adjust("1 second");
     const { note } = yield* passesOn(made, "u1", "open the map open the map");
     assert.include(note, 'by then: "open the map"');
   }).pipe(Effect.scoped),
@@ -556,11 +557,10 @@ it.effect("Stop in the middle of a message also ends what the thread asked befor
     yield* Ref.set(made.free, false);
     yield* made.says("u2", "and open", false);
     yield* made.session.stop;
-    const note = yield* noteFor(made, "u2", "and open the map");
-    // The finished request reaches the session first.
-    yield* made.says("u2", "and open the map");
+    yield* TestClock.adjust("1 second");
+    const { note } = yield* passesOn(made, "u2", "and open the map");
+    assert.include(note, "while saying this");
     assert.include(note, "pressed Stop after your last answer");
-    assert.include(yield* noteFor(made, "u2", "and open the map"), "while saying this");
   }).pipe(Effect.scoped),
 );
 

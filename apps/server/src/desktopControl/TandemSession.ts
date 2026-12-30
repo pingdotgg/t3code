@@ -439,11 +439,16 @@ export const make = Effect.gen(function* () {
   ) {
     const reply = effects.findLast((effect) => effect.kind === "reply");
     if (reply === undefined) return effects;
+    const beside = question !== undefined && question.about !== "all";
+    const read = Math.min(words, changedFrom ?? words);
     const verdict = yield* replies.judge(
       reply.text,
-      Math.min(words, changedFrom ?? words),
+      // Beside each other, a call answers what is said and the fallback what is typed.
+      question?.about === "all"
+        ? read
+        : TandemTranscript.wordsTo(yield* Ref.get(transcript), read, beside),
       question?.knows ?? (yield* replies.knows),
-      question === undefined || question.about === "all" ? "main" : "beside",
+      beside ? "beside" : "main",
     );
     if (verdict === "says") return effects;
     if (verdict !== "repeats") {

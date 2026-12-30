@@ -203,17 +203,19 @@ it.effect.each(["news was answered", "the yes was read"] as const)(
         yield* asks;
         yield* say("yes", true);
       } else {
+        yield* session.reported(THREAD, "The text to Sam is ready.");
         yield* asks;
         // "um" is worth no question, and the answer about "yes" is still on its way.
         yield* say("yes um", true);
         assert.strictEqual(yield* asks, 0);
         yield* yes;
       }
-      assert.strictEqual(yield* step, "asked");
       assert.strictEqual(yield* asks, 1);
+      assert.strictEqual(yield* step, "asked");
+      yield* asks;
       yield* yes;
-      assert.strictEqual(yield* step, "sent");
       assert.strictEqual(yield* asks, 0);
+      assert.strictEqual(yield* step, "sent");
     }).pipe(Effect.scoped),
 );
 

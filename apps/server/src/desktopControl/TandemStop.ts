@@ -44,14 +44,14 @@ export const make = Effect.gen(function* () {
       late: boolean,
     ) {
       const { id, text, draft } = words;
+      const stopped = (yield* Ref.get(before)).get(id);
       if (revOf(words) !== undefined) {
         const [is, newest] = counted((yield* Ref.get(versions)).get(id), words);
         // The helper sends a version again until it hears that it arrived.
-        if (is === "older") return false;
+        if (is === "older") return !late && wordsAfter(text, stopped) === undefined;
         yield* Ref.update(versions, (now) => keep(now, id, newest));
       }
       const known = (yield* Ref.get(said)).get(id);
-      const stopped = (yield* Ref.get(before)).get(id);
       // Drafts come after the words they are of, and can be shorter: they only ever add some.
       const all = draft === true && wordsAfter(known, text) === undefined ? (known ?? text) : text;
       yield* Ref.update(said, (now) => keep(now, id, all));
