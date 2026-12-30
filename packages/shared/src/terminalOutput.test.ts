@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
+  makeTerminalSpanChunker,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
   TerminalOutputBuffer,
@@ -149,5 +150,19 @@ describe("terminalOutputSpans", () => {
     expect(limited.length).toBe(11);
     expect(limited.at(-1)?.style).toBeNull();
     expect(limited.map((span) => span.text).join("")).toBe("xy".repeat(50));
+  });
+
+  it("rebuilds only the runs that appended output touched", () => {
+    const line = "\u001b[32mPASS\u001b[0m test\n";
+    const chunk = makeTerminalSpanChunker();
+    const before = chunk(spans(line.repeat(900)));
+    const grown = spans(line.repeat(901));
+    const after = chunk(grown);
+    expect(after.flat()).toEqual(grown);
+    const reused = new Set(before);
+    expect(after.filter((runs) => !reused.has(runs)).flat()).toHaveLength(2);
+    // A new theme changes every style.
+    const light = terminalOutputSpans(line.repeat(901), TERMINAL_PALETTES.light);
+    expect(chunk(light).flat()).toEqual(light);
   });
 });

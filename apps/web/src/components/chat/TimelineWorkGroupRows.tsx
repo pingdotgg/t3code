@@ -22,7 +22,7 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
-import { useAssistantMessageText, useReasoningText } from "../../state/entities";
+import { useReasoningText } from "../../state/entities";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
@@ -522,11 +522,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     ctx.threadRef,
     streamingSource?.type === "reasoning" ? streamingSource.itemId : undefined,
   );
-  const liveReply = useAssistantMessageText(
-    ctx.threadRef,
-    streamingSource?.type === "assistant_message" ? streamingSource.itemId : undefined,
-  );
-  const streamedLine = liveThoughtLine(liveReasoning ?? liveReply ?? "");
+  const streamedLine = liveThoughtLine(liveReasoning ?? "");
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;

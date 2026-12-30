@@ -563,3 +563,42 @@ export function terminalOutputSpans(
   if (rest !== "") spans.push({ text: rest, style: spanStyle(pen, palette) });
   return spans;
 }
+
+export function sameTerminalSpanStyle(
+  a: TerminalSpanStyle | null,
+  b: TerminalSpanStyle | null,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return (
+    a.color === b.color &&
+    a.backgroundColor === b.backgroundColor &&
+    a.fontWeight === b.fontWeight &&
+    a.opacity === b.opacity &&
+    a.fontStyle === b.fontStyle &&
+    a.textDecorationLine === b.textDecorationLine
+  );
+}
+
+export function sameTerminalSpan(a: TerminalSpan, b: TerminalSpan): boolean {
+  return a.text === b.text && sameTerminalSpanStyle(a.style, b.style);
+}
+
+/** Splits spans into chunks and returns the previous array for each chunk that did not change, so
+ * a renderer that memoizes by chunk only rebuilds the ones appended output touched. */
+export function makeTerminalSpanChunker(chunkSize = 50) {
+  let previous: ReadonlyArray<ReadonlyArray<TerminalSpan>> = [];
+  return (spans: ReadonlyArray<TerminalSpan>): ReadonlyArray<ReadonlyArray<TerminalSpan>> => {
+    const chunks: Array<ReadonlyArray<TerminalSpan>> = [];
+    for (let start = 0; start < spans.length; start += chunkSize) {
+      const chunk = spans.slice(start, start + chunkSize);
+      const old = previous[chunks.length];
+      const unchanged =
+        old?.length === chunk.length &&
+        chunk.every((span, index) => sameTerminalSpan(span, old[index]!));
+      chunks.push(unchanged ? old : chunk);
+    }
+    previous = chunks;
+    return chunks;
+  };
+}

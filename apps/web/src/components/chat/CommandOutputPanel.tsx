@@ -2,9 +2,10 @@ import type { CommandOutputView } from "@t3tools/client-runtime/state/command-ou
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   TERMINAL_PALETTES,
+  sameTerminalSpan,
+  sameTerminalSpanStyle,
   terminalOutputSpans,
   type TerminalSpan,
-  type TerminalSpanStyle,
 } from "@t3tools/shared/terminalOutput";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -29,19 +30,6 @@ import type { TurnItemSource } from "./timelineRowContext";
 import { isPressMove } from "~/lib/pressPointer";
 
 const FOLLOW_SLACK_PX = 8;
-
-function sameTerminalSpanStyle(a: TerminalSpanStyle | null, b: TerminalSpanStyle | null): boolean {
-  if (a === b) return true;
-  if (a === null || b === null) return false;
-  return (
-    a.color === b.color &&
-    a.backgroundColor === b.backgroundColor &&
-    a.fontWeight === b.fontWeight &&
-    a.opacity === b.opacity &&
-    a.fontStyle === b.fontStyle &&
-    a.textDecorationLine === b.textDecorationLine
-  );
-}
 
 function createTerminalSpanNode(doc: Document, span: TerminalSpan): Node {
   if (span.style === null) return doc.createTextNode(span.text);
@@ -74,11 +62,7 @@ function patchTerminalOutputNodes(
   let common = 0;
   if (canDiff) {
     const limit = Math.min(previous.length, next.length);
-    while (
-      common < limit &&
-      previous[common]!.text === next[common]!.text &&
-      sameTerminalSpanStyle(previous[common]!.style, next[common]!.style)
-    ) {
+    while (common < limit && sameTerminalSpan(previous[common]!, next[common]!)) {
       common += 1;
     }
     if (
