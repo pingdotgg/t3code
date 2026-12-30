@@ -5,6 +5,8 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 
@@ -88,4 +90,13 @@ export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | 
     return null;
   }
   return () => void use({ environmentId, input: { threadId: thread.threadId } });
+}
+
+/** This machine, when its Tandem is on and its server takes problem reports. */
+export function useTandemReportEnvironmentId(): EnvironmentId | null {
+  const environmentId = usePrimaryEnvironmentId();
+  const config = useAtomValue(primaryServerConfigAtom);
+  return isTandemEnabled(config) && config?.environment.capabilities.problemReports === true
+    ? environmentId
+    : null;
 }

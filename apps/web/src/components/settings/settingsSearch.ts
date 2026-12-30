@@ -948,6 +948,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem click finder api key bearer token secret")],
   },
   {
+    id: "tandem-report-problem",
+    title: msg("Report a problem with Tandem"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem bug broken slow feedback voice trusphere help send")],
+  },
+  {
     id: "tandem-stream-fps",
     title: msg("Listening screen stream"),
     to: "/settings/tandem",
@@ -2256,6 +2264,10 @@ const SETTINGS_SUBSECTIONS = {
       "tandem-click-finder-key",
       "tandem-stream-fps",
     ],
+  },
+  "tandem-report": {
+    title: msg("Help"),
+    rows: ["tandem-report-problem"],
   },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {

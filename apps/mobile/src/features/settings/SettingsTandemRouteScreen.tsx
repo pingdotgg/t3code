@@ -50,6 +50,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { TandemBoardSection } from "./components/TandemBoardSection";
 import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
 import { TandemVoiceRows } from "./components/TandemVoiceRows";
+import { TandemReportSection } from "./ProblemReportsSections";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
@@ -455,6 +456,7 @@ function TandemMacSettings({
           }}
         />
       </SettingsSection>
+      <TandemReportSection environment={mac} title={title(gt`Help`)} />
     </View>
   );
 }

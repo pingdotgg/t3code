@@ -1,4 +1,5 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
+import { PROBLEM_REPORT_COPY } from "@t3tools/client-runtime/problem-reports";
 import {
   drawsTandemInApp,
   hasTandemPill,
@@ -25,6 +26,7 @@ import { TandemCursorSettings } from "./TandemCursorSettings";
 import { TandemMemorySettings } from "./TandemMemorySettings";
 import { TandemModelSettings } from "./TandemModelSettings";
 import { TandemVoiceSettings } from "./TandemVoiceSettings";
+import { openTandemReportDialog } from "../problemReports/problemReportDialogStore";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -98,6 +100,11 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-click-finder")}>
         <ClickFinderRows />
       </SettingsSection>
+      {configs.some((config) => config?.environment.capabilities.problemReports === true) ? (
+        <SettingsSection {...subsection("tandem-report")}>
+          <ReportRow />
+        </SettingsSection>
+      ) : null}
     </SettingsPageContainer>
   );
 }
@@ -107,6 +114,38 @@ function TandemNotice({ children }: { readonly children: ReactNode }) {
     <SettingsPageContainer>
       <p className="text-sm text-muted-foreground">{children}</p>
     </SettingsPageContainer>
+  );
+}
+
+/** A report goes to the machine Tandem ran on, so each one has its own button. */
+function ReportRow() {
+  const searchableSetting = useSearchableSetting();
+  const { connectedEnvironments } = useSettingsScope();
+  const m = useMessages();
+  const machines = connectedEnvironments.filter(
+    ({ serverConfig }) =>
+      isTandemEnabled(serverConfig) &&
+      serverConfig?.environment.capabilities.problemReports === true,
+  );
+  return (
+    <SettingsRow
+      {...searchableSetting("tandem-report-problem")}
+      description={m(PROBLEM_REPORT_COPY.tandemReportDescription)}
+      control={
+        <div className="flex flex-wrap justify-end gap-2">
+          {machines.map(({ environmentId, label }) => (
+            <Button
+              key={environmentId}
+              size="sm"
+              variant="outline"
+              onClick={() => openTandemReportDialog(environmentId)}
+            >
+              {machines.length === 1 ? m(PROBLEM_REPORT_COPY.reportTitle) : label}
+            </Button>
+          ))}
+        </div>
+      }
+    />
   );
 }
 

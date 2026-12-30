@@ -8,6 +8,10 @@ export const PROBLEM_REPORT_COPY = {
     "Send crash and problem reports to TruSphere Work, where they are fixed.",
   ),
   reportTitle: msg("Report a problem"),
+  tandemReportTitle: msg("Report a problem with Tandem"),
+  tandemReportDescription: msg(
+    "Adds what Tandem did in the last 15 minutes: steps, times and errors, never what you said.",
+  ),
   turnOnHint: msg("Turn on Problem reports to send one."),
   notePlaceholder: msg("What went wrong? What were you doing?"),
   send: msg("Send"),
