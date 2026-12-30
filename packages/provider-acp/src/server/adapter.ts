@@ -10678,8 +10678,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             error._tag === "AcpRequestError" && error.code === -32602
               ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
               : error;
-          const writeOption = (optionId: string, value: string | boolean) =>
-            runtime.setConfigOption(optionId, value).pipe(
+          // Returns false when the agent refuses the value.
+          const writeOption = Effect.fn("AcpAdapter.writeOption")(function* (
+            optionId: string,
+            value: string | boolean,
+          ) {
+            return yield* runtime.setConfigOption(optionId, value).pipe(
+              Effect.as(true),
               Effect.catchTags({
                 AcpRequestError: (error) =>
                   error.code === -32602
@@ -10687,12 +10692,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         optionId,
                         value,
                         detail: error.message,
-                      })
+                      }).pipe(Effect.as(false))
                     : Effect.fail(error),
               }),
             );
+          });
           // An agent can reset its model when its provider changes, so an offered provider goes
-          // before the model. One it does not offer yet stays with the other options below.
+          // before the model. One it does not offer yet or refuses stays with the options below.
           const provider = getModelSelectionStringOptionValue(modelSelection, "provider");
           const providerOption = (yield* runtime.getConfigOptions).find(
             ({ id }) => id === "provider",
@@ -10707,7 +10713,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   (choice) => acpChoiceId(choice.value) === provider,
                 )
               : undefined;
-          if (providerChoice !== undefined) yield* writeOption("provider", providerChoice.value);
+          const providerWritten =
+            providerChoice !== undefined && (yield* writeOption("provider", providerChoice.value));
           // Returns false when the live catalog does not offer the model yet.
           const applyCatalogModel = Effect.fnUntraced(function* () {
             // Stored catalog choices can expire; explicitly configured custom IDs
@@ -10801,7 +10808,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const optionSelections = [...explicitSelections, ...implicitSelections].flatMap(
             (selection) => {
               if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
-              if (providerChoice !== undefined && selection.id === "provider") return [];
+              if (providerWritten && selection.id === "provider") return [];
               if (!withinCeiling(selection)) return [];
               return [
                 selection.value === ACP_EMPTY_OPTION_VALUE
