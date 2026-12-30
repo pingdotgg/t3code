@@ -29,7 +29,7 @@ const DesktopSshPromptWindowAvailabilityStage = Schema.Literals([
   "before-request",
   "before-presentation",
   "after-send",
-  "after-restore",
+  "after-reveal",
 ]);
 
 const DesktopSshPromptPresentationOperation = Schema.Literals([
@@ -38,10 +38,8 @@ const DesktopSshPromptPresentationOperation = Schema.Literals([
   "register-window-close-listener",
   "send-prompt-request",
   "check-window-after-send",
-  "check-window-minimized",
-  "restore-window",
-  "check-window-after-restore",
-  "focus-window",
+  "reveal-window",
+  "check-window-after-reveal",
   "remove-window-close-listener",
   "send-prompt-settled",
 ]);
@@ -454,24 +452,29 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
             stage: "after-send",
           });
         }
-        const minimized = yield* runPresentationOperation("check-window-minimized", () =>
-          window.value.isMinimized(),
+        yield* electronWindow.reveal(window.value).pipe(
+          Effect.catchDefect((cause) =>
+            Effect.fail(
+              new DesktopSshPromptPresentationError({
+                requestId,
+                destination: input.destination,
+                operation: "reveal-window",
+                cause,
+              }),
+            ),
+          ),
         );
-        if (minimized) {
-          yield* runPresentationOperation("restore-window", () => window.value.restore());
-        }
-        const unavailableAfterRestore = yield* runPresentationOperation(
-          "check-window-after-restore",
+        const unavailableAfterReveal = yield* runPresentationOperation(
+          "check-window-after-reveal",
           () => window.value.isDestroyed(),
         );
-        if (unavailableAfterRestore) {
+        if (unavailableAfterReveal) {
           return yield* new DesktopSshPromptWindowUnavailableError({
             destination: input.destination,
             requestId,
-            stage: "after-restore",
+            stage: "after-reveal",
           });
         }
-        yield* runPresentationOperation("focus-window", () => window.value.focus());
         return yield* waitForPassword;
       }).pipe(Effect.catch(preferSubmittedPassword));
     }).pipe(Effect.ensuring(cleanup));

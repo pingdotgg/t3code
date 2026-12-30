@@ -307,8 +307,15 @@ export const make = Effect.gen(function* () {
           const shellHostedForeground =
             captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
+          if (window.isDestroyed()) {
+            return;
+          }
+
           if (window.isMinimized()) {
             window.restore();
+            if (window.isDestroyed()) {
+              return;
+            }
           }
 
           if (captureReveal) {
@@ -317,6 +324,9 @@ export const make = Effect.gen(function* () {
 
           if (captureReveal || !window.isVisible()) {
             window.show();
+            if (window.isDestroyed()) {
+              return;
+            }
           }
 
           if (captureReveal) {
@@ -325,6 +335,10 @@ export const make = Effect.gen(function* () {
 
           if (platform === "darwin") {
             Electron.app.focus({ steal: true });
+          }
+
+          if (window.isDestroyed()) {
+            return;
           }
 
           window.focus();
