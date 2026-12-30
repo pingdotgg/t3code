@@ -1389,6 +1389,7 @@ async function checkTerminalBackgroundTaskStep(
     if (signal.aborted) return "unknown";
     if (slice > 0) {
       await yieldToEventLoop();
+      if (cursor.terminal) return "terminal";
       if (signal.aborted) return "unknown";
     }
     let rows = 0;
@@ -1443,6 +1444,7 @@ async function checkTerminalBackgroundTaskStep(
     if (signal.aborted) return "unknown";
     if (slice > 0) {
       await yieldToEventLoop();
+      if (cursor.terminal) return "terminal";
       if (signal.aborted) return "unknown";
     }
     let rows = 0;
@@ -1497,7 +1499,7 @@ async function checkTerminalBackgroundTaskStep(
     if (slice === MAX_TERMINAL_SCAN_SLICES - 1) return "unknown";
   }
 
-  return "live";
+  return cursor.terminal ? "terminal" : "live";
 }
 
 /** agy names a background task after the session step that started it; that step has the call id. */

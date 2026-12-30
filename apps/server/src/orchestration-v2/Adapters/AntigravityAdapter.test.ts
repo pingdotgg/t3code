@@ -456,6 +456,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const commandHoldChecks = yield* Queue.unbounded<"extended" | "released">();
   const commandHoldBaselines = yield* Queue.unbounded<string>();
+  const commandHoldExits = yield* Queue.unbounded<void>();
   const commandHoldAsleep = yield* Latch.make(false);
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
@@ -549,6 +550,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
           onCommandHoldCheck: (outcome) => Queue.offer(commandHoldChecks, outcome),
           onCommandHoldBaselined: (toolCallId) => Queue.offer(commandHoldBaselines, toolCallId),
+          onCommandHoldExit: () => Queue.offer(commandHoldExits, undefined),
           onCommandHoldSleep: (asleep) =>
             Effect.asVoid(asleep ? commandHoldAsleep.open : commandHoldAsleep.close),
           onParkedSubagentPollSleep: (asleep) =>
@@ -597,6 +599,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     inactivityChecks,
     commandHoldChecks,
     commandHoldBaselines,
+    commandHoldExits,
     commandHoldAsleep,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
@@ -2199,7 +2202,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* turn.steer("Check the summary too");
         yield* Deferred.await(steerPromptStarted);
         yield* Deferred.succeed(allowExpiryRead, undefined);
-        yield* Effect.yieldNow;
+        yield* Queue.take(agy.commandHoldExits);
 
         assert.isEmpty(agy.harness.eventsOf("turn.terminal"));
         assert.equal(yield* Queue.size(agy.commandHoldChecks), 0);

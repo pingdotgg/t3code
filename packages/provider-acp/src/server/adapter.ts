@@ -1105,6 +1105,8 @@ export interface AcpAdapterOptions {
     readonly onCommandHoldSleep?: (asleep: boolean) => Effect.Effect<void>;
     /** A command-hold watcher recorded the initial progress baseline for a running command. */
     readonly onCommandHoldBaselined?: (toolCallId: string) => Effect.Effect<void>;
+    /** A post-settle command-hold watcher fiber exited. */
+    readonly onCommandHoldExit?: () => Effect.Effect<void>;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
@@ -12191,7 +12193,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (context.commandHoldWake === wake) {
                     context.commandHoldWake = undefined;
                   }
-                }),
+                }).pipe(Effect.andThen(options.testHooks?.onCommandHoldExit?.() ?? Effect.void)),
               ),
               Effect.forkIn(sessionScope),
               Effect.asVoid,
