@@ -483,15 +483,69 @@ it.each(["manual", "promoted"] as const)("keeps the machine for %s drafts", asyn
 
 it("re-checks the machine for attachments drafts when local bytes remain", async () => {
   const { a, b, draftId, input, store } = setup();
+  const localFile = new File(["hello"], "notes.txt", { type: "text/plain" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-local",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: localFile.size,
+      file: localFile,
+    },
+  ]);
   resources.refreshSelection.mockResolvedValue(b);
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
   const guardedInput = {
     ...input,
     composerHasAttachments: true,
   };
-  await using screen = await render(<Harness input={withOfflineMachine(guardedInput, a)} />);
+  await using screen = await render(
+    <Harness input={withOfflineMachine(guardedInput, a)} onPrepared={onPrepared} />,
+  );
   await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
   expect(resources.refreshSelection).toHaveBeenCalled();
   expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({ id: "file-local", file: localFile }),
+  ]);
+});
+
+it("keeps the machine for drafts with a restored byte-less uploaded file", async () => {
+  const { a, draftId, input, store } = setup();
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-restored",
+      name: "restored.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: null,
+      uploadedAttachmentId: "uploaded-1",
+      uploadEnvironmentId: a,
+    },
+  ]);
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  const guardedInput = {
+    ...input,
+    composerHasAttachments: true,
+  };
+  await using screen = await render(
+    <Harness input={withOfflineMachine(guardedInput, a)} onPrepared={onPrepared} />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(null));
+  expect(resources.refreshSelection).not.toHaveBeenCalled();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({
+      id: "file-restored",
+      file: null,
+      uploadedAttachmentId: "uploaded-1",
+      uploadEnvironmentId: a,
+    }),
+  ]);
 });
 
 it("routes to a machine that reads the other attached threads through a link", async () => {

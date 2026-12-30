@@ -36,8 +36,12 @@ import { readProject, readProjects, subscribeProjects, useProjects } from "../..
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { DraftSessionState } from "../../composerDraftStore";
-import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
+import type { ComposerThreadDraftState, DraftSessionState } from "../../composerDraftStore";
+import {
+  composerDraftContentChanged,
+  environmentsReadingEveryThread,
+  loadBalancingSendWarning,
+} from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -99,44 +103,30 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
   );
 }
 
+// A restored upload has no local bytes to re-upload elsewhere; moving would strip its upload ids.
+const hasRestoredUploadedFile = (
+  draft: Pick<ComposerThreadDraftState, "files"> | null | undefined,
+) =>
+  draft?.files.some((file) => file.file === null && file.uploadedAttachmentId !== undefined) ??
+  false;
+
+// Upload completion only stamps upload ids onto the draft; compare user content and file bytes.
+const sameComposerDraftContent = (
+  before: ComposerThreadDraftState | null,
+  after: ComposerThreadDraftState | null,
+) =>
+  !composerDraftContentChanged(before, after) &&
+  (before === after ||
+    (before != null &&
+      after != null &&
+      before.files.every((file, index) => file.file === after.files[index]?.file)));
+
 /**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
  * project on the target machine. A triage draft takes its session along: the
  * target machine prepares one, and the playbook link follows.
  */
-type DraftAttachmentSnapshot = {
-  readonly prompt: string;
-  readonly images: ReadonlyArray<{ readonly id: string; readonly file?: unknown }>;
-  readonly files: ReadonlyArray<{
-    readonly id: string;
-    readonly file: unknown;
-    readonly uploadedAttachmentId?: string;
-  }>;
-};
-
-const hasRestoredUploadedFile = (draft: DraftAttachmentSnapshot | null | undefined) =>
-  draft?.files.some((file) => file.file === null && file.uploadedAttachmentId !== undefined) ??
-  false;
-
-const sameComposerDraftContent = (
-  a: DraftAttachmentSnapshot | null | undefined,
-  b: DraftAttachmentSnapshot | null | undefined,
-) =>
-  a === b ||
-  (a != null &&
-    b != null &&
-    a.prompt === b.prompt &&
-    a.images.length === b.images.length &&
-    a.images.every(
-      (img, index) => img.id === b.images[index]?.id && img.file === b.images[index]?.file,
-    ) &&
-    a.files.length === b.files.length &&
-    a.files.every(
-      (file, index) =>
-        file.id === b.files[index]?.id && (file.file === null) === (b.files[index]?.file === null),
-    ));
-
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
   const m = useMessages();
   const gt = useGT();
