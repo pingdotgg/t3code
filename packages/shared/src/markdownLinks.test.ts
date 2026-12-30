@@ -30,6 +30,8 @@ describe("inlineCodeFilePathCandidate", () => {
   it.each([
     ["src\\main.ts", "src/main.ts"],
     ["allocator.cc:217", "allocator.cc:217"],
+    ["example.co.uk/docs/guide.md:12", null],
+    ["spiegel.de/index.html#L10", null],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
@@ -364,6 +366,58 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
       expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
     },
   );
+
+  it.each([
+    "github.com/org/repo.git",
+    "raw.githubusercontent.com/a/b/main/file.ts",
+    "api.example.com/v1/users.json",
+    "example.com/foo.ts",
+    "example.com/foo.ts:12",
+    "EXAMPLE.COM/foo.ts",
+    "example.co.uk/docs/guide.md",
+    "example.co.uk/docs/guide.md:12",
+    "spiegel.de/index.html",
+    "localhost/index.html",
+    "LOCALHOST/index.html",
+    "127.0.0.1/index.html",
+    "127.0.0.1/index.html:10",
+    "example.com/.gitignore",
+    "github.com/org/Dockerfile",
+    "example.com\\foo.ts",
+  ])("leaves the hostname path %s as inline code", (text) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    expect(inlineCodeFilePathCandidate(text)).toBeNull();
+  });
+
+  it.each([
+    "src/.../bar.ts",
+    "src/…/bar.ts",
+    ".../bar.ts",
+    "/tmp/.../bar.ts",
+    "/tmp/…/bar.ts",
+    "/tmp/claude-1000/...",
+    "/tmp/claude-1000/...:12",
+    "./.../bar.ts",
+    "~/.../bar.ts",
+    "C:\\Users\\...\\bar.ts",
+  ])("leaves the elided path %s as inline code", (text) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    expect(inlineCodeFilePathCandidate(text)).toBeNull();
+  });
+
+  it.each([
+    ".dev/config.ts",
+    "src/example.com/foo.ts",
+    "./example.com/foo.ts",
+    "localhost-dev/index.html",
+    "allocator.cc:217",
+  ])("keeps non-hostname path %s linkable in inline code", (text) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(true);
+    expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(true);
+    expect(inlineCodeFilePathCandidate(text)).toBe(text);
+  });
 
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(

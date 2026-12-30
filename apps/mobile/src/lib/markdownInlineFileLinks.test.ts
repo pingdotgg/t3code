@@ -117,9 +117,9 @@ describe("inline code that names a file", () => {
     }
   });
 
-  it("keeps commands, identifiers and URLs as code", () => {
+  it("keeps commands, identifiers, hostnames, elided paths and URLs as code", () => {
     const markdown =
-      "Run `vp test run`, `/usr/bin/python3 -m venv .venv`, call `useMemo`, open `https://example.com/a.ts`.";
+      "Run `vp test run`, `/usr/bin/python3 -m venv .venv`, call `useMemo`, open `https://example.com/a.ts`, `github.com/org/repo.git`, `example.com/foo.ts`, `example.co.uk/docs/guide.md`, `localhost/index.html`, `127.0.0.1/index.html`, `src/.../bar.ts`, `/tmp/.../bar.ts`, `/tmp/…/bar.ts`.";
     expect(rewrite(markdown)).toBe(markdown);
   });
 
