@@ -14,7 +14,7 @@ import { Platform } from "nitro-ui-core";
 
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { m, type MessageResolver } from "../../i18n/messages.ts";
+import { m } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
@@ -26,7 +26,6 @@ import {
   agentActivityText,
   publishAgentActivityWidget,
 } from "../../widgets/agentActivityWidget.ts";
-import { writeAndroidAgentNotificationLabels } from "./androidNotificationLabels.ts";
 
 export interface PushRegistrationState {
   readonly status: "unknown" | "pending" | "registered" | "failed";
@@ -475,18 +474,6 @@ export function refreshPushRegistration(): Promise<boolean> {
     return accepted;
   })();
   return running;
-}
-
-/** Re-resolves Android notification copy after a language switch and refreshes channel names. */
-export async function syncAndroidAgentNotificationLabels(
-  resolve: MessageResolver = m,
-): Promise<void> {
-  if (Platform.OS !== "android") return;
-  try {
-    await writeAndroidAgentNotificationLabels(resolve);
-  } catch {
-    // Non-fatal in headless test environments.
-  }
 }
 
 /** Updates this device's relay registration with the new Live Activity preference immediately. */
