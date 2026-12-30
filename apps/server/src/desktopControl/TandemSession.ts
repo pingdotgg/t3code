@@ -7,7 +7,6 @@ import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopContro
 import type {
   TandemAction,
   TandemBoard,
-  TandemBubble,
   TandemIrreversibleAction,
   TandemListeningState,
 } from "@t3tools/contracts/tandemSession";
@@ -37,7 +36,6 @@ import * as TandemConflict from "./TandemConflict.ts";
 import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReading from "./TandemReading.ts";
-import * as TandemEvidence from "./TandemEvidence.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import { CALLED_BACK, leftBoard, STOPPED, wantsApproval } from "./TandemRules.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
@@ -45,9 +43,6 @@ import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
 import * as TandemUnread from "./TandemUnread.ts";
-
-/** Far more than change while the call makes one decision. */
-const CALL_VERSIONS = 200;
 
 export interface Words {
   /** One utterance; the same id again rewrites it. Typed ones begin with `typed:`. */
@@ -109,7 +104,7 @@ export class TandemSession extends Context.Service<
     ) => Effect.Effect<boolean, DesktopControlUnavailableError>;
     /** What the pill's microphone does now, whoever changed it. */
     readonly listens: (state: TandemListeningState) => Effect.Effect<void>;
-    /** The threads of the bubbles at work now. */
+    /** The bubbles' threads, whatever the board says of them, as a finished one can have a turn queued. */
     readonly workingThreads: Effect.Effect<ReadonlyArray<ThreadId>>;
     /** Stops what every bubble is doing; they stay on the board. */
     readonly stop: Effect.Effect<void>;
@@ -150,10 +145,8 @@ export const make = Effect.gen(function* () {
   /** The last change worth a decision. */
   const worth = yield* Ref.make({ id: "", rev: 0 });
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
-  /** When Stop came, and how many words were said before it. */
-  const stopped = yield* Ref.make({ at: -Infinity, words: 0 });
-  /** Stop came after the fallback was last asked. */
-  const calledOff = yield* Ref.make(false);
+  /** When Stop came last. No word said and no approval given before it counts. */
+  const stopped = yield* Ref.make(-Infinity);
   /** Each version of its words that the cluster call can decide on. */
   const callWords = yield* Ref.make<ReadonlyArray<TandemReading.CallWords>>([]);
   /** The call has decided on every spoken word before this one. */
@@ -208,8 +201,8 @@ export const make = Effect.gen(function* () {
     const callId = yield* call.live;
     const count = TandemTranscript.wordCount(words);
     const open = yield* Ref.get(unread);
-    const keep = TandemUnread.firstOf(open);
-    yield* Ref.set(calledOff, false);
+    const after = yield* Ref.get(stopped);
+    yield* Ref.update(unread, TandemUnread.asked);
     const about = callId === undefined ? "all" : open.mac?.typed === true ? "typed" : "news";
     yield* Ref.set(asked, {
       // Typed words never change, whatever the call still makes of the spoken ones.
@@ -218,7 +211,7 @@ export const make = Effect.gen(function* () {
       typed: yield* Ref.get(typed),
       changedFrom: null,
       about,
-      from: keep ?? count,
+      stoppedAt: after,
     });
     return {
       heard,
@@ -227,7 +220,7 @@ export const make = Effect.gen(function* () {
         ...TandemTranscript.recentWords(
           words,
           now,
-          { since: (yield* Ref.get(stopped)).words, keep },
+          { after, keep: TandemUnread.firstOf(open), also: TandemUnread.owed(open) },
           (index, source) =>
             (index < decided && !source.startsWith("typed:")) ||
             (callId !== undefined && source.startsWith(`${callId}:`)),
@@ -370,28 +363,6 @@ export const make = Effect.gen(function* () {
       return choice === "addition" ? { ...action, kind: "add" as const } : action;
     });
 
-  /** What a spoken yes rests on: when it was said, and which of its words can still change. */
-  const yesOf = Effect.fn("TandemSession.yesOf")(function* (
-    { words: quoted }: { readonly words?: string | undefined },
-    basis: Pick<TandemReading.Basis, "heard" | "words" | "changedFrom">,
-    byCall: boolean,
-  ) {
-    const said =
-      quoted === undefined
-        ? undefined
-        : TandemTranscript.endOf(yield* Ref.get(transcript), quoted, basis.words);
-    const rests = said?.words ?? basis.words;
-    const end = startedAt + basis.heard.audioMs;
-    // The call says where in its audio the yes ended. Its words reach the session a little later.
-    const at = byCall ? Math.min(said?.at ?? end, end) : (said?.at ?? end);
-    return {
-      seen: yield* approvals.seenAt(at),
-      rests,
-      stale: TandemReading.reached(rests, basis.changedFrom),
-      ...(rests <= basis.heard.settled ? {} : { unsettled: rests }),
-    };
-  });
-
   /** Under the lock: approvals that waited for words which changed were none. */
   const dropRewritten = Effect.gen(function* () {
     const from = yield* Ref.getAndSet(rewrittenFrom, null);
@@ -411,7 +382,6 @@ export const make = Effect.gen(function* () {
     const applied = TandemBoardLogic.settle(now, {
       settled,
       readTo: first === undefined ? undefined : Math.min(read?.words ?? 0, first),
-      missed: more.mac === undefined && more.call === undefined,
       over: now.board.listening === "sleeping" || now.board.path === "thread",
     });
     yield* SubscriptionRef.set(state, applied.state);
@@ -425,7 +395,13 @@ export const make = Effect.gen(function* () {
     const fromFallback = yield* Ref.get(asked);
     const decided = yield* Effect.forEach(input.actions, judged(from));
     // Stop came first, or the call ended meanwhile and the fallback decides on these words.
-    if (from === undefined ? yield* Ref.get(calledOff) : !(yield* call.counts(from))) return;
+    const stoppedAt = yield* Ref.get(stopped);
+    if (
+      from === undefined
+        ? (fromFallback?.stoppedAt ?? stoppedAt) !== stoppedAt
+        : !(yield* call.counts(from))
+    )
+      return;
     const byCall = from && TandemReading.readBy(yield* Ref.get(callWords), from);
     const basis = from === undefined ? fromFallback : byCall;
     const words = yield* Ref.get(transcript);
@@ -441,65 +417,52 @@ export const make = Effect.gen(function* () {
       (byCall === undefined
         ? (yield* SubscriptionRef.get(state)).board.listening === "sleeping"
         : byCall.slept && byCall.rev < from.heard.rev);
-    const { actions, slip } = TandemEvidence.withoutFinished(
-      {
-        actions: unheard ? decided.filter(({ kind }) => kind !== "approved") : decided,
-        slip: input.slip,
-      },
-      words,
-      (yield* Ref.get(stopped)).words,
-      read.words,
-    );
+    const { slip } = input;
+    const actions = unheard ? decided.filter(({ kind }) => kind !== "approved") : decided;
     if (from === undefined) {
       if (fromFallback !== undefined)
-        yield* Ref.update(unread, (all) => TandemUnread.readByFallback(all, fromFallback));
+        yield* Ref.update(unread, (all) => TandemUnread.read(all, "mac", fromFallback));
     } else if (byCall !== undefined) {
-      yield* Ref.update(unread, (all) => TandemUnread.readByCall(all, byCall));
+      yield* Ref.update(unread, (all) => TandemUnread.read(all, "call", byCall));
       if (!stale) yield* Ref.update(decidedTo, (to) => Math.max(to, read.words));
     }
     const id = from
       ? `${from.callId}:${from.id}`
       : `d${yield* Ref.updateAndGet(decisionCount, (count) => count + 1)}`;
     const made = yield* Ref.get(decisions);
-    const yeses = new Map<TandemAction, Effect.Success<ReturnType<typeof yesOf>>>();
-    const quoted = new Map<TandemAction, number | undefined>();
-    for (const action of actions) {
-      if (action.kind !== "approved") continue;
-      if (action.via === "spoken-yes") {
-        yeses.set(action, yield* yesOf(action, read, from !== undefined));
-      } else if (action.words !== undefined) {
-        quoted.set(action, TandemTranscript.endOf(words, action.words, read.words)?.words);
-      }
-    }
     // An instruction rests on all that was read, and on what was said since, as it may go on.
-    const { mac, call: undecided, missed } = yield* Ref.get(unread);
+    const { mac, call: undecided, lost } = yield* Ref.get(unread);
     const typedOnly = from === undefined && fromFallback?.about === "typed";
     const settled =
       read.words <= read.heard.settled &&
       mac === undefined &&
-      missed === undefined &&
       (undecided === undefined || typedOnly);
-    const applied = TandemBoardLogic.applyDecision(
-      yield* SubscriptionRef.get(state),
-      {
-        id,
-        heard: read.heard,
-        actions,
-        ...(slip === undefined ? {} : { slip }),
+    // The call never read what was lost beside it, so no older word of theirs is enough.
+    const after = Math.max(stoppedAt, from === undefined ? -Infinity : (lost?.at ?? -Infinity));
+    const nowMs = yield* Clock.currentTimeMillis;
+    const seen = yield* approvals.seen;
+    const context: TandemBoardLogic.ApplyContext = {
+      now: yield* nowIso,
+      rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
+      ground: (quote, doneAt) =>
+        TandemTranscript.groundOf(words, quote, read.words, Math.max(after, doneAt), nowMs),
+      yes: ({ words: end, at }) => {
+        // The call says where in its audio the yes ended. Its words reach the session a little later.
+        const latest = from === undefined ? at : Math.min(at, startedAt + read.heard.audioMs);
+        return {
+          seen: (approvalId) => seen(approvalId, latest),
+          stale: TandemReading.reached(end, read.changedFrom),
+          unsettled: end <= read.heard.settled ? undefined : end,
+        };
       },
-      {
-        now: yield* nowIso,
-        rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
-        yes: (action) => yeses.get(action),
-        quoted: (action) => quoted.get(action),
-        asksAgain: (since, step, quote) => TandemEvidence.asksAgain(words, since, step, quote),
-        rests: read.words,
-        // Whatever was said before the call took over was decided on by then.
-        old: byCall?.rev === 0,
-        stale: stale || unheard,
-        ...(settled ? {} : { unsettled: read.words }),
-      },
-    );
+      stale: stale || unheard,
+      ...(settled ? {} : { unsettled: read.words }),
+    };
+    const applied = yield* SubscriptionRef.modify(state, (now) => {
+      const decision = { id, heard: read.heard, actions, ...(slip === undefined ? {} : { slip }) };
+      const next = TandemBoardLogic.applyDecision(now, decision, context);
+      return [next, next.state];
+    });
     yield* Ref.set(decisions, [
       ...made.slice(-50),
       {
@@ -509,7 +472,6 @@ export const make = Effect.gen(function* () {
         onAll: from !== undefined || fromFallback?.about === "all",
       },
     ]);
-    yield* SubscriptionRef.set(state, applied.state);
     yield* Effect.logInfo("tandem.decision", {
       id,
       rev: basis?.heard.rev,
@@ -548,11 +510,16 @@ export const make = Effect.gen(function* () {
     start: Effect.gen(function* () {
       const open = yield* Ref.get(unread);
       if (open.mac !== undefined) return Option.none();
-      yield* Ref.set(unread, TandemUnread.toldToCall(open));
+      // It reads what was lost as it begins.
+      yield* Ref.set(unread, { ...open, lost: undefined });
       const words = TandemTranscript.recentWords(
         yield* Ref.get(transcript),
         yield* Clock.currentTimeMillis,
-        { since: (yield* Ref.get(stopped)).words, keep: TandemUnread.firstOf(open) },
+        {
+          after: yield* Ref.get(stopped),
+          keep: TandemUnread.firstOf(open),
+          also: TandemUnread.owed(open),
+        },
       );
       return Option.some({
         screen: yield* Ref.get(screenLine),
@@ -597,11 +564,7 @@ export const make = Effect.gen(function* () {
     });
     yield* Ref.set(transcript, heard.transcript);
     // Speech recognition runs behind, so these can be the last words before Stop.
-    const late = !words.typed && at - (words.quietMs ?? 0) < (yield* Ref.get(stopped)).at;
-    if (late) {
-      const count = TandemTranscript.wordCount(heard.transcript);
-      yield* Ref.update(stopped, (stop) => ({ ...stop, words: count }));
-    }
+    const late = at - (words.quietMs ?? 0) <= (yield* Ref.get(stopped));
     const from = heard.changedFrom;
     if (from !== null) {
       yield* Ref.update(decisions, (all) =>
@@ -625,7 +588,7 @@ export const make = Effect.gen(function* () {
     if (byCall !== undefined) {
       const { rev } = heard.transcript;
       yield* Ref.update(callWords, (all) => [
-        ...all.slice(-CALL_VERSIONS),
+        ...all.slice(-TandemReading.CALL_VERSIONS),
         {
           ...byCall,
           endedAt: at - (words.quietMs ?? 0) - startedAt,
@@ -715,8 +678,12 @@ export const make = Effect.gen(function* () {
       const last = (yield* Ref.get(asked))?.heard;
       if (last === undefined || last.rev < (yield* Ref.get(worth)).rev) return;
       // Nobody is deciding on these words now, so a call may, which is told them as it joins.
-      yield* Ref.update(unread, TandemUnread.unreadable);
-      yield* settleHeld.pipe(lock.withPermits(1));
+      const words = yield* Ref.get(transcript);
+      yield* Ref.update(unread, (all) => TandemUnread.unreadable(all, words));
+      yield* edit(TandemBoardLogic.unreadable).pipe(
+        Effect.andThen(settleHeld),
+        lock.withPermits(1),
+      );
       return yield* call.settled;
     }
     if ((yield* call.live) === undefined) {
@@ -774,7 +741,9 @@ export const make = Effect.gen(function* () {
                     ? "Stopped"
                     : undefined;
             if (status === undefined || bubble.status === status) return;
-            yield* SubscriptionRef.set(state, TandemBoardLogic.landed(now, bubble.id, status));
+            const at = yield* Clock.currentTimeMillis;
+            const did = status === "Done" ? TandemBoardLogic.did(now, bubble.id, at) : now;
+            yield* SubscriptionRef.set(state, TandemBoardLogic.landed(did, bubble.id, status));
             yield* queue.unfavour(event.threadId);
             yield* tell(
               event.limit === undefined
@@ -824,22 +793,35 @@ export const make = Effect.gen(function* () {
       const bubble = TandemBoardLogic.bubbleOfThread(now, step.threadId);
       if (bubble === undefined) return "off-board";
       if (!TandemBoardLogic.isOwned(bubble)) return "free";
-      const answer = TandemBoardLogic.mayDo(now, bubble.id, step.action);
-      if (answer === "approved") return "approved";
+      const at = yield* Clock.currentTimeMillis;
+      const answer = TandemBoardLogic.mayDo(now, bubble.id, step.action, yield* Ref.get(stopped));
+      if (answer === "approved") {
+        yield* edit((now) => TandemBoardLogic.did(now, bubble.id, at, step.action));
+        return "approved";
+      }
       // A yes that is still being heard needs no question; the bubble is told once it counts.
       if (answer === "refused") {
-        yield* edit((now) => TandemBoardLogic.refused(now, bubble.id, step.action));
         yield* consult(wantsApproval(bubble, step), bubble.id, step.action);
       }
       return "refused";
     }),
   });
 
-  const workingBubbles = Effect.map(SubscriptionRef.get(state), ({ board }) =>
-    board.bubbles.filter((bubble) => TandemBoardLogic.isOwned(bubble) && bubble.state !== "landed"),
+  const threadsNow = Effect.map(SubscriptionRef.get(state), ({ board }) =>
+    board.bubbles.flatMap((bubble) =>
+      bubble.threadId === null || !TandemBoardLogic.isOwned(bubble) ? [] : [bubble.threadId],
+    ),
   );
-  const threadsOf = (working: ReadonlyArray<TandemBubble>) =>
-    working.flatMap(({ threadId }) => (threadId === null ? [] : [threadId]));
+  const cancelAll = Effect.flatMap(
+    threadsNow,
+    Effect.forEach(
+      (threadId) =>
+        queue
+          .drop(threadId, "stopped")
+          .pipe(Effect.andThen(bubbles.interrupt(threadId, "The user stopped Tandem."))),
+      { concurrency: "unbounded", discard: true },
+    ),
+  );
 
   return TandemSession.of({
     on,
@@ -901,7 +883,7 @@ export const make = Effect.gen(function* () {
           heard: TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt),
           actions: [{ kind: "pop", bubbleId, why: "The user closed it." }],
         },
-        { now: yield* nowIso, rewritten: new Set() },
+        { now: yield* nowIso, rewritten: new Set(), ground: () => undefined },
       );
       yield* SubscriptionRef.set(state, applied.state);
       yield* carryOut(applied.effects, true);
@@ -927,33 +909,27 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(({ reason }) => new DesktopControlUnavailableError({ reason })));
       return true;
     }),
-    workingThreads: Effect.map(workingBubbles, threadsOf),
+    workingThreads: threadsNow,
     stop: Effect.gen(function* () {
+      // First of all, as the check on a step reads it, and a decision can hold the lock for seconds.
+      yield* Ref.set(stopped, yield* Clock.currentTimeMillis);
       yield* source.stop;
       yield* call.stop;
-      yield* Ref.set(calledOff, true);
       yield* Ref.set(unread, TandemUnread.NOTHING_UNREAD);
       yield* Ref.set(worth, { id: "", rev: 0 });
       yield* Ref.set(handed, []);
-      yield* Ref.set(stopped, {
-        at: yield* Clock.currentTimeMillis,
-        words: TandemTranscript.wordCount(yield* Ref.get(transcript)),
-      });
+      yield* cancelAll;
       yield* call.settled;
-      const working = yield* workingBubbles;
-      yield* edit(TandemBoardLogic.stopped);
-      yield* Effect.forEach(threadsOf(working), (threadId) => queue.drop(threadId, "stopped"), {
-        discard: true,
-      });
-      yield* Effect.forEach(
-        threadsOf(working),
-        (threadId) => bubbles.interrupt(threadId, "The user stopped Tandem."),
-        { concurrency: "unbounded", discard: true },
-      );
-      // The call is told of news about a bubble only, so with none it goes on without this.
-      const { bubbles: all } = (yield* SubscriptionRef.get(state)).board;
-      yield* tell(STOPPED, (working[0] ?? all.at(-1))?.id);
-    }).pipe(lock.withPermits(1)),
+      yield* Effect.gen(function* () {
+        const { bubbles: all } = (yield* SubscriptionRef.get(state)).board;
+        const working = all.find((one) => TandemBoardLogic.isOwned(one) && one.state !== "landed");
+        yield* edit(TandemBoardLogic.stopped);
+        // Again for what the decision before this one still sent.
+        yield* cancelAll;
+        // The call is told of news about a bubble only, so with none it goes on without this.
+        yield* tell(STOPPED, (working ?? all.at(-1))?.id);
+      }).pipe(lock.withPermits(1));
+    }),
     board: Effect.map(SubscriptionRef.get(state), ({ board }) => board),
     boards: SubscriptionRef.changes(state).pipe(
       Stream.map(({ board }) => board),

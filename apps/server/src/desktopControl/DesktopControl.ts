@@ -1249,6 +1249,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const stopThread = Effect.fn("DesktopControl.stopThread")(function* (
     threadId: ThreadId,
     reason: StopReason,
+    /** The live session ends a bubble's turns itself, as those that wait must go first. */
+    isBubble = false,
   ) {
     const current = yield* turns.current(threadId);
     if (current === null) return;
@@ -1262,7 +1264,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       next.delete(threadId);
       return next;
     });
-    if (!current.running) return;
+    if (!current.running || isBubble) return;
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   const liveSession = yield* Effect.serviceOption(TandemSession.TandemSession);
@@ -1289,15 +1291,26 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false),
   );
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
+    const session = Option.getOrUndefined(liveSession);
+    const bubbles = session === undefined ? [] : yield* session.workingThreads;
     const threads = new Set([
       yield* Ref.get(pillThread),
       yield* Ref.get(desktopThread),
-      ...(Option.isSome(liveSession) ? yield* liveSession.value.workingThreads : []),
+      ...bubbles,
     ]);
-    for (const threadId of threads) {
-      if (threadId !== undefined) yield* stopThread(threadId, reason);
-    }
-    if (Option.isSome(liveSession)) yield* liveSession.value.stop;
+    const stopThreads = Effect.forEach(
+      threads,
+      (threadId) =>
+        threadId === undefined
+          ? Effect.void
+          : stopThread(threadId, reason, bubbles.includes(threadId)),
+      { discard: true },
+    );
+    // Side by side: the session can wait for a decision to end, and Stop never does.
+    yield* Effect.all([session?.stop ?? Effect.void, stopThreads], {
+      concurrency: "unbounded",
+      discard: true,
+    });
   });
   yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
 

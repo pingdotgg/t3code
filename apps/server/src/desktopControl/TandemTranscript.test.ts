@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { EMPTY_TRANSCRIPT, hear, heardOf, recentWords, wordCount } from "./TandemTranscript.ts";
+import {
+  EMPTY_TRANSCRIPT,
+  groundOf,
+  hear,
+  heardOf,
+  recentWords,
+  wordCount,
+} from "./TandemTranscript.ts";
 
 const say = (
   transcript: typeof EMPTY_TRANSCRIPT,
@@ -34,13 +41,13 @@ describe("TandemTranscript", () => {
     let current = say(EMPTY_TRANSCRIPT, "open Stripe", 0).transcript;
     current = say(current, "open Stripe and", 100).transcript;
     current = say(current, "open Stripe and check", 200).transcript;
-    expect(recentWords(current, 200, { since: 0 })).toEqual({
+    expect(recentWords(current, 200, { after: -Infinity })).toEqual({
       settled: "open Stripe",
       tentative: "and check",
     });
     expect(heardOf(current, 0)).toMatchObject({ settled: 2, tentative: true });
     const done = say(current, "open Stripe and check it", 300, { final: true }).transcript;
-    expect(recentWords(done, 300, { since: 0 })).toEqual({
+    expect(recentWords(done, 300, { after: -Infinity })).toEqual({
       settled: "open Stripe and check it",
       tentative: "",
     });
@@ -52,5 +59,21 @@ describe("TandemTranscript", () => {
     expect(next.changedFrom).toBe(2);
     expect(next.transcript.words).toHaveLength(2);
     expect(wordCount(next.transcript)).toBe(4);
+  });
+
+  it("rests an approval on words said after a moment, whenever they were heard differently", () => {
+    let current = say(EMPTY_TRANSCRIPT, "send it to Sam", 100, { final: true }).transcript;
+    current = say(current, "schick es nochmal", 300, { id: "u2" }).transcript;
+    current = say(current, "schick es noch mal", 500, { id: "u2", final: true }).transcript;
+    const ground = (quote: string | undefined, after: number, within = 8) =>
+      groundOf(current, quote, within, after, 600);
+    expect(ground("Schick es noch mal.", 200)).toEqual({ words: 8, said: 300, at: 500 });
+    expect(ground("Schick es noch mal.", 400)).toBeUndefined();
+    expect(ground("send it to Sam", 200)).toBeUndefined();
+    expect(ground("send it again", 200)).toBeUndefined();
+    expect(ground(undefined, 200)).toBeUndefined();
+    // Nothing older is left that could be meant.
+    expect(ground("send it again", 50)).toEqual({ words: 8, said: 500, at: 500 });
+    expect(ground("noch mal", 50, 4)).toEqual({ words: 4, said: 100, at: 100 });
   });
 });

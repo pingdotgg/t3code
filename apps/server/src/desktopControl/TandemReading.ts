@@ -23,9 +23,12 @@ export interface Asked extends Basis {
    * spoken ones, or only news.
    */
   readonly about: "all" | "typed" | "news";
-  /** It held every word from here on. */
-  readonly from: number;
+  /** The last Stop before it. */
+  readonly stoppedAt: number;
 }
+
+/** Far more than change while the call makes one decision. */
+export const CALL_VERSIONS = 200;
 
 /** One version of the call's words. */
 export interface CallWords extends Basis {

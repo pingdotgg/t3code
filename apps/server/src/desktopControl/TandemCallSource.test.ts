@@ -53,7 +53,7 @@ const makeSession = Effect.gen(function* () {
   const approvals = yield* TandemApprovals.TandemApprovals;
   const fallbackSays = yield* Queue.unbounded<SourceEvent>();
   const accountIs = yield* Deferred.make<(bound: boolean) => Effect.Effect<void>>();
-  const session = yield* TandemSession.make.pipe(
+  const made = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
@@ -115,7 +115,13 @@ const makeSession = Effect.gen(function* () {
       ),
     ),
   );
-  const call = session.call!;
+  const call = made.call!;
+  const session = {
+    ...made,
+    // No two things are said at the very same moment.
+    hear: (words: TandemSession.Words) =>
+      TestClock.adjust("1 milli").pipe(Effect.andThen(made.hear(words))),
+  };
   const lines = yield* Queue.unbounded<TandemCallSource.CallLine>();
   yield* call.lines.pipe(
     Stream.runForEach((line) => Queue.offer(lines, line)),
@@ -809,30 +815,28 @@ it.effect("stop calls off an approval the call was still hearing", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "the call hears of Stop, and what it quotes from before approves and starts nothing",
-  () =>
-    Effect.gen(function* () {
-      const { session, launched, hears, decides, step, told, report } = yield* texting;
-      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
-      yield* session.stop;
-      assert.include((yield* report).text, "pressed Stop");
-      yield* hears("c1", 3, "what's the weather", { utterance: 3, final: true });
-      const [approve, approved] = clearly();
-      yield* decides("c1", "d2", 3, approve!, {
-        ...approved!,
-        words: "send it to Sam",
-      } as TandemAction);
-      yield* decides("c1", "d3", 3, start("Send it to Sam"));
-      assert.deepStrictEqual(yield* told, []);
-      yield* none(launched);
-      assert.strictEqual(yield* step(), "refused");
-    }).pipe(Effect.scoped),
+it.effect("the call hears of Stop, and what it quotes from before is a question", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, step, told, report } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+    yield* session.stop;
+    assert.include((yield* report).text, "pressed Stop");
+    yield* hears("c1", 3, "what's the weather", { utterance: 3, final: true });
+    const [approve, approved] = clearly();
+    yield* decides("c1", "d2", 3, approve!, {
+      ...approved!,
+      words: "send it to Sam",
+    } as TandemAction);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
 );
 
-it.effect("a typed message nobody could read still holds back what the call approves", () =>
+it.effect("a typed message nobody could read ends in one question, and is then over", () =>
   Effect.gen(function* () {
-    const { session, hears, decides, fallbackSays, step, told } = yield* texting;
+    const { session, hears, decides, drops, fallbackSays, reads, step, told } = yield* texting;
     yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
     yield* decides("c1", "d2", 2, ...clearly());
     yield* session.hear({ id: "typed:1", text: "don't send it", final: true, typed: true });
@@ -845,6 +849,23 @@ it.effect("a typed message nobody could read still holds back what the call appr
     yield* decides("c1", "d4", 4, { kind: "keep" });
     assert.deepStrictEqual(yield* told, []);
     assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+
+    yield* hears("c1", 5, "send it to Sam now", { utterance: 3, final: true });
+    const [asked, approved] = clearly();
+    const quoted = { ...approved!, words: "send it to Sam now" } as TandemAction;
+    yield* decides("c1", "d5", 5, asked!, quoted);
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+
+    // Those words are kept until the next question, and nothing else from so long ago is.
+    yield* Queue.clear(reads);
+    yield* TestClock.adjust("20 minutes");
+    yield* hears("c1", 6, "what's the weather", { utterance: 4 });
+    yield* drops;
+    assert.strictEqual(yield* Queue.take(reads), "|don't send it|what's the weather");
+    yield* session.hear({ id: "c1:4", text: "what's the weather now", final: true, typed: false });
+    assert.strictEqual(yield* Queue.take(reads), "|what's the weather now|");
   }).pipe(Effect.scoped),
 );
 
@@ -996,7 +1017,8 @@ it.effect("a finished send is not approved again by the call that takes over", (
     yield* joins("c2");
     yield* decides("c2", "d1", 0, ...clearly());
     assert.deepStrictEqual(yield* told, []);
-    assert.isUndefined((yield* session.board).bubbles[0]?.approval);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
   }).pipe(Effect.scoped),
 );
 
@@ -1042,12 +1064,13 @@ it.effect.each(["call", "fallback"] as const)(
       const decided = yield* Deferred.make<void>();
       yield* Ref.set(verdict, Deferred.await(decided));
       // Typed, and judging it holds the board.
+      yield* session.hear({ id: "typed:1", text: "Alex", final: true, typed: true });
       yield* fallback({ actions: [{ kind: "steer", bubbleId: "b1", text: "Text Alex" }] }).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
       yield* Queue.take(judged);
-      const stopped = yield* session.stop.pipe(Effect.forkChild({ startImmediately: true }));
       yield* hears("c1", 2, "mail Kim", { utterance: 2 });
+      const stopped = yield* session.stop.pipe(Effect.forkChild({ startImmediately: true }));
       const late = start("Mail Kim");
       yield* path === "call"
         ? decides("c1", "d2", 2, late)
@@ -1058,7 +1081,7 @@ it.effect.each(["call", "fallback"] as const)(
       const { bubbles } = yield* session.board;
       assert.deepStrictEqual(
         bubbles.map(({ goal, status }) => [goal, status]),
-        [["Text Alex", "Stopped"]],
+        [["Text Sam", "Stopped"]],
       );
     }).pipe(Effect.scoped),
 );
