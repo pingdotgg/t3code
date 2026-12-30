@@ -276,15 +276,15 @@ const applyAction = (
     case "add":
     case "steer": {
       const bubble = bubbleOf(state, action.bubbleId);
-      return bubble === undefined
-        ? unchanged
-        : deliver(
-            state,
-            bubble,
-            { decisionId, kind: action.kind, text: action.text },
-            context.rewritten,
-            action.status,
-          );
+      if (bubble === undefined) return unchanged;
+      const goal = action.kind === "steer" && isOwned(bubble) ? action.text : bubble.goal;
+      return deliver(
+        withBubble(state, bubble.id, { goal }),
+        { ...bubble, goal },
+        { decisionId, kind: action.kind, text: action.text },
+        context.rewritten,
+        action.status,
+      );
     }
     case "merge": {
       const from = bubbleOf(state, action.from);

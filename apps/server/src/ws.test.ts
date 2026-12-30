@@ -721,6 +721,93 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("a corrected bubble and its subagents never reach a client's thread list", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-12-29T00:00:00.000Z";
+    const insert = (id: string, version: number) => sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${`bubble-list:${id}:${version}`}, 'thread', ${id}, ${version}, 'provider-session.detached',
+        ${now}, 'server', ${JSON.stringify({ providerSessionId: `session:${id}`, detachedAt: now })},
+        '{}', 2
+      )`;
+    const bubble = makeTestThreadShell({ id: ThreadId.make("thread:bubble"), kind: "bubble" });
+    const agent = makeTestThreadShell({
+      id: ThreadId.make("thread:bubble-agent"),
+      lineage: {
+        parentThreadId: bubble.id,
+        relationshipToParent: "subagent",
+        rootThreadId: bubble.id,
+      },
+    });
+    const ordinary = makeTestThreadShell({ id: ThreadId.make("thread:ordinary") });
+    // At work, corrected, its next run waiting, and at work again.
+    const states = ["running", "interrupted", "queued", "running"] as const;
+    let state: (typeof states)[number] = "running";
+    const shells = () => [{ ...bubble, status: state }, agent, ordinary];
+    const received: Array<string> = [];
+    let afterSequence = 0;
+    for (const [version, next] of states.entries()) {
+      state = next;
+      for (const { id } of shells()) yield* insert(id, version);
+      const items = yield* subscribeOrchestrationV2Shell({
+        afterSequence,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
+          ),
+        ),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          listBubbleThreadIds: () => Effect.succeed([bubble.id]),
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: Number.MAX_SAFE_INTEGER,
+              threads: shells(),
+              archivedThreads: [],
+            }),
+          getThreadShell: (id) => Effect.sync(() => shells().find((shell) => shell.id === id)!),
+        }),
+        provideServiceOverride(ProjectStore.ProjectStoreV2, {
+          listShells: () => Effect.succeed([]),
+        }),
+        (effect) =>
+          PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>().pipe(
+            Effect.flatMap((changes) =>
+              effect.pipe(
+                provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
+                  subscribeChanges: PubSub.subscribe(changes),
+                }),
+              ),
+            ),
+          ),
+      );
+      received.push(
+        ...items.flatMap((item) =>
+          item.kind === "thread.updated"
+            ? [item.thread.id]
+            : item.kind === "thread.removed"
+              ? [`removed ${item.threadId}`]
+              : [],
+        ),
+      );
+      afterSequence = yield* store.latestApplicationSequence;
+    }
+    assert.deepEqual(
+      received,
+      states.map(() => ordinary.id),
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("shell groups read distinct threads once and keep each event's own sequence", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

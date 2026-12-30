@@ -176,6 +176,7 @@ describe("applyDecision", () => {
       decision("d2", [{ kind: "steer", bubbleId: "b1", text: "Look at refunds" }]),
       context(),
     );
+    expect(steered.state.board.bubbles[0]?.goal).toBe("Look at refunds");
     expect(steered.effects).toMatchObject([
       {
         kind: "send",

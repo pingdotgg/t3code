@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TandemSessionLogEntry } from "@t3tools/contracts/tandemSession";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -167,3 +167,15 @@ it.effect("keeps a bubble that changed code as a normal thread the session no lo
     assert.deepStrictEqual(yield* session.workingThreads, []);
   }).pipe(Effect.scoped),
 );
+
+it("keeps a corrected bubble at work while its next run waits to start", () => {
+  const [old, next] = [RunId.make("run:old"), RunId.make("run:next")];
+  const ended = {
+    kind: "run",
+    threadId: THREAD,
+    runId: old,
+    status: "interrupted",
+  } as const;
+  assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
+  assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
+});

@@ -6,6 +6,7 @@ import {
   CommandId,
   MessageId,
   type ProjectId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
@@ -15,6 +16,7 @@ import {
 import {
   isBubbleThread,
   type OrchestrationV2RunStatus,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -67,19 +69,28 @@ export type BubbleEvent =
   | {
       readonly kind: "run";
       readonly threadId: ThreadId;
+      readonly runId: RunId;
       readonly status: OrchestrationV2RunStatus;
       /** It failed because the model's usage limit is reached. */
       readonly limit?: { readonly resetAt: string | null };
     };
 
-/** A bubble's title is its goal; the spare has none yet. */
+/** The spare has no goal to be named after yet. */
 const SPARE_TITLE = "Tandem bubble";
+
+const titleOf = (goal: string) => goal.slice(0, 80);
 
 /** A card in the bubble's transcript that waits for the user. */
 const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "secret_request" && item.secretStatus === "pending") ||
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
+
+/** A correction ends the run it replaces as interrupted while the next one waits or already works. */
+export const wasReplaced = (
+  event: Extract<BubbleEvent, { readonly kind: "run" }>,
+  shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
+) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
 const FINISHED =
@@ -311,22 +322,26 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** A bubble's title is its goal, until promotion writes a real one. */
+  const name = Effect.fn("TandemBubbles.name")(function* (threadId: ThreadId, goal: string) {
+    yield* threads
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: yield* uniqueId("goal"),
+        threadId,
+        title: titleOf(goal),
+      })
+      .pipe(warn("name", threadId));
+  });
+
   return TandemBubbles.of({
     warm,
     launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished }) {
       const wanted = yield* setup();
-      const title = goal.slice(0, 80);
       const threadId = yield* Effect.gen(function* () {
         const ready = yield* takeSpare(wanted);
-        if (ready === undefined) return yield* create(wanted, title);
-        yield* threads
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: yield* uniqueId("goal"),
-            threadId: ready,
-            title,
-          })
-          .pipe(warn("name", ready));
+        if (ready === undefined) return yield* create(wanted, titleOf(goal));
+        yield* name(ready, goal);
         return ready;
       }).pipe(spareLock.withPermits(1));
       const { current } = wanted;
@@ -358,10 +373,9 @@ const make = Effect.gen(function* () {
       }
       const dispatch = (mode: "auto" | "restart") =>
         say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
+      const restarts = restart && shell.activeRunId !== null;
       yield* (
-        restart && shell.activeRunId !== null
-          ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
-          : dispatch("auto")
+        restarts ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto"))) : dispatch("auto")
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,
@@ -386,8 +400,8 @@ const make = Effect.gen(function* () {
           case "run.created":
             return Stream.succeed({ kind: "started", threadId: event.payload.threadId });
           case "run.updated": {
-            const { threadId, status } = event.payload;
-            return Stream.succeed({ kind: "run", threadId, status });
+            const { id: runId, threadId, status } = event.payload;
+            return Stream.succeed({ kind: "run", threadId, runId, status });
           }
           case "turn-item.updated": {
             const { type, threadId } = event.payload;
@@ -418,10 +432,9 @@ const make = Effect.gen(function* () {
             return Stream.empty;
         }
       }),
-      // A restarted run ends as interrupted while the next one already works.
       Stream.filterEffect((event) =>
         event.kind === "run" && event.status === "interrupted"
-          ? Effect.map(shellOf(event.threadId), (shell) => shell?.activeRunId == null)
+          ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),
       Stream.mapEffect((event) =>
