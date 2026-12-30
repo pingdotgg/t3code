@@ -565,6 +565,43 @@ const make = Effect.gen(function* () {
       until: Date.parse(window.resetsAt ?? ""),
     };
   };
+  const effectiveQuota = (
+    provider: ServerProvider | undefined,
+    account: Account | undefined,
+    model: string | null,
+    now: number,
+  ): QuotaDeadline | undefined => {
+    const blocked = laterQuota(
+      snapshotQuota(provider, account, model, now),
+      quotaFromHold(account?.quota, now),
+    );
+    if (model !== null) {
+      const hold = account && activeModelHold(account, model, provider, now);
+      return laterQuota(blocked, quotaFromHold(hold, now));
+    }
+    if (provider?.driver !== "antigravity") return blocked;
+
+    const poolBlock = (pool: "gemini" | "3p"): QuotaDeadline | undefined => {
+      const probeModel = pool === "gemini" ? "gemini-probe" : "claude-probe";
+      const hold = account?.modelResets.get(`antigravity:${pool}`);
+      return laterQuota(
+        snapshotQuota(provider, account, probeModel, now),
+        quotaFromHold(hold, now),
+      );
+    };
+    const hasPool = (pool: "gemini" | "3p") =>
+      provider.models.length === 0 ||
+      provider.models.some((entry) => antigravityModelPool(provider, entry.slug) === pool);
+    const hasGemini = hasPool("gemini");
+    const has3p = hasPool("3p");
+    const gemini = hasGemini ? poolBlock("gemini") : undefined;
+    const thirdParty = has3p ? poolBlock("3p") : undefined;
+    const poolsBlocked =
+      hasGemini && has3p
+        ? gemini && thirdParty && (gemini.until <= thirdParty.until ? gemini : thirdParty)
+        : (gemini ?? thirdParty);
+    return laterQuota(blocked, poolsBlocked);
+  };
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
@@ -917,33 +954,14 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
-      const hold = account.quota;
-      const blockedUntil = quotaDeadline(hold);
-      if (hold !== undefined && blockedUntil > now) {
-        const quota = quotaFromHold(hold, now);
-        if (quota !== undefined) {
-          for (const job of pending) {
-            if (canWaitForQuota(quota, job.quotaWaitUntil)) continue;
-            pending.delete(job);
-            yield* Deferred.succeed(job.ready, {
-              kind: "quota_exhausted",
-              quota: { resetsAt: quota.resetsAt },
-            });
-          }
-        }
-        deadline = Math.min(deadline, blockedUntil);
-        continue;
-      }
-      if (account.quota?.reset) {
+      const blockedUntil = quotaDeadline(account.quota);
+      if (blockedUntil <= now && account.quota?.reset) {
         delete account.quota;
         account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
       const quotaWaiting = new Set<Job>();
       for (const job of pending) {
-        const quota = laterQuota(
-          snapshotQuota(job.provider, account, job.model ?? null, now),
-          quotaFromHold(activeModelHold(account, job.model, job.provider, now), now),
-        );
+        const quota = effectiveQuota(job.provider, account, job.model ?? null, now);
         if (quota === undefined) continue;
         if (canWaitForQuota(quota, job.quotaWaitUntil)) {
           quotaWaiting.add(job);
@@ -955,6 +973,10 @@ const make = Effect.gen(function* () {
           kind: "quota_exhausted",
           quota: { resetsAt: quota.resetsAt },
         });
+      }
+      if (blockedUntil > now) {
+        deadline = Math.min(deadline, blockedUntil);
+        continue;
       }
       const pressure = account.pressure;
       if (!pending.size) {
@@ -1025,40 +1047,7 @@ const make = Effect.gen(function* () {
     const scopedKey = launchKey(key, model ?? undefined);
     const account = accounts.get(scopedKey);
     yield* refreshHolds(account, effectiveProvider, now);
-    let blocked = laterQuota(
-      snapshotQuota(effectiveProvider, account, model, now),
-      quotaFromHold(account?.quota, now),
-    );
-    if (model !== null && account) {
-      blocked = laterQuota(
-        blocked,
-        quotaFromHold(activeModelHold(account, model, effectiveProvider, now), now),
-      );
-    } else if (effectiveProvider?.driver === "antigravity" && account) {
-      const poolBlock = (pool: "gemini" | "3p"): QuotaDeadline | undefined => {
-        const probeModel = pool === "gemini" ? "gemini-probe" : "claude-probe";
-        const hold = account.modelResets.get(`antigravity:${pool}`);
-        return laterQuota(
-          snapshotQuota(effectiveProvider, account, probeModel, now),
-          quotaFromHold(hold, now),
-        );
-      };
-      const hasPool = (pool: "gemini" | "3p") =>
-        effectiveProvider.models.length === 0 ||
-        effectiveProvider.models.some(
-          (entry) => antigravityModelPool(effectiveProvider, entry.slug) === pool,
-        );
-      const hasGemini = hasPool("gemini");
-      const has3p = hasPool("3p");
-      const gemini = hasGemini ? poolBlock("gemini") : undefined;
-      const thirdParty = has3p ? poolBlock("3p") : undefined;
-      const poolsBlocked =
-        hasGemini && has3p
-          ? gemini && thirdParty && (gemini.until <= thirdParty.until ? gemini : thirdParty)
-          : (gemini ?? thirdParty);
-      blocked = laterQuota(blocked, poolsBlocked);
-    }
-    return blocked;
+    return effectiveQuota(effectiveProvider, account, model, now);
   });
 
   return DelegateLaunches.of({
@@ -1169,8 +1158,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             quotaDeadline(account.quota) > now ||
-            activeModelHold(account, model, current.provider, now) !== undefined ||
-            snapshotQuota(current.provider, account, model ?? null, now) !== undefined
+            effectiveQuota(current.provider, account, model ?? null, now) !== undefined
           )
             return false;
           if (launch.phase === "starting") return true;

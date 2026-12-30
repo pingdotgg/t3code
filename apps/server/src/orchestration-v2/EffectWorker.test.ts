@@ -24,8 +24,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -247,6 +249,27 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
       const slot = { capacity: 2, release: Effect.void };
 
+      const geminiOnly: ServerProvider = {
+        ...antigravityProvider,
+        models: [antigravityProvider.models[0]!],
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+            { id: "3p-5h", kind: "session", label: "Claude and GPT", usedPercent: 0 },
+          ],
+        },
+      };
+      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, null, geminiOnly), {
+        resetsAt: resetAt,
+      });
+
       const pending = yield* launches.acquire(
         antigravityId,
         threadId,
@@ -255,6 +278,9 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
         "antigravity-default",
       );
       assert.equal(pending.outcome.kind, "granted");
+      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, null, geminiOnly), {
+        resetsAt: resetAt,
+      });
       yield* launches.observe(
         antigravityId,
         {
@@ -521,6 +547,127 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
               ).pipe(Layer.provide(ProviderRegistryMock.layer())),
             ),
           ),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("reports the latest applicable reset when a queued delegate loses quota", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const model = "claude-opus-5-5";
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [{ slug: model, name: "Claude Opus 5.5", isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+    };
+    const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([provider]);
+    const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+    const layerRegistry = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: Ref.get(snapshots),
+        streamChanges: Stream.fromQueue(changes),
+      })),
+    ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("claude-session-limit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          retry: undefined,
+          failure: {
+            class: "usage_limit",
+            message: "Session usage limit reached.",
+            retryable: true,
+            code: "quota_exhausted",
+            resetAt,
+          },
+        },
+        { model },
+      );
+      const waiting = yield* Deferred.make<void>();
+      const queued = yield* launches
+        .acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("claude-queued-model-limit"),
+          {
+            capacity: 1,
+            release: Effect.void,
+            setResendWaiting: (value) =>
+              value ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid) : Effect.void,
+          },
+          model,
+          undefined,
+          { waitOnQuota: true },
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(waiting);
+      yield* TestClock.adjust("1 second");
+      assert.isUndefined(queued.pollUnsafe());
+
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      const accountResetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      const modelResetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+      const updated: ReadonlyArray<ServerProvider> = [
+        {
+          ...provider,
+          checkedAt,
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: accountResetAt,
+              },
+              {
+                id: "seven_day_opus",
+                kind: "weekly",
+                label: "Opus",
+                usedPercent: 100,
+                resetsAt: modelResetAt,
+              },
+            ],
+          },
+        },
+      ];
+      yield* Ref.set(snapshots, updated);
+      yield* Queue.offer(changes, updated);
+
+      assert.deepEqual((yield* Fiber.join(queued)).outcome, {
+        kind: "quota_exhausted",
+        quota: { resetsAt: modelResetAt },
+      });
+      assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), {
+        resetsAt: modelResetAt,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
         ),
       ),
     );
