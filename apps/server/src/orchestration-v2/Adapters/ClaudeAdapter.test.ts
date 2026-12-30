@@ -3412,6 +3412,68 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["auto", "manual"] as const)(
+    "sends images again after a compaction that kept only recent messages (%s)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const environment = yield* savedClaudeHome(NATIVE_SESSION);
+        const h = yield* makeClaudeHarness({ environment });
+        const image = ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make("large-image"),
+          name: "large.png",
+          mimeType: "image/png",
+          sizeBytes: 9 * 1024 * 1024,
+        });
+        yield* fileSystem.writeFile(
+          path.join(h.attachmentsDir, attachmentRelativePath(image)!),
+          Buffer.alloc(image.sizeBytes, 1),
+        );
+        const imagesSent = () => {
+          const content = h.claude.offers().at(-1)?.message.content;
+          return Array.isArray(content) ? content.filter((b) => b.type === "image").length : 0;
+        };
+        for (const _ of [1, 2]) {
+          yield* h.startTurn("Look at this.", { attachments: [image] });
+          assert.equal(imagesSent(), 1);
+          yield* h.finishTurn("Seen.");
+        }
+        yield* h.startTurn(trigger === "manual" ? "/compact" : "Continue.");
+        const reply = { type: "assistant", uuid: "00000000-0000-4000-8000-000000000803" };
+        const prompts = h.claude
+          .offers()
+          .map(({ uuid, message }) => ({ type: "user", uuid, message }));
+        yield* fileSystem.writeFileString(
+          path.join(
+            environment.CLAUDE_CONFIG_DIR,
+            "projects",
+            "-workspace",
+            `${NATIVE_SESSION}.jsonl`,
+          ),
+          [...prompts.slice(0, 2), reply, ...(trigger === "manual" ? [] : prompts.slice(2))]
+            .map((entry) => `${encodeJsonString(entry)}\n`)
+            .join(""),
+        );
+        yield* h.claude.emitAndWait(F.status("compacting"));
+        yield* h.claude.emitAndWait(
+          F.compactBoundary({
+            trigger,
+            pre_tokens: 1500,
+            post_tokens: 400,
+            preserved_messages: {
+              anchor_uuid: "00000000-0000-4000-8000-000000000802",
+              uuids: [reply.uuid],
+            },
+          }),
+        );
+        yield* h.finishTurn("Done.");
+        yield* h.startTurn("And this one?", { attachments: [image] });
+        assert.equal(imagesSent(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each<{ readonly links: boolean; readonly newerEmptyFile: boolean }>([
     { links: true, newerEmptyFile: false },
     { links: false, newerEmptyFile: false },

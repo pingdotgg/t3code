@@ -14944,7 +14944,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const budget = pdfBudgets.get(context.nativeThreadId);
               // Offers made while compaction runs are outside the history it
               // removes. Pending reservations must survive its boundary too.
-              if (budget !== undefined) budget.compacting = { ...budget.committed };
+              if (budget !== undefined)
+                budget.compacting = attachmentsReadByClaude(context, budget);
               context.compaction = compaction;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
@@ -14957,15 +14958,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
-              // Aggregate persisted usage cannot identify attachments in a
-              // preserved segment. Retain it conservatively on partial compacts.
-              if (
-                message.compact_metadata.preserved_segment === undefined &&
-                message.compact_metadata.preserved_messages === undefined
-              ) {
-                const compacted = budget.compacting ?? { ...budget.committed };
-                budget.committed.pages -= compacted.pages;
-                budget.committed.bytes -= compacted.bytes;
+              const { preserved_messages, preserved_segment } = message.compact_metadata;
+              const compacted = budget.compacting ?? attachmentsReadByClaude(context, budget);
+              const kept =
+                preserved_messages === undefined && preserved_segment === undefined
+                  ? { bytesUsed: 0, pagesUsed: 0 }
+                  : yield* attachmentsKeptByCompaction(
+                      context,
+                      preserved_messages?.uuids[0] ?? preserved_segment?.head_uuid,
+                    );
+              // Keep the whole count when the transcript cannot tell what is left.
+              if (kept !== undefined) {
+                budget.committed.pages -= Math.max(0, compacted.pages - kept.pagesUsed);
+                budget.committed.bytes -= Math.max(0, compacted.bytes - kept.bytesUsed);
               }
               budget.compacting = null;
               yield* persistAttachmentBudget(context.nativeThreadId);
@@ -19059,6 +19064,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .pipe(Stream.runForEach((chunk) => Effect.sync(() => reader.push(chunk))));
           return { path: transcriptPath, ...reader.end() };
         });
+
+        // A compaction cannot remove steers that Claude has not read yet.
+        const attachmentsReadByClaude = (
+          context: ActiveClaudeTurnContext,
+          budget: ReturnType<typeof makeClaudeAttachmentBudget>,
+        ) => {
+          const read = { ...budget.committed };
+          for (const { pdfReservation } of context.pendingSteers.values()) {
+            if (!pdfReservation.delivered) continue;
+            read.pages -= pdfReservation.pages;
+            read.bytes -= pdfReservation.bytes;
+          }
+          return read;
+        };
+
+        // Claude keeps the messages from `firstKeptUuid` on, and can keep what the running turn sent.
+        // A turn without files does not matter here, and Claude stores a /compact after the boundary.
+        const attachmentsKeptByCompaction = Effect.fn("ClaudeAdapter.attachmentsKeptByCompaction")(
+          function* (context: ActiveClaudeTurnContext, firstKeptUuid: string | undefined) {
+            const transcript = yield* readTranscript(context.nativeThreadId, { live: true });
+            const entries = transcript?.entries;
+            if (entries === undefined) return undefined;
+            const promptUuid =
+              context.input.message.attachments.length === 0 &&
+              context.steerUuids.size === context.pendingSteers.size
+                ? firstKeptUuid
+                : (context.promptUuid ?? firstKeptUuid);
+            const starts = [firstKeptUuid, promptUuid].map((uuid) =>
+              entries.findIndex((entry) => uuid !== undefined && field(entry, "uuid") === uuid),
+            );
+            return starts.includes(-1)
+              ? undefined
+              : claudeRetainedBudget(entries.slice(Math.min(...starts)));
+          },
+          Effect.orElseSucceed(() => undefined),
+        );
 
         // Rewrites the copy through a sibling file, so a failure leaves the copy as it was.
         const detachCopyTasks = Effect.fn("ClaudeAdapter.detachCopyTasks")(function* (
