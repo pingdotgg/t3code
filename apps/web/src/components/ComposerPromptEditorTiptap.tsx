@@ -2383,7 +2383,12 @@ function ComposerPromptEditorTiptapInner(
     }
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
-    const range = !draftChanged && requested?.value === value ? requested : null;
+    // A side chat's tab focuses the DOM node, so the editor itself has to open at the saved place.
+    const saved =
+      initialSelection && isPersistentDraftKey(draftKey)
+        ? readDraftSelection(draftKey, value)
+        : null;
+    const range = !draftChanged && requested?.value === value ? requested : saved;
     const start =
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
