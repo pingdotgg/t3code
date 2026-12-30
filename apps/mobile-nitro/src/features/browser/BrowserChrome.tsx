@@ -8,7 +8,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -155,6 +155,7 @@ function BrowserBar(
         ) : (
           <View isUserInteractionEnabled={false} layout={RELOAD_BUTTON_LAYOUT}>
             <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.35)} />
+            <AccessibilityTitle title={m(msg("Reload page"))} />
           </View>
         )}
       </LiquidGlassView>
@@ -172,6 +173,7 @@ type RoundButtonBaseProps = {
 
 type RoundButtonProps =
   | (RoundButtonBaseProps & {
+      /** Left out while the control is unavailable: it keeps its name but is no button. */
       readonly onPress?: () => void;
       readonly accessibilityTitle: string;
     })
@@ -205,6 +207,9 @@ export function RoundButton(props: RoundButtonProps) {
     >
       <Icon name={props.icon} size={17} color={props.ink} />
       {props.children}
+      {props.onPress === undefined && props.accessibilityTitle !== undefined ? (
+        <AccessibilityTitle title={props.accessibilityTitle} />
+      ) : null}
     </LiquidGlassView>
   );
   return props.onPress ? (
