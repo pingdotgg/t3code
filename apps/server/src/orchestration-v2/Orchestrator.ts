@@ -300,6 +300,7 @@ import {
   attemptModes,
   isRuntimePolicyAboveCeilingError,
   RuntimePolicyV2,
+  stricterRuntimeMode,
 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -7820,14 +7821,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: "default" as const,
     };
 
+  // An automatic wake, which has no sent modes, may join any turn.
   const turnRunsAbove = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "attempts">,
     run: OrchestrationV2Run | undefined,
-    mode: RuntimeMode | undefined,
+    sentModes: OrchestrationV2RunAttempt["requestedModes"],
   ) => {
+    if (sentModes === undefined) return false;
     const attempt = projection.attempts.find((candidate) => candidate.id === run?.activeAttemptId);
-    const { runtimeMode } = attempt?.startedModes ?? attemptModes(projection.thread, attempt);
-    return isRuntimeModeAbove(runtimeMode, mode);
+    const turn = attempt?.startedModes ?? attemptModes(projection.thread, attempt);
+    const allowed = attemptModes(projection.thread, { requestedModes: sentModes });
+    return isRuntimeModeAbove(turn.runtimeMode, allowed.runtimeMode);
   };
 
   // A parked steer is delivered later by the server, without the caller's limit, into a turn
@@ -8374,7 +8378,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     /** The modes the message was sent in; absent for an automatic wake. */
-    readonly sentModes?: NonNullable<OrchestrationV2RunAttempt["requestedModes"]> | undefined;
+    readonly sentModes: OrchestrationV2RunAttempt["requestedModes"];
     readonly forceRestart: boolean;
     readonly stopRuledOut?: boolean;
   }) {
@@ -10026,9 +10030,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         taskIds: delivery.taskIds,
       };
     }
-    const sentRuntimeMode = isAutomaticWake(command)
+    const sentModes = isAutomaticWake(command)
       ? undefined
-      : (command.runtimeMode ?? projection.thread.runtimeMode);
+      : {
+          runtimeMode: command.runtimeMode ?? projection.thread.runtimeMode,
+          interactionMode: projection.thread.interactionMode,
+        };
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
     // An explicit steer that Stop reached still fails below.
@@ -10038,10 +10045,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const switchesProvider =
         command.modelSelection !== undefined &&
         target?.providerInstanceId !== command.modelSelection.instanceId;
-      // A turn keeps its mode, so a message sent in a stricter one waits. An answer belongs to the
+      // A turn keeps its mode, so a message held to a stricter one waits. An answer belongs to the
       // turn that asked.
       const turnIsAboveMode =
-        options?.preserveQueueHold !== true && turnRunsAbove(projection, target, sentRuntimeMode);
+        options?.preserveQueueHold !== true && turnRunsAbove(projection, target, sentModes);
       if (
         target !== undefined &&
         isActiveRun(target) &&
@@ -10282,14 +10289,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
-        ...(sentRuntimeMode === undefined
-          ? {}
-          : {
-              sentModes: {
-                runtimeMode: sentRuntimeMode,
-                interactionMode: projection.thread.interactionMode,
-              },
-            }),
+        sentModes,
         forceRestart: dispatchMode.type === "restart_active",
         stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
@@ -10344,7 +10344,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
           )?.activeAttemptId;
     const continuedRunIdForModes =
-      command.restartContinuationOfRunId ?? command.usageLimitContinuationOfRunId;
+      command.restartContinuationOfRunId ??
+      command.usageLimitContinuationOfRunId ??
+      command.manualContinuationOfRunId;
     // The projection keeps a cancelled promoted run but can leave out its attempt.
     const continuedAttempt =
       promotedAttemptId == null
@@ -10365,8 +10367,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : {
             requestedModes: {
-              runtimeMode:
-                command.runtimeMode ?? continuedModes?.runtimeMode ?? projection.thread.runtimeMode,
+              // Resume sends the composer's pick but no new message, so it cannot raise the old one.
+              runtimeMode: stricterRuntimeMode(
+                command.runtimeMode ?? projection.thread.runtimeMode,
+                continuedModes?.runtimeMode,
+              ),
               interactionMode: (continuedModes ?? projection.thread).interactionMode,
             },
           };
@@ -15271,7 +15276,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
-    // Nor may it join a turn that runs above the permission mode it was sent in.
+    // Nor may it join a turn that runs above the permission mode it can use.
     const sentModes = isAutomaticWake(queuedMessage)
       ? undefined
       : (queuedAttempt.requestedModes ?? {
@@ -15279,9 +15284,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           interactionMode: projection.thread.interactionMode,
         });
     const turnIsAboveMode =
-      target !== undefined &&
-      isLiveRun(target) &&
-      turnRunsAbove(projection, target, sentModes?.runtimeMode);
+      target !== undefined && isLiveRun(target) && turnRunsAbove(projection, target, sentModes);
     if (isCommand || needsOwnTurn || answerForAnotherSession || turnIsAboveMode) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
@@ -15310,7 +15313,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : answerForAnotherSession
               ? "An answer to a scheduled task's question can't join the running turn; it will run next."
               : turnIsAboveMode
-                ? "The running turn has broader permissions than this message was sent with; it will run next."
+                ? "The running turn has broader permissions than this message can use; it will run next."
                 : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }

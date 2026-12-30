@@ -13,6 +13,10 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 A message never runs with broader permissions than the mode it was sent in. If you queue a message in **Supervised** and then switch the thread to **Full access**, that message still runs in **Supervised**. Switching to a stricter mode also applies to messages already waiting. To run a waiting message with broader permissions, remove it and send it again.
 
+Resuming a stopped turn keeps the turn's mode too. Send a new message to continue with broader permissions.
+
+Older versions of T3 Code don't send a mode with each message, so those messages use the thread's mode when they arrive. Keep all your devices up to date.
+
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
 ## Remembering T3 Code tool approvals

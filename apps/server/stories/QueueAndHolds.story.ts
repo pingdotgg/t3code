@@ -445,6 +445,21 @@ describe("Spec: Queue and Holds", () => {
       );
     });
 
+    it.effect("by steering a turn that runs above the thread's lowered mode", () => {
+      const t1 = Thread.ref("mode-steer-lowered");
+      const unsupervised = { runtimeMode: "full-access" } as const;
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.steer(t1, "steer", unsupervised)),
+        Story.when(Thread.queue(t1, "send now", unsupervised)),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "send now", supervised),
+      );
+    });
+
     it.effect("by joining the first prompt of a turn that starts above it", () => {
       const starting = Story.make({
         name: "queue-mode-starting",
@@ -457,7 +472,7 @@ describe("Spec: Queue and Holds", () => {
         Story.call(Provider.openSession, { threadId: t1 }),
         // The start already took Full access, so lowering the thread now does not lower it.
         Story.when(Thread.setRuntimeMode(t1, "approval-required")),
-        Story.when(Thread.steer(t1, "early steer", supervised)),
+        Story.when(Thread.steer(t1, "early steer", { runtimeMode: "full-access" })),
         Story.succeed(Provider.openSession),
         Story.turnStarts(t1, "first", { runtimeMode: "full-access" }),
         Story.runs(t1, ["running", "queued"]),
@@ -544,6 +559,19 @@ describe("Spec: Queue and Holds", () => {
         );
       },
     );
+
+    it.effect("when its stopped turn is resumed after the thread is raised", () => {
+      const t1 = Thread.ref("mode-manual-resume");
+      return story(
+        Story.when(Thread.create(t1, supervised)),
+        Story.when(Thread.send(t1, "active")),
+        Story.turnStarts(t1, "active", supervised),
+        Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.when(Thread.continue(t1, { runtimeMode: "full-access" })),
+        Story.turnStarts(t1, undefined, supervised),
+      );
+    });
 
     it.effect("when a restart continues its turn after the thread is raised", () => {
       const t1 = Thread.ref("mode-restart");

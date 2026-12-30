@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -20,6 +21,7 @@ import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.t
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { attemptModes } from "./RuntimePolicy.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
 type PromptPart = Parameters<typeof withMessageSenderNote>[0] &
@@ -83,14 +85,16 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
-      const sentIn =
-        attempts.find((attempt) => attempt.id === queued.activeAttemptId)?.requestedModes ?? thread;
+      const allowed = attemptModes(
+        thread,
+        attempts.find((attempt) => attempt.id === queued.activeAttemptId),
+      );
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
-        isRuntimeModeAbove(input.runtimeMode, sentIn.runtimeMode) ||
+        isRuntimeModeAbove(input.runtimeMode, allowed.runtimeMode) ||
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
@@ -132,7 +136,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     // Read after the interrupt settles so late receipts from the previous turn are visible.
-    const carriedSteers =
+    const canCarrySteers =
       attempt.reason === "steering_restart" &&
       input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
@@ -144,30 +148,39 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           previous.attemptOrdinal === attempt.attemptOrdinal - 1 &&
           previous.providerInstanceId === attempt.providerInstanceId &&
           previous.providerThreadId === attempt.providerThreadId,
+      );
+    const { thread, turnItems } = canCarrySteers
+      ? yield* store.getThreadRecords(providerMessage.threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+          turnItemStatuses: ["pending"],
+          turnItemRunIds: [attempt.runId],
+        })
+      : { thread: undefined, turnItems: [] };
+    // One sent into a stricter turn, or left above a lowered thread, stays unread and runs on its
+    // own once this run ends.
+    const turnRunsAbove = (item: OrchestrationV2TurnItem) => {
+      const sentInto = input.attempts.find((candidate) => candidate.rootNodeId === item.nodeId);
+      return (
+        thread !== undefined &&
+        isRuntimeModeAbove(
+          input.runtimeMode,
+          attemptModes(thread, { requestedModes: sentInto?.startedModes }).runtimeMode,
+        )
+      );
+    };
+    const carriedSteers = turnItems
+      .flatMap((item) =>
+        item.type === "user_message" &&
+        item.providerThreadId === attempt.providerThreadId &&
+        item.messageId !== providerMessage.id &&
+        !turnRunsAbove(item) &&
+        !item.textOmitted &&
+        !isSlashCommandMessage({ role: "user", text: item.text }) &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+          ? [withMessageReferences(item, input.session, false)]
+          : [],
       )
-        ? (yield* store.getThreadRecords(providerMessage.threadId, ["turnItems"], {
-            turnItemTypes: ["user_message"],
-            turnItemStatuses: ["pending"],
-            turnItemRunIds: [attempt.runId],
-          })).turnItems
-            .flatMap((item) =>
-              item.type === "user_message" &&
-              item.providerThreadId === attempt.providerThreadId &&
-              item.messageId !== providerMessage.id &&
-              // One sent into a stricter turn stays unread and runs on its own once this run ends.
-              !isRuntimeModeAbove(
-                input.runtimeMode,
-                input.attempts.find((sentInto) => sentInto.rootNodeId === item.nodeId)?.startedModes
-                  ?.runtimeMode,
-              ) &&
-              !item.textOmitted &&
-              !isSlashCommandMessage({ role: "user", text: item.text }) &&
-              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
-                : [],
-            )
-            .toSorted((a, b) => a.ordinal - b.ordinal)
-        : [];
+      .toSorted((a, b) => a.ordinal - b.ordinal);
     const promptMessages = [...carriedSteers, providerMessage];
     const promptText = promptMessages
       .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
