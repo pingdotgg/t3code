@@ -285,11 +285,11 @@ export function BotDetailsCard({
     <aside
       {...detailsArea}
       data-thread-details-panel="inline"
-      className="order-first mx-3 mt-3 min-h-0 max-h-[35%] shrink-0 @[46rem]/bot-pane:order-last @[46rem]/bot-pane:mb-3 @[46rem]/bot-pane:ml-0 @[46rem]/bot-pane:w-(--thread-details-panel-width) @[46rem]/bot-pane:max-h-none"
+      className="absolute inset-x-3 top-3 z-20 flex max-h-[35%] flex-col @[46rem]/bot-pane:inset-x-auto @[46rem]/bot-pane:right-3 @[46rem]/bot-pane:w-(--thread-details-panel-width) @[46rem]/bot-pane:max-h-[calc(100%-1.5rem)]"
     >
       <div
         data-thread-details-card
-        className="dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
+        className="dropdown-glass isolate contain-paint grid min-h-0 max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
       >
         <ScrollArea scrollFade className="min-h-0">
           <div>

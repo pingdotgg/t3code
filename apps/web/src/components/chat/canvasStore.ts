@@ -7,7 +7,7 @@ import {
   resolveChatCanvasLayout,
   type ChatCanvasPreview,
 } from "./chatCanvasLayout";
-import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+import { resolveThreadDetailsCardLayout, THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -152,6 +152,7 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
+  reserveDetailsCard = false,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -159,6 +160,8 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
+  /** Keeps the chat lane clear of an externally floated details card (such as BotDetailsCard). */
+  reserveDetailsCard?: boolean;
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
@@ -195,6 +198,14 @@ export function resolveChatCanvasModel({
             preferredDetailsCard.y + Math.min(measuredHeight ?? 0, preferredDetailsCard.height),
         }
       : null;
+  const externalDetailsCard =
+    reserveDetailsCard && measurements.width > 0
+      ? {
+          left: measurements.width - measurements.detailsCardWidth - THREAD_DETAILS_CARD_GAP,
+          right: measurements.width - THREAD_DETAILS_CARD_GAP,
+          bottom: measurements.height,
+        }
+      : null;
   const resolveLayout = (card: typeof detailsCard) =>
     resolveChatCanvasLayout({
       container,
@@ -208,7 +219,7 @@ export function resolveChatCanvasModel({
       findBar,
     });
   const { layout, chatLaneInsetEnd } = reserveWaitingCardLane(
-    resolveLayout(detailsCardInlineOpen ? detailsCard : null),
+    resolveLayout(detailsCardInlineOpen ? detailsCard : externalDetailsCard),
     {
       measurements,
       preview,
