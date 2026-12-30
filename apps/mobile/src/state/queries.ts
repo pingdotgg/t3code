@@ -11,7 +11,11 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  appendBranchPageCursor,
+  mergeBranchRefPages,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -455,15 +459,20 @@ export function usePaginatedBranches(
     }
   };
   const loadNext = () => {
-    if (targetKey === null || data?.nextCursor === null || data?.nextCursor === undefined) {
+    const nextCursor = data?.nextCursor;
+    if (
+      targetKey === null ||
+      failed !== undefined ||
+      isFetchingNextPage ||
+      nextCursor === null ||
+      nextCursor === undefined
+    ) {
       return;
     }
     setPagination((current) => {
       const currentCursors =
         current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
-      return currentCursors.includes(data.nextCursor!)
-        ? { targetKey, cursors: currentCursors }
-        : { targetKey, cursors: [...currentCursors, data.nextCursor!] };
+      return { targetKey, cursors: appendBranchPageCursor(currentCursors, nextCursor) };
     });
   };
 

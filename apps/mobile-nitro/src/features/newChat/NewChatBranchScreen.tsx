@@ -2,11 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { mergeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
+import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -56,12 +56,16 @@ function branchBadge(
 }
 
 /** Each page of the project's refs matching `query`; a new query starts again from the first. */
-function useBranchPages(project: EnvironmentProject | null, query: string) {
+function useBranchPages(project: EnvironmentProject | null, query: string, m: MessageResolver) {
+  const targetKey =
+    project === null || project.workspaceRoot === ""
+      ? null
+      : JSON.stringify([project.environmentId, project.workspaceRoot, query]);
   const [pagination, setPagination] = useState<{
-    readonly query: string;
+    readonly targetKey: string | null;
     readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ query, cursors: FIRST_PAGE });
-  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       project === null || project.workspaceRoot === ""
@@ -84,20 +88,23 @@ function useBranchPages(project: EnvironmentProject | null, query: string) {
     [cursors, project, query],
   );
   const results = useAtomValue(pagesAtom);
-  const pages = results.flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-    return page === null ? [] : [page];
-  });
-  const failed = results.find((result) => result._tag === "Failure");
-  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
+  const summary = summarizeBranchRefPages(results, { enabled: targetKey !== null });
+  const nextCursor = summary.nextCursor;
   return {
-    branches: mergeBranchRefPages(pages),
-    loading: results.length > 0 && pages.length < results.length && failed === undefined,
-    error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
+    branches: summary.refs,
+    loading: summary.loadingInitial || summary.loadingMore,
+    error: summary.failed !== undefined ? formatQueryError(summary.failed.cause, m) : null,
     loadMore:
-      nextCursor === null
+      targetKey === null || nextCursor === null
         ? null
-        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
+        : () =>
+            setPagination((current) => {
+              const currentCursors = current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
+              return {
+                targetKey,
+                cursors: appendBranchPageCursor(currentCursors, nextCursor),
+              };
+            }),
   };
 }
 
@@ -194,7 +201,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const worktree = workspaceMode === "worktree";
   const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
   const [query, setQuery] = useState("");
-  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()));
+  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()), m);
   const [switching, setSwitching] = useState<string | null>(null);
   const selected = worktree
     ? props.draft.pullRequestReference
@@ -334,6 +341,17 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             />
           );
         })}
+        {branches.length > 0 && pages.error !== null ? (
+          <Text
+            key="page-error"
+            fontSize={13}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 4, paddingBottom: 8 }}
+          >
+            {pages.error}
+          </Text>
+        ) : null}
         {pages.loadMore === null ? null : (
           <MoreRow key={`more:${branches.length}`} onLoad={pages.loadMore} />
         )}

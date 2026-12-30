@@ -380,7 +380,9 @@ export function BranchToolbarBranchSelector({
           }),
         );
   const hasNextPage =
-    branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
+    branchRefState.error === null &&
+    branchRefState.data?.nextCursor !== null &&
+    branchRefState.data?.nextCursor !== undefined;
   const isFetchingNextPage = branchRefState.isFetchingNextPage;
   const isInitialBranchesLoadPending = branchRefState.isPending && branchRefState.data === null;
   const currentGitBranch = resolveCheckoutBranch(
@@ -442,15 +444,17 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = hasNextPage
-    ? gt`${plural(
-        { total: totalBranchCount },
-        {
-          one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-          other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-        },
-      )}`
-    : null;
+  const branchStatusText =
+    branchRefState.error ??
+    (hasNextPage
+      ? gt`${plural(
+          { total: totalBranchCount },
+          {
+            one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+            other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+          },
+        )}`
+      : null);
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, {

@@ -32,7 +32,11 @@ import {
 } from "@t3tools/contracts/project";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  appendBranchPageCursor,
+  mergeBranchRefPages,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -341,15 +345,19 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
   };
   const nextCursor = data?.nextCursor;
   const loadNext = () => {
-    if (targetKey === null || nextCursor === null || nextCursor === undefined) {
+    if (
+      targetKey === null ||
+      failed !== undefined ||
+      isFetchingNextPage ||
+      nextCursor === null ||
+      nextCursor === undefined
+    ) {
       return;
     }
     setPagination((current) => {
       const currentCursors =
         current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
-      return currentCursors.includes(nextCursor)
-        ? { targetKey, cursors: currentCursors }
-        : { targetKey, cursors: [...currentCursors, nextCursor] };
+      return { targetKey, cursors: appendBranchPageCursor(currentCursors, nextCursor) };
     });
   };
 

@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef as ContractVcsRef } from "@t3tools/contracts/git";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 export interface VcsRefTarget {
   readonly environmentId: EnvironmentId | null;
@@ -21,6 +22,50 @@ export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
     }
   }
   return [...refs.values()];
+}
+
+export function appendBranchPageCursor(
+  cursors: ReadonlyArray<number | undefined>,
+  nextCursor: number | null | undefined,
+): ReadonlyArray<number | undefined> {
+  if (nextCursor === null || nextCursor === undefined || cursors.includes(nextCursor)) {
+    return cursors;
+  }
+  return [...cursors, nextCursor];
+}
+
+export interface BranchRefPagesSummary<E> {
+  readonly pages: ReadonlyArray<VcsListRefsResult>;
+  readonly refs: ReadonlyArray<VcsRef>;
+  readonly failed: AsyncResult.Failure<VcsListRefsResult, E> | undefined;
+  readonly nextCursor: number | null;
+  readonly loadingInitial: boolean;
+  readonly loadingMore: boolean;
+}
+
+export function summarizeBranchRefPages<E>(
+  results: ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, E>>,
+  options?: { readonly enabled?: boolean },
+): BranchRefPagesSummary<E> {
+  const enabled = options?.enabled ?? true;
+  const pages = results.flatMap((result) => {
+    const page = AsyncResult.getOrElse(result, () => null);
+    return page === null ? [] : [page];
+  });
+  const failed = results.find(AsyncResult.isFailure);
+  const nextCursor =
+    enabled && failed === undefined && pages.length === results.length
+      ? (pages.at(-1)?.nextCursor ?? null)
+      : null;
+  return {
+    pages,
+    refs: mergeBranchRefPages(pages),
+    failed,
+    nextCursor,
+    loadingInitial: enabled && results.length > 0 && pages.length === 0 && failed === undefined,
+    loadingMore:
+      enabled && pages.length > 0 && pages.length < results.length && failed === undefined,
+  };
 }
 
 /**

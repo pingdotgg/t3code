@@ -20,6 +20,7 @@ import {
   defaultWorkspaceModeAtom,
   type NewChatDraft,
   projectSettingsOf,
+  resolveNewChatBranchState,
 } from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -157,29 +158,35 @@ export function useNewChatContext(draft: NewChatDraft) {
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
+  const queriesBranches =
+    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== "";
   const branchesResult = useAtomValue(
-    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
+    queriesBranches
       ? vcsEnvironment.listRefs({
           environmentId,
           input: { cwd: project.workspaceRoot, limit: 100 },
         })
       : NO_RESULT,
   );
-  const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
-  const currentBranch =
-    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
-  // The default may only exist as origin/<default>, so remote refs count too.
-  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
-  // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const defaultWorkspaceMode = useAtomValue(
     project === null
       ? NO_PROJECT_WORKSPACE_MODE
       : defaultWorkspaceModeAtom(project.environmentId)(project.id),
   );
-  const workspaceMode = canWorktree ? (draft.workspaceMode ?? defaultWorkspaceMode) : "local";
+  const { branchList, knownIsGitRepo, isGitRepo, canWorktree, workspaceMode } =
+    resolveNewChatBranchState({
+      queriesBranches,
+      isScratchDraft,
+      branchesResult,
+      tracksGitRepositories: repositories.tracksGitRepositories,
+      draftWorkspaceMode: draft.workspaceMode,
+      defaultWorkspaceMode,
+    });
+  const currentBranch =
+    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
+  // The default may only exist as origin/<default>, so remote refs count too.
+  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
@@ -203,8 +210,10 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
+    queriesBranches,
     branchesResult,
     branchList,
+    knownIsGitRepo,
     isGitRepo,
     currentBranch,
     defaultBranch,

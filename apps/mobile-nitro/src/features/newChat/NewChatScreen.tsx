@@ -38,11 +38,13 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
+  newChatUnreadBranchesGuard,
   resetNewChat,
   sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { formatQueryError } from "../../state/forge.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -181,8 +183,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     project,
     projectLabel,
   } = context;
-  const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
-    context;
+  const {
+    queriesBranches,
+    branchesResult,
+    knownIsGitRepo,
+    isGitRepo,
+    currentBranch,
+    workspaceMode,
+    baseBranch,
+  } = context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
@@ -345,8 +354,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
-    if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
-      return m(msg("Still reading the project's branches."));
+    const branchSendError = newChatUnreadBranchesGuard({
+      ready,
+      queriesBranches,
+      branchesResult,
+      resolve: m,
+      formatFailure: (cause) => formatQueryError(cause, m),
+    });
+    if (branchSendError !== null) return branchSendError;
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
@@ -356,7 +371,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         attachments,
         mentions,
         currentBranch,
-        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        isGitRepo: knownIsGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
       });
       if (result.failure !== null) {
@@ -441,8 +456,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           : context.startFromOrigin
             ? m(msg`From ${{ branchName: shownBranch }} (remote)`)
             : m(msg`From ${{ branchName: shownBranch }}`);
-  // Unread refs count as a repository, like apps/mobile, so the controls do not flash disabled.
-  const gitRepo = branchList === null ? !isScratchDraft : isGitRepo;
 
   const environmentControl = (
     <Pressable
@@ -507,7 +520,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           chevron
         />
       ) : null}
-      {worktree && !gitRepo ? (
+      {worktree && !isGitRepo ? (
         <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
           <Text
             fontSize={14}
@@ -523,7 +536,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <InlineControl
           icon="arrow.triangle.branch"
           label={branchLabel}
-          {...(gitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
+          {...(isGitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
           chevron
         />
       )}
