@@ -466,8 +466,6 @@ function correctedValue(
     !/^[a-z0-9]+(?:[.:][0-9]+)*[.!?,]?$/i.test(words[to]!)
   )
     return undefined;
-  // "Don't use the old one, sorry, use the new one" must not become "Don't use the new one".
-  if (words.slice(start, from).some((word) => isNegation(apostrophe(word)))) return undefined;
   const last = to + (cue - 1 - from);
   const next = words[last + 1];
   const finishes = next === undefined || endsTerminal(words[last]!);
@@ -498,6 +496,16 @@ function correctedValue(
     (to > end || sameValueKind(old, replacement) || (NAME.test(old) && NAME.test(replacement))) &&
     !hasOtherAnswer(words, cue);
   return replaces ? { from, to, isNo } : undefined;
+}
+
+/** For each word, whether a negation comes before it in its sentence. */
+function negatedWords(words: ReadonlyArray<string>): boolean[] {
+  let negated = false;
+  return words.map((word) => {
+    const before = negated;
+    negated = !endsTerminal(word) && (negated || isNegation(apostrophe(word)));
+    return before;
+  });
 }
 
 const opensOrHoldsQuote = (word: string) => containsAny(word, '"“”`') || startsWithAny(word, "'‘");
@@ -563,6 +571,7 @@ export function enforce(
 ): number {
   let restored = 0;
   let quoted: boolean | undefined;
+  let negated: boolean[] | undefined;
   let start = 0;
   while (start < actions.length) {
     if (actions[start] === "keep") {
@@ -576,8 +585,14 @@ export function enforce(
     else while (end < actions.length && actions[end] !== "keep") end += 1;
     let correctingNo: number | undefined;
     const value = kind === "correction" ? correctedValue(words, states, start, end) : undefined;
+    const cueEnd = end;
     // Quoted text can be a literal to keep, so only the tagger edits a line with quotes.
-    if (value && !(quoted ??= words.some(opensOrHoldsQuote))) {
+    // "Don't use 3.10, sorry, use 3.11" must not become "Don't use 3.11".
+    if (
+      value &&
+      !(quoted ??= words.some(opensOrHoldsQuote)) &&
+      !(negated ??= negatedWords(words))[value.from]
+    ) {
       if (value.isNo) correctingNo = end - 1;
       actions.fill("keep", start, value.from);
       states.fill(0, start, value.from);
@@ -622,7 +637,11 @@ export function enforce(
           !(
             spanPaired &&
             states[i]! >= CORRECTION_START &&
-            (i === correctingNo || pairedReplacementAllows(words, start, end, i, terms))
+            (i === correctingNo ||
+              // The label repeated after the cue survives before the value.
+              i >= cueEnd ||
+              pairedReplacementAllows(words, start, end, i, terms) ||
+              (cueEnd < end && pairedReplacementAllows(words, start, cueEnd, i, terms)))
           ));
     }
     if (veto) {
