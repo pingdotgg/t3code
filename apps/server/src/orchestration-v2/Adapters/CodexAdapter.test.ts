@@ -65,7 +65,13 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { buildReviewCommentContextRecord } from "@t3tools/shared/reviewCommentFormat";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
@@ -1748,6 +1754,200 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         1,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "[#69157] review comment quoted code does not invoke a $skill on turn start or steer",
+    () =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        let blockNextTurn = false;
+        const { adapter, thread, controller } = yield* openCodexHarness({
+          scenario: "review-comment-quoted-skill-mention",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              blockNextTurn
+                ? Deferred.await(release).pipe(
+                    Effect.andThen(
+                      controller.completeTurn({ threadId, turnId, status: "completed" }),
+                    ),
+                  )
+                : controller.completeTurn({ threadId, turnId, status: "completed" }),
+            onRequest: (method, params, _ctrl, fallback) =>
+              method === "skills/list"
+                ? Effect.succeed({
+                    data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                      (cwd) => ({
+                        cwd,
+                        errors: [],
+                        skills: [
+                          {
+                            name: "greet",
+                            description: "Says hello.",
+                            enabled: true,
+                            path: `${cwd}/.agents/skills/greet/SKILL.md`,
+                            scope: "repo",
+                          },
+                        ],
+                      }),
+                    ),
+                  })
+                : fallback(),
+          },
+        });
+
+        const projectFileComment = (comment: string) => {
+          const record = buildReviewCommentContextRecord(
+            {
+              sectionId: "file:run.sh",
+              sectionTitle: "File comment",
+              filePath: "run.sh",
+              lines: [
+                {
+                  change: "context",
+                  oldLineNumber: 1,
+                  newLineNumber: 1,
+                  oldPosition: 1,
+                  newPosition: 1,
+                  content: "echo $greet",
+                },
+                {
+                  change: "context",
+                  oldLineNumber: 2,
+                  newLineNumber: 2,
+                  oldPosition: 2,
+                  newPosition: 2,
+                  content: "$greet = 1;",
+                },
+                {
+                  change: "context",
+                  oldLineNumber: 3,
+                  newLineNumber: 3,
+                  oldPosition: 3,
+                  newPosition: 3,
+                  content: "const $greet = 1",
+                },
+              ],
+              startIndex: 0,
+              endIndex: 2,
+            },
+            comment,
+          );
+          return projectComposerContextForProvider({
+            text: formatComposerContextReference(record),
+            records: [record],
+          });
+        };
+
+        const projectDiffComment = (comment: string) => {
+          const record = buildReviewCommentContextRecord(
+            {
+              sectionId: "working-tree",
+              sectionTitle: "Working tree",
+              filePath: "run.sh",
+              lines: [
+                {
+                  change: "add",
+                  oldLineNumber: null,
+                  newLineNumber: 1,
+                  oldPosition: 1,
+                  newPosition: 1,
+                  content: "echo $greet",
+                },
+                {
+                  change: "context",
+                  oldLineNumber: 1,
+                  newLineNumber: 2,
+                  oldPosition: 1,
+                  newPosition: 2,
+                  content: "$greet = 1;",
+                },
+                {
+                  change: "delete",
+                  oldLineNumber: 2,
+                  newLineNumber: null,
+                  oldPosition: 2,
+                  newPosition: 3,
+                  content: "const $greet = 1",
+                },
+              ],
+              startIndex: 0,
+              endIndex: 2,
+            },
+            comment,
+          );
+          return projectComposerContextForProvider({
+            text: formatComposerContextReference(record),
+            records: [record],
+          });
+        };
+
+        const questionPrompt = projectFileComment("What does this line do?");
+        const invokePrompt = projectFileComment("use $greet on this");
+        const diffQuestionPrompt = projectDiffComment("What does this diff do?");
+
+        yield* thread.turn(questionPrompt);
+        yield* thread.turn(invokePrompt);
+
+        const turnStarts = controller
+          .requests()
+          .filter((request) => request.method === "turn/start")
+          .map(
+            (request) =>
+              (request.params as { readonly input: ReadonlyArray<{ readonly text?: string }> })
+                .input[0]?.text ?? "",
+          );
+        assert.isFalse(turnStarts[0]?.includes("$greet"));
+        assert.deepEqual(
+          Array.from(turnStarts[0]?.matchAll(SKILL_MENTION_PATTERN) ?? [], (match) => match[2]),
+          [],
+        );
+        assert.include(
+          turnStarts[0]?.replaceAll("\u2060", ""),
+          "sh:\n  echo $greet\n  $greet = 1;\n  const $greet = 1",
+        );
+
+        assert.deepEqual(
+          Array.from(turnStarts[1]?.matchAll(SKILL_MENTION_PATTERN) ?? [], (match) => match[2]),
+          ["greet"],
+        );
+        assert.include(turnStarts[1], "comment:\n  use $greet on this");
+        assert.include(turnStarts[1], "sh:\n  echo $\u2060greet");
+
+        blockNextTurn = true;
+        const turn = yield* thread.startTurn("Work.");
+        yield* turn.awaitStarted();
+
+        const steeredFile = yield* turn.steer(questionPrompt).pipe(Effect.result);
+        const steeredDiff = yield* turn.steer(diffQuestionPrompt).pipe(Effect.result);
+        const steeredInvoke = yield* turn.steer(invokePrompt).pipe(Effect.result);
+        const needsOwnTurn = (text: string) =>
+          adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+        assert.isFalse(yield* needsOwnTurn(questionPrompt));
+        assert.isFalse(yield* needsOwnTurn(diffQuestionPrompt));
+        assert.isTrue(yield* needsOwnTurn(invokePrompt));
+
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+
+        assert.equal(steeredFile._tag, "Success");
+        assert.equal(steeredDiff._tag, "Success");
+        assert.equal(
+          steeredInvoke._tag === "Failure" ? steeredInvoke.failure._tag : steeredInvoke._tag,
+          "ProviderAdapterSteerDeclinedError",
+        );
+        const steers = controller
+          .requests()
+          .filter((request) => request.method === "turn/steer")
+          .map(
+            (request) =>
+              (request.params as { readonly input: ReadonlyArray<{ readonly text?: string }> })
+                .input[0]?.text ?? "",
+          );
+        assert.lengthOf(steers, 2);
+        assert.isFalse(steers[0]?.includes("$greet"));
+        assert.isFalse(steers[1]?.includes("$greet"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>

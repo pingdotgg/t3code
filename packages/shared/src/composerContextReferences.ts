@@ -385,7 +385,8 @@ function formatComposerContextProviderMarker(
     .replace(/[\r\n;\]]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const providerLabel = kind === "response" ? separateSkillSigils(cleanLabel) : cleanLabel;
+  const providerLabel =
+    kind === "response" || kind === "review-comment" ? separateSkillSigils(cleanLabel) : cleanLabel;
   return `[${kindDisplayName(kind)}: ${escapeComposerContextPayloadText(providerLabel)}; ref=${contextId}]`;
 }
 
@@ -481,11 +482,14 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
       const lines = [
         `file: ${record.filePath}`,
         `range: ${record.rangeLabel} (${record.startIndex}-${record.endIndex})`,
-        `section: ${record.sectionTitle}`,
+        `section: ${separateSkillSigils(record.sectionTitle)}`,
       ];
       if (record.text.trim()) lines.push("comment:", indent(record.text.trim()));
       if (record.diff.trim()) {
-        lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.replace(/\n+$/, "")));
+        lines.push(
+          `${record.fenceLanguage ?? "diff"}:`,
+          indent(separateSkillSigils(record.diff.replace(/\n+$/, ""))),
+        );
       }
       return lines.join("\n");
     }

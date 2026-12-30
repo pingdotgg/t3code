@@ -8,6 +8,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -19,6 +20,7 @@ import {
   threadLinkContextReferences,
   toComposerContextId,
 } from "./composerContextReferences.ts";
+import { buildReviewCommentContextRecord } from "./reviewCommentFormat.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -341,6 +343,127 @@ describe("provider projection", () => {
       "diagnose",
     ]);
     expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
+  });
+
+  it("keeps skills named in a review comment's quoted code from reading as invocations", () => {
+    const fileRecord = buildReviewCommentContextRecord(
+      {
+        sectionId: "file:run.sh",
+        sectionTitle: "File comment",
+        filePath: "run.sh",
+        lines: [
+          {
+            change: "context",
+            oldLineNumber: 1,
+            newLineNumber: 1,
+            oldPosition: 1,
+            newPosition: 1,
+            content: "#!/bin/sh",
+          },
+          {
+            change: "context",
+            oldLineNumber: 2,
+            newLineNumber: 2,
+            oldPosition: 2,
+            newPosition: 2,
+            content: "echo $greet",
+          },
+          {
+            change: "context",
+            oldLineNumber: 3,
+            newLineNumber: 3,
+            oldPosition: 3,
+            newPosition: 3,
+            content: "$greet = 1;",
+          },
+          {
+            change: "context",
+            oldLineNumber: 4,
+            newLineNumber: 4,
+            oldPosition: 4,
+            newPosition: 4,
+            content: "const $greet = 1",
+          },
+        ],
+        startIndex: 1,
+        endIndex: 3,
+      },
+      "What does this line do?",
+      ctx("review-comment_file"),
+    );
+    const projectedFile = projectComposerContextForProvider({
+      text: formatComposerContextReference(fileRecord),
+      records: [fileRecord],
+    });
+    expect(Array.from(projectedFile.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual(
+      [],
+    );
+    expect(projectedFile).not.toContain("$greet");
+    expect(projectedFile.replaceAll("\u2060", "")).toContain(
+      "sh:\n  echo $greet\n  $greet = 1;\n  const $greet = 1",
+    );
+
+    const commentedFileRecord = { ...fileRecord, text: "use $greet on this" };
+    const projectedCommentedFile = projectComposerContextForProvider({
+      text: formatComposerContextReference(commentedFileRecord),
+      records: [commentedFileRecord],
+    });
+    expect(
+      Array.from(projectedCommentedFile.matchAll(SKILL_MENTION_PATTERN), (match) => match[2]),
+    ).toEqual(["greet"]);
+    expect(projectedCommentedFile).toContain("comment:\n  use $greet on this");
+    expect(projectedCommentedFile).toContain("sh:\n  echo $\u2060greet");
+
+    const diffRecord = buildReviewCommentContextRecord(
+      {
+        sectionId: "working-tree",
+        sectionTitle: "Fix $greet in diff",
+        filePath: "src/app.ts",
+        lines: [
+          {
+            change: "add",
+            oldLineNumber: null,
+            newLineNumber: 2,
+            oldPosition: 2,
+            newPosition: 2,
+            content: "echo $greet",
+          },
+          {
+            change: "context",
+            oldLineNumber: 2,
+            newLineNumber: 3,
+            oldPosition: 2,
+            newPosition: 3,
+            content: "$greet = 1;",
+          },
+          {
+            change: "delete",
+            oldLineNumber: 3,
+            newLineNumber: null,
+            oldPosition: 3,
+            newPosition: 4,
+            content: "const $greet = 1",
+          },
+        ],
+        startIndex: 0,
+        endIndex: 2,
+      },
+      "use $review on this",
+      ctx("review-comment_diff"),
+    );
+    const projectedDiff = projectComposerContextForProvider({
+      text: formatComposerContextReference({ ...diffRecord, label: "$greet L2" }),
+      records: [diffRecord],
+    });
+    expect(Array.from(projectedDiff.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "review",
+    ]);
+    expect(projectedDiff).not.toContain("$greet");
+    expect(projectedDiff).toContain("file: src/app.ts");
+    expect(projectedDiff).toContain("comment:\n  use $review on this");
+    expect(projectedDiff.replaceAll("\u2060", "")).toContain(
+      "  +echo $greet\n   $greet = 1;\n  -const $greet = 1",
+    );
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {

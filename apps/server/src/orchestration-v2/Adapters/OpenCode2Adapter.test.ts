@@ -41,6 +41,11 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
+import { buildReviewCommentContextRecord } from "@t3tools/shared/reviewCommentFormat";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -3677,6 +3682,207 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal(terminal.status, "completed");
       assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
     }),
+  );
+
+  it.effect("[#69157] does not load a $skill named only in a review comment's quoted code", () =>
+    Effect.gen(function* () {
+      const prompts: Array<Record<string, unknown>> = [];
+      const { thread } = yield* openResumed([...promptSeq(), execOk(), ...promptSeq(), execOk()], {
+        onPrompt: (input) => prompts.push(input as Record<string, unknown>),
+      });
+      const fileRecord = buildReviewCommentContextRecord(
+        {
+          sectionId: "file:run.sh",
+          sectionTitle: "File comment",
+          filePath: "run.sh",
+          lines: [
+            {
+              change: "context",
+              oldLineNumber: 1,
+              newLineNumber: 1,
+              oldPosition: 1,
+              newPosition: 1,
+              content: "echo $greet",
+            },
+            {
+              change: "context",
+              oldLineNumber: 2,
+              newLineNumber: 2,
+              oldPosition: 2,
+              newPosition: 2,
+              content: "$greet = 1;",
+            },
+            {
+              change: "context",
+              oldLineNumber: 3,
+              newLineNumber: 3,
+              oldPosition: 3,
+              newPosition: 3,
+              content: "const $greet = 1",
+            },
+          ],
+          startIndex: 0,
+          endIndex: 2,
+        },
+        "What does this line do?",
+      );
+      const fileText = projectComposerContextForProvider({
+        text: formatComposerContextReference(fileRecord),
+        records: [fileRecord],
+      });
+      const fileTurn = yield* thread.turn(fileText);
+      assert.equal(fileTurn.terminal.status, "completed");
+      assert.equal(prompts[0]?.text, fileText);
+      assert.isFalse("skills" in (prompts[0] ?? {}));
+
+      const diffRecord = buildReviewCommentContextRecord(
+        {
+          sectionId: "working-tree",
+          sectionTitle: "Working tree",
+          filePath: "run.sh",
+          lines: [
+            {
+              change: "add",
+              oldLineNumber: null,
+              newLineNumber: 1,
+              oldPosition: 1,
+              newPosition: 1,
+              content: "echo $greet",
+            },
+            {
+              change: "context",
+              oldLineNumber: 1,
+              newLineNumber: 2,
+              oldPosition: 1,
+              newPosition: 2,
+              content: "$greet = 1;",
+            },
+            {
+              change: "delete",
+              oldLineNumber: 2,
+              newLineNumber: null,
+              oldPosition: 2,
+              newPosition: 3,
+              content: "const $greet = 1",
+            },
+          ],
+          startIndex: 0,
+          endIndex: 2,
+        },
+        "What does this diff do?",
+      );
+      const diffText = projectComposerContextForProvider({
+        text: formatComposerContextReference(diffRecord),
+        records: [diffRecord],
+      });
+      const diffTurn = yield* thread.turn(diffText);
+      assert.equal(diffTurn.terminal.status, "completed");
+      assert.equal(prompts[1]?.text, diffText);
+      assert.isFalse("skills" in (prompts[1] ?? {}));
+    }),
+  );
+
+  it.effect(
+    "[#69157] loads the $skill a review comment's own text names, not one in its quoted code",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<unknown> = [];
+        const skill = (id: string) => ({
+          id,
+          name: id,
+          path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+          content: "Say hello.",
+        });
+        const { thread } = yield* openResumed(
+          [
+            ...req(
+              "skill.list",
+              { "location[directory]": WORK },
+              dirResp([skill("greet"), skill("review")]),
+            ),
+            ...promptSeq(),
+            execOk(),
+            ...req(
+              "skill.list",
+              { "location[directory]": WORK },
+              dirResp([skill("greet"), skill("review")]),
+            ),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { onPrompt: (input) => prompts.push(input) },
+        );
+
+        const fileRecord = buildReviewCommentContextRecord(
+          {
+            sectionId: "file:run.sh",
+            sectionTitle: "File comment",
+            filePath: "run.sh",
+            lines: [
+              {
+                change: "context",
+                oldLineNumber: 1,
+                newLineNumber: 1,
+                oldPosition: 1,
+                newPosition: 1,
+                content: "echo $greet",
+              },
+            ],
+            startIndex: 0,
+            endIndex: 0,
+          },
+          "use $greet on this",
+        );
+        const fileText = projectComposerContextForProvider({
+          text: formatComposerContextReference(fileRecord),
+          records: [fileRecord],
+        });
+        assert.equal((yield* thread.turn(fileText)).terminal.status, "completed");
+        assert.deepInclude(prompts[0], { text: fileText, skills: [{ id: "greet" }] });
+
+        const diffRecord = buildReviewCommentContextRecord(
+          {
+            sectionId: "working-tree",
+            sectionTitle: "Working tree",
+            filePath: "run.sh",
+            lines: [
+              {
+                change: "add",
+                oldLineNumber: null,
+                newLineNumber: 1,
+                oldPosition: 1,
+                newPosition: 1,
+                content: "echo $greet",
+              },
+              {
+                change: "context",
+                oldLineNumber: 1,
+                newLineNumber: 2,
+                oldPosition: 1,
+                newPosition: 2,
+                content: "$greet = 1;",
+              },
+              {
+                change: "delete",
+                oldLineNumber: 2,
+                newLineNumber: null,
+                oldPosition: 2,
+                newPosition: 3,
+                content: "const $greet = 1",
+              },
+            ],
+            startIndex: 0,
+            endIndex: 2,
+          },
+          "use $review on this",
+        );
+        const diffText = projectComposerContextForProvider({
+          text: formatComposerContextReference(diffRecord),
+          records: [diffRecord],
+        });
+        assert.equal((yield* thread.turn(diffText)).terminal.status, "completed");
+        assert.deepInclude(prompts[1], { text: diffText, skills: [{ id: "review" }] });
+      }),
   );
 
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
