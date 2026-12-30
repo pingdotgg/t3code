@@ -2051,6 +2051,77 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "stores the newest streamed diff of a root or child edit before asking to approve it",
+    () =>
+      Effect.gen(function* () {
+        const edits = [
+          { id: "root-edit", sessionId: SESSION_ID, _meta: {} },
+          {
+            id: "child-edit",
+            sessionId: "child-a",
+            _meta: { "cognition.ai/subagent_context": { parentAgentId: "child-a" } },
+          },
+        ];
+        const acp = yield* openAcpHarness({
+          flavor: devinFlavor,
+          runtimeMode: "approval-required",
+          runtime: {
+            onPrompt: Effect.fn("streamedApproval.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(
+                ctrl,
+                u.tcu("child-a", {
+                  status: "in_progress",
+                  _meta: {
+                    "cognition.ai/subagent_started": {
+                      agentId: "child-a",
+                      title: "Edit",
+                      task: "Edit a.ts.",
+                    },
+                  },
+                }),
+              );
+              for (const { id, sessionId, _meta } of edits) {
+                yield* emit(
+                  ctrl,
+                  u.tc(id, "Edit a.ts", "edit", "pending", {
+                    locations: [{ path: "/repo/a.ts" }],
+                    _meta,
+                  }),
+                  ...["PART", "PARTIAL", "PARTIAL_THEN_FINAL"].map((newText) =>
+                    u.tcu(id, {
+                      content: [{ type: "diff", path: "/repo/a.ts", oldText: "a", newText }],
+                      _meta,
+                    }),
+                  ),
+                );
+                yield* ctrl.requestPermission({
+                  sessionId,
+                  toolCall: { toolCallId: id },
+                  options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+                });
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        const t1 = yield* acp.thread.startTurn("edit");
+        for (const { id } of edits) {
+          const request = yield* t1.awaitRequest(
+            (r) => r.status === "pending" && r.id.includes(id),
+          );
+          const stored = acp
+            .items()
+            .filter(
+              (i) => i.type !== "approval_request" && i.nativeItemRef?.nativeId?.endsWith(id),
+            );
+          assert.include(encodeJson(stored.at(-1)), "PARTIAL_THEN_FINAL", id);
+          yield* t1.respond({ requestId: request.id, decision: "accept" });
+        }
+        yield* t1.awaitTerminal();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps Devin parent paragraphs intact while projecting native child work", () =>
     Effect.gen(function* () {
       const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child-a" } };

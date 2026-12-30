@@ -1079,17 +1079,23 @@ describe("AcpRuntimeModel", () => {
       status: "in_progress",
       locations: [{ path: "/work/a.ts" }],
     });
-    const proposed = mergeToolCallState(
-      announced,
-      toolUpdate({
-        sessionUpdate: "tool_call_update",
-        content: [{ type: "diff", path: "/work/a.ts", oldText: "a", newText: "b" }],
-      }),
-    );
+    const v1Diff = { type: "diff", path: "/work/a.ts", oldText: "a", newText: "b" };
+    const v2Diff = {
+      type: "diff",
+      changes: [{ operation: "modify", path: "/work/a.ts" }],
+      patch: { format: "git_patch", text: "@@ -1 +1 @@\n-a\n+b\n" },
+    };
+    for (const diff of [v1Diff, v2Diff]) {
+      const update = () =>
+        toolUpdate({ sessionUpdate: "tool_call_update", content: [structuredClone(diff)] });
+      const proposed = mergeToolCallState(announced, update());
 
-    expect(proposed).toMatchObject({ title: announced.title, status: announced.status });
-    expect(toolCallVisibleOutputChanged(announced, proposed)).toBe(true);
-    expect(toolCallVisibleOutputChanged(proposed, proposed)).toBe(false);
+      expect(proposed).toMatchObject({ title: announced.title, status: announced.status });
+      expect(toolCallVisibleOutputChanged(announced, proposed)).toBe(true);
+      expect(toolCallVisibleOutputChanged(proposed, mergeToolCallState(proposed, update()))).toBe(
+        false,
+      );
+    }
   });
   it("does not re-encode a tool's unchanged output on an input-only update", () => {
     const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {

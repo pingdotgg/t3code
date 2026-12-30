@@ -8796,6 +8796,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return context;
         });
 
+        // Skipped updates may hold the newest diff, and the user reads it before answering.
+        const storeSkippedDiff = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          sessionId: string,
+          toolCallId: string,
+        ) {
+          const hasSkippedDiff = (
+            state: ActiveAcpSubagent["toolState"],
+            key: string,
+            tool: AcpToolCallState,
+          ) =>
+            (state.toolUpdatesSkipped.get(key) ?? 0) > 0 &&
+            acpToolCallDiffs(tool.data.content).length > 0;
+          if (sessionId === (yield* Ref.get(activeSessionId))) {
+            const tool = context.tools.get(toolCallId);
+            if (tool !== undefined && hasSkippedDiff(context, toolCallId, tool)) {
+              context.toolUpdatesSkipped.set(toolCallId, TOOL_UPDATE_PERSIST_EVERY);
+              yield* emitTool(context, tool);
+            }
+          }
+          for (const subagent of context.subagents.values()) {
+            for (const [key, tool] of subagent.toolState.tools) {
+              if (
+                tool.toolCallId !== toolCallId ||
+                subagent.toolSessionIds.get(key) !== sessionId ||
+                !hasSkippedDiff(subagent.toolState, key, tool)
+              )
+                continue;
+              subagent.toolState.toolUpdatesSkipped.set(key, TOOL_UPDATE_PERSIST_EVERY);
+              yield* projectSubagentTool(subagent, sessionId, tool, undefined, context);
+            }
+          }
+        });
+
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           params: EffectAcpSchema.RequestPermissionRequest,
@@ -8803,6 +8837,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
+          yield* storeSkippedDiff(context, params.sessionId, params.toolCall.toolCallId);
           const parsed = parsePermissionRequest(params);
           const tracked =
             params.sessionId === (yield* Ref.get(activeSessionId))

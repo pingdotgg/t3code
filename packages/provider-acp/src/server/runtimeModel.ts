@@ -913,6 +913,13 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
+// Counts diffs instead of comparing them: agents stream a growing diff, and storing each step is costly.
+function toolCallDiffCount(state: AcpToolCallState): number {
+  const content = state.data.content;
+  if (!Array.isArray(content)) return 0;
+  return content.filter((entry) => isRecord(entry) && entry.type === "diff").length;
+}
+
 export function toolCallVisibleOutputChanged(
   previous: AcpToolCallState,
   next: AcpToolCallState,
@@ -921,6 +928,7 @@ export function toolCallVisibleOutputChanged(
     previous.detail !== next.detail ||
     toolCallLocationsChanged(previous, next) ||
     toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
+    toolCallDiffCount(previous) !== toolCallDiffCount(next) ||
     (previous.data.rawOutput !== next.data.rawOutput &&
       JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );
