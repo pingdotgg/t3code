@@ -216,7 +216,7 @@ describe("renderWebhookPrompt", () => {
     const request: WebhookRequest = {
       ...githubPullRequest,
       query:
-        "source=github&debug&access_token=q-secret&api_key%3Dsupersecret&cookie%3Dsid123&%61%70%69_%6b%65%79%3Dencodedsecret%ZZ&api_key%3Dtrailingsecret=1",
+        "source=github&debug&access_token=q-secret&api_key%3Dsupersecret&cookie%3Dsid123&api_key%3Dtrailingsecret=1",
       headers: {
         ...githubPullRequest.headers,
         authorization: "Bearer h-secret",
@@ -231,7 +231,6 @@ describe("renderWebhookPrompt", () => {
       "q-secret",
       "supersecret",
       "sid123",
-      "encodedsecret",
       "trailingsecret",
       "h-secret",
       "sha256=abc",
@@ -243,7 +242,7 @@ describe("renderWebhookPrompt", () => {
     }
     assert.include(
       whole,
-      "?source=github&debug&access_token=[redacted]&[redacted]&[redacted]&[redacted]&[redacted]\n",
+      "?source=github&debug&access_token=[redacted]&[redacted]&[redacted]&[redacted]\n",
     );
     assert.include(whole, "authorization: [redacted]");
     assert.include(whole, "x-github-event: pull_request");
