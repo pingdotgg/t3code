@@ -44,35 +44,41 @@ const resolveStandalone = Effect.fn(function* (
 
 it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps a shell wrapper around a local Pi install manual-only unless configured",
+    "offers a wrapper's self-update unless it launches a project's Pi",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped();
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
         const binaryPath = path.join(root, "pi-wrapper");
-        yield* fileSystem.writeFileString(
-          binaryPath,
-          `#!/bin/sh\nexec node "${root}/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" "$@"\n`,
-        );
-        yield* fileSystem.chmod(binaryPath, 0o755);
-        const resolve = (env: NodeJS.ProcessEnv) =>
-          resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+        const resolve = Effect.fn(function* (command: string, env?: NodeJS.ProcessEnv) {
+          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec ${command} "$@"\n`);
+          yield* fileSystem.chmod(binaryPath, 0o755);
+          return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
             binaryPath,
             env: { PATH: "", PI_CODING_AGENT_DIR: root, ...env },
           }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        });
+        const cli = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 
-        const manual = yield* resolve({});
-        assert.isNull(manual.update);
-        assert.equal(manual.packageName, "@earendil-works/pi-coding-agent");
-        assert.equal(manual.installPath, yield* fileSystem.realPath(binaryPath));
-        const configured = yield* resolve({ PI_SELF_UPDATE_COMMAND: "my-updater" });
-        assert.deepEqual(configured.update?.args, ["update", "--self"]);
-        yield* fileSystem.writeFileString(
-          path.join(root, "settings.json"),
-          JSON.stringify({ selfUpdateCommand: ["my-updater"] }),
-        );
-        assert.deepEqual((yield* resolve({})).update?.args, ["update", "--self"]);
+        const project = yield* resolve(`node "/work/my app/${cli}"`);
+        assert.isNull(project.update);
+        assert.equal(project.packageName, "@earendil-works/pi-coding-agent");
+        assert.equal(project.installPath, yield* fileSystem.realPath(binaryPath));
+        assert.isNull((yield* resolve("$HOME/app/node_modules/.bin/pi")).update);
+
+        const selfUpdate = ["update", "--self"];
+        const configured = yield* resolve(`node "/work/my app/${cli}"`, {
+          PI_SELF_UPDATE_COMMAND: "my-updater",
+        });
+        assert.deepEqual(configured.update?.args, selfUpdate);
+        for (const command of [
+          `node /opt/node/lib/${cli}`,
+          `bun "$HOME/.bun/install/global/${cli}"`,
+          `node "$PI_ROOT/${cli}"`,
+        ]) {
+          assert.deepEqual((yield* resolve(command)).update?.args, selfUpdate, command);
+        }
       }).pipe(Effect.scoped),
   );
 

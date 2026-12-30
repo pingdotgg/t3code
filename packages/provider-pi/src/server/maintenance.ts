@@ -52,6 +52,22 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
 );
 
 /**
+ * Whether a wrapper script names a Pi in a project's node_modules, which `pi update --self` refuses.
+ * Pi does update global installs behind a wrapper: npm keeps them in `lib/node_modules`, and pnpm,
+ * bun and Yarn under a `global` folder. A folder the script computes could be either.
+ */
+const launchesProjectInstall = (script: string) => {
+  const match =
+    /^(?![ \t]*#)(.*?\/([^/"'$`\n]+))\/node_modules\/(?:@earendil-works\/pi-coding-agent\/|\.bin\/pi(?![\w.-]))/m.exec(
+      script,
+    );
+  if (!match) return false;
+  const [, command = "", folder = ""] = match;
+  const root = command.split(/["']|\s(?=[/$~])/).at(-1) ?? "";
+  return !/^(?:lib|\.{1,2})$/.test(folder) && !/\/(?:global|pnpm)(?:\/|$)/i.test(root);
+};
+
+/**
  * Pi's standalone bun-binary release ships export-html/ beside the executable (npm installs keep it
  * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
  */
@@ -78,12 +94,7 @@ const inspectNativeInstall = Effect.fn("PiMaintenance.inspectNativeInstall")(fun
   const target = match?.[1] ?? match?.[2] ?? match?.[3];
   const dir = target === undefined ? null : yield* releaseDir(target);
   if (dir !== null) return { releaseDir: dir };
-  // A shell launcher hides the installation type from package manager detection.
-  const shellWrapper =
-    /^#![ \t]*\S*\/(?:env[ \t]+(?:-S[ \t]+)?)?(?:sh|bash|dash|ash|ksh|zsh|fish|csh|tcsh)(?:\s|$)/.test(
-      script,
-    );
-  return shellWrapper ? { releaseDir: null } : null;
+  return launchesProjectInstall(script) ? { releaseDir: null } : null;
 });
 
 const decodeReleaseManifest = Schema.decodeUnknownOption(
@@ -119,6 +130,7 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
       ? null
       : NPM_PACKAGE_NAME;
   if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
+  // `pi update --self` always refuses the bun-binary release and project installs.
   return makeManualOnlyProviderMaintenanceCapabilities({
     provider: DRIVER_KIND,
     packageName,
