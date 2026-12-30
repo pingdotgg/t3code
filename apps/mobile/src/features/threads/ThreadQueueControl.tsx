@@ -157,9 +157,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const queuedRuns = workflow?.queuedRuns ?? [];
   const editBlockedReason = queuedRunEditBlockedReason(
     {
       openQuestionCount: pendingRequests?.userInputs.length ?? 0,
+      otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
     },
     m,
   );
@@ -175,7 +177,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),

@@ -22,7 +22,7 @@ export function resolveThreadQueueRowControls(input: {
   readonly busy: boolean;
   readonly canPromoteToSteer: boolean;
   readonly canSendNow: boolean;
-  /** Something else holds the composer, such as an open question. */
+  /** Something else holds the composer, such as an open question or another message's edit. */
   readonly editBlocked?: boolean;
   readonly isEditing?: boolean;
   /** An edit save is in flight, so switching edits would discard the saving draft. */

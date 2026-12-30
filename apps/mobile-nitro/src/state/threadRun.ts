@@ -484,12 +484,11 @@ export function installMovedThreadDrafts(): () => void {
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   if (isQueuedRunEditSaving(ref)) return;
-  const previous = queuedRunEdits.get(key);
-  // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
+  // Only Save or Cancel ends an edit, so asking again, from its own row or another message's,
+  // keeps what was typed and attached.
+  if (queuedRunEdits.get(key) !== null) return;
   globalVoiceSession.cancel(key);
   clearQueuedEditExitNotice(ref);
-  if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
   const referenced = new Set(
     collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
