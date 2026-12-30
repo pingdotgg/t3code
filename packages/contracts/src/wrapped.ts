@@ -74,7 +74,10 @@ export const WrappedHistory = Schema.Struct({
           usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
         }),
       ),
-      /** Thread, UTC day start millis, and USD, for finding the peak spend day across machines. */
+      /**
+       * Thread, start millis and USD of every quarter hour, for finding the peak spend day in the
+       * viewer's time zone. Whole UTC days without `spendByQuarterHour`.
+       */
       byDay: Schema.optionalKey(
         Schema.Array(
           Schema.Tuple([
@@ -95,6 +98,8 @@ export const WrappedHistory = Schema.Struct({
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since `spend.byDay` holds quarter hours. A saved year without it is read again. */
+  spendByQuarterHour: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
