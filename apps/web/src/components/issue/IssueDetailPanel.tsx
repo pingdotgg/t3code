@@ -429,7 +429,7 @@ function IssueEventText({
 }: {
   event: IssueEvent;
   sentence: string;
-  /** Opens the source beside this issue, and says whether it did; if not, the link goes to the host. */
+  /** Opens the source beside this issue, and says whether it did; if not, `openLink` takes it. */
   onOpen: (source: IssueEventReference) => boolean;
   openLink: ReturnType<typeof useOpenLink>;
 }) {
@@ -446,8 +446,7 @@ function IssueEventText({
         onFocus={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onClick={(click) => {
           click.preventDefault();
-          const modified =
-            click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey;
+          const modified = click.metaKey || click.ctrlKey || click.shiftKey || click.altKey;
           if (!modified && onOpen(source)) return;
           void openLink(source.url, { event: click }).catch(console.error);
         }}
@@ -555,7 +554,7 @@ export function IssueDetailPanel({
         />
       );
     }
-    return <IssueDetailGhost seed={listEntry} />;
+    return <IssueDetailGhost seed={listEntry} openLink={openLink} />;
   }
 
   const markdownContext = {
