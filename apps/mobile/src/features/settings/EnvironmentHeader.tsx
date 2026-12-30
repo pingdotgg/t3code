@@ -159,10 +159,12 @@ function NameField(props: {
       placeholder={gt`Machine name`}
       editable={!props.saving}
       returnKeyType="done"
-      onChangeText={(proposedText) => {
+      onChange={({ nativeEvent: { text: proposedText, selection } }) => {
         // Edits can arrive faster than renders, so the text before this one is the atom's.
         const text = appAtomRegistry.get(draft);
-        if (text !== null) setName(resolveEnvironmentNameEdit({ text, proposedText }));
+        if (text === null) return;
+        const hint = selection && { afterCaret: proposedText.length - selection.end };
+        setName(resolveEnvironmentNameEdit({ text, proposedText, ...hint }));
       }}
       onSubmitEditing={props.onSubmit}
       className={cn(

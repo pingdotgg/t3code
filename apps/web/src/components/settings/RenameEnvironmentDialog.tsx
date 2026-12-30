@@ -65,9 +65,9 @@ function RenameEnvironmentForm({
   const changeName = (next: string) => setDraft(next === target.label ? null : next);
   const acceptEdit = (input: HTMLInputElement, text: string) => {
     const proposedText = input.value;
-    const next = resolveEnvironmentNameEdit({ text, proposedText });
+    const afterCaret = proposedText.length - (input.selectionEnd ?? proposedText.length);
+    const next = resolveEnvironmentNameEdit({ text, proposedText, afterCaret });
     if (next !== proposedText) {
-      const afterCaret = proposedText.length - (input.selectionEnd ?? proposedText.length);
       const caret = Math.max(0, next.length - afterCaret);
       // Written here because React moves the caret to the end when it corrects the value itself.
       input.value = next;

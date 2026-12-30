@@ -52,21 +52,34 @@ export function environmentIconLock(
 export function resolveEnvironmentNameEdit({
   text,
   proposedText,
+  replacement,
+  afterCaret,
 }: {
   readonly text: string;
   readonly proposedText: string;
+  /** What the edit inserts, where the platform reports it. */
+  readonly replacement?: string;
+  /** How much of `proposedText` follows the caret, where the platform reports that instead. */
+  readonly afterCaret?: number;
 }): string {
   if (proposedText.length <= ENVIRONMENT_NAME_MAX_LENGTH || proposedText.length <= text.length) {
     return proposedText;
   }
-  let start = 0;
-  while (start < text.length && text[start] === proposedText[start]) start += 1;
-  // Different emoji can share a surrogate, so both ends of the edit move out to whole graphemes.
-  start = sliceCodeUnits(text, start).length;
-  let end = text.length;
   const added = proposedText.length - text.length;
-  while (end > start && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
+  let end = text.length;
+  while (end > 0 && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
+  // An insert can end like the text before it. Without a hint, all the text that can follow the edit
+  // is kept, so none of the name is lost.
+  if (afterCaret !== undefined) {
+    end = Math.max(end, text.length - afterCaret);
+  } else if (replacement !== undefined) {
+    while (end < text.length && !proposedText.slice(0, end + added).endsWith(replacement)) end += 1;
+  }
+  // Different emoji can share a surrogate, so both ends of the edit move out to whole graphemes.
   while (sliceCodeUnits(text, end).length !== end) end += 1;
+  let start = 0;
+  while (start < end && text[start] === proposedText[start]) start += 1;
+  start = sliceCodeUnits(text, start).length;
 
   const suffix = text.slice(end);
   const kept = sliceCodeUnits(

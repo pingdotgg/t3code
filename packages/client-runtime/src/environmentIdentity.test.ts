@@ -25,4 +25,17 @@ describe("resolveEnvironmentNameEdit", () => {
   ])("%s", (_name, text, proposedText, expected) => {
     expect(resolveEnvironmentNameEdit({ text, proposedText })).toBe(expected);
   });
+
+  it("keeps the name around a paste that repeats part of it", () => {
+    const x = (length: number) => "x".repeat(length);
+    const before = { text: "prod", proposedText: `prod-${x(60)}prod` };
+    const kept = `prod-${x(55)}prod`;
+    expect(resolveEnvironmentNameEdit(before)).toBe(kept);
+    expect(resolveEnvironmentNameEdit({ ...before, afterCaret: 4 })).toBe(kept);
+    expect(resolveEnvironmentNameEdit({ ...before, replacement: `prod-${x(60)}` })).toBe(kept);
+    // The same text, pasted after the name instead.
+    const cut = `prod-${x(59)}`;
+    expect(resolveEnvironmentNameEdit({ ...before, afterCaret: 0 })).toBe(cut);
+    expect(resolveEnvironmentNameEdit({ ...before, replacement: `-${x(60)}prod` })).toBe(cut);
+  });
 });
