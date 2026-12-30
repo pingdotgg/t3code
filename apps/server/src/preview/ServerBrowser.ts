@@ -4476,6 +4476,7 @@ const make = Effect.gen(function* () {
                   dispatch,
                 );
               } else if (message.type === "wheel") {
+                reader?.input();
                 // A reversal stays separate so scrolling clamped at an edge behaves as if unmerged.
                 await tab.control.humanLatest(
                   viewer.id,
@@ -4489,6 +4490,7 @@ const make = Effect.gen(function* () {
                   }),
                 );
               } else {
+                reader?.input();
                 const copyRead = await tab.control.human(viewer.id, async () =>
                   refusesPress(message, aimedAt)
                     ? undefined

@@ -120,16 +120,20 @@ const readNode = async (
   };
 };
 
+let reads = 0;
+
 // Keep remote DOM handles in this viewer's CDP session. No Playwright aria-ref or focus changes.
 export async function readPreviewAccessibility(
   session: CDPSession,
+  current = () => true,
 ): Promise<PreviewAccessibility | null> {
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
     worldName: "t3-preview-accessibility",
   });
-  const objectGroup = "t3-preview-visible";
+  // Viewers of a desktop tab share its debugger, so releasing a group must free only this read's.
+  const objectGroup = `t3-preview-visible-${++reads}`;
   try {
     const { result } = await session.send("Runtime.callFunctionOn", {
       executionContextId,
@@ -162,6 +166,7 @@ export async function readPreviewAccessibility(
       elements.result.map(({ name, value }) => [Number(name), value?.objectId]),
     );
     for (let start = 0; start < items.length; start += 24) {
+      if (!current()) return null;
       const batch = await Promise.all(
         items.slice(start, start + 24).map((geometry, i) => {
           const handle = handles.get(start + i);
@@ -196,6 +201,7 @@ export function watchPreviewAccessibility(
   let last: string | undefined;
   let offset: { x: number; y: number } | undefined;
   let moving = false;
+  let settling = false;
   let failed = false;
   let cost = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -208,17 +214,21 @@ export function watchPreviewAccessibility(
         timer = null;
         void read();
       },
-      // An animated page changes on every frame. Rest in proportion to what a read costs it.
-      moving ? 50 : last === undefined && !failed ? 0 : Math.max(120, cost * 4),
+      // Reads share the page's main thread, so they wait for a pause in scrolling and typing. An
+      // animated page changes on every frame: rest in proportion to what a read costs it.
+      settling ? 200 : last === undefined && !failed ? 0 : Math.max(120, cost * 4),
     );
   }
   async function read() {
     const before = generation;
     dirty = false;
     busy = true;
+    settling = false;
     // Navigation can destroy a context mid-read. Never keep stale labels on the new page.
     const started = performance.now();
-    const snapshot = await readPreviewAccessibility(session).catch(() => null);
+    const snapshot = await readPreviewAccessibility(session, () => before === generation).catch(
+      () => null,
+    );
     cost = Math.min(500, performance.now() - started);
     if (before === generation) {
       const key = JSON.stringify(snapshot);
@@ -247,7 +257,7 @@ export function watchPreviewAccessibility(
     if (frame.parentId || !active) return;
     invalidate();
     offset = undefined;
-    moving = false;
+    moving = settling = false;
     if (!blocked) {
       publish(null);
       schedule();
@@ -270,7 +280,16 @@ export function watchPreviewAccessibility(
       if (!active || blocked || !changed) return;
       invalidate();
       if (!moving) publish("moving");
-      moving = true;
+      moving = settling = true;
+      schedule();
+    },
+    /** The viewer is typing, pressing or scrolling: put off a read that would compete with it. */
+    input() {
+      if (!busy && timer === null) return;
+      generation++;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      settling = true;
       schedule();
     },
     setBlocked(value: boolean) {

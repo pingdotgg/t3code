@@ -155,7 +155,7 @@ describe("ServerBrowserSurface accessibility", () => {
     expect(canvas.hasAttribute("aria-hidden")).toBe(false);
   });
 
-  it("keeps Magnifier's reading gesture local and forwards an ordinary click exactly once", async () => {
+  it("forwards ordinary and modified clicks on the text exactly once", async () => {
     setup();
     const snapshot = {
       width: 400,
@@ -181,21 +181,14 @@ describe("ServerBrowserSurface accessibility", () => {
     await userEvent.keyboard("{Control>}{Alt>}");
     await userEvent.click(line);
     await userEvent.keyboard("{/Alt}{/Control}");
-    expect(keys()).toEqual([]);
-    expect(document.activeElement).toBe(input);
-    // AltGr let go while the page scrolls must not disable the gesture afterwards.
-    await userEvent.keyboard("{AltRight>}");
-    handlers.onAccessibility?.("moving");
-    await userEvent.keyboard("{/AltRight}");
-    handlers.onAccessibility?.(snapshot);
-    mocks.sent.length = 0;
-    await userEvent.keyboard("{Control>}{Alt>}");
-    await userEvent.click(line);
-    await userEvent.keyboard("{/Alt}{/Control}");
-    expect(mocks.sent.filter((e) => e.type === "mouse" && e.action !== "move")).toEqual([]);
     const clicks = () => mocks.sent.filter((e) => e.type === "mouse" && e.action !== "move");
-    line.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true, altKey: true }));
-    expect(clicks()).toEqual([]);
+    // The page's own Ctrl+Alt shortcuts work with the text on top. Alt is 1 and Ctrl is 2.
+    expect(clicks()).toMatchObject([
+      { action: "down", button: "left", x: 200, y: 100, modifiers: 3 },
+      { action: "up", button: "left", x: 200, y: 100, modifiers: 3 },
+    ]);
+    expect(keys().map((k) => k.key)).toEqual(["Control", "Alt", "Alt", "Control"]);
+    mocks.sent.length = 0;
     await userEvent.click(line);
     expect(clicks()).toMatchObject([
       { action: "down", button: "left", x: 200, y: 100 },

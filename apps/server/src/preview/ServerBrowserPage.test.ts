@@ -196,7 +196,12 @@ describe("server browser element refs", () => {
     </main>`);
     const ref = buttonLocator((await takeSnapshot()).accessibilityTree, "Continue");
     await cdp.send("Accessibility.enable");
-    const first = await readPreviewAccessibility(cdp);
+    // Two viewers of a desktop tab read through its one debugger.
+    const [first, second] = await Promise.all([
+      readPreviewAccessibility(cdp),
+      readPreviewAccessibility(cdp),
+    ]);
+    expect(second).toEqual(first);
     expect(first?.nodes).toContainEqual(
       expect.objectContaining({ role: "heading", level: 1, name: "Reading test" }),
     );

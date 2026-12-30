@@ -210,6 +210,8 @@ interface AttachedTab {
   focusReleasing: boolean;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
+  /** Sessions reading the accessibility tree; they share the debugger's one enabled state. */
+  readonly accessibility: Set<string | undefined>;
   readonly onMessage: (
     event: Electron.Event,
     method: string,
@@ -577,8 +579,20 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  const dropAccessibility = (tab: AttachedTab) => {
+    if (tab.accessibility.size === 0) return;
+    tab.accessibility.clear();
+    void tab.debuggee.debugger.sendCommand("Accessibility.disable").catch(() => {});
+  };
+
+  const leaveAccessibility = (tab: AttachedTab, owner: string | undefined) => {
+    if (tab.accessibility.size === 1 && tab.accessibility.has(owner)) dropAccessibility(tab);
+    else tab.accessibility.delete(owner);
+  };
+
   const dropRelay = (tab: AttachedTab) => {
     tab.relay = null;
+    dropAccessibility(tab);
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
     tab.agentUsed = false;
@@ -595,6 +609,7 @@ export const make = Effect.gen(function* () {
   /** A detached session, such as a closed viewer, waits on nothing it sent. */
   const dropSessionHolds = (tab: AttachedTab, owner: string) => {
     leaveScreencast(tab, owner);
+    leaveAccessibility(tab, owner);
     for (const [pending, holder] of tab.focusPending) {
       if (holder.owner === owner) tab.focusPending.delete(pending);
     }
@@ -729,6 +744,16 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          // Sent at once, so an enable that waited on focus cannot land after its owner's detach.
+          if (sessionId === undefined && method === "Accessibility.enable") {
+            const enabled = tab.accessibility.size > 0;
+            tab.accessibility.add(owner);
+            return enabled ? Promise.resolve({}) : debuggee.sendCommand(method);
+          }
+          if (sessionId === undefined && method === "Accessibility.disable") {
+            leaveAccessibility(tab, owner);
+            return Promise.resolve({});
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -905,6 +930,7 @@ export const make = Effect.gen(function* () {
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
+    dropAccessibility(tab);
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
     tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
@@ -960,6 +986,7 @@ export const make = Effect.gen(function* () {
       agentUsed: false,
       focusReleasing: false,
       screencasts: new Map(),
+      accessibility: new Set(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
