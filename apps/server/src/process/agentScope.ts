@@ -485,10 +485,13 @@ export const make = Effect.gen(function* () {
     const canSetManagedOomPreference = Effect.fn("agentScope.canSetManagedOomPreference")(
       function* () {
         if (!(yield* canAvoidOomd(systemctl))) return false;
-        managedOomPreferenceWorks ||= yield* probe([
-          ...SCOPE_OPTIONS,
-          "--property=ManagedOOMPreference=avoid",
-        ]);
+        // Launches can overlap: a probe that fails late must not undo one that passed.
+        if (
+          !managedOomPreferenceWorks &&
+          (yield* probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]))
+        ) {
+          managedOomPreferenceWorks = true;
+        }
         return managedOomPreferenceWorks;
       },
     );
