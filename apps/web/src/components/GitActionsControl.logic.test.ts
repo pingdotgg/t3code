@@ -247,4 +247,19 @@ describe("resolveChangesTotals", () => {
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
   });
+
+  it("uses the status total only when no full comparison is coming", () => {
+    const dirty = status({
+      workingTree: { files: [], filesOmitted: true, fileCount: 1, insertions: 7, deletions: 2 },
+    });
+    assert.isNull(resolveChangesTotals(dirty, { data: null, error: null, isPending: true }));
+    assert.equal(
+      resolveChangesTotals(dirty, { data: null, error: null, isPending: false })?.insertions,
+      7,
+    );
+    assert.equal(
+      resolveChangesTotals(dirty, { data: null, error: "Failed", isPending: true })?.insertions,
+      7,
+    );
+  });
 });

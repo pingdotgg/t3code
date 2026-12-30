@@ -1096,7 +1096,10 @@ function CheckoutGitActionsControl({
   const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
-  const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
+  const { canReadFiles, isPending: isReadAccessPending } = useFilesystemReadAccess(
+    activeEnvironmentId,
+    messages,
+  );
   // Same input and workspace revision as the Diff panel's branch query, so both read one
   // cached result, under the same status detail.
   const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
@@ -1123,10 +1126,11 @@ function CheckoutGitActionsControl({
         )
       : null,
   );
-  const resolvedChangesTotals = resolveChangesTotals(
-    gitStatusForActions,
-    changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
-  );
+  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, {
+    data: changesPreview.data,
+    error: changesPreview.error,
+    isPending: isReadAccessPending || changesPreview.isPending,
+  });
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseLabel = resolvedChangesTotals
@@ -1219,14 +1223,15 @@ function CheckoutGitActionsControl({
       ? (quickAction.hint ?? gt`This action is currently unavailable.`)
       : null;
   const gitActionProgress = resolveGitActionProgressPresentation(vcsActionState, messages);
+  const knownChangesTotals = resolvedChangesTotals ?? resolveChangesTotals(gitStatusForActions);
   // A fresh draft or a thread with no turns hides commit, push, and diff rows until there is work.
   const quietEmptyDraft =
     quietUntilWork &&
     gitActionProgress === null &&
     !gitStatusError &&
     quickAction.disabled &&
-    !changesTotals.insertions &&
-    !changesTotals.deletions;
+    !knownChangesTotals?.insertions &&
+    !knownChangesTotals?.deletions;
   const pendingDefaultBranchActionCopy = pendingDefaultBranchAction
     ? resolveDefaultBranchActionDialogCopy(
         {
@@ -1912,7 +1917,7 @@ function CheckoutGitActionsControl({
                     -{formatDiffTotal(changesTotals.deletions)}
                   </span>
                 </span>
-              ) : gitStatusError ? null : (
+              ) : gitStatusError && !gitStatusForActions ? null : (
                 <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
                   <Skeleton shape="pill" className="h-3 w-5" />
                   <Skeleton shape="pill" className="h-3 w-5" />
