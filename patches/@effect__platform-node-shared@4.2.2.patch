@@ -104,9 +104,9 @@ index c419d1bcca690b9dbd75998bd9d6e27f31a50a73..e797d15c5076b72db203958ffc1af554
  })();
  // == realPath
 +// `NFS.realpath` waits for the event loop once per folder in the path. The native call walks the path
-+// in one asynchronous call. It is stricter about a few paths, so a failure is left to
-+// `NFS.realpath`, which also keeps its errors.
-+const realPathOnce = (path, callback) => NFS.realpath.native(path, (err, resolved) => err ? NFS.realpath(path, callback) : callback(null, resolved));
++// in one asynchronous call. It is stricter about a few paths and replaces invalid UTF-8 bytes with
++// U+FFFD, so a failure or U+FFFD result is left to `NFS.realpath`, which also keeps its errors.
++const realPathOnce = (path, callback) => NFS.realpath.native(path, (err, resolved) => err || resolved.includes("\uFFFD") ? NFS.realpath(path, callback) : callback(null, resolved));
  const realPath = /*#__PURE__*/(() => {
 -  const nodeRealPath = /*#__PURE__*/effectify(process.platform === "win32" ? NFS.realpath.native : NFS.realpath, /*#__PURE__*/handleErrnoException("FileSystem", "realPath"), /*#__PURE__*/handleBadArgument("realPath"));
 +  const nodeRealPath = /*#__PURE__*/effectify(process.platform === "win32" ? NFS.realpath.native : process.platform === "linux" ? realPathOnce : NFS.realpath, /*#__PURE__*/handleErrnoException("FileSystem", "realPath"), /*#__PURE__*/handleBadArgument("realPath"));

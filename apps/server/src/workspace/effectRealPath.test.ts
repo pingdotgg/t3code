@@ -56,6 +56,8 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("FileSystem.real
     { label: "a trailing slash after a file", target: "/file/" },
     { label: "a step back from a file", target: "/file/.." },
     { label: "more than 40 links along one path", target: "/here".repeat(45) },
+    { label: "a link to a non-UTF-8 name", target: "/bad-utf8" },
+    { label: "a folder whose name contains U+FFFD", target: "/valid-�" },
   ])("answers and fails as Node does for $label", ({ target }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -68,6 +70,9 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("FileSystem.real
       yield* fs.symlink("nothing", path.join(root, "dangling"));
       yield* fs.symlink("loop", path.join(root, "loop"));
       yield* fs.symlink(".", path.join(root, "here"));
+      yield* fs.makeDirectory(path.join(root, "valid-�"));
+      NodeFS.mkdirSync(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff])]));
+      NodeFS.symlinkSync(Buffer.from([0xff]), path.join(root, "bad-utf8"));
       for (let link = 0; link < 45; link++) {
         yield* fs.symlink(
           link === 44 ? "folder" : `chain${link + 1}`,
