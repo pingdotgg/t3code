@@ -4145,12 +4145,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const draftKey = attachmentTargetKeyRef.current;
     // gitCwd is a path on the backend; it only names a folder here when no WSL conversion applies.
     const initialPath = target === "local" ? gitCwd : null;
-    const path = await pickFolder(initialPath ? { initialPath } : undefined).catch(() => {
+    const options = initialPath ? { initialPath } : undefined;
+    const pickFolders = window.desktopBridge?.pickFolders;
+    const picked = await (pickFolders ? pickFolders(options) : pickFolder(options)).catch(() => {
       toastManager.add({ type: "error", title: gt`Couldn't open the folder picker` });
       return null;
     });
-    if (path === null) return;
-    addFolderPaths([{ name: path, path }], target, draftKey);
+    const paths = typeof picked === "string" ? [picked] : (picked ?? []);
+    if (paths.length === 0) return;
+    addFolderPaths(
+      paths.map((path) => ({ name: path, path })),
+      target,
+      draftKey,
+    );
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
 
