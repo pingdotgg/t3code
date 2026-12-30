@@ -919,7 +919,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
-  deferGroupMenus?: boolean | undefined;
+  /** Outline rows: the expanded group is long enough that one jump can pass every painted row. */
+  inLargeGroup?: boolean | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
@@ -1092,7 +1093,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A plain group member has no live query to pause. Observing it would
   // rerender it on every viewport crossing just to return the same content.
   const skipObservation =
-    props.deferGroupMenus === true &&
+    props.inLargeGroup === true &&
     thread.branch == null &&
     thread.worktreePath == null &&
     thread.linkedPullRequest == null &&
@@ -2033,8 +2034,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline &&
-                  (props.deferGroupMenus ? "[contain:layout_style]" : skipOffscreenClassName),
+                // A skipped row paints blank for a frame when a jump brings it into view.
+                outline && (props.inLargeGroup ? "contain-content" : skipOffscreenClassName),
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",

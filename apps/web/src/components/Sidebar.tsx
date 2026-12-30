@@ -4179,7 +4179,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          deferGroupMenus={
+                          inLargeGroup={
                             outline !== undefined &&
                             !outline.collapsed &&
                             outline.members.length > 40
