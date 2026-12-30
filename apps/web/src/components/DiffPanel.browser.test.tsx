@@ -635,6 +635,37 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   );
 });
 
+it("does not call a declined edit's message an unsupported diff", async () => {
+  using context = setup("origin/orphan");
+  state.toolCallItem = {
+    type: "file_change",
+    status: "failed",
+    fileName: "greeting.txt",
+    oldStr: "hello world",
+    newStr: "hello there",
+    diffStr: "The user declined this request.",
+  };
+  useDiffPanelStore.getState().selectToolCall(context.threadRef, {
+    threadId: context.threadRef.threadId,
+    itemId: TurnItemId.make("declined-edit"),
+    revision: "1",
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div className="flex h-[600px] flex-col">
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("The user declined this request.")).toBeVisible();
+  expect(screen.getByText(/Unsupported diff format/).query()).toBeNull();
+});
+
 it("selects the first matching base ref on Enter after searching", async () => {
   using context = setup("origin/orphan");
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
