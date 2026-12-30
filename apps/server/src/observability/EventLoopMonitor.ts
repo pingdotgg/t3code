@@ -203,7 +203,14 @@ export const layerWith = (
         const observeDesktopPower = Effect.fnUntraced(function* (
           snapshot: DesktopHostTelemetrySnapshot,
         ) {
-          if (snapshot.power.stale) return;
+          if (snapshot.power.stale) {
+            yield* Ref.update(suspendState, (current) => ({
+              suspended: false,
+              suspendedInSample: current.suspendedInSample || current.suspended,
+              telemetryActive: current.telemetryActive,
+            }));
+            return;
+          }
           const nextSuspended = snapshot.power.suspended;
           yield* Ref.update(suspendState, (current) => {
             const transitioning = current.suspended !== nextSuspended;

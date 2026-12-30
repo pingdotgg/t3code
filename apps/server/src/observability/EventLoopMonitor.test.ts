@@ -151,17 +151,10 @@ const runWithMonitor = <A, E, R>(
           yield* Ref.set(latestSnapshot, Option.some(snapshot));
           const processed = yield* Deferred.make<void>();
           yield* Queue.offer(powerQueue, { snapshot, processed });
-          // A second barrier wait guarantees `observeDesktopPower` has completed for `snapshot`.
-          const barrier = yield* Deferred.make<void>();
-          yield* Queue.offer(powerQueue, {
-            snapshot: makePowerSnapshot(seq, at, suspended, true),
-            processed: barrier,
-          });
           yield* Deferred.await(processed);
         });
         const closePowerStream = Queue.offer(powerQueue, undefined).pipe(
           Effect.andThen(Deferred.await(streamClosed)),
-          Effect.andThen(Effect.yieldNow),
         );
         return yield* run({
           monitor,
@@ -251,46 +244,58 @@ it.layer(NodeServices.layer)("EventLoopMonitor", (it) => {
     }),
   );
 
-  it.effect("ignores stale initial suspend snapshots and recovers if desktop telemetry ends", () =>
-    Effect.gen(function* () {
-      const staleRun = yield* runWithMonitor(
-        { initialDesktop: makePowerSnapshot(1, 0, true, true) },
-        ({ monitor, setReading }) =>
-          Effect.gen(function* () {
-            yield* setReading(
-              makeReading({ delayMaxMs: 6_500, activeMs: 6_500, utilization: 0.8 }),
-            );
-            return yield* monitor.latestNoticeableStall;
-          }),
-      );
-      assert.isDefined(staleRun.result);
-      assert.strictEqual(staleRun.result.durationMs, 6_500);
+  it.effect(
+    "clears latched suspension on stale watchdog snapshots and recovers if telemetry ends",
+    () =>
+      Effect.gen(function* () {
+        // Stale snapshot while suspended suppresses the affected sample, then resumes reporting.
+        const staleWhileSuspended = yield* runWithMonitor(
+          {},
+          ({ monitor, setReading, publishPower }) =>
+            Effect.gen(function* () {
+              yield* publishPower(true);
+              yield* publishPower(true, true);
+              yield* setReading(
+                makeReading({ delayMaxMs: 90_000, activeMs: 90_000, utilization: 1 }),
+              );
+              const affectedSample = yield* monitor.latestNoticeableStall;
 
-      const closedRun = yield* runWithMonitor(
-        { initialDesktop: makePowerSnapshot(1, 0, true, false) },
-        ({ monitor, setReading, closePowerStream }) =>
-          Effect.gen(function* () {
-            yield* setReading(
-              makeReading({ delayMaxMs: 90_000, activeMs: 90_000, utilization: 1 }),
-            );
-            const whileSuspended = yield* monitor.latestNoticeableStall;
+              yield* setReading(
+                makeReading({ delayMaxMs: 6_500, activeMs: 6_500, utilization: 0.8 }),
+              );
+              const recovered = yield* monitor.latestNoticeableStall;
+              return { affectedSample, recovered };
+            }),
+        );
+        assert.isUndefined(staleWhileSuspended.result.affectedSample);
+        assert.isDefined(staleWhileSuspended.result.recovered);
+        assert.strictEqual(staleWhileSuspended.result.recovered.durationMs, 6_500);
 
-            yield* closePowerStream;
-            // Consume the transition sample, then confirm stall reporting recovers.
-            yield* setReading(makeReading());
-            yield* monitor.latestNoticeableStall;
+        const closedRun = yield* runWithMonitor(
+          { initialDesktop: makePowerSnapshot(1, 0, true, false) },
+          ({ monitor, setReading, closePowerStream }) =>
+            Effect.gen(function* () {
+              yield* setReading(
+                makeReading({ delayMaxMs: 90_000, activeMs: 90_000, utilization: 1 }),
+              );
+              const whileSuspended = yield* monitor.latestNoticeableStall;
 
-            yield* setReading(
-              makeReading({ delayMaxMs: 6_200, activeMs: 6_200, utilization: 0.8 }),
-            );
-            const afterClose = yield* monitor.latestNoticeableStall;
-            return { whileSuspended, afterClose };
-          }),
-      );
-      assert.isUndefined(closedRun.result.whileSuspended);
-      assert.isDefined(closedRun.result.afterClose);
-      assert.strictEqual(closedRun.result.afterClose.durationMs, 6_200);
-    }),
+              yield* closePowerStream;
+              // Advance one interval so the closed stream's ensuring runs and drains the window.
+              yield* setReading(makeReading());
+              yield* TestClock.adjust("30 seconds");
+
+              yield* setReading(
+                makeReading({ delayMaxMs: 6_200, activeMs: 6_200, utilization: 0.8 }),
+              );
+              const afterClose = yield* monitor.latestNoticeableStall;
+              return { whileSuspended, afterClose };
+            }),
+        );
+        assert.isUndefined(closedRun.result.whileSuspended);
+        assert.isDefined(closedRun.result.afterClose);
+        assert.strictEqual(closedRun.result.afterClose.durationMs, 6_200);
+      }),
   );
 
   it.effect("keeps working without DesktopTelemetryReceiver in standalone server mode", () =>
