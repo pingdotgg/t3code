@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -642,15 +643,25 @@ export function normalizeSelectionOptions(
     : { instanceId: selection.instanceId, model: selection.model };
 }
 
-/** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
+/** A model picker's pick: re-picking the current model keeps its options, another model keeps only an ACP provider choice. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  entries: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly driverKind: string;
+    readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
+  }> = [],
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  if (current?.instanceId === instanceId && current.model === model) return current;
+  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
+  return normalizeSelectionOptions(
+    createModelSelection(instanceId, model),
+    entry?.driverKind,
+    entry?.models.find(({ slug }) => slug === model)?.capabilities,
+    current,
+  );
 }
 
 export function resolvePromptInjectedEffort(
