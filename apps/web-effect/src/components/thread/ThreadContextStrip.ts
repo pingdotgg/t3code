@@ -60,8 +60,8 @@ import { textDirection, type TextDirection } from "@t3tools/shared/textDirection
 
 const ThreadContextStripProps = Schema.Struct({
   environmentId: EnvironmentId,
-  /** The server reads linked GitLab issues' summaries, without their discussions. */
-  issueSummaries: Schema.optional(Schema.Boolean),
+  /** The trackers whose linked issues the server reads as summaries, without their discussions. */
+  issueSummaryTrackers: Schema.optional(Schema.Array(Schema.String)),
   threadId: ThreadId,
   /** The checkout the thread works in: its worktree, else the project folder. */
   cwd: Schema.String,
@@ -125,8 +125,8 @@ class LinkedIssueStates extends Query.Service<LinkedIssueStates>()(
     args: {
       environmentId: EnvironmentId,
       issues: Schema.Array(ThreadIssueLink),
-      /** The server reads linked GitLab issues' summaries (`gitLabIssueSummaries`). */
-      summaries: Schema.Boolean,
+      /** The trackers whose linked issues the server reads as summaries. */
+      summaryTrackers: Schema.Array(Schema.String),
     },
     success: Schema.Record(Schema.String, IssueState),
     staleTime: "60 seconds",
@@ -135,8 +135,8 @@ class LinkedIssueStates extends Query.Service<LinkedIssueStates>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ environmentId, issues, summaries }) =>
-        readLinkedIssueStates(api, environmentId, issues, summaries).pipe(
+      return ({ environmentId, issues, summaryTrackers }) =>
+        readLinkedIssueStates(api, environmentId, issues, summaryTrackers).pipe(
           Effect.map((entries) => Object.fromEntries(entries)),
         );
     }),
@@ -242,7 +242,7 @@ export const ThreadContextStrip = Html.component({
           : {
               environmentId: props.environmentId,
               issues: props.issues,
-              summaries: props.issueSummaries === true,
+              summaryTrackers: props.issueSummaryTrackers ?? [],
             },
       restore: false,
     },

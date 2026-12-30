@@ -43,19 +43,19 @@ type IssueStateEntries = ReadonlyArray<readonly [string, IssueState]>;
 const BADGE_DETAIL_WINDOW = 4;
 
 /**
- * Each linked issue's state by `issueLinkKey`, as apps/web reads it. With `summaries` (the
- * server's `gitLabIssueSummaries`), a GitLab project's links share one read that skips their
- * discussions; any other issue reads its detail. One that can't be read is left out. With
+ * Each linked issue's state by `issueLinkKey`, as apps/web reads it. For a tracker in
+ * `summaryTrackers` (client-runtime's `linkedIssueSummaryTrackers`), a project's links share one
+ * read that skips their discussions; any other issue reads its detail. One that can't be read is left out. With
  * `badges` (links by thread), a thread's details stop after the window with its first open issue.
  */
 export const readLinkedIssueStates = (
   api: SourceControlApi.SourceControlApi["Service"],
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink>,
-  summaries: boolean,
+  summaryTrackers: ReadonlyArray<string>,
   badges?: ReadonlyArray<ReadonlyArray<ThreadIssueLink>>,
 ): Effect.Effect<IssueStateEntries> => {
-  const viaSummary = (link: ThreadIssueLink) => summaries && link.tracker === "gitlab";
+  const viaSummary = (link: ThreadIssueLink) => summaryTrackers.includes(link.tracker);
   const batches = Object.values(
     Arr.groupBy(links.filter(viaSummary), (link) =>
       JSON.stringify([link.projectId, link.tracker, link.host, link.scope]),
@@ -141,7 +141,7 @@ export const readLinkedIssueStates = (
 /** Each linked issue's live state, read per environment; see `readLinkedIssueStates`. */
 export const linkedIssueStates = (
   links: ReadonlyArray<WatchedIssueLink>,
-  summaryEnvironments: ReadonlySet<EnvironmentId>,
+  summaryTrackers: ReadonlyMap<EnvironmentId, ReadonlyArray<string>>,
 ) =>
   Stream.unwrap(
     Effect.map(SourceControlApi.SourceControlApi, (api) =>
@@ -155,7 +155,7 @@ export const linkedIssueStates = (
               api,
               environmentId,
               group.map((watched) => watched.link),
-              summaryEnvironments.has(environmentId),
+              summaryTrackers.get(environmentId) ?? [],
               Object.values(Arr.groupBy(group, (watched) => watched.thread ?? "")).map((links) =>
                 links.map((watched) => watched.link),
               ),

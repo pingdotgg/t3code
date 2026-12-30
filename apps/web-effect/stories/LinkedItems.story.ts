@@ -19,7 +19,12 @@ import {
   initialMemoryIssues,
   initialMemoryPullRequests,
 } from "../testkit/fixtures/SourceControl.ts";
-import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import {
+  DEFAULT_CAPABILITIES,
+  makePlayApp,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -157,6 +162,51 @@ it.effect("a card opens its hover card anywhere, and its link badges open the pa
               ],
             },
             pullRequests: { hosted: initialMemoryPullRequests() },
+            issues: { hosted: initialMemoryIssues() },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("a server with GitHub issue summaries reads a badge's issue without its discussion", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    (yield* SidebarRowLeases).hold(
+      threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+    );
+    const card = HtmlLocator.role("button", { name: /^Port the sidebar/ });
+    yield* play
+      .expect(Locator.inside(card, HtmlLocator.role("button", { name: /^Issue #98: .*, Open$/ })))
+      .toExist();
+    // apps/web batches GitHub issues through `issues.summaries`, as it does GitLab's.
+    const { issues } = (yield* PlayServers).primary;
+    assert.deepStrictEqual(
+      issues.summaries.map((input) => `${input.tracker} ${input.keys.join(",")}`),
+      ["github 98"],
+    );
+    assert.lengthOf(issues.details, 0);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            capabilities: { ...DEFAULT_CAPABILITIES, gitHubIssueSummaries: true },
+            shell: {
+              threads: [
+                thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" }),
+                thread({
+                  id: "thread-2",
+                  projectId: "proj-1",
+                  title: "Port the sidebar",
+                  updatedAt: at("2026-01-01T02:00:00.000Z"),
+                  issues: [issueLink],
+                }),
+              ],
+            },
             issues: { hosted: initialMemoryIssues() },
           },
         }),
