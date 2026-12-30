@@ -2425,6 +2425,26 @@ it.effect("a capture after a timed-out one does not filter unchanged files again
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("measures a link to a large file as the link Git would save", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "t3-unsaved-link-" });
+    const cwd = path.join(sandbox, "repo");
+    yield* fs.makeDirectory(cwd);
+    yield* runGit(cwd, ["init"]);
+    const dataset = path.join(cwd, "dataset");
+    yield* fs.writeFileString(dataset, "x".repeat(10_000));
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const measure = driver.checkpoints.measureUnsavedFiles({ cwd });
+    assert.deepEqual(yield* measure, { files: 1, bytes: 10_000 });
+
+    yield* fs.rename(dataset, path.join(sandbox, "dataset"));
+    yield* fs.symlink("../dataset", dataset);
+    assert.isBelow((yield* measure)?.bytes ?? Infinity, 100);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores a checkpoint before the first commit without staging its files", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

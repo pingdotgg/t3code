@@ -3726,7 +3726,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const sizes = yield* Effect.forEach(
           files,
           (file) =>
-            fileSystem.stat(path.join(input.cwd, file)).pipe(
+            fileSystem.lstat(path.join(input.cwd, file)).pipe(
               Effect.map((info) => Number(info.size)),
               Effect.orElseSucceed(() => 0),
             ),
