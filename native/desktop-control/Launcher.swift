@@ -333,6 +333,7 @@ extension NSImage {
 
 // MARK: - Persistent 100-entry Prompt History (`tandem.launcherHistory`)
 
+/// Typed requests only: what is said is never saved here.
 final class LauncherHistory {
   private static let key = "tandem.launcherHistory"
   private static let maxEntries = 100
@@ -763,7 +764,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
       }
       call.close()
       letGoOfControl()
-      begunInSession = listening
       // Asleep, nobody was meant to hear what is said next.
       if listening && sessionMood.sleeping { stopListening() }
       if panel.isVisible {
@@ -802,8 +802,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var othersUtterance = ""
   var catchingUp: (words: Int, until: TimeInterval)?
   private(set) var lastLoud: TimeInterval = 0
-  /// The session went off with the microphone on, so the next request can hold words said to it.
-  private var begunInSession = false
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
   private var sessionState: SessionPillState {
@@ -1933,7 +1931,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func sendHandoff(callId: String, request: String, verbatim: String) {
     guard liveListening else { return }
     let interrupt = VoiceIntent.interrupts(verbatim, revises: false)
-    recordSpeech(verbatim)
     failed = false
     clearAnswer()
     reply([
@@ -1991,7 +1988,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     blossom.setState(voice: false, thinking: working, speech: 0)
     listener.stop()
     flushHeard()
-    begunInSession = false
     heardText = ""
     restoreComposer()
     if !working && !composing { agentFinished(status) } else { layout() }
@@ -2051,20 +2047,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(event)
   }
 
-  /// What is said to the live session is kept in memory only.
-  private func recordSpeech(_ text: String) {
-    if sessionVoice { return }
-    if !begunInSession { history.record(text) }
-    begunInSession = false
-  }
-
   private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
     switch action {
     case .finalize:
       listener.finalize()
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
-      if utterance.final { recordSpeech(utterance.text) }
       let said = sessionVoice ? utterance.voiceEnd : nil
       let quiet = said.map { ProcessInfo.processInfo.systemUptime - $0 }
       sendUtterance(utterance, heard: quiet.map { ["quietMs": Int($0 * 1000)] } ?? [:])
@@ -2078,7 +2066,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
-      recordSpeech(text)
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
