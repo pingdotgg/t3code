@@ -156,6 +156,24 @@ it.effect(
   },
 );
 
+it.effect("annotate and screenshot wait until the desktop's webview has a page", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Capture screenshot" })).toBeDisabled();
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Annotate preview" }))
+      .toHaveAttribute("aria-disabled", "true");
+  }).pipe(
+    Effect.provide(
+      previewApp({
+        ...desktopHost("attach"),
+        pictureInPicture: () => Stream.make({ available: false, open: false }),
+      }),
+    ),
+  ),
+);
+
 it.effect(
   "an annotation's Send cites it and sends its record with its screenshot behind the chip",
   () =>

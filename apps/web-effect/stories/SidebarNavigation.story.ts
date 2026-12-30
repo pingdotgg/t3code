@@ -178,6 +178,17 @@ it.effect(
       yield* play.keydown(search, "Home", { shift: true });
       yield* play.expectIgnored();
       assert.strictEqual(Locator.textOf(play.root.get(selected)), last);
+      // Modified arrows, Home and End move the caret or the text selection instead.
+      for (const [key, modifier] of [
+        ["ArrowUp", { shift: true }],
+        ["ArrowUp", { alt: true }],
+        ["Home", { ctrl: true }],
+        ["Home", { meta: true }],
+      ] as const) {
+        yield* play.keydown(search, key, modifier);
+        yield* play.expectIgnored();
+        assert.strictEqual(Locator.textOf(play.root.get(selected)), last);
+      }
 
       yield* play.click(option("Settle thread"));
       yield* play.expect(row("Try Effect UI")).toBeAbsent();

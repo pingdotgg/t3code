@@ -244,7 +244,8 @@ export const TrackHighlightedDescription = Mount.makeStream(
             );
           measure();
           // The composer resizing can cut the description off, or show it whole again.
-          const resize = new ResizeObserver(measure);
+          // A pop-out's own window reports its resizes; the main window's reports them late.
+          const resize = new (node.ownerDocument.defaultView ?? window).ResizeObserver(measure);
           resize.observe(node);
           const dismiss = () => Queue.offerUnsafe(queue, DescriptionMessage.DismissedDescription());
           const restore = () => Queue.offerUnsafe(queue, DescriptionMessage.RestoredDescription());

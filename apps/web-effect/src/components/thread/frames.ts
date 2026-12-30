@@ -681,13 +681,16 @@ export const MountMcpApp = Mount.makeStream(
         let width = 0;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const observer = new ResizeObserver(([entry]) => {
-              const next = Math.round(entry?.contentRect.width ?? 0);
-              // Full screen reports the viewport, which can change height alone.
-              if (next === width && displayMode !== "fullscreen") return;
-              width = next;
-              host?.updateHostContext();
-            });
+            // A pop-out's own window reports its resizes; the main window's reports them late.
+            const observer = new (box.ownerDocument.defaultView ?? window).ResizeObserver(
+              ([entry]) => {
+                const next = Math.round(entry?.contentRect.width ?? 0);
+                // Full screen reports the viewport, which can change height alone.
+                if (next === width && displayMode !== "fullscreen") return;
+                width = next;
+                host?.updateHostContext();
+              },
+            );
             observer.observe(box);
             return observer;
           }),

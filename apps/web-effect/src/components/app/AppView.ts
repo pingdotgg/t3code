@@ -937,6 +937,8 @@ export function AppView(
         return AppMessage.ClosedThreadPopout({ thread: ref });
       case "EmittedFromPalette":
         return paletteMessageOf(result.event);
+      case "PressedMainWindowShortcut":
+        return AppMessage.PressedShortcut({ command: result.command });
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
@@ -1278,6 +1280,7 @@ export function AppView(
                 ...(palettePopout !== null && sameThreadRef(palettePopout, item.thread)
                   ? { palette: paletteProps(paletteOpenInPopout(model)) }
                   : {}),
+                keybindings: model.keybindings,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
             ),
         ),

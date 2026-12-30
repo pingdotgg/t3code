@@ -3934,6 +3934,16 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         );
                         if (command !== null)
                           return CommandPaletteMessage.PressedShortcut({ command });
+                        const modified = press.ctrl || press.shift || press.alt || press.meta;
+                        // apps/web: modified arrows, Home and End move the caret or the text
+                        // selection, and Project Content Search leaves a modified Enter alone.
+                        if (
+                          modified &&
+                          (["ArrowDown", "ArrowUp", "Home", "End"].includes(press.key) ||
+                            (contentSearch && press.key === "Enter"))
+                        ) {
+                          return undefined;
+                        }
                         switch (press.key) {
                           case "ArrowDown":
                             return CommandPaletteMessage.MovedSelection({ delta: 1 });
@@ -3960,13 +3970,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                               : CommandPaletteMessage.PressedTab({
                                   query: browse.tab._tag === "Query" ? browse.tab.query : null,
                                 });
-                          // Shift+Home and Shift+End extend the text selection, as apps/web.
                           case "Home":
-                            return model.query.length === 0 && !press.shift
+                            return model.query.length === 0
                               ? CommandPaletteMessage.PressedHome()
                               : undefined;
                           case "End":
-                            return model.query.length === 0 && !press.shift
+                            return model.query.length === 0
                               ? CommandPaletteMessage.PressedEnd()
                               : undefined;
                           case "Escape":

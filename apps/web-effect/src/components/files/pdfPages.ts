@@ -223,7 +223,8 @@ export const MountPdfPages = Mount.makeStream(
               const view = page.getViewport({ scale: drawWidth / natural.width });
               const pixels = Math.min(
                 2,
-                window.devicePixelRatio || 1,
+                // A thread pop-out's own screen, which may not be the main window's.
+                (element.ownerDocument.defaultView ?? window).devicePixelRatio || 1,
                 Math.sqrt((8 * 1024 * 1024) / (view.width * view.height)),
               );
               // Resizing a canvas blanks it, so the page paints off screen and replaces it whole.

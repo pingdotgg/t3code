@@ -18,7 +18,11 @@ import { ChevronDown, ChevronUp, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../../lib/keybindings.ts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  findStepFromShortcut,
+  resolveShortcutCommand,
+} from "../../lib/keybindings.ts";
 import {
   collectFindRuns,
   findMatchRect,
@@ -648,6 +652,20 @@ export const RenderedMarkdownFind = Html.component({
         : undefined;
     const bar = h.div
       .attr("data-markdown-find-bar", "")
+      // apps/web's findBarStepFromKey: Mod+(Shift+)G steps from anywhere in the bar.
+      .on(
+        "keydown",
+        (press) => {
+          if (press.composing) return undefined;
+          const step = findStepFromShortcut(press);
+          return step === null
+            ? undefined
+            : step === 1
+              ? RenderedMarkdownFindMessage.PressedNext()
+              : RenderedMarkdownFindMessage.PressedPrevious();
+        },
+        { preventDefault: true },
+      )
       // In the layout, not over it: a narrow panel's bar would cover matches in the first lines.
       .class("flex shrink-0 justify-end px-3 pt-2")
       .children(
@@ -675,6 +693,12 @@ export const RenderedMarkdownFind = Html.component({
                   const { key, shift, composing } = press;
                   if (composing) return undefined;
                   if (key === "Escape") return RenderedMarkdownFindMessage.PressedClose();
+                  const step = findStepFromShortcut(press);
+                  if (step !== null) {
+                    return step === 1
+                      ? RenderedMarkdownFindMessage.PressedNext()
+                      : RenderedMarkdownFindMessage.PressedPrevious();
+                  }
                   if (key !== "Enter") return findKey(press);
                   return shift
                     ? RenderedMarkdownFindMessage.PressedPrevious()

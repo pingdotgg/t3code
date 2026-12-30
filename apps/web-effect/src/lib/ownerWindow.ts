@@ -55,6 +55,13 @@ export const focusedActiveElement = (): Element | null =>
 export const focusedSelection = (): Selection | null =>
   (focusedPopout()?.document ?? document).getSelection();
 
+/**
+ * A `ResizeObserver` from `node`'s own window. One the main window makes reports a pop-out's
+ * resize only when the main window next draws, which an idle one never does.
+ */
+export const observeOwnResize = (node: Node, callback: ResizeObserverCallback): ResizeObserver =>
+  new (node.ownerDocument?.defaultView ?? window).ResizeObserver(callback);
+
 /** An element from this window or a popped-out one, where `instanceof Element` reads false. */
 export function isElementOfAnyWindow(target: EventTarget | null): target is Element {
   return target !== null && "nodeType" in target && target.nodeType === Node.ELEMENT_NODE;

@@ -85,6 +85,11 @@ it.effect(
       yield* play.expect(announced("1/1")).toExist();
       yield* play.keydown(findBox, "Enter");
       yield* play.expect(announced("2/2")).toExist();
+      // Mod+(Shift+)G steps too, from the field or from the bar's buttons.
+      yield* play.keydown(findBox, "g", { meta: true, shift: true });
+      yield* play.expect(announced("1/2")).toExist();
+      yield* play.keydown(HtmlLocator.role("button", { name: "Next match" }), "g", { meta: true });
+      yield* play.expect(announced("2/2")).toExist();
 
       // Escape hands focus to the composer; the close button leaves it where it is.
       yield* play.keydown(findBox, "Escape");

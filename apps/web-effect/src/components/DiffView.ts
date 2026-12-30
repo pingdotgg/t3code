@@ -152,6 +152,7 @@ import {
   surfaceActions,
   TerminalSquare,
   isSurfaceKind,
+  launcherRowRef,
   launcherShortcut,
 } from "./panel/SurfaceLauncher.ts";
 import { CapturedFavicon } from "./preview/browserFavicons.ts";
@@ -437,6 +438,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   PickedAddSurface: { kind: SurfaceKind },
   HighlightedLauncherRow: { index: Schema.Number },
   LeftLauncherRow: { index: Schema.Number },
+  MovedLauncherFocus: { kind: SurfaceKind },
   ChangedBrowserProfiles: {
     profiles: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   },
@@ -1740,6 +1742,11 @@ export const DiffViewNoDeps = Html.component({
     HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
     LeftLauncherRow: ($, { index }) =>
       $.model.launcherHighlight === index ? $.evolve({ launcherHighlight: -1 }) : $,
+    // An unavailable row takes focus without a highlight.
+    MovedLauncherFocus: ($, { kind }) =>
+      $.evolve({ launcherHighlight: -1 }).run(
+        HtmlCommand.focus(launcherRowRef(kind), () => Component.noop),
+      ),
     ChangedBrowserProfiles: ($, { profiles }) => $.evolve({ browserProfiles: profiles }),
     OpenedProfileMenu: ($) => $.evolve({ profileMenuOpen: true }),
     DismissedProfileMenu: ($) => $.evolve({ profileMenuOpen: false }),
@@ -3727,6 +3734,7 @@ export const DiffViewNoDeps = Html.component({
                   highlight: model.launcherHighlight,
                   onPick: (kind) => DiffViewMessage.PickedAddSurface({ kind }),
                   onHighlight: (index) => DiffViewMessage.HighlightedLauncherRow({ index }),
+                  onMoveFocus: (kind) => DiffViewMessage.MovedLauncherFocus({ kind }),
                   onLeave: (index) => DiffViewMessage.LeftLauncherRow({ index }),
                   tips,
                   profileMenu:

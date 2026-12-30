@@ -102,7 +102,9 @@ function mountPages(
   let pages: ReadonlyArray<PageSize> = [];
   let width = 0;
   let settledWidth = 0;
-  let ratio = window.devicePixelRatio || 1;
+  // A thread pop-out's own screen, which may not be the main window's.
+  const view = () => scroller.ownerDocument.defaultView ?? window;
+  let ratio = view().devicePixelRatio || 1;
   let mounted = 0;
   let batch: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -230,11 +232,11 @@ function mountPages(
   });
   resize.observe(scroller);
 
-  let density = matchMedia(`(resolution: ${ratio}dppx)`);
+  let density = view().matchMedia(`(resolution: ${ratio}dppx)`);
   const densityChanged = () => {
     density.removeEventListener("change", densityChanged);
-    ratio = window.devicePixelRatio || 1;
-    density = matchMedia(`(resolution: ${ratio}dppx)`);
+    ratio = view().devicePixelRatio || 1;
+    density = view().matchMedia(`(resolution: ${ratio}dppx)`);
     density.addEventListener("change", densityChanged);
     for (const row of rows) paint(row);
   };
@@ -442,7 +444,7 @@ export function mountWord(
   ): Promise<void> => {
     const painted = await engine.call(
       "paint",
-      { index, scale, ratio: window.devicePixelRatio || 1 },
+      { index, scale, ratio: (canvas.ownerDocument.defaultView ?? window).devicePixelRatio || 1 },
       { key: `paint:${index}`, signal },
     );
     void engine.call("build", { index: index + 1 }, { key: "build", signal }).catch(() => {});
@@ -640,7 +642,7 @@ export function mountSlides(
   ): Promise<void> => {
     const result = await engine.call(
       "paint",
-      { index, density: (window.devicePixelRatio || 1) * scale },
+      { index, density: ((row.ownerDocument.defaultView ?? window).devicePixelRatio || 1) * scale },
       { key: `slide:${index}`, signal },
     );
     if (signal.aborted || result.kind === "cancelled") {

@@ -575,7 +575,8 @@ function mountGrid(
 
   const paint = () => {
     if (!context) return;
-    const ratio = window.devicePixelRatio || 1;
+    // A thread pop-out's own screen, which may not be the main window's.
+    const ratio = (root.ownerDocument.defaultView ?? window).devicePixelRatio || 1;
     const width = root.clientWidth;
     const height = root.clientHeight;
     const size = { width: width - HEADERS.width, height: height - HEADERS.height };

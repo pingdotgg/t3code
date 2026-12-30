@@ -121,7 +121,8 @@ export const TrackPanelRoom = Mount.makeStream(
             last = next;
             Queue.offerUnsafe(queue, next);
           };
-          const observer = new ResizeObserver(measure);
+          // A pop-out's own window reports its resizes; the main window's reports them late.
+          const observer = new view.ResizeObserver(measure);
           if (row !== null) observer.observe(row);
           view.addEventListener("resize", measure);
           return { observer, view, measure };

@@ -196,7 +196,10 @@ import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbo
 /** A gallery image's host file, which its media actions mint afresh. */
 const HostImageSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
 import "./chatMarkdown.css";
-import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
+import {
+  nativeFileDragSupported,
+  watchFileDragRelease,
+} from "../components/desktop/drag/nativeFileDrag.ts";
 import { loopbackWebPort, OpenLoopbackLink, unreachableLoopbackMessage } from "./loopbackLinks.ts";
 import { writeClipboardText } from "./clipboardText.ts";
 import { cancelDetachedImages } from "./cancelDetachedImages.ts";
@@ -2847,6 +2850,7 @@ export const DrawChatMarkdown = Mount.makeStream(
           if (target === undefined || !actions || !nativeFileDragSupported) return;
           event.preventDefault();
           event.stopPropagation();
+          watchFileDragRelease(node.ownerDocument.defaultView ?? window);
           offer({ _tag: "drag", path: target.targetPath });
         });
         node.addEventListener("contextmenu", (event) => {

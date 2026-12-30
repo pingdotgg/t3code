@@ -98,6 +98,30 @@ it.effect(
     }).pipe(Effect.provide(surfacesApp)),
 );
 
+it.effect(
+  "the empty panel's arrow keys move focus between surfaces, from an unavailable one too, and Enter opens the one reached",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      const row = (name: RegExp) =>
+        Locator.inside(
+          HtmlLocator.role("group", { name: "Open a surface" }),
+          HtmlLocator.role("button", { name }),
+        );
+      // The desktop-only Browser row is unavailable here.
+      yield* play.focus(row(/^Browser/));
+      yield* play.keydown(row(/^Browser/), "ArrowDown");
+      yield* play.expect(row(/^Terminal/)).toBeFocused();
+      yield* play.keydown(row(/^Terminal/), "ArrowDown");
+      yield* play.expect(row(/^Files/)).toBeFocused();
+      yield* play.keydown(row(/^Files/), "ArrowUp");
+      yield* play.expect(row(/^Terminal/)).toBeFocused();
+      yield* play.keydown(row(/^Terminal/), "ArrowDown");
+      yield* play.click(row(/^Files/));
+      yield* play.expect(HtmlLocator.role("tab", { name: /^Files/ })).toExist();
+    }).pipe(Effect.provide(surfacesApp)),
+);
+
 /** A tab the server holds for thread-1 with no page yet, sized as a laptop screen. */
 const blankTab = {
   threadId: "thread-1",

@@ -11,6 +11,7 @@ import {
   richTextFormattingChord,
   shortcutContextForCommand,
   shortcutLabelForCommand,
+  terminalYieldsKey,
 } from "./keybindings.ts";
 
 const press = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}) => ({
@@ -194,4 +195,21 @@ it("names the composer's mark chords, including Tiptap's uppercase Mod-B and Mod
   assert.strictEqual(press("b", { alt: true }), null);
   // A non-Latin layout still names the key by its physical code.
   assert.strictEqual(press("и", { code: "KeyB" }), "b");
+});
+
+it("a focused terminal hands the app only the keys of commands that run there", () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    ...DEFAULT_KEYBINDINGS,
+    { key: "ctrl+shift+y", command: "usage.open", when: "terminalFocus && !previewFocus" },
+  ]);
+  const options = {
+    keybindings,
+    platform: "Linux x86_64",
+    context: { terminalFocus: true, terminalOpen: true, previewOpen: true, rightPanelOpen: true },
+  };
+  const yields = (key: string, shift: boolean) =>
+    terminalYieldsKey(press(key, { ctrl: true, shift }), options);
+  assert.deepStrictEqual([yields("j", true), yields("y", true)], [true, true]);
+  // `!terminalFocus` and `previewFocus` defaults stay with the shell.
+  assert.deepStrictEqual([yields("k", false), yields("r", false)], [false, false]);
 });

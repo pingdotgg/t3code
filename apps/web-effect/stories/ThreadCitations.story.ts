@@ -95,6 +95,12 @@ it.effect(
       yield* play.keydown(comment, "Enter", { meta: true, alt: true });
       yield* play.expectIgnored();
       assert.deepStrictEqual(sent(), []);
+      // A held Escape or Enter, or a modified Escape, leaves the comment as it is.
+      yield* play.keydown(comment, "Escape", { repeat: true });
+      yield* play.keydown(comment, "Escape", { shift: true });
+      yield* play.keydown(comment, "Enter", { repeat: true });
+      yield* play.expect(comment).toExist();
+      assert.deepStrictEqual(sent(), []);
       yield* play.keydown(comment, "Enter", { meta: true });
       yield* play.expect(comment).toBeAbsent();
       assert.deepStrictEqual(sent(), [quoted]);

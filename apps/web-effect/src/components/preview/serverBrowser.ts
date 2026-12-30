@@ -421,7 +421,13 @@ export const StreamServerBrowser = Mount.makeStream(
             ).pipe(
               Stream.scan(
                 (): FrameCap | null => null,
-                (cap, panel) => nextFrameCap(cap, panel, window.devicePixelRatio || 1),
+                // A thread pop-out's own screen, which may not be the main window's.
+                (cap, panel) =>
+                  nextFrameCap(
+                    cap,
+                    panel,
+                    (node.ownerDocument.defaultView ?? window).devicePixelRatio || 1,
+                  ),
               ),
               Stream.filter((cap): cap is FrameCap => cap !== null),
               Stream.changes,

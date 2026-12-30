@@ -2521,6 +2521,10 @@ function entryHasDetail(entry: WorkEntry) {
 const DETAIL_PRE =
   "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground";
 
+// apps/web: Space and Shift+Space scroll focused output rather than type into the composer.
+const SCROLL_KEYS = "Space Shift+Space";
+const detailPre = (h: H) => h.pre.attr("aria-keyshortcuts", SCROLL_KEYS).class(DETAIL_PRE);
+
 function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
   const theme = props.theme;
   if (entry.qa.length > 0) {
@@ -2588,6 +2592,7 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
   }
   if (entry.itemType === "file_search" && entry.failed && entry.output) {
     return h.pre
+      .attr("aria-keyshortcuts", SCROLL_KEYS)
       .class(
         "max-h-80 overflow-auto font-mono text-(length:--font-size-code,var(--text-2xs)) whitespace-pre-wrap text-destructive",
       )
@@ -2641,9 +2646,9 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
     return h.div
       .class("flex flex-col gap-1 text-xs")
       .children(
-        entry.command && h.pre.class(DETAIL_PRE).children(`$ ${entry.command}`),
+        entry.command && detailPre(h).children(`$ ${entry.command}`),
         shown
-          ? h.pre.class(DETAIL_PRE).children(shown)
+          ? detailPre(h).children(shown)
           : fetched === undefined || fetched.state === "loading"
             ? h.div.class("italic text-muted-foreground").children(m(msg("Loading output…")))
             : fetched.state === "failed"
@@ -2714,11 +2719,11 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
     );
   }
   const read = workEntryReadOutput(entry, props.cwd);
-  if (read !== null) return h.pre.class(DETAIL_PRE).children(read);
+  if (read !== null) return detailPre(h).children(read);
   const text = [entry.command ? `$ ${entry.command}` : "", entry.output || entry.detail]
     .filter((part) => part.length > 0)
     .join("\n\n");
-  const output = h.pre.class(DETAIL_PRE).children(text || m(msg("No output.")));
+  const output = detailPre(h).children(text || m(msg("No output.")));
   return entry.savedOutputPath === undefined
     ? output
     : h.div.class("text-xs").children(output, CommandOutputNotice(h, m, entry.savedOutputPath));

@@ -11612,6 +11612,7 @@ export const ComposerNoDeps = ComposerDef.make({
           );
     },
     RepeatedStashKey: ($) => $.model,
+    HeldCitationCommentKey: ($) => $.model,
     PressedStashShortcut: ($) => stashDraft($),
     PressedStashShortcutBehindModal: ($) => $.model,
     RestoredStash: ($, { id, mentionsReadable }) => {

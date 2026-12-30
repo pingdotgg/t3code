@@ -19,7 +19,30 @@ export const nativeFileDragSupported =
   typeof navigator !== "undefined" &&
   /^(Mac|Win)/.test(navigator.platform);
 
-/** Starts the OS drag of `path`; the error to show, or null once it started. */
+let pressed: { released: boolean } | null = null;
+
+/**
+ * Called on the HTML `dragstart`: a pointer released before the OS drag starts cancels it. The
+ * release lands on the window the drag began in, which is a pop-out's own.
+ */
+export function watchFileDragRelease(view: Window): void {
+  const press = { released: false };
+  pressed = press;
+  const release = () => {
+    press.released = true;
+    view.removeEventListener("pointerup", release);
+    view.removeEventListener("pointercancel", release);
+  };
+  view.addEventListener("pointerup", release);
+  view.addEventListener("pointercancel", release);
+}
+
+const releasedBeforeStart = () => pressed?.released === true;
+
+/**
+ * Starts the OS drag of `path`; the error to show, or null once it started or the pointer was
+ * released first.
+ */
 export class StartNativeFileDrag extends Command.Service<StartNativeFileDrag>()(
   "t3/StartNativeFileDrag",
   {
@@ -36,12 +59,15 @@ export class StartNativeFileDrag extends Command.Service<StartNativeFileDrag>()(
     return Effect.gen(function* () {
       // Only this computer's own environment has the file on this disk.
       const host = yield* hostEnvironmentId(bridge);
+      if (releasedBeforeStart()) return null;
       if (!Option.contains(host, environmentId)) return unavailable;
       const started = yield* Effect.tryPromise({
         try: () => bridge.startFileDrag({ environmentId, path: splitFilePathPosition(path).path }),
         catch: (cause) => (cause instanceof Error ? cause.message : m(msg("An error occurred."))),
       });
-      return started ? null : unavailable;
-    }).pipe(Effect.catch((message: string) => Effect.succeed(message)));
+      return started || releasedBeforeStart() ? null : unavailable;
+    }).pipe(
+      Effect.catch((message: string) => Effect.succeed(releasedBeforeStart() ? null : message)),
+    );
   });
 }

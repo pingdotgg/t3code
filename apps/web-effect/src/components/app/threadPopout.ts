@@ -5,6 +5,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { CommandPaletteEvents, CommandPaletteProps } from "../palette/commandPaletteSchema.ts";
@@ -26,6 +27,8 @@ export const ThreadPopoutArgs = Schema.Struct({
    * DialogWindow. It stays while closed, so focus goes back to where it was in this window.
    */
   palette: Schema.optional(CommandPaletteProps),
+  /** The app's keymap, for the app-wide shortcuts this window hands to the main one. */
+  keybindings: ResolvedKeybindingsConfig,
 });
 export type ThreadPopoutArgs = typeof ThreadPopoutArgs.Type;
 
@@ -33,6 +36,8 @@ export const ThreadPopoutResult = UiSchema.TaggedEnum({
   Opened: { name: Schema.String },
   Emitted: { event: ThreadViewEvents },
   EmittedFromPalette: { event: CommandPaletteEvents },
+  /** An app-wide shortcut pressed in this window, which runs in the main window. */
+  PressedMainWindowShortcut: { command: Schema.String },
   /** The user closed the window, or it never opened. */
   Closed: {},
 });

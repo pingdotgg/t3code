@@ -38,7 +38,8 @@ export const FollowContentHeight = Mount.makeStream(
               node.style.overflow = "visible";
             }
           };
-          const observer = new ResizeObserver(measure);
+          // A pop-out's own window reports its resizes; the main window's reports them late.
+          const observer = new (node.ownerDocument.defaultView ?? window).ResizeObserver(measure);
           if (content instanceof Element) observer.observe(content);
           node.addEventListener("transitionend", onTransitionEnd);
           measure();

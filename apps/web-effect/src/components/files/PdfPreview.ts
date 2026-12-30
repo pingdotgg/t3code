@@ -15,7 +15,11 @@ import { ChevronDown, ChevronUp, Minus, Plus, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../../lib/keybindings.ts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  findStepFromShortcut,
+  resolveShortcutCommand,
+} from "../../lib/keybindings.ts";
 import { Button, InputGroup, LucideIcon, type LucideIconNode } from "../../ui/index.ts";
 import { FileSaveActions } from "./FileSaveActions.ts";
 import { MountPdfPages, type PdfPagesEvent } from "./pdfPages.ts";
@@ -395,70 +399,88 @@ export const PdfPreview = Html.component({
     const hasQuery = model.query.trim().length > 0;
     const findBar =
       ready && model.findOpen
-        ? h.div.class("absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]").children(
-            InputGroup.Root(h, { size: "lg", variant: "popover" })
-              .attr("role", "search")
-              .attr("aria-label", findLabel)
-              .children(
-                h.input
-                  .attr("type", "text")
-                  .attr("role", "searchbox")
-                  .attr("data-slot", "input-group-control")
-                  .attr("aria-label", findLabel)
-                  .attr("placeholder", findLabel)
-                  .attr("spellcheck", "false")
-                  .attr("autocomplete", "off")
-                  .ref(FindInput)
-                  .class(InputGroup.CONTROL, "text-sm")
-                  .value(model.query)
-                  .on("input", ({ value }) => PdfPreviewMessage.ChangedQuery({ value }))
-                  .on(
-                    "keydown",
-                    (press) =>
-                      press.composing
-                        ? undefined
-                        : press.key === "Enter"
-                          ? PdfPreviewMessage.PressedNextMatch({ backward: press.shift })
-                          : findKey(press),
-                    { preventDefault: true },
+        ? h.div
+            .class("absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]")
+            // apps/web's findBarStepFromKey: Mod+(Shift+)G steps from anywhere in the bar.
+            .on(
+              "keydown",
+              (press) => {
+                if (press.composing) return undefined;
+                const step = findStepFromShortcut(press);
+                return step === null
+                  ? undefined
+                  : PdfPreviewMessage.PressedNextMatch({ backward: step === -1 });
+              },
+              { preventDefault: true },
+            )
+            .children(
+              InputGroup.Root(h, { size: "lg", variant: "popover" })
+                .attr("role", "search")
+                .attr("aria-label", findLabel)
+                .children(
+                  h.input
+                    .attr("type", "text")
+                    .attr("role", "searchbox")
+                    .attr("data-slot", "input-group-control")
+                    .attr("aria-label", findLabel)
+                    .attr("placeholder", findLabel)
+                    .attr("spellcheck", "false")
+                    .attr("autocomplete", "off")
+                    .ref(FindInput)
+                    .class(InputGroup.CONTROL, "text-sm")
+                    .value(model.query)
+                    .on("input", ({ value }) => PdfPreviewMessage.ChangedQuery({ value }))
+                    .on(
+                      "keydown",
+                      (press) =>
+                        press.composing
+                          ? undefined
+                          : press.key === "Enter"
+                            ? PdfPreviewMessage.PressedNextMatch({ backward: press.shift })
+                            : findStepFromShortcut(press) !== null
+                              ? PdfPreviewMessage.PressedNextMatch({
+                                  backward: findStepFromShortcut(press) === -1,
+                                })
+                              : findKey(press),
+                      { preventDefault: true },
+                    ),
+                  InputGroup.Addon(h, { align: "end" }).children(
+                    hasQuery && model.findError === null
+                      ? h.span
+                          .attr("role", "status")
+                          .class("pr-1 text-xs tabular-nums text-muted-foreground")
+                          .children(
+                            model.finding
+                              ? m(msg("Searching…"))
+                              : `${model.matches.length > 0 ? model.match + 1 : 0}/${model.matches.length}`,
+                          )
+                      : null,
+                    hasQuery
+                      ? Button(h, {
+                          variant: "ghost",
+                          size: "icon-xs",
+                          disabled: model.finding || model.matches.length === 0,
+                          onPress: PdfPreviewMessage.PressedNextMatch({ backward: false }),
+                        })
+                          .attr("aria-label", m(msg("Next matching page")))
+                          .children(LucideIcon(h, ChevronDown))
+                      : null,
+                    Button(h, {
+                      variant: "ghost",
+                      size: "icon-xs",
+                      onPress: PdfPreviewMessage.PressedCloseFind(),
+                    })
+                      .attr("aria-label", m(msg("Close find")))
+                      .children(LucideIcon(h, X)),
                   ),
-                InputGroup.Addon(h, { align: "end" }).children(
-                  hasQuery && model.findError === null
-                    ? h.span
-                        .attr("role", "status")
-                        .class("pr-1 text-xs tabular-nums text-muted-foreground")
-                        .children(
-                          model.finding
-                            ? m(msg("Searching…"))
-                            : `${model.matches.length > 0 ? model.match + 1 : 0}/${model.matches.length}`,
-                        )
-                    : null,
-                  hasQuery
-                    ? Button(h, {
-                        variant: "ghost",
-                        size: "icon-xs",
-                        disabled: model.finding || model.matches.length === 0,
-                        onPress: PdfPreviewMessage.PressedNextMatch({ backward: false }),
-                      })
-                        .attr("aria-label", m(msg("Next matching page")))
-                        .children(LucideIcon(h, ChevronDown))
-                    : null,
-                  Button(h, {
-                    variant: "ghost",
-                    size: "icon-xs",
-                    onPress: PdfPreviewMessage.PressedCloseFind(),
-                  })
-                    .attr("aria-label", m(msg("Close find")))
-                    .children(LucideIcon(h, X)),
                 ),
-              ),
-            model.findError === null
-              ? null
-              : h.p
-                  .attr("role", "status")
-                  .class("mt-1 rounded-md bg-popover p-2 text-xs text-destructive")
-                  .children(model.findError),
-          )
+              model.findError === null
+                ? null
+                : h.p
+                    .attr("role", "status")
+                    .class("mt-1 rounded-md bg-popover p-2 text-xs text-destructive")
+                    .children(model.findError),
+            )
         : null;
     const pageText = m(msg`Page ${{ number: "\u0000" }}`);
     const pagesRegion = h.div

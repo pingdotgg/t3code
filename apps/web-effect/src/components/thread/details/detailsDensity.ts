@@ -122,7 +122,8 @@ export const FitDetailsDensity = Mount.makeStream(
 
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const sizes = new ResizeObserver(measure);
+            // A pop-out's own window reports its resizes; the main window's reports them late.
+            const sizes = new (card.ownerDocument.defaultView ?? window).ResizeObserver(measure);
             const watch = () => {
               sizes.disconnect();
               sizes.observe(card);

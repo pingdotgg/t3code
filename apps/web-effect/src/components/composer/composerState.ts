@@ -1140,6 +1140,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SubmittedCitationComment: { send: Schema.Boolean },
   /** Escape or Cancel: closes an unchanged comment, and asks before discarding a changed one. */
   CancelledCitationComment: {},
+  /** A held or modified Escape, or a held Enter, in the comment editor: claimed, and nothing more. */
+  HeldCitationCommentKey: {},
   PressedDiscardCitationComment: {},
   PressedKeepEditingCitationComment: {},
   PressedCitationCommentField: {},
