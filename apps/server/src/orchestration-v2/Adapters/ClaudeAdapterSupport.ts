@@ -255,6 +255,8 @@ export interface ClaudeAgentSdkQuerySession {
    * Closing this process ends it. Scans the host's ports, so ask only before closing.
    */
   readonly hasListeningServer: Effect.Effect<boolean>;
+  /** Whether a process the agent's shells started still runs in the CLI's Windows job. */
+  readonly hasWindowsShellProcess?: Effect.Effect<boolean>;
   /** User MCP servers left out after Claude never finished registering them. */
   readonly unavailableMcpServers?: ReadonlyArray<string>;
 }

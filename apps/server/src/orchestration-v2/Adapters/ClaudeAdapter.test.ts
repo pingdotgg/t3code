@@ -8343,6 +8343,20 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps the CLI open while a process its shells started runs in its Windows job", () =>
+    Effect.gen(function* () {
+      let running = true;
+      const h = yield* makeClaudeHarness({
+        query: { hasWindowsShellProcess: Effect.sync(() => running) },
+      });
+      yield* h.startTurn("Start the overnight job.");
+      yield* h.finishTurn();
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      running = false;
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
       const promptSuggestions = yield* Ref.make(true);
