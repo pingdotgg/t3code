@@ -224,6 +224,9 @@ const NOTHING_FITS = WorkflowStore.jsonText({ not: {} });
 // A result journaled when the wait for a turn still ran inside its activity, which kept the
 // engine from stopping, and every workflow call with it, until the turn ended.
 const Opened = Schema.Union([AgentResult, Schema.Struct({ ending: Schema.Literal("watching") })]);
+// "even" skips to the next even round. A resume journaled as void, before "even" existed, went on
+// to the round right after it, and its replay must too.
+const Resumed = Schema.Union([Schema.Literal("even"), Schema.Void]);
 const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
 
@@ -518,19 +521,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     }
     // Fails the first time it is reached, which pauses the run here. Resuming the run reaches it
     // again, and the next round starts.
-    yield* journaled(
+    const resumed = yield* journaled(
       run,
       name,
       `agent/${name}/${round}/pause`,
-      Schema.Void,
+      Resumed,
       Effect.flatMap(run.store.mark(run.runId, `${name}/pause/${round}`), (arrivals) =>
-        arrivals > 1 ? Effect.void : Effect.fail(problem),
+        arrivals > 1 ? Effect.succeed("even" as const) : Effect.fail(problem),
       ),
       // Resuming starts the agent's job again from the top, which is a person's call.
       true,
     );
     // Odd rounds are retries. Skip the unused one so a manual resume gets its own retry.
-    if (conclusive && round % 2 === 0) round++;
+    if ((resumed === "even" || conclusive) && round % 2 === 0) round++;
   }
 });
 
