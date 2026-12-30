@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
+import { withRunSelections } from "./usageRunSelections.ts";
 
 export class CodexUsageHistoryReadError extends Schema.TaggedError<CodexUsageHistoryReadError>()(
   "CodexUsageHistoryReadError",
@@ -51,69 +52,29 @@ const make = Effect.gen(function* () {
       ...new Set(requests.map((request) => request.nativeTurnId)),
     ]);
 
-    // The first running event for this attempt precedes any steering changes
-    // to the selection. A missing selection there must not fall through to a later event.
+    const turns = sql`
+      SELECT
+        attempt.thread_id AS thread_id,
+        attempt.run_id AS run_id,
+        attempt.attempt_id AS attempt_id,
+        json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
+        json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id
+      FROM orchestration_v2_projection_provider_turns AS turn
+      LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
+        ON attempt.attempt_id = turn.run_attempt_id
+        AND attempt.thread_id = turn.thread_id
+        AND attempt.provider_thread_id = turn.provider_thread_id
+      WHERE json_extract(turn.payload_json, '$.nativeTurnRef.driver') = 'codex'
+        AND json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') IN (
+          SELECT value FROM json_each(${turnIdsJson})
+        )
+    `;
     const rows = yield* sql<{
       readonly native_thread_id: string | null;
       readonly native_turn_id: string;
       readonly selection_json: string | null;
     }>`
-      WITH matched AS MATERIALIZED (
-        SELECT
-          attempt.thread_id AS thread_id,
-          attempt.run_id AS run_id,
-          attempt.attempt_id AS attempt_id,
-          json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
-          json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id
-        FROM orchestration_v2_projection_provider_turns AS turn
-        LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
-          ON attempt.attempt_id = turn.run_attempt_id
-          AND attempt.thread_id = turn.thread_id
-          AND attempt.provider_thread_id = turn.provider_thread_id
-        WHERE json_extract(turn.payload_json, '$.nativeTurnRef.driver') = 'codex'
-          AND json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') IN (
-            SELECT value FROM json_each(${turnIdsJson})
-          )
-      ),
-      matched_streams AS MATERIALIZED (
-        SELECT DISTINCT thread_id
-        FROM matched
-        WHERE thread_id IS NOT NULL
-      ),
-      first_running_selections AS MATERIALIZED (
-        SELECT
-          thread_id,
-          run_id,
-          attempt_id,
-          selection_json
-        FROM (
-          SELECT
-            event.stream_id AS thread_id,
-            json_extract(event.payload_json, '$.id') AS run_id,
-            json_extract(event.payload_json, '$.activeAttemptId') AS attempt_id,
-            json_extract(event.payload_json, '$.modelSelection') AS selection_json,
-            ROW_NUMBER() OVER (
-              PARTITION BY
-                event.stream_id,
-                json_extract(event.payload_json, '$.id'),
-                json_extract(event.payload_json, '$.activeAttemptId')
-              ORDER BY event.sequence ASC
-            ) AS rn
-          FROM matched_streams
-          -- Force matched_streams outer so SQLite seeks each matched thread's run.updated events.
-          CROSS JOIN orchestration_events AS event
-            INDEXED BY orchestration_events_v2_run_updated_idx
-          WHERE event.aggregate_kind = 'thread'
-            AND event.stream_id = matched_streams.thread_id
-            AND event.application_event_version = 2
-            AND event.event_type = 'run.updated'
-            AND json_extract(event.payload_json, '$.status') = 'running'
-            AND json_extract(event.payload_json, '$.activeAttemptId') IN (
-              SELECT attempt_id FROM matched WHERE attempt_id IS NOT NULL
-            )
-        )
-        WHERE rn = 1
-      )
+      ${withRunSelections(sql, turns)}
       SELECT
         matched.native_thread_id,
         matched.native_turn_id,

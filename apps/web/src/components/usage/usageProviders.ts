@@ -51,6 +51,11 @@ export const PROVIDER_PRESENTATION = {
     color: "#be62bb",
     driverKind: ProviderDriverKind.make("githubCopilot"),
   },
+  acpRegistry: {
+    label: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("acpRegistry")] ?? "ACP",
+    color: "#bc7f28",
+    driverKind: ProviderDriverKind.make("acpRegistry"),
+  },
   muse: {
     label: "Muse Code",
     color: "#0866ff",

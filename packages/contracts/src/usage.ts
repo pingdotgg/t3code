@@ -23,6 +23,7 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
   "githubCopilot",
+  "acpRegistry",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -63,6 +64,8 @@ export const UsageBucket = Schema.Struct({
   provider: UsageProviderKind,
   model: TrimmedNonEmptyString,
   sourcePath: Schema.optional(NonBlankString),
+  /** Configured agent name for ACP instances, independent of the model ID used for pricing. */
+  agentName: Schema.optional(TrimmedNonEmptyString),
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
   /** The part of `costUsd` from sessions T3 Code is known to have run. Absent when there is none. */

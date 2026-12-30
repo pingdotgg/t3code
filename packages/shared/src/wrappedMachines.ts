@@ -57,6 +57,7 @@ const isUsageProvider = Schema.is(UsageProviderKind);
 
 /** The provider whose history on disk holds a driver's sessions too. */
 function usageProviderOf(driver: string): UsageProviderKind | null {
+  if (driver === "acpRegistry") return null;
   const provider = driver === "claudeAgent" ? "claude" : driver;
   return isUsageProvider(provider) ? provider : null;
 }
@@ -87,7 +88,21 @@ export function wrappedMachines(
   }
   const computers = usageByComputer(
     sources.flatMap(({ environmentId, label, usage }) =>
-      usage === null ? [] : [{ environmentId, label, summary: usage }],
+      usage === null
+        ? []
+        : [
+            {
+              environmentId,
+              label,
+              summary: {
+                ...usage,
+                // ACP has no separate on-disk history. Its turns are already in the claims above.
+                sources: usage.sources.filter(
+                  (source) => source.fingerprint.provider !== "acpRegistry",
+                ),
+              },
+            },
+          ],
     ),
     USAGE_CONTRACT_VERSION,
   );

@@ -24,6 +24,8 @@ export interface UsageRecord {
   readonly speed: UsageSpeed;
   /** Number of underlying model requests summed into a turn summary when > 1. */
   readonly modelCalls?: number;
+  /** A whole turn with no request count cannot establish a per-request context tier. */
+  readonly contextSizeUnknown?: true;
   readonly unresolvedServiceTierTurnId?: string;
   readonly dedupeKey: string | null;
 }

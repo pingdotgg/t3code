@@ -14,7 +14,9 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  isUsageCostUnknown,
+  usageModelKey,
+  usageModelLabel,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -31,6 +33,7 @@ import {
 import {
   formatUsageContractMismatch,
   formatCacheSavings,
+  formatUsageCost,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
 import {
@@ -660,7 +663,8 @@ function UsageSummary({
         numberOfLines={1}
       >
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? (formatUsageCost(merged, m, locale) ??
+            gt({ context: "model with no known price" })`Unpriced`)
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
@@ -697,16 +701,16 @@ function UsageRows({
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
+        const unpriced = isUsageCostUnknown(entry);
+        const amount =
+          formatUsageCost(entry, m, locale) ??
+          gt({ context: "model with no known price" })`Unpriced`;
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
-        const name = model ? entry.model : PROVIDER_LABEL[provider];
+        const name = model ? usageModelLabel(entry) : PROVIDER_LABEL[provider];
         const detail = model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m);
         const spokenTokens = tokenLabel(
           entry.totalTokens,
@@ -715,7 +719,7 @@ function UsageRows({
         );
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={model ? usageModelKey(entry) : provider}
             accessible
             accessibilityLabel={[
               name,

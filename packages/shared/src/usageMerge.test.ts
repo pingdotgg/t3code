@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageModelKey, usageModelLabel, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -82,6 +82,39 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps ACP instances' default models distinct without counting the same database twice", () => {
+    const provider = "acpRegistry" as const;
+    const ids = ["first", "second"];
+    const usage = (volumeId: string, name = "Agent") =>
+      decodeSummary(
+        summary(
+          ids.map((sourcePath) =>
+            bucket({ provider, model: "default", sourcePath, agentName: name + " " + sourcePath }),
+          ),
+          ids.map((homePath) => ({ provider, hostId: "shared", homePath, volumeId })),
+        ),
+      );
+    const result = mergeUsage(
+      [
+        environment("local", usage("one")),
+        environment("alias", usage("one")),
+        environment("another", usage("two", "Other")),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(result.models.map(usageModelLabel).sort()).toEqual([
+      "Agent first · default",
+      "Agent second · default",
+      "Other first · default",
+      "Other second · default",
+    ]);
+    expect(new Set(result.models.map(usageModelKey)).size).toBe(4);
+    expect(result.models.every((model) => model.model === "default" && model.costUsd === 10)).toBe(
+      true,
+    );
+    expect(result.providers).toMatchObject([{ provider, sessions: 4, costUsd: 40 }]);
+  });
+
   it("distinguishes missing rates from zero savings across servers", () => {
     const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
     const costs = (...buckets: UsageBucket[]) =>

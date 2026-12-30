@@ -1218,6 +1218,7 @@ export const make = Effect.gen(function* () {
           instance.driver,
           usageInstanceEnabled(instance),
           instance.usageAccess ?? null,
+          ...(instance.driver === "acpRegistry" ? [instance.displayName ?? null] : []),
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
@@ -2436,6 +2437,15 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    // Native sources come first. Remove their counted sessions from the much smaller
+    // set of ACP candidates instead of retaining a second copy of the entire history.
+    const acpSessions = new Set<string>();
+    for (const { provider, files } of scannedDirs) {
+      if (provider !== "acpRegistry") continue;
+      for (const file of files ?? []) {
+        for (const record of file.records) acpSessions.add(record.sessionId);
+      }
+    }
     for (const [
       index,
       {
@@ -2545,6 +2555,7 @@ export const make = Effect.gen(function* () {
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
           const sessionId = file.cached?.sessionId ?? record.sessionId;
+          if (provider === "acpRegistry" && !acpSessions.has(sessionId)) continue;
           if (aggregator.add(usageRecord, dir, sessionId)) {
             counted = true;
             if (sessionId.length > 0) sessionIds.add(sessionId);
@@ -2553,6 +2564,9 @@ export const make = Effect.gen(function* () {
         if (provider === "claude") previousClaude = records;
       }
 
+      if (acpSessions.size > 0 && provider !== "acpRegistry") {
+        for (const id of sessionIds) acpSessions.delete(id);
+      }
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
       sources.push({
@@ -2627,6 +2641,14 @@ export const make = Effect.gen(function* () {
       );
 
     const aggregated = aggregator.finish();
+    const buckets =
+      acpSessions.size === 0
+        ? aggregated.buckets
+        : aggregated.buckets.map((bucket) => {
+            if (bucket.provider !== "acpRegistry" || !bucket.sourcePath) return bucket;
+            const instance = settings.providerInstances[ProviderInstanceId.make(bucket.sourcePath)];
+            return { ...bucket, agentName: instance?.displayName ?? bucket.sourcePath };
+          });
     // Reused scans keep their scan time: clients let the newest read win when two servers share a directory.
     const readAt =
       effectiveScannedAtMs < startedAtMs
@@ -2636,7 +2658,7 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
+    const revision = computeUsageSummaryRevision(input, buckets);
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2644,7 +2666,7 @@ export const make = Effect.gen(function* () {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
-      buckets: aggregated.buckets,
+      buckets,
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),

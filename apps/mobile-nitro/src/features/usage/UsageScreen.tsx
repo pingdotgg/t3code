@@ -15,11 +15,17 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatCacheSavings,
+  formatUsageCost,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
-  isModelCostUnknown,
+  isUsageCostUnknown,
+  usageModelKey,
+  usageModelLabel,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -593,7 +599,8 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
     <View layout={{ gap: 2 }}>
       <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? (formatUsageCost(merged, m, locale) ??
+            m(msg({ context: "model with no known price" })`Unpriced`))
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
@@ -731,10 +738,10 @@ function UsageRows(props: {
       {ordered.map((entry) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
+        const unpriced = isUsageCostUnknown(entry);
+        const amount =
+          formatUsageCost(entry, m, locale) ??
+          m(msg({ context: "model with no known price" })`Unpriced`);
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
           cost && unpriced
@@ -742,13 +749,13 @@ function UsageRows(props: {
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={model ? usageModelKey(entry) : provider}
             layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
           >
             <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
             <View layout={{ flex: 1, gap: 2 }}>
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
+                {model ? usageModelLabel(entry) : PROVIDER_LABEL[provider]}
               </Text>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 {model ? null : <ColorKey color={colors[provider]} />}

@@ -620,6 +620,8 @@ export class UsageAggregator {
   }
 
   #ranByT3(provider: UsageRecord["provider"], sessionId: string): boolean {
+    // The ACP reader requires a matching T3 run attempt even when the agent sent no session ID.
+    if (provider === "acpRegistry") return true;
     const { t3Sessions, t3ProviderSessions } = this.#options;
     return (
       t3Sessions?.has(sessionId) === true ||

@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/global-date -- A fixed instant keeps calendar-window assertions deterministic.
 import { describe, expect, it, vi } from "vite-plus/test";
+import { mSource } from "gt-i18n";
+import { formatUsageCost } from "./usageFormatCopy.ts";
 import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
@@ -28,6 +30,14 @@ function malformedSource(count: number, overrides: Partial<UsageSource> = {}): U
 }
 
 describe("usage source messages", () => {
+  it("distinguishes unpriced usage from partial and free records", () => {
+    const cost = (unpricedRecords: number, costUsd: number) =>
+      formatUsageCost({ records: 2, unpricedRecords, costUsd }, mSource, "en-US");
+    expect(cost(2, 0)).toBeNull();
+    expect(cost(1, 2)).toBe("$2.00 (partial)");
+    expect(cost(0, 0)).toBe("$0.00");
+  });
+
   it("combines different skipped-record counts into one warning", () => {
     const codex = malformedSource(1);
     const claude = malformedSource(11, {

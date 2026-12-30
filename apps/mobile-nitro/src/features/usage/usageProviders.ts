@@ -11,6 +11,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "antigravity",
   "pi",
   "githubCopilot",
+  "acpRegistry",
   "muse",
 ];
 
@@ -28,5 +29,6 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
   pi: "Pi",
   githubCopilot: "GitHub Copilot",
+  acpRegistry: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("acpRegistry")] ?? "ACP",
   muse: "Muse Code",
 };

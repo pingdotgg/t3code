@@ -16,6 +16,8 @@ import type {
   ProviderUsageReaderEnv,
 } from "@t3tools/provider-core/server/driver";
 import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { acpUsage } from "../usage/acpUsage.ts";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv
@@ -45,6 +47,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
 ];
 
 export type BuiltInUsageReadersEnv =
+  | SqlClient.SqlClient
   | ProviderUsageReaderEnv<typeof ClaudeDriver>
   | ProviderUsageReaderEnv<typeof CodexDriver>
   | ProviderUsageReaderEnv<typeof OpenCodeDriver>
@@ -66,4 +69,6 @@ export const BUILT_IN_USAGE_DRIVERS: ReadonlyArray<
   MuseDriver,
   AntigravityDriver,
   CursorDriver,
+  // Last so a native reader gets first claim on sessions also recorded over ACP.
+  { ...AcpRegistryDriver, usage: acpUsage },
 ];
