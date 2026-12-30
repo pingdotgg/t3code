@@ -44,17 +44,17 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
-  it.each(["```sh\necho $deploy now\n```", "Why does `echo $deploy now` fail?"])(
-    "takes no variable in code for a skill: %s",
-    (text) => {
-      expect(collectComposerInlineTokens(text)).toEqual([]);
-    },
-  );
-
-  it("still takes a skill in prose next to code", () => {
+  it.each([
+    "```sh\necho $deploy now\n```",
+    "Why does `echo $deploy now` fail?",
+    ">     echo $deploy now",
+  ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
+    expect(collectComposerInlineTokens(code)).toEqual([]);
     expect(
-      collectComposerInlineTokens("Use $deploy, not `echo $deploy`").map((token) => token.value),
-    ).toEqual(["deploy"]);
+      collectComposerInlineTokens(`Use $review here\n\n${code}\n\nthen $ship it`).map(
+        (token) => token.value,
+      ),
+    ).toEqual(["review", "ship"]);
   });
 
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {

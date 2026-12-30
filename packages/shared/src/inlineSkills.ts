@@ -1,5 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { matchSkillMentions } from "./composerInlineTokens.ts";
+import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
 
@@ -9,13 +9,14 @@ export function formatProviderSkillDisplayName(
   return skill.displayName?.trim() || skill.name;
 }
 
+/** For rendered text, whose code elements the caller skips. A backtick left in it is literal. */
 export function* matchInlineSkills<Skill extends InlineSkill>(
   text: string,
   skills: readonly Skill[],
 ) {
   const byName = new Map<string, Skill | undefined>();
-  for (const match of matchSkillMentions(text)) {
-    const name = match.name;
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+    const name = match[2] ?? "";
     if (!byName.has(name)) {
       byName.set(
         name,
@@ -24,6 +25,7 @@ export function* matchInlineSkills<Skill extends InlineSkill>(
     }
     const skill = byName.get(name);
     if (!skill) continue;
-    yield { start: match.start, end: match.end, skill, rawText: `$${name}` };
+    const start = match.index + (match[1]?.length ?? 0);
+    yield { start, end: match.index + match[0].length, skill, rawText: `$${name}` };
   }
 }

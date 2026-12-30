@@ -222,7 +222,7 @@ function codeRanges(
     mode !== "display" &&
     !markdown.includes(inline ? "`" : "```") &&
     !markdown.includes("~~~") &&
-    !(mode === "tokens" && /(?:^|\n)(?: {4}|\t)/.test(markdown))
+    !(mode === "tokens" && / {4}|\t/.test(markdown))
   )
     return ranges;
   // Remark omits the leading BOM from its offsets.
@@ -278,7 +278,7 @@ export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
 }
 
-/** Every Markdown code range, fenced, indented or inline, as source offsets. */
+/** All Markdown code: fenced (closed or not), indented and inline. */
 export function markdownCodeRanges(markdown: string) {
   return codeRanges(markdown, "tokens");
 }

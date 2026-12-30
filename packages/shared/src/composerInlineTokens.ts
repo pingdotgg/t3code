@@ -68,22 +68,57 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
-/** Skill mentions in prose; a `$name` inside Markdown code is a variable, not a skill. */
+let lastParsed: { source: string; code: ReturnType<typeof markdownCodeRanges> } | undefined;
+
+/** `items` must be in text order. */
+function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
+  text: string,
+  items: ReadonlyArray<T>,
+): T[] {
+  const last = items.at(-1);
+  if (!last) return [];
+  // Composers call this on every keystroke, so parse only when code could hold an item.
+  const fence = /```|~~~/.exec(text)?.index ?? text.length;
+  const firstTick = text.indexOf("`");
+  const lastTick = text.lastIndexOf("`");
+  const mayBeInCode = items.some(
+    ({ start, end }) =>
+      fence < start ||
+      (firstTick !== -1 && firstTick < start && end <= lastTick) ||
+      / {4}|\t/.test(text.slice(text.lastIndexOf("\n", start) + 1, start)),
+  );
+  if (!mayBeInCode) return [...items];
+  // Nothing after the next blank line changes what is code before it, so typing there reuses this.
+  const blankLine = /\n[ \t\r]*\n/g;
+  blankLine.lastIndex = last.end;
+  const source = text.slice(0, blankLine.exec(text)?.index);
+  if (lastParsed?.source !== source) lastParsed = { source, code: markdownCodeRanges(source) };
+  return excludeOverlappingRanges(items, lastParsed.code);
+}
+
+/** Skills named in Markdown source. In code, `$name` is a variable. */
 export function matchSkillMentions(text: string) {
-  const matches = [...text.matchAll(SKILL_MENTION_PATTERN)];
-  if (matches.length === 0) return [];
-  const code = markdownCodeRanges(text);
-  return matches
-    .map((match) => ({
+  return excludeMarkdownCode(
+    text,
+    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
       name: match[2] ?? "",
       start: match.index + (match[1]?.length ?? 0),
       end: match.index + match[0].length,
-    }))
-    .filter(
-      ({ name, start, end }) =>
-        name !== "" && !code.some((range) => range.start < end && start < range.end),
-    );
+    })),
+  );
 }
+
+/** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
+export function replaceSkillMentions(text: string, replace: (name: string) => string | undefined) {
+  let result = "";
+  let cursor = 0;
+  for (const { name, start, end } of matchSkillMentions(text)) {
+    result += text.slice(cursor, start) + (replace(name) ?? text.slice(start, end));
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
@@ -340,7 +375,7 @@ export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
-  const matches = collectMentionTokens(text);
+  const found = collectMentionTokens(text);
 
   if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
@@ -352,7 +387,7 @@ export function collectComposerInlineTokens(
       }
       const start = (match.index ?? 0) + prefix.length;
       const end = start + fullMatch.length - prefix.length;
-      matches.push({
+      found.push({
         type: "skill",
         value,
         source: text.slice(start, end),
@@ -366,14 +401,23 @@ export function collectComposerInlineTokens(
     if (
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
-      !matches.some(
+      !found.some(
         (match) =>
           match.type === token.type && match.start === token.start && match.end === token.end,
       )
     ) {
-      matches.push(token);
+      found.push(token);
     }
   }
+
+  // Before the formula scan, which a text whose only tokens are variables in code then skips.
+  const matches = [
+    ...found.filter((token) => token.type !== "skill"),
+    ...excludeMarkdownCode(
+      text,
+      found.filter((token) => token.type === "skill"),
+    ),
+  ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
@@ -382,15 +426,7 @@ export function collectComposerInlineTokens(
     matches.length > 0 && options.findMath
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
-  const code = matches.some((token) => token.type === "skill") ? markdownCodeRanges(text) : [];
-  const sorted = excludeOverlappingRanges(
-    matches.filter(
-      (token) =>
-        token.type !== "skill" ||
-        !code.some((range) => range.start < token.end && token.start < range.end),
-    ),
-    math,
-  ).sort(
+  const sorted = excludeOverlappingRanges(matches, math).sort(
     (left, right) => left.start - right.start || right.end - left.end,
   );
   const resolved: ComposerInlineToken[] = [];

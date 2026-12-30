@@ -102,7 +102,11 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  matchSkillMentions,
+  replaceSkillMentions,
+  SKILL_MENTION_PATTERN,
+} from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -562,11 +566,11 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
  * Codex only parses `$name` as a skill mention.
  */
 function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+  return replaceSkillMentions(text, (name) => `$${name}`);
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
-  return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
+  return matchSkillMentions(text).some(({ name }) => skillNames.has(name));
 }
 
 /** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
