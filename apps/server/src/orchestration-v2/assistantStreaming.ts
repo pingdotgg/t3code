@@ -1,12 +1,6 @@
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-import {
-  makeStreamingTextSource,
-  setStreamingTextSource,
-  type StreamingTextSource,
-} from "./streamingText.ts";
-
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
 const MARKDOWN_FENCE_PATTERN = /^([ \t]*)(`{3,}(?![^`\r\n]*`)|~{3,})/;
@@ -23,8 +17,6 @@ const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
 
 interface AssistantTextScan {
-  // Kept while each scanned text extends the one before it.
-  readonly source: StreamingTextSource | undefined;
   readonly text: string;
   // Start of the partial line; every line before it has been scanned.
   readonly lineStart: number;
@@ -39,7 +31,6 @@ interface AssistantTextScan {
 }
 
 const EMPTY_SCAN: AssistantTextScan = {
-  source: undefined,
   text: "",
   lineStart: 0,
   openFence: null,
@@ -168,8 +159,7 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-  const source = (resumed ? previous.source : undefined) ?? makeStreamingTextSource();
-  return { source, text, lineStart, openFence, boundary, titleAwaitingContent };
+  return { text, lineStart, openFence, boundary, titleAwaitingContent };
 }
 
 // The partial line may still change, so its list item start is checked here, not kept in the scan.
@@ -213,15 +203,13 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedM
 function withText(
   event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
-  source: StreamingTextSource | undefined,
 ): ProviderAdapter.ProviderAdapterEvent {
-  if (event.type === "message.updated")
-    return { ...event, message: setStreamingTextSource({ ...event.message, text }, source) };
+  if (event.type === "message.updated") return { ...event, message: { ...event.message, text } };
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
-    return { ...event, turnItem: setStreamingTextSource({ ...event.turnItem, text }, source) };
+    return { ...event, turnItem: { ...event.turnItem, text } };
   return event;
 }
 
@@ -310,7 +298,7 @@ export function makeAssistantStreamingFilter(
     // provider rewrite or truncation is not a prefix and replaces it.
     if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
-      delivered: withText(event, ready, scan.source),
+      delivered: withText(event, ready),
       key,
       track: {
         text: ready,
@@ -349,16 +337,12 @@ export function makeAssistantStreamingFilter(
           continue;
         }
         due.push(event);
-        const message = streamedMessage(event);
-        // The held text may be newer than the last scan, so check that it still extends it.
-        const scan = message ? advanceScan(current.scan, message.text) : current.scan;
-        if (message) setStreamingTextSource(message, scan.source);
         tracks.set(key, {
-          text: message?.text ?? current.text,
+          text: streamedMessage(event)?.text ?? current.text,
           at: now,
           held: null,
           dueAt: now,
-          scan,
+          scan: current.scan,
         });
       }
       return due;

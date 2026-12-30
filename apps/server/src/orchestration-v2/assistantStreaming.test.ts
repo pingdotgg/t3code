@@ -4,7 +4,6 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
-import { type StreamingTextSource, streamingTextSource } from "./streamingText.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -59,24 +58,6 @@ const reasoning = (id: string, text: string, streaming: boolean) =>
       streaming,
     },
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
-// Subscribers send only the new tail when two deliveries share a source, so a rewrite must not.
-const checkSource = (
-  event: ProviderAdapter.ProviderAdapterEvent | null,
-  longest: Map<StreamingTextSource, string>,
-) => {
-  const payload =
-    event?.type === "message.updated"
-      ? event.message
-      : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
-        ? event.turnItem
-        : null;
-  if (payload === null || !payload.streaming) return;
-  const source = streamingTextSource(payload);
-  assert.isDefined(source);
-  const previous = longest.get(source) ?? "";
-  assert.isTrue(payload.text.startsWith(previous));
-  longest.set(source, payload.text);
-};
 const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated"
     ? event.message.text
@@ -262,23 +243,18 @@ it.each(paragraphCases)(
   ({ mode, reasoning: isReasoning, steps }) => {
     const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
     const item = isReasoning ? reasoning : snapshot;
-    const longest = new Map<StreamingTextSource, string>();
-    const delivered = (event: ProviderAdapter.ProviderAdapterEvent | null) => {
-      checkSource(event, longest);
-      return shown(event);
-    };
     for (const step of steps) {
       if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
       else if ("idle" in step)
-        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(delivered), [...step.shows]);
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
       else if ("final" in step)
         assert.equal(
-          delivered(filter.filter(item("m", step.final, false), step.at)),
+          shown(filter.filter(item("m", step.final, false), step.at)),
           step.hidden ? null : step.final,
         );
       else
         assert.equal(
-          delivered(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
           step.shows,
         );
     }

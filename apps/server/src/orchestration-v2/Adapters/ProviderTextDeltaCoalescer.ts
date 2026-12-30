@@ -3,12 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import {
-  makeStreamingTextSource,
-  setStreamingTextSource,
-  type StreamingTextSource,
-} from "../streamingText.ts";
-
 export interface ProviderTextDeltaUpdate {
   readonly turnId: string;
   readonly itemId: string;
@@ -39,7 +33,6 @@ interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
   text: string;
-  readonly source: StreamingTextSource;
   dirty: boolean;
 }
 
@@ -76,15 +69,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             if (action === "skip") continue;
             matchedKeys.push(key);
             const discarded = action === "discard";
-            const update: ProviderTextDeltaUpdate = {
+            updates.push({
               turnId: message.turnId,
               itemId: message.itemId,
               text: discarded ? "" : message.text,
               completed: options.completed,
               ...(discarded ? { discarded: true as const } : {}),
               ...(action === "interrupt" ? { interrupted: true as const } : {}),
-            };
-            updates.push(setStreamingTextSource(update, message.source));
+            });
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
@@ -132,7 +124,6 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         turnId,
                         itemId,
                         text: delta,
-                        source: makeStreamingTextSource(),
                         dirty: true,
                       });
                     }

@@ -13,7 +13,6 @@ import {
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { setStreamingTextSource, streamingTextSource } from "../streamingText.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
@@ -6126,12 +6125,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "plan.updated",
                 driver: CODEX_PROVIDER,
-                plan: setStreamingTextSource(artifacts.plan, streamingTextSource(update)),
+                plan: artifacts.plan,
               });
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: setStreamingTextSource(artifacts.turnItem, streamingTextSource(update)),
+                turnItem: artifacts.turnItem,
               });
             }, Effect.orDie),
         });

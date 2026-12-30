@@ -6,8 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { setStreamingTextSource, streamingTextSource } from "./streamingText.ts";
-
 export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPositionStoreError>()(
   "TurnItemPositionStoreError",
   {
@@ -151,13 +149,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             item.type === "error")
             ? { placement: "newest_run" as const }
             : {}),
-        }).pipe(
-          Effect.map((ordinal) =>
-            item.ordinal === ordinal
-              ? item
-              : setStreamingTextSource({ ...item, ordinal }, streamingTextSource(item)),
-          ),
-        );
+        }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
     });
   }),
