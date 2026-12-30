@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { claudeOAuthTokenOverrideMessage } from "./Drivers/ClaudeHome.ts";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
@@ -380,5 +381,12 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     authenticate,
     logout,
   });
-  return controller;
+  // Reject before the flow stops sessions or mutates the separate login in this folder.
+  const override = claudeOAuthTokenOverrideMessage(options.environment);
+  if (!override) return controller;
+  return {
+    ...controller,
+    start: () => Effect.fail(failure("start", override)),
+    logout: () => Effect.fail(failure("logout", override)),
+  } satisfies ProviderAuthController;
 });

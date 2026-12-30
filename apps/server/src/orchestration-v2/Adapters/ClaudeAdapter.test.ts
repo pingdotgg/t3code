@@ -7896,6 +7896,26 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("explains a Claude token override when a turn fails authentication", () =>
+    Effect.gen(function* () {
+      const token = "private-token-fixture";
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CODE_OAUTH_TOKEN: token },
+      });
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.assistantError("authentication_failed"),
+        F.result({ result: "API Error: 401 Credentials expired.", terminalReason: "api_error" }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
+      assert.notInclude(terminal.failure.message, "claude auth login");
+      assert.notInclude(terminal.failure.message, token);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";

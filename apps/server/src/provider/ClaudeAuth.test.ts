@@ -69,6 +69,7 @@ esac
 const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: {
     readonly statusSaysSignedOut?: boolean;
+    readonly oauthToken?: string;
     readonly openedUrl?: string;
     readonly skipBrowser?: boolean;
     readonly browserFlags?: string;
@@ -89,7 +90,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     instanceId: ProviderInstanceId.make("claudeAgent"),
     credentialKey: `claude:home:${dir}`,
     binaryPath,
-    environment: { PATH: "/usr/bin:/bin", HOME: dir },
+    environment: { PATH: "/usr/bin:/bin", HOME: dir, CLAUDE_CODE_OAUTH_TOKEN: options.oauthToken },
     onChanged: Effect.sync(() => {
       changes++;
     }),
@@ -210,6 +211,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
       assert.throws(() => process.kill(pid, 0));
       // The stopped CLI may have saved an account, so the provider re-probes.
       assert.strictEqual(changes(), 1);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("a token override cannot change the saved login or stop its sessions", () =>
+    Effect.gen(function* () {
+      const oauthToken = "private-token-fixture";
+      const { fs, dir, controller, changes } = yield* makeHarness({ oauthToken });
+      yield* fs.writeFileString(`${dir}/signed-in`, "");
+      let stopped = false;
+      const stopSessions = Effect.sync(() => {
+        stopped = true;
+      });
+      const signIn = yield* Effect.flip(controller.start(owner, stopSessions, "claudeai"));
+      const signOut = yield* Effect.flip(controller.logout(stopSessions));
+      for (const error of [signIn, signOut]) {
+        assert.include(error.detail, "CLAUDE_CODE_OAUTH_TOKEN");
+        assert.notInclude(JSON.stringify(error), oauthToken);
+      }
+      assert.isFalse(stopped);
+      assert.isFalse(yield* fs.exists(`${dir}/method`));
+      assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
+      assert.strictEqual(changes(), 0);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

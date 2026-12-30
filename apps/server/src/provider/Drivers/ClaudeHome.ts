@@ -182,6 +182,14 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
   },
 );
 
+/** Claude prefers this token to a saved login, even after a successful browser sign-in. */
+export function claudeOAuthTokenOverrideMessage(
+  environment: NodeJS.ProcessEnv,
+): string | undefined {
+  if (!environment.CLAUDE_CODE_OAUTH_TOKEN?.trim()) return undefined;
+  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Remove it from this provider's environment to use a saved login, or replace the token if it expired. If T3 Code inherited it, change it where you start T3 Code and restart.";
+}
+
 /** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */
 export const claudeSignedOutMessage = (input: {
   readonly configDir: string | undefined;
