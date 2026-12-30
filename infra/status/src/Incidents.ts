@@ -20,7 +20,16 @@ export interface Incident {
   readonly updates: ReadonlyArray<{ readonly at: number; readonly body: string }>;
 }
 
+/** One message a maintainer posted, as the feed announces it. */
+export interface PostedUpdate {
+  readonly id: number;
+  readonly at: number;
+  readonly title: string;
+  readonly body: string;
+}
+
 const PAST_INCIDENTS = 5;
+const FEED_UPDATES = 30;
 
 const connectTitle = (level: typeof Level.Type, resolved: boolean) =>
   level === "down"
@@ -58,6 +67,8 @@ export class Incidents extends Context.Service<
   {
     /** Every open incident and the latest resolved ones, newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Incident>, IncidentsStorageError>;
+    /** The latest messages, newest first, without the history that migrations filled in. */
+    readonly posted: Effect.Effect<ReadonlyArray<PostedUpdate>, IncidentsStorageError>;
     readonly report: (input: {
       readonly service: typeof Service.Type;
       readonly level: typeof Level.Type;
@@ -95,6 +106,19 @@ const UpdateRow = Schema.Struct({
 });
 const decodeListed = Schema.decodeUnknownEffect(
   Schema.Tuple([Schema.Array(IncidentRow), Schema.Array(UpdateRow)]),
+);
+
+const decodePosted = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: Schema.Int,
+      at: Schema.Int,
+      body: Schema.String,
+      level: Level,
+      title: Schema.NullOr(Schema.String),
+      resolves: Schema.BooleanFromBit,
+    }),
+  ),
 );
 
 const make = Effect.gen(function* () {
@@ -148,6 +172,22 @@ const make = Effect.gen(function* () {
       Effect.withSpan("Incidents.list"),
     );
 
+  // Nothing can be posted after an incident is resolved, so its last message is the one that did.
+  const posted = sql`SELECT updates.id, at, body, level, title, resolved_at IS NOT NULL
+        AND updates.id = (SELECT MAX(id) FROM updates WHERE incident_id = incidents.id) AS resolves
+      FROM updates JOIN incidents ON incidents.id = incident_id
+      WHERE author <> 'backfill' ORDER BY updates.id DESC LIMIT ${FEED_UPDATES}`.pipe(
+    Effect.flatMap(decodePosted),
+    Effect.map((rows) =>
+      rows.map(({ id, at, body, level, title, resolves }): PostedUpdate => {
+        const incident = title ?? connectTitle(level, resolves);
+        return { id, at, body, title: resolves ? `Resolved: ${incident}` : incident };
+      }),
+    ),
+    storageError("read"),
+    Effect.withSpan("Incidents.posted"),
+  );
+
   const report = Effect.fn("Incidents.report")(function* (
     input: Parameters<Incidents["Service"]["report"]>[0],
   ) {
@@ -192,7 +232,7 @@ const make = Effect.gen(function* () {
     if (!resolved) return yield* new IncidentNotOpen({ incidentId: input.incidentId });
   });
 
-  return Incidents.of({ list, report, post, resolve });
+  return Incidents.of({ list, posted, report, post, resolve });
 });
 
 export const layer = Layer.effect(Incidents, make);

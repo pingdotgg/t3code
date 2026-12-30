@@ -287,6 +287,7 @@ const publicPage = (title: string, body: Html) =>
     // People leave this page open during an outage.
     head: html`<meta http-equiv="refresh" content="60" />
       <meta name="description" content="Uptime and current problems of T3 Connect and T3 Code." />
+      <link rel="alternate" type="application/atom+xml" title="T3 Code Status" href="/feed.xml" />
       <style>
         ${STYLE}
       </style>`,
@@ -340,7 +341,7 @@ export const renderStatus = (
         </section>`
       }
       <footer>
-        <span>As of ${clock(now)} UTC. Checked every minute.</span
+        <span>As of ${clock(now)} UTC. Checked every minute.</span><a href="/feed.xml">RSS</a
         ><a href="/status.json">status.json</a
         ><a href="https://github.com/pingdotgg/t3code/issues">GitHub issues</a>
       </footer>`,

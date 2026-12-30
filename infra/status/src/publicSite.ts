@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+import { renderFeed } from "./feed.ts";
 import { pageHeaders } from "./html.ts";
 import * as Incidents from "./Incidents.ts";
 import * as PageCache from "./PageCache.ts";
@@ -44,6 +45,29 @@ const answer = Effect.fn("StatusPage.answer")(function* (path: "/" | "/status.js
   });
 });
 
+const answerFeed = Effect.fn("StatusPage.answerFeed")(function* () {
+  const now = yield* Clock.currentTimeMillis;
+  const incidents = yield* Incidents.Incidents;
+  return yield* incidents.posted.pipe(
+    Effect.map((updates) =>
+      HttpServerResponse.text(renderFeed(updates, now), {
+        headers: {
+          "content-type": "application/atom+xml; charset=utf-8",
+          "cache-control": CACHE_CONTROL,
+        },
+      }),
+    ),
+    Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
+    // Not an empty feed: a reader would drop the entries it has and announce them again later.
+    Effect.orElseSucceed(() =>
+      HttpServerResponse.text("The feed is unavailable right now.", {
+        status: 503,
+        headers: { "cache-control": CACHE_CONTROL },
+      }),
+    ),
+  );
+});
+
 /** Serves the read-only site. It never writes, so nothing here needs a sign-in. */
 export const handle = Effect.fn("StatusPage.handle")(function* (options: {
   readonly adminUrl: string;
@@ -57,7 +81,7 @@ export const handle = Effect.fn("StatusPage.handle")(function* (options: {
   }
   const { origin, pathname } = new URL(request.originalUrl);
   if (/^\/admin\/?$/.test(pathname)) return HttpServerResponse.redirect(options.adminUrl);
-  if (pathname !== "/" && pathname !== "/status.json") {
+  if (pathname !== "/" && pathname !== "/status.json" && pathname !== "/feed.xml") {
     return HttpServerResponse.text("Not found", { status: 404 });
   }
 
@@ -69,7 +93,7 @@ export const handle = Effect.fn("StatusPage.handle")(function* (options: {
     // Cloudflare raises a stored `max-age` to the zone's browser TTL, which is four hours.
     return HttpServerResponse.setHeader(cached.value, "cache-control", CACHE_CONTROL);
   }
-  const response = yield* answer(pathname);
+  const response = yield* pathname === "/feed.xml" ? answerFeed() : answer(pathname);
   yield* cache.set(key, response);
   return response;
 });
