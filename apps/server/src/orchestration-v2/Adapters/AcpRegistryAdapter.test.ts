@@ -2095,38 +2095,37 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("tells the user when a background agent's request offers only broader access", () =>
-    Effect.gen(function* () {
-      const reg = yield* openRegistryHarness({
-        runtimeMode: "auto",
-        runtime: { onPrompt: emitPrompt(...claudeAccept(1), ...claudeChild(), u.idle()) },
-      });
-      yield* reg.thread.turn("test prompt");
-      const reply = yield* reg
-        .controller()
-        .requestPermission({
-          sessionId: "child-1",
-          toolCall: { toolCallId: "exit-plan", title: "Exit plan mode", kind: "switch_mode" },
-          options: [
-            {
-              optionId: "restore_previous",
-              name: "Yes, restore previous mode",
-              kind: "allow_once",
-            },
-            { optionId: "reject", name: "No", kind: "reject_once" },
-          ],
-        })
-        .pipe(Effect.forkScoped);
-      yield* Effect.raceFirst(Queue.take(reg.offered), Fiber.join(reply));
-      assert.lengthOf(reg.offers, 1);
-      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
-      yield* reg.thread.startTurn("test prompt", reg.continuation);
-      assert.deepEqual((yield* Fiber.join(reply)).outcome, { outcome: "cancelled" });
-      yield* reg.harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "system_notice" && e.turnItem.title === "Approval not sent",
-      );
-    }).pipe(Effect.provide(layerTest)),
+  it.effect(
+    "answers a background request that offers only broader access without waiting for a turn",
+    () =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          runtimeMode: "auto",
+          runtime: { onPrompt: emitPrompt(...claudeAccept(1), ...claudeChild(), u.idle()) },
+        });
+        yield* reg.thread.turn("test prompt");
+        const reply = yield* reg
+          .controller()
+          .requestPermission({
+            sessionId: "child-1",
+            toolCall: { toolCallId: "exit-plan", title: "Exit plan mode", kind: "switch_mode" },
+            options: [
+              {
+                optionId: "restore_previous",
+                name: "Yes, restore previous mode",
+                kind: "allow_once",
+              },
+              { optionId: "reject", name: "No", kind: "reject_once" },
+            ],
+          })
+          .pipe(Effect.forkScoped);
+        const first = yield* Effect.raceFirst(
+          Queue.take(reg.offered).pipe(Effect.as("waited for a turn")),
+          Fiber.join(reply),
+        );
+        assert.deepEqual(first, { outcome: { outcome: "cancelled" } });
+        assert.lengthOf(reg.offers, 0);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   // Options, order and resulting modes are Qwen Code 0.34.0's: `toPermissionOptions` in

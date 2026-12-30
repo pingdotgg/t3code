@@ -9714,18 +9714,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
-              const arrivalNeedsTurn = () => {
-                const disposition = dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool));
-                // A refused approval needs a turn to show its notice in.
-                return (
-                  disposition === "ask" ||
-                  (disposition === "allow" &&
-                    offersApproval(params) &&
-                    selectAutoApprovedPermissionOption(params, latestRuntimePolicy) === undefined)
-                );
-              };
               if (
-                (followsAgentWorkState && arrivalNeedsTurn()) ||
+                (followsAgentWorkState &&
+                  dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
@@ -9751,6 +9742,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       disposition === "allow"
                         ? selectAutoApprovedPermissionOption(params, policy)
                         : selectPermissionOptionId(params, "decline", policy);
+                    // With no turn to show the notice in, the agent still gets its answer now.
                     if (
                       disposition === "allow" &&
                       optionId === undefined &&
