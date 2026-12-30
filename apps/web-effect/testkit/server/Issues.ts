@@ -78,9 +78,12 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
         }) => entry,
       )
       .filter((entry) => input.state === "all" || entry.state.category === input.state)
+      // A tracker that can't search lists everything; the client narrows it.
       .filter(
         (entry) =>
-          query.length === 0 || `${entry.displayKey} ${entry.title}`.toLowerCase().includes(query),
+          query.length === 0 ||
+          issues[0]?.capabilities.search !== true ||
+          `${entry.displayKey} ${entry.title}`.toLowerCase().includes(query),
       )
       .filter(
         (entry) =>
