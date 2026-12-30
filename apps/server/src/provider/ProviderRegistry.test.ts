@@ -2023,7 +2023,10 @@ it.layer(
         );
       });
 
-      it.effect("keeps the saved account and models when secrets delay the instance at boot", () =>
+      it.effect.each([
+        { name: "after boot", duringBoot: false },
+        { name: "while the registry boots", duringBoot: true },
+      ])("keeps the saved account and models when secrets arrive $name", ({ duringBoot }) =>
         Effect.gen(function* () {
           const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
           const { instanceId, driver } = signedIn;
@@ -2065,13 +2068,15 @@ it.layer(
 
           yield* Effect.gen(function* () {
             const registry = yield* ProviderRegistry.ProviderRegistry;
-            assert.strictEqual((yield* registry.getProviders)[0]?.availability, "unavailable");
+            if (!duringBoot) {
+              assert.strictEqual((yield* registry.getProviders)[0]?.availability, "unavailable");
 
-            const probed = yield* awaitPersistedProvider(registry, restartProbe.checkedAt);
-            yield* Effect.yieldNow;
-            yield* Ref.set(live, true);
-            yield* PubSub.publish(instanceChanges, undefined);
-            yield* Fiber.join(probed);
+              const probed = yield* awaitPersistedProvider(registry, restartProbe.checkedAt);
+              yield* Effect.yieldNow;
+              yield* Ref.set(live, true);
+              yield* PubSub.publish(instanceChanges, undefined);
+              yield* Fiber.join(probed);
+            }
 
             const saved = { auth: signedIn.auth, models: signedIn.models };
             const pick = (provider: ServerProvider | undefined) => ({
@@ -2093,6 +2098,7 @@ it.layer(
                       ),
                     listInstances: Ref.get(live).pipe(
                       Effect.map((isLive) => (isLive ? [instance] : [])),
+                      Effect.tap(() => (duringBoot ? Ref.set(live, true) : Effect.void)),
                     ),
                     listUnavailable: Ref.get(live).pipe(
                       Effect.map((isLive) => (isLive ? [] : [readingSecrets])),
