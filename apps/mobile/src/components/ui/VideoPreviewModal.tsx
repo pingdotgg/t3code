@@ -3,13 +3,14 @@ import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useMessages, msg } from "gt-react-native";
+import { useGT, useMessages, msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
 
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
-import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
+import { mediaOriginalUrl, type AttachPreviewFile } from "../../lib/mediaActionsSource";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
 import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
@@ -42,6 +43,7 @@ function NativeVideoPreview(props: {
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
+  const gt = useGT();
   const { source } = props;
   const localAttachment = source.type === "local" ? source.attachment : null;
   const identifier = useId();
@@ -63,6 +65,18 @@ function NativeVideoPreview(props: {
         ? m(msg("Reconnect to this environment and open the video again."))
         : m(msg("Could not load this video. Check the connection and try again.")),
     );
+  });
+  const failureActions = useEffectEvent(() => {
+    const url = source.type === "media" ? mediaOriginalUrl(source.actionsSource) : undefined;
+    return url
+      ? [
+          { text: gt`Cancel`, style: "cancel" as const },
+          {
+            text: gt`Open original`,
+            onPress: () => void tryOpenWebLink(url, "markdown-link"),
+          },
+        ]
+      : undefined;
   });
   const reauthorize = useEffectEvent(() => {
     if (source.type === "media" && "resource" in source) {
@@ -145,6 +159,7 @@ function NativeVideoPreview(props: {
           : error instanceof Error
             ? (errorDisplayMessage(error, readMessages()) ?? error.message)
             : readMessages()(msg("Could not load this video.")),
+        failureActions(),
       );
       onRequestClose();
     });

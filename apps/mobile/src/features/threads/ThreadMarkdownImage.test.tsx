@@ -98,6 +98,7 @@ vi.mock("../../components/ui/NativePresentation", () => ({
   },
 }));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+vi.mock("../../lib/openExternalUrl", () => ({ tryOpenWebLink: vi.fn() }));
 vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";

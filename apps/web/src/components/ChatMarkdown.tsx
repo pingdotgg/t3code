@@ -2143,7 +2143,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 workspaceMutationId,
               }
             : imageSource._tag === "Direct"
-              ? { src: resolveProtocolRelativeMediaUrl(imageSource.uri) }
+              ? {
+                  src: resolveProtocolRelativeMediaUrl(imageSource.uri),
+                  ...(insideLink ? {} : { originalUrl: imageSource.uri }),
+                }
               : {})}
         />
       );
@@ -2234,6 +2237,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           imageProps={imageProps}
           actionsSource={actionsSource}
           originalUrl={originalUrl}
+          insideLink={insideLink}
           onImageExpand={imageExpand}
         />
       );

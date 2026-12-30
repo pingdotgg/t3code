@@ -38,6 +38,7 @@ import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { OpenMediaLink } from "../media/OpenMediaLink";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
@@ -251,6 +252,8 @@ export function ChatMarkdownImage(props: {
     | undefined;
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
+  /** The link around the image opens instead; a link inside a link is invalid HTML. */
+  readonly insideLink?: boolean | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const gt = useGT();
@@ -306,14 +309,21 @@ export function ChatMarkdownImage(props: {
       </MediaActions>
     );
   }
+  const openOriginal =
+    failed && props.originalUrl && !props.insideLink ? (
+      <OpenMediaLink originalUrl={props.originalUrl} />
+    ) : null;
   if (!props.standalone) {
     return failed ? (
-      <ChatMarkdownImageFallback
-        alt={props.alt}
-        copyMarkdown={props.copyMarkdown}
-        actionsSource={props.actionsSource}
-        detail={props.unavailableDetail}
-      />
+      <>
+        <ChatMarkdownImageFallback
+          alt={props.alt}
+          copyMarkdown={props.copyMarkdown}
+          actionsSource={props.actionsSource}
+          detail={props.unavailableDetail}
+        />
+        {openOriginal}
+      </>
     ) : (
       <span
         id={props.imageProps?.id}
@@ -340,8 +350,9 @@ export function ChatMarkdownImage(props: {
           : { role: "status" as const, "aria-label": gt`Loading image` })}
       >
         {failed ? (
-          <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
+          <span className="flex size-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted-foreground">
             <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
+            {openOriginal}
           </span>
         ) : src !== null ? (
           <img

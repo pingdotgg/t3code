@@ -215,25 +215,53 @@ export function isFileResponseMismatch(cause: unknown): boolean {
   );
 }
 
+const isWebPageType = (mimeType: string | undefined) =>
+  mimeType === "text/html" || mimeType === "application/xhtml+xml";
+
+const responseMimeType = (response: { readonly headers: Headers }) =>
+  response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+
+/** Servers also label real files text/html, so the bytes have to look like markup too. */
+const startsLikeMarkup = (bytes: Uint8Array) =>
+  /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
+
+/** Whether a web link named like an image serves a page, or an error that a browser may get past. */
+export async function servesWebPage(uri: string, signal: AbortSignal): Promise<boolean> {
+  const { fetch } = await import("expo/fetch");
+  const response = await fetch(uri, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    // An image the message already shows keeps opening after its signed URL expires.
+    const { Image } = await import("expo-image");
+    return (await Image.getCachePathAsync(uri)) === null;
+  }
+  if (!isWebPageType(responseMimeType(response))) {
+    await response.body?.cancel();
+    return false;
+  }
+  const reader = response.body?.getReader();
+  const start = await reader?.read();
+  await reader?.cancel();
+  return startsLikeMarkup(start?.value ?? new Uint8Array());
+}
+
 /** Saves the file a web link names, unless the server answers with an error or a web page. */
 async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal): Promise<void> {
   // expo/fetch, not File.downloadFileAsync: that one does not return the Content-Type.
   const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
-  const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  const mimeType = responseMimeType(response);
   if (!response.ok) {
     await response.body?.cancel();
     throw new FileResponseMismatchError({ message: "The link did not serve the file." });
   }
   if (!response.body) throw new Error("The link returned no content.");
   await response.body.pipeTo(file.writableStream(), { signal });
-  if (mimeType !== "text/html" && mimeType !== "application/xhtml+xml") return;
-  // Servers also label real documents text/html, so the bytes have to look like markup too.
+  if (!isWebPageType(mimeType)) return;
   const { FileMode } = await import("expo-file-system");
   const handle = file.open(FileMode.ReadOnly);
   try {
-    const start = String.fromCharCode(...(await handle.readBytes(1024)));
-    if (/^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(start)) {
+    if (startsLikeMarkup(await handle.readBytes(1024))) {
       throw new FileResponseMismatchError({ message: "The link did not serve the file." });
     }
   } finally {

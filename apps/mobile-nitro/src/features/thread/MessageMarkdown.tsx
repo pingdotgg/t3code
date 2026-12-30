@@ -79,6 +79,7 @@ import {
   projectAtomOrNone,
   threadFamilies,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
@@ -1067,6 +1068,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
           url: video.uri,
           name: video.name,
           mimeType: video.mimeType,
+          originalUrl: video.uri,
         });
         return;
       }
@@ -1252,14 +1254,17 @@ function ImageUnavailableBox(props: {
   readonly width: number;
   readonly detail?: string;
   readonly alt: string;
+  /** A web image's own address: it may be a page about the image. */
+  readonly originalUrl?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const size = displaySize(props.width, undefined);
+  const { originalUrl } = props;
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <View
-        layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
+        layout={{ ...size, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 }}
         style={{ background: theme.codeBackground, cornerRadius: 10 }}
       >
         <Text fontSize={12} color={theme.muted} textAlign="center" numberOfLines={0}>
@@ -1267,6 +1272,14 @@ function ImageUnavailableBox(props: {
             ? m(msg`Image unavailable. ${{ detail: props.detail }}`)
             : m(msg("Image unavailable"))}
         </Text>
+        {originalUrl === undefined || !WEB_URL.test(originalUrl) ? null : (
+          <Button
+            label={m(msg("Open original"))}
+            tone="secondary"
+            compact
+            onPress={() => openUrl(originalUrl)}
+          />
+        )}
       </View>
       <ImageCaption alt={props.alt} />
     </View>
@@ -1321,6 +1334,7 @@ function MessageImage(props: {
       <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width }}>
         <VideoFilePreview
           url={resolved.uri}
+          originalUrl={resolved.uri}
           inline
           media={{ name: resolved.name, mimeType: resolved.mimeType }}
         />
@@ -1576,7 +1590,7 @@ function DirectMessageImage(props: {
   }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
-    return <ImageUnavailableBox width={props.width} alt={props.alt} />;
+    return <ImageUnavailableBox width={props.width} alt={props.alt} originalUrl={props.uri} />;
   }
 
   const size = displaySize(props.width, knownDimensions);

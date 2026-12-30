@@ -13,6 +13,7 @@ import {
   downloadAndShareAttachment,
   isFileResponseMismatch,
   nativeViewerErrorMessage,
+  servesWebPage,
   shareLocalAttachment,
 } from "../../lib/attachmentDownload";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -175,6 +176,25 @@ function ResolvedFilePreview(
       for (const dispose of leases) dispose();
     };
   }, [items, selectedIndex]);
+  const { source, onRequestClose } = props;
+  const webImageUri =
+    source.kind === "image" && source.webLink && "uri" in source ? source.uri : null;
+  const onWebPage = useEffectEvent(async (uri: string) => {
+    if (await tryOpenExternalUrl(uri, "markdown-link")) onRequestClose();
+  });
+  // Alongside the viewer, so a real image opens without waiting for the answer.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server what an image link serves and aborts the request when the viewer closes
+  useEffect(() => {
+    if (webImageUri === null) return;
+    const controller = new AbortController();
+    void servesWebPage(webImageUri, controller.signal).then(
+      (webPage) => {
+        if (webPage && !controller.signal.aborted) void onWebPage(webImageUri);
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [webImageUri]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
   if (selected.kind === "image") {
     // A viewer that resets image gestures when its sources change waits for every image.

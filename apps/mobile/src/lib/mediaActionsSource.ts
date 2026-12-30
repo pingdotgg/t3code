@@ -12,6 +12,14 @@ export type AttachPreviewFile = (
   } | null>,
 ) => Promise<void>;
 
+/** The web address media was written with, for opening it in the browser when it cannot show here. */
+export function mediaOriginalUrl(source: MediaActionsSource | undefined): string | undefined {
+  const reference = source?.reference;
+  if (reference?.kind !== "url") return undefined;
+  const url = reference.url.startsWith("//") ? `https:${reference.url}` : reference.url;
+  return /^https?:\/\//i.test(url) ? url : undefined;
+}
+
 export type MediaActionsSource = {
   readonly reference?: MediaReference;
   readonly name: string;

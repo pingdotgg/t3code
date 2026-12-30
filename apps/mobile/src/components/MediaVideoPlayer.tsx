@@ -21,7 +21,8 @@ import { useMediaActions } from "../state/mediaActions";
 import { cn } from "../lib/cn";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
-import { type MediaActionsSource } from "../lib/mediaActionsSource";
+import { mediaOriginalUrl, type MediaActionsSource } from "../lib/mediaActionsSource";
+import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
@@ -37,6 +38,7 @@ function LoadedMediaVideo(props: {
   readonly playerRef: VideoPlayerRef;
   readonly uri: string;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly originalUrl: string | undefined;
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
@@ -149,6 +151,15 @@ function LoadedMediaVideo(props: {
               <T>Retry</T>
             </AppText>
           </Pressable>
+          {props.originalUrl ? (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => void tryOpenWebLink(props.originalUrl!, "markdown-link")}
+              className="min-h-11 justify-center px-4"
+            >
+              <AppText className="text-sm text-white">{gt`Open original`}</AppText>
+            </Pressable>
+          ) : null}
         </View>
       ) : loadState === "pending" || status === "loading" ? (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
@@ -176,6 +187,8 @@ interface MediaVideoPlayerProps {
   readonly paused?: boolean;
   readonly onPlaybackStart?: () => void;
   readonly actionsSource?: MediaActionsSource;
+  /** Where the failed player sends the user; defaults to the web address in `actionsSource`. */
+  readonly originalUrl?: string | undefined;
   readonly hideMoreActions?: boolean;
   readonly borderRadius?: number;
   /** A message's only video: the frame takes the video's own shape, up to this width. */
@@ -393,6 +406,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           playerRef={props.playerRef ?? mediaActions.setVideoPlayer}
           uri={props.uri ?? playbackUri}
           resolvePlaybackUri={props.resolvePlaybackUri}
+          originalUrl={props.originalUrl ?? mediaOriginalUrl(props.actionsSource)}
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
