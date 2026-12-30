@@ -31,20 +31,20 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       }),
     );
 
-    it.effect("resolves relative config paths against the probe cwd for both CLI and OAuth", () =>
+    it.effect("resolves the OAuth path from the probe cwd without changing session identity", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const cwd = path.resolve("probe-state");
         const config = { homePath: "", enabled: false };
-        const env = yield* mergeClaudeProcessEnvironment(
-          config,
-          undefined,
-          { CLAUDE_CONFIG_DIR: "work" },
-          cwd,
-        );
+        const env = yield* mergeClaudeProcessEnvironment(config, undefined, {
+          CLAUDE_CONFIG_DIR: "work",
+        });
         const expected = path.join(cwd, "work");
-        expect((yield* makeClaudeEnvironment(config, env)).CLAUDE_CONFIG_DIR).toBe(expected);
-        expect(yield* resolveClaudeHomePath(config, env)).toBe(expected);
+        const key = yield* makeClaudeContinuationGroupKey(config, env);
+        expect(yield* resolveClaudeHomePath(config, env, cwd)).toBe(expected);
+        expect((yield* makeClaudeEnvironment(config, env)).CLAUDE_CONFIG_DIR).toBe("work");
+        expect(yield* makeClaudeContinuationGroupKey(config, env)).toBe(key);
+        expect(yield* resolveClaudeHomePath(config, env)).toBe(path.resolve("work"));
       }),
     );
 

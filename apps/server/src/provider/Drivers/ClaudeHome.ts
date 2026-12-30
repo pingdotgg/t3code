@@ -20,6 +20,7 @@ const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   environment?: NodeJS.ProcessEnv,
+  probeCwd?: string,
 ): Effect.fn.Return<string, never, Path.Path> {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -30,7 +31,8 @@ export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function
   // Inherited env vars are not shell-expanded, so a literal `~` stays literal.
   const inherited = environment?.CLAUDE_CONFIG_DIR?.trim() ?? "";
   if (inherited.length > 0) {
-    return path.resolve(inherited);
+    // Only the account lookup follows the probe cwd. Session identity keeps its original base.
+    return probeCwd ? path.resolve(probeCwd, inherited) : path.resolve(inherited);
   }
   return path.resolve(path.join(home, ".claude"));
 });
@@ -75,7 +77,6 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   config: Pick<ClaudeSettings, "homePath" | "enabled">,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
-  probeCwd?: string,
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
@@ -91,11 +92,6 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
-  // The CLI and the OAuth reader must resolve relative config paths from the same cwd.
-  const inherited = environment.CLAUDE_CONFIG_DIR?.trim();
-  if (probeCwd && !config.homePath.trim() && inherited) {
-    environment.CLAUDE_CONFIG_DIR = (yield* Path.Path).resolve(probeCwd, inherited);
-  }
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
