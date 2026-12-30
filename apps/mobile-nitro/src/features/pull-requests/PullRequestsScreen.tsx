@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
   filterPullRequestList,
@@ -25,6 +25,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Platform } from "nitro-ui-core";
@@ -44,7 +45,7 @@ import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts"
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentProjectsKnownAtom, forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
@@ -65,6 +66,7 @@ import {
   pullRequestListInput,
   pullRequestListKey,
   pullRequestListNotices,
+  pullRequestListQueryAtom,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
@@ -82,7 +84,6 @@ type Rows = {
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
     readonly showRepository: boolean;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   notice: { readonly message: string };
@@ -116,7 +117,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
       <PullRequestListRow
         entry={entry}
         showRepository={props.showRepository}
-        nowMs={props.nowMs}
         selected={props.selected}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
@@ -129,8 +129,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
     left.data.showRepository === right.data.showRepository &&
-    pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
-    Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+    pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
@@ -177,7 +176,6 @@ const renderers: ListRenderers<Rows> = {
     <PullRequestRow
       entry={item.data.entry}
       showRepository={item.data.showRepository}
-      nowMs={item.data.nowMs}
       selected={item.data.selected}
     />
   ),
@@ -208,8 +206,20 @@ export function PullRequestsScreen() {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const projectsKnown = useAtomValue(environmentProjectsKnownAtom);
   const listControls = usePullRequestListControls();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useAtom(pullRequestListQueryAtom);
   const searchField = useSearchField();
+  const syncedQueryRef = useRef("");
+  const replaceQuery = (next: string) => {
+    syncedQueryRef.current = next;
+    searchField.setText(next);
+    setQuery(next);
+  };
+  // The author picker rewrites the query from its own screen; only `setText` reaches the native field.
+  useEffect(() => {
+    if (query === syncedQueryRef.current) return;
+    syncedQueryRef.current = query;
+    searchField.setText(query);
+  }, [query, searchField]);
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -309,8 +319,7 @@ export function PullRequestsScreen() {
     onChange: (next, reset) => {
       const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });
-      // The native search field keeps its text; the list follows the rewritten query.
-      if (update.query !== query) setQuery(update.query);
+      if (update.query !== query) replaceQuery(update.query);
     },
     authors: shownFacets.authors,
     labels: shownFacets.labels,
@@ -338,7 +347,7 @@ export function PullRequestsScreen() {
           }
           onApply={(view) => {
             void listControls.applyView(view);
-            setQuery(view.query.trim());
+            replaceQuery(view.query.trim());
           }}
         />
       }
@@ -347,6 +356,7 @@ export function PullRequestsScreen() {
 
   // Show cached entries immediately even before an environment finishes reconnecting; only show
   // offline or skeleton states when there are no cached entries to display.
+  const returning = useAtomValue(appReturningAtom);
   const emptyMessage = useMemo(
     () =>
       environments.length === 0
@@ -355,7 +365,8 @@ export function PullRequestsScreen() {
             title: m(msg("Connect an environment")),
             detail: m(msg("Add an environment in Settings to browse its pull requests.")),
           }
-        : list.waiting && listing === null
+        : listing === null &&
+            (list.waiting || (returning && serving.length > 0 && connectedIds.size === 0))
           ? null
           : serving.length === 0 || (listing === null && connectedIds.size === 0)
             ? {
@@ -384,11 +395,12 @@ export function PullRequestsScreen() {
       listing,
       m,
       query,
+      returning,
       serving.length,
     ],
   );
-  // The notices name the projects that refused the search, so an empty list is not "No results".
-  const searchFailed = query !== "" && connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
+  // The notices name the projects that could not be read, so an empty list is not "no matches".
+  const readFailed = connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
     () =>
       pullRequestListNotices(
@@ -402,7 +414,6 @@ export function PullRequestsScreen() {
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -413,7 +424,7 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : searchFailed
+          : readFailed
             ? []
             : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
@@ -422,7 +433,6 @@ export function PullRequestsScreen() {
             data: {
               entry,
               showRepository,
-              nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
@@ -462,7 +472,7 @@ export function PullRequestsScreen() {
     listing,
     notices,
     rows,
-    searchFailed,
+    readFailed,
     selectedPrKey,
     showRepository,
   ]);
@@ -509,7 +519,9 @@ export function PullRequestsScreen() {
               debounceMs: 180,
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
-                setQuery(text.trim());
+                const next = text.trim();
+                syncedQueryRef.current = next;
+                setQuery(next);
               },
               field: searchField,
               onSubmit: (text) => {

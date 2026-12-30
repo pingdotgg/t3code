@@ -7,10 +7,10 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { MONO_FONT_ASSETS, useAppearanceTypography } from "../../ui/fonts.ts";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
 const ROW_PRESSABLE_LAYOUT = {
@@ -223,7 +223,6 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   /** Glyphs between the scope and the age. */
   readonly meta?: ReactNode;
   readonly updatedAt: string;
-  readonly nowMs: number;
   readonly title: string;
   readonly labels: ReadonlyArray<{ readonly name: string; readonly color: string | null }>;
   readonly trailing?: ReactNode;
@@ -235,7 +234,6 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const m = useMessages();
   const { monoFont } = useAppearanceTypography();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
@@ -288,9 +286,12 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
             ) : null}
           </View>
           {props.meta}
-          <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
-            {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
-          </Text>
+          <RelativeTimeText
+            timestamp={props.updatedAt}
+            fontSize={11}
+            color={theme.tertiary}
+            layout={AGE_TEXT_LAYOUT}
+          />
         </View>
         <Text
           fontSize={16}
