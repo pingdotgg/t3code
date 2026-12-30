@@ -92,7 +92,7 @@ const SearchRequest = Schema.Struct({
   match: Schema.NullOr(Schema.String),
   /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
   cjkMatch: Schema.NullOr(Schema.String),
-  /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
+  /** Tokens every hit must contain, as typed or as their GLOB folding case, Latin and Greek accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
       Schema.Struct({
@@ -100,10 +100,11 @@ const SearchRequest = Schema.Struct({
         asciiToken: Schema.optional(Schema.String),
         accentInsensitive: Schema.String,
         needsGlob: Schema.Boolean,
+        greek: Schema.optional(Schema.Literal(true)),
       }),
     ),
   ),
-  /** For each short word outside ASCII and folded Latin letters, the spellings a hit must contain one of. */
+  /** For each short word `substrings` does not check, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
@@ -148,8 +149,6 @@ const HIT_THREAD_PROBE_LIMIT = 200;
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
 
-const accentedGreekVowels = Map.groupBy("άΆέΈήΉίΊϊΪΐόΌύΎϋΫΰώΏ", foldSearchQuery);
-
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
   const chars = Array.from(token);
@@ -161,7 +160,7 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
     }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     // A plain letter also matches its accented forms, as Turkish "İ" for "i".
-    const accented = accentedForms.get(char) ?? accentedGreekVowels.get(plain) ?? [];
+    const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
     return [char, char.toUpperCase(), plain, plain.toUpperCase(), ...accented];
   };
   const spellings = chars.reduce<ReadonlyArray<string>>(
@@ -193,12 +192,21 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
 
-/** A GLOB pattern for `token` anywhere, in any case and with or without Latin accents. */
+const accentedGreekVowels = Map.groupBy("άΆέΈήΉίΊϊΪΐόΌύΎϋΫΰώΏ", foldSearchQuery);
+const hasGreekVowel = (token: string) =>
+  Array.from(token).some((char) => accentedGreekVowels.has(foldSearchQuery(char)));
+
+// Greek letters start with one of these UTF-8 bytes, so other messages skip the slower GLOB.
+const MESSAGE_HOLDS_GREEK =
+  "(instr(CAST(message.text AS BLOB), x'ce') > 0 OR instr(CAST(message.text AS BLOB), x'cf') > 0)";
+
+/** A GLOB pattern for `token` anywhere, in any case and with or without Latin or Greek accents. */
 function accentInsensitiveGlob(token: string): string {
   const pattern = Array.from(token, (char) => {
     const letter = foldSearchQuery(char);
-    if (/^[a-z]$/.test(letter)) {
-      return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
+    const accented = accentedForms.get(letter) ?? accentedGreekVowels.get(letter);
+    if (accented !== undefined || /^[a-z]$/.test(letter)) {
+      return `[${letter}${letter.toUpperCase()}${accented?.join("") ?? ""}]`;
     }
     if (char === "σ" || char === "ς") return "[σςΣ]";
     const upper = char.toUpperCase();
@@ -231,7 +239,9 @@ function buildMessageSearch(
   const cjkPairs = cjkWords.flatMap((word) =>
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
-  const narrowing = short.filter(isLatinSubstringToken);
+  // Two Greek vowels have up to 49 spellings, so one GLOB checks them faster than a list.
+  const usesGlob = (token: string) => isLatinSubstringToken(token) || hasGreekVowel(token);
+  const narrowing = short.filter(usesGlob);
   const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
@@ -261,8 +271,9 @@ function buildMessageSearch(
       needsGlob: Array.from(token).some(
         (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
       ),
+      greek: hasGreekVowel(token) ? true : undefined,
     })),
-    shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
+    shortSpellings: short.filter((token) => !usesGlob(token)).map(shortTokenSpellings),
   };
 }
 
@@ -492,10 +503,14 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const greekGate = substrings.includes('"greek":')
+    ? sql`AND (json_extract(substring.value, '$.greek') IS NULL OR ${sql.literal(MESSAGE_HOLDS_GREEK)})`
+    : sql``;
   const substringMissWithGlob = sql`
     instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
       AND NOT (
         (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+        ${greekGate}
         AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
       )
   `;
