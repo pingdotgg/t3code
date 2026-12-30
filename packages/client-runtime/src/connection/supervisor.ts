@@ -242,8 +242,7 @@ class EstablishmentProgress {
       }),
     );
 
-  // Serialized with `record` so adopting an in-flight replacement publishes its
-  // current progress (or the default connecting state) without reordering updates.
+  // Holds the lock while replaying, so a newer update cannot be published first and then overwritten.
   readonly attach = (
     publish: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
     onUnreported: Effect.Effect<void>,
@@ -1639,15 +1638,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const defaultConnecting = Effect.flatMap(Ref.get(intent), (currentIntent) =>
           setState(connectingState(currentIntent, nextGeneration, attempt, lastFailure)),
         );
-        if (pendingExit === undefined) {
-          yield* Effect.addFinalizer(() => setupProgress.detach);
-          yield* setupProgress.attach(
-            (progress) => reportProgress(attempt, nextGeneration, lastFailure, progress),
-            defaultConnecting,
-          );
-        } else {
-          yield* defaultConnecting;
-        }
+        yield* pendingExit === undefined
+          ? setupProgress.attach(
+              (progress) => reportProgress(attempt, nextGeneration, lastFailure, progress),
+              defaultConnecting,
+            )
+          : defaultConnecting;
       }
     }
     const establishment = yield* Effect.raceAllFirst([

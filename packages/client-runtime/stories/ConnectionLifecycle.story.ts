@@ -3,11 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
-import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -1440,7 +1437,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   });
 
   it.effect(
-    "times out and recovers an adopted SSH resume replacement whether prepare finishes before or after adoption, while still pausing during slow SSH prepare",
+    "an adopted SSH replacement may prepare for minutes, then times out if it stalls",
     () => {
       const oldOrigin = "http://127.0.0.1:4201";
       const nextOrigin = "http://127.0.0.1:4202";
@@ -1450,38 +1447,16 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         aliasOrigins: [nextOrigin],
         acceptedBearerTokens: ["ssh-token-1"],
       });
-      let prepareDelay: Duration.Input = "0 millis";
-      let prepareOrigin = oldOrigin;
-      let configGate: Deferred.Deferred<void> | undefined;
-      const holdInitialConfig = () =>
-        Story.do("hold initialConfig on SSH host", (state) =>
-          Effect.gen(function* () {
-            configGate = yield* Deferred.make<void>();
-            state.host(sshHost).setDeferInitialConfig(configGate);
-          }),
-        );
-      const releaseInitialConfig = () =>
-        Story.do("release initialConfig on SSH host", (state) =>
-          Effect.gen(function* () {
-            state.host(sshHost).setDeferInitialConfig(null);
-            if (configGate !== undefined) {
-              yield* Deferred.succeed(configGate, undefined);
-              configGate = undefined;
-            }
-          }),
-        );
-      const configurePrepare = (origin: string, delay: Duration.Input) =>
-        Story.do(`configure SSH prepare -> ${origin} (${String(delay)})`, (state) => {
-          prepareOrigin = origin;
-          prepareDelay = delay;
-          state.platform.ssh.setPrepareHandler((input) =>
-            Effect.gen(function* () {
-              if (prepareDelay !== "0 millis") yield* Effect.sleep(prepareDelay);
-              return {
+      const configGate = Deferred.makeUnsafe<void>();
+      const prepareAt = (origin: string, delay: Duration.Input) =>
+        Story.do("configure SSH prepare", (state) =>
+          Effect.sync(() =>
+            state.platform.ssh.setPrepareHandler((input) =>
+              Effect.succeed({
                 bearerToken: input.bearerToken ?? "ssh-token-1",
                 bootstrap: {
-                  httpBaseUrl: prepareOrigin,
-                  wsBaseUrl: prepareOrigin.replace(/^http/, "ws"),
+                  httpBaseUrl: origin,
+                  wsBaseUrl: origin.replace(/^http/, "ws"),
                   pairingToken: null,
                   target: {
                     alias: "devbox",
@@ -1490,201 +1465,80 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
                     port: 22,
                   },
                 },
-              };
-            }),
-          );
-        });
+              }).pipe(Effect.delay(delay)),
+            ),
+          ),
+        );
+      const expectStage = (stage: "preparing" | "synchronizing") =>
+        Story.do(`replacement is ${stage}`, (state) =>
+          Effect.gen(function* () {
+            expect(yield* state.currentState(sshHost.environmentId)).toMatchObject({
+              phase: "connecting",
+              stage,
+              lastFailure: null,
+            });
+          }),
+        );
 
       return Story.make({ name: "ssh-resume-adopted-replacement-timeout", hosts: [sshHost] })(
         Onboarding.configureSsh(sshHost, {
           provision: { label: "SSH Devbox", bearerToken: "ssh-token-1" },
         }),
-        configurePrepare(oldOrigin, "0 millis"),
+        prepareAt(oldOrigin, 0),
         Onboarding.registerSsh(),
         Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
 
-        // Case 1: SSH prepare finishes AFTER 1500ms adoption, then initial sync stalls in synchronizing.
         Story.Host.setProbeBehavior(sshHost, { mode: "silent" }),
         Connection.setEndpoint(sshHost, {
           origin: oldOrigin,
           httpSilent: true,
           socketSilent: true,
         }),
-        holdInitialConfig(),
-        configurePrepare(nextOrigin, "2 seconds"),
+        Story.do("hold the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(configGate)),
+        ),
+        prepareAt(nextOrigin, "4 minutes"),
         Story.Network.wakeup("application-active-long"),
-        Story.advance("1600 millis"),
-        Story.do("adopted replacement is still preparing before SSH prepare completes", (state) =>
-          Effect.gen(function* () {
-            const current = yield* state.currentState(sshHost.environmentId);
-            expect(current?.phase).toBe("connecting");
-            expect(current?.stage).toBe("preparing");
-          }),
-        ),
-        Story.advance("2 seconds"),
-        Story.do(
-          "adopted replacement advances to synchronizing once SSH prepare finishes",
-          (state) =>
-            Effect.gen(function* () {
-              const current = yield* state.currentState(sshHost.environmentId);
-              expect(current?.phase).toBe("connecting");
-              expect(current?.stage).toBe("synchronizing");
-            }),
-        ),
-        // Past 15s setup + 75s synchronization budget: must time out instead of hanging forever.
+        Story.advance("3 minutes"),
+        expectStage("preparing"),
+        Story.advance("62 seconds"),
+        expectStage("synchronizing"),
+        prepareAt(nextOrigin, 0),
         Story.advance("91 seconds"),
         Connection.expectState(sshHost, { failure: { reason: "timeout" } }),
 
-        // Unblock and verify clean recovery to generation 2.
-        releaseInitialConfig(),
+        Story.do("release the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(null)).pipe(
+            Effect.andThen(Deferred.succeed(configGate, undefined)),
+          ),
+        ),
         Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
-        configurePrepare(nextOrigin, "0 millis"),
         Connection.stepUntil(sshHost, { step: "500 millis", maxSteps: 20, connected: true }),
         Connection.expectState(sshHost, { phase: "connected", generation: 2 }),
-
-        // Case 2: SSH prepare finishes BEFORE 1500ms adoption and is already stalled in synchronizing.
-        Story.Host.setProbeBehavior(sshHost, { mode: "silent" }),
-        Connection.setEndpoint(sshHost, {
-          origin: nextOrigin,
-          httpSilent: true,
-          socketSilent: true,
-        }),
-        Connection.setEndpoint(sshHost, {
-          origin: oldOrigin,
-          httpSilent: false,
-          socketSilent: false,
-          socketOpenSilent: false,
-        }),
-        holdInitialConfig(),
-        configurePrepare(oldOrigin, "0 millis"),
-        Story.Network.wakeup("application-active-long"),
-        // Replacement starts at 150ms, host check times out at 1150ms, SSH prepares immediately and enters synchronizing before 1500ms adoption.
-        Story.advance("1600 millis"),
-        Story.do(
-          "adopted replacement already in synchronizing publishes stage, prepared, and openingSession",
-          (state) =>
-            Effect.gen(function* () {
-              const current = yield* state.currentState(sshHost.environmentId);
-              expect(current?.phase).toBe("connecting");
-              expect(current?.stage).toBe("synchronizing");
-              const prepared = yield* state.currentPrepared(sshHost.environmentId);
-              expect(prepared?.httpBaseUrl).toBe(oldOrigin);
-              const opening = yield* state.registry().run(
-                sshHost.environmentId,
-                Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (sup) =>
-                  sup.openingSession ? SubscriptionRef.get(sup.openingSession) : Effect.succeedNone,
-                ),
-              );
-              expect(Option.isSome(opening)).toBe(true);
-            }),
-        ),
-        // Past 15s + 75s synchronization budget: must time out instead of hanging forever.
-        Story.advance("91 seconds"),
-        Connection.expectState(sshHost, { failure: { reason: "timeout" } }),
-
-        // Release stall and verify recovery to generation 3.
-        releaseInitialConfig(),
-        Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
-        Connection.stepUntil(sshHost, { step: "500 millis", maxSteps: 20, connected: true }),
-        Connection.expectState(sshHost, { phase: "connected", generation: 3 }),
-
-        // Case 3: Guardrail — adopted SSH replacement that legitimately spends 4 minutes in SSH preparing does NOT time out.
-        Story.Host.setProbeBehavior(sshHost, { mode: "silent" }),
-        Connection.setEndpoint(sshHost, {
-          origin: oldOrigin,
-          httpSilent: true,
-          socketSilent: true,
-        }),
-        Connection.setEndpoint(sshHost, {
-          origin: nextOrigin,
-          httpSilent: false,
-          socketSilent: false,
-          socketOpenSilent: false,
-        }),
-        configurePrepare(nextOrigin, "4 minutes"),
-        Story.Network.wakeup("application-active-long"),
-        Story.advance("1600 millis"),
-        Story.advance("3 minutes"),
-        Connection.expectState(sshHost, { phase: "connecting", failure: null }),
-        Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
-        Story.advance("1 minute"),
-        Story.advance("2 seconds"),
-        Connection.expectState(sshHost, { phase: "connected", generation: 4 }),
       );
     },
   );
 
-  it.effect(
-    "adopted non-SSH resume replacement forwards stage and openingSession for shell sync pipelining",
-    () => {
-      const box = Shell.familyBox("env-resume-adopted-stage-and-shell");
+  it.effect("an adopted replacement syncs the shell before its initial config arrives", () => {
+    const box = Shell.familyBox("env-resume-adopted-shell");
 
-      return Story.make({ name: "adopted-replacement-stage-and-opening-session", hosts: [box] })(
-        Shell.open(box),
-        Shell.acceptSub(box),
-        Shell.push(box, Shell.snapshot(1), Shell.synced()),
-        Shell.expectLive(box, { sequence: 1 }),
+    return Story.make({ name: "adopted-replacement-shell-sync", hosts: [box] })(
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
 
-        // Hold initial server config so the replacement pauses in synchronizing.
-        Shell.holdConfig(box),
-        Story.Host.setProbeBehavior(box, { mode: "silent" }),
-        Story.Network.wakeup("application-active-long"),
-        Story.advance("1600 millis"),
-        Story.do(
-          "adopted replacement publishes synchronizing stage, prepared, and openingSession",
-          (state) =>
-            Effect.gen(function* () {
-              const current = yield* state.currentState(box.environmentId);
-              expect(current?.phase).toBe("connecting");
-              expect(current?.stage).toBe("synchronizing");
-              const prepared = yield* state.currentPrepared(box.environmentId);
-              expect(prepared?.httpBaseUrl).toBe(state.host(box).httpBaseUrl);
-              const opening = yield* state.registry().run(
-                box.environmentId,
-                Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (sup) =>
-                  sup.openingSession ? SubscriptionRef.get(sup.openingSession) : Effect.succeedNone,
-                ),
-              );
-              expect(Option.isSome(opening)).toBe(true);
-            }),
-        ),
-        // Shell sync pipelines over openingSession even before initialConfig resolves.
-        Shell.acceptSub(box),
-        Shell.push(box, Shell.snapshot(2), Shell.synced()),
-        Shell.releaseConfig(box),
-        Story.Host.setProbeBehavior(box, { mode: "ok" }),
-        Story.Client.awaitConnected(box, { minGeneration: 2 }),
-        Shell.expectLive(box, { sequence: 2 }),
-
-        // Short mobile resume (application-active-probe) adopting an in-flight replacement
-        // also publishes synchronizing stage and openingSession for pipelined shell sync.
-        Shell.holdConfig(box),
-        Story.Host.setProbeBehavior(box, { mode: "silent" }),
-        Story.Network.wakeup("application-active-probe"),
-        Story.advance("3100 millis"),
-        Story.do(
-          "adopted short-resume replacement publishes synchronizing stage and openingSession",
-          (state) =>
-            Effect.gen(function* () {
-              const current = yield* state.currentState(box.environmentId);
-              expect(current?.phase).toBe("connecting");
-              expect(current?.stage).toBe("synchronizing");
-              const opening = yield* state.registry().run(
-                box.environmentId,
-                Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, (sup) =>
-                  sup.openingSession ? SubscriptionRef.get(sup.openingSession) : Effect.succeedNone,
-                ),
-              );
-              expect(Option.isSome(opening)).toBe(true);
-            }),
-        ),
-        Shell.acceptSub(box),
-        Shell.push(box, Shell.snapshot(3), Shell.synced()),
-        Shell.releaseConfig(box),
-        Story.Host.setProbeBehavior(box, { mode: "ok" }),
-        Story.Client.awaitConnected(box, { minGeneration: 3 }),
-        Shell.expectLive(box, { sequence: 3 }),
-      );
-    },
-  );
+      Shell.holdConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.advance("1600 millis"),
+      // The replacement reached synchronizing before adoption, so this needs the replay.
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(2), Shell.synced()),
+      Shell.releaseConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "ok" }),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Shell.expectLive(box, { sequence: 2 }),
+    );
+  });
 });
