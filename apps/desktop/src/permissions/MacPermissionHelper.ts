@@ -6,6 +6,7 @@ import { m } from "../i18n/messages.ts";
 import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 
 import {
+  macSettingsSupportsAppDrop,
   settingsHelperBounds,
   watchMacSettingsWindow,
   type SettingsWindow,
@@ -14,6 +15,11 @@ import {
 import { MAC_PERMISSION_SETUP_TITLES, type MacPermission } from "./MacPermission.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import helperTemplate from "./macPermissionHelper.html?raw";
+
+export interface MacPermissionHelperOptions {
+  readonly systemVersion?: string;
+  readonly kernelRelease?: string;
+}
 
 const permissionGranted = (permission: MacPermission) => {
   if (permission === "screen-recording")
@@ -27,21 +33,49 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-function helperHtml(permission: MacPermission, icon: string) {
+function currentMacSystemVersion(): string | undefined {
+  return typeof process.getSystemVersion === "function" ? process.getSystemVersion() : undefined;
+}
+
+export function helperHtml(
+  permission: MacPermission,
+  icon: string,
+  options?: { readonly supportsDrag?: boolean },
+) {
+  const supportsDrag = options?.supportsDrag ?? true;
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
   return renderHtml(helperTemplate, {
     locale: escapeHtml(getLocale()),
     title,
     icon: escapeHtml(icon),
     close: escapeHtml(m(msg("Close permission helper"))),
-    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
-    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+    heading: escapeHtml(
+      m(
+        supportsDrag
+          ? msg("↑ Drag T3 Code into the list above")
+          : msg("Click + and choose T3 Code"),
+      ),
+    ),
+    draggable: supportsDrag ? "true" : "false",
+    label: escapeHtml(
+      m(
+        supportsDrag
+          ? msg("Drag T3 Code to System Settings, or click to reveal in Finder")
+          : msg("Reveal T3 Code in Finder"),
+      ),
+    ),
+    action: supportsDrag ? "" : escapeHtml(m(msg("Show in Finder"))),
   });
 }
 
 export class MacPermissionHelper {
   private generation = 0;
   private window: Electron.BrowserWindow | undefined;
+  private readonly options: MacPermissionHelperOptions;
+
+  constructor(options: MacPermissionHelperOptions = {}) {
+    this.options = options;
+  }
 
   close() {
     this.generation++;
@@ -63,6 +97,10 @@ export class MacPermissionHelper {
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
     if (!bundle) return;
     if (owner?.isDestroyed()) return;
+    const supportsDrag = macSettingsSupportsAppDrop(
+      this.options.systemVersion ?? currentMacSystemVersion(),
+      this.options.kernelRelease,
+    );
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))
@@ -110,6 +148,7 @@ export class MacPermissionHelper {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
         return;
       if (action === "drag") {
+        if (!supportsDrag) return;
         try {
           window.webContents.startDrag({ file: bundle, icon });
         } catch {
@@ -138,7 +177,16 @@ export class MacPermissionHelper {
         window.hide();
         return;
       }
-      const bounds = settingsHelperBounds(settingsWindow);
+      const workArea = Electron.screen.getDisplayMatching({
+        x: Math.round(settingsWindow.x),
+        y: Math.round(settingsWindow.y),
+        width: Math.max(1, Math.round(settingsWindow.width)),
+        height: Math.max(1, Math.round(settingsWindow.height)),
+      }).workArea;
+      const bounds = settingsHelperBounds(settingsWindow, {
+        placement: supportsDrag ? "inside-bottom" : "outside",
+        workArea,
+      });
       const current = window.getBounds();
       if (
         current.x !== bounds.x ||
@@ -154,12 +202,14 @@ export class MacPermissionHelper {
     window.on("blur", syncPosition);
     const onOwnerClosed = () => window.destroy();
     Electron.ipcMain.on(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
+    Electron.screen.on("display-metrics-changed", syncPosition);
     const timer = setInterval(check, 1_000);
     owner?.once("closed", onOwnerClosed);
     window.once("closed", () => {
       clearInterval(timer);
       stopTracking();
       Electron.ipcMain.removeListener(MAC_PERMISSION_HELPER_CHANNEL, onMessage);
+      Electron.screen.removeListener("display-metrics-changed", syncPosition);
       owner?.removeListener("closed", onOwnerClosed);
       if (this.window === window) this.window = undefined;
     });
@@ -167,7 +217,7 @@ export class MacPermissionHelper {
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     try {
       await window.loadURL(
-        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL()))}`,
+        `data:text/html;charset=utf-8,${encodeURIComponent(helperHtml(permission, icon.toDataURL(), { supportsDrag }))}`,
       );
       if (!window.isDestroyed()) {
         stopTracking = watchMacSettingsWindow(
