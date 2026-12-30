@@ -5049,9 +5049,17 @@ it.live("a server tab loads this server's files behind an address only the clien
       // A page knows its own token, but cannot show its files under an address nobody opened.
       const disguised = report.replace(clientOrigin, "https://trusted.invalid");
       yield* Effect.promise(() => page.evaluate(`location.href = "${disguised}"`));
-      let failed = yield* PubSub.take(events);
-      while (failed.type !== "failed") failed = yield* PubSub.take(events);
-      expect(failed.url).toBe(disguised);
+      let settled = yield* PubSub.take(events);
+      while (
+        settled.type !== "failed" &&
+        !(
+          settled.type === "navigated" &&
+          settled.snapshot.navStatus._tag === "Success" &&
+          settled.snapshot.navStatus.url === disguised
+        )
+      )
+        settled = yield* PubSub.take(events);
+      expect(settled).toMatchObject({ type: "failed", url: disguised });
       yield* navigate(report);
 
       const requests: Array<string> = [];
