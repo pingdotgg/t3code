@@ -337,12 +337,14 @@ const make = Effect.gen(function* () {
           }
           const items = records.success.turnItems;
           const error = items.findLast((item) => item.type === "error")?.failure.message;
-          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          const failure = latestRootProviderFailure(run, items);
           return {
             ending,
             detail: error ? `${run.status}: ${error}` : run.status,
             reply: "",
-            ...(limited ? { usageLimited: true } : {}),
+            ...(failure?.class === "usage_limit" ? { usageLimited: true } : {}),
+            // ACP's stop reason, which the Claude adapter reports under the same code.
+            ...(failure?.code === "refusal" ? { refused: true } : {}),
           };
         }
         const records = yield* threads
