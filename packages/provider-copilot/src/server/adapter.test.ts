@@ -573,53 +573,28 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect.each(["stop", "rollback"] as const)(
-      "clears background shells from pending background work on %s",
-      (action) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
-            const { turn } = yield* thread.turn("Run the tests");
-            yield* harness.awaitEventOf(
-              "provider_thread.updated",
-              ({ providerThread }) =>
-                providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
-            );
-            assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
-
-            if (action === "stop") {
-              copilot.session.canCancelTask = false;
-              yield* turn.interrupt({ requestRuntimeRestart: true });
-              assert.isTrue(
-                yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false),
-              );
-              yield* Effect.flip(thread.rollback());
-              copilot.session.canCancelTask = true;
-              yield* turn.interrupt({ requestRuntimeRestart: true });
-            } else {
-              copilot.session.canCancelTask = false;
-              copilot.session.tasks = [];
-              const rewound = yield* thread.rollback();
-              assert.deepEqual(rewound.providerThread.pendingBackgroundTasks, []);
-            }
-
-            const cleared = yield* harness.awaitEventOf(
-              "provider_thread.updated",
-              ({ providerThread, sessionScoped }) =>
-                sessionScoped === true &&
-                (providerThread.pendingBackgroundTasks ?? []).length === 0,
-            );
-            assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
-            assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
-            assert.isFalse(
-              yield* (
-                harness.session.hasPendingBackgroundWorkForThread?.(
-                  thread.currentProviderThread(),
-                ) ?? Effect.succeed(true)
-              ),
-            );
-          }),
-        ),
+    it.effect("Stop clears a background command that Copilot ends without reporting it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          const { turn } = yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const beforeStop = harness.events().length;
+          copilot.session.tasks = [];
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) =>
+              harness.events().slice(beforeStop).includes(event) &&
+              event.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.include(copilot.session.calls, "cancelTask:tests");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
     );
 
     it.effect.each([
@@ -801,6 +776,31 @@ describe("CopilotAdapter", () => {
           session.tasks = [];
           yield* thread.rollback();
           assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect("rewinds only once every background command has ended, then clears them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const { session } = copilot;
+          session.canCancelTask = false;
+          // Copilot has not announced this one, so the thread does not show it yet.
+          session.tasks = [{ id: "unseen", type: "shell", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          const { providerThread } = yield* thread.rollback();
+          assert.isEmpty(session.history);
+          assert.deepEqual(providerThread.pendingBackgroundTasks, []);
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );

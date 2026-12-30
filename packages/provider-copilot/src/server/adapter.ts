@@ -2867,65 +2867,62 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               Effect.ignore({ log: true }),
             );
 
-      const runningAfterCancel = Effect.fn("CopilotAdapter.runningAfterCancel")(function* (
-        state: ThreadState,
-        ids: ReadonlyArray<string>,
-      ) {
-        const { session } = state;
-        if (session === null || ids.length === 0) return [];
-        const unconfirmed = yield* Effect.filter(
-          ids,
-          (id) => stopTask(state, id).pipe(Effect.isFailure),
-          { concurrency: "unbounded" },
-        );
-        if (unconfirmed.length === 0) return [];
-        // Work that ended by itself cannot be cancelled either.
-        const tasks = yield* copilotCall("tasks.list", () => session.tasks()).pipe(
-          Effect.timeout(INTERRUPT_TIMEOUT_MS),
-        );
-        return unconfirmed.filter((id) =>
-          tasks.some((task) => task.id === id && task.status === "running"),
-        );
-      });
+      /** Copilot does not always report a cancelled shell, so its task list is read again. */
+      const cancelShells = (state: ThreadState) =>
+        state.shells.size === 0
+          ? Effect.void
+          : Effect.forEach(
+              [...state.shells.keys()],
+              (id) => stopTask(state, id).pipe(Effect.ignore({ log: true })),
+              { concurrency: "unbounded", discard: true },
+            ).pipe(
+              Effect.andThen(Effect.suspend(() => readTasks(state))),
+              Effect.forkIn(scope),
+              Effect.asVoid,
+            );
 
-      const stopBackgroundWork = Effect.fnUntraced(function* (
-        state: ThreadState,
-        shellsConfirmed = false,
-      ) {
-        if (!shellsConfirmed) yield* endShells(state);
+      const stopBackgroundWork = Effect.fnUntraced(function* (state: ThreadState) {
+        yield* endShells(state);
         yield* settleAgents(state, "interrupted");
-        const shells = [...state.shells.keys()];
-        if (shells.length > 0) {
-          const stillRunning = shellsConfirmed
-            ? new Set<string>()
-            : new Set(
-                yield* runningAfterCancel(state, shells).pipe(Effect.orElseSucceed(() => shells)),
-              );
-          const stopped = shells.filter((id) => !stillRunning.has(id));
-          for (const shell of stopped) {
-            yield* projection.settleBackgroundCommand(shell, { interrupted: true });
-            state.shells.delete(shell);
-          }
-          if (stopped.length > 0) {
-            state.taskRevision += 1;
-            yield* publishThread(state);
-          }
-        }
+        yield* interruptCommands(state);
+        yield* cancelShells(state);
         yield* dropWake(state);
       });
 
       /** Files are restored once this returns, so nothing may still be writing to them. */
       const confirmBackgroundWorkStopped = Effect.fnUntraced(function* (state: ThreadState) {
-        if (state.session === null) return;
+        const { session } = state;
+        if (session === null) return;
         yield* endShells(state);
-        const ids = [...state.agents.keys(), ...state.shells.keys()];
-        if (ids.length === 0) return;
-        const stillRunning = yield* runningAfterCancel(state, ids);
-        if (stillRunning.length > 0) {
+        const readRunning = copilotCall("tasks.list", () => session.tasks()).pipe(
+          Effect.timeout(INTERRUPT_TIMEOUT_MS),
+          Effect.map((tasks) =>
+            tasks.flatMap(({ id, status }) => (status === "running" ? id : [])),
+          ),
+        );
+        // A shell can run before the first task list that names it has been handled.
+        const running = yield* readRunning;
+        const unconfirmed = yield* Effect.filter(
+          running,
+          (id) => stopTask(state, id).pipe(Effect.isFailure),
+          { concurrency: "unbounded" },
+        );
+        // Work that ended by itself cannot be cancelled either.
+        if (unconfirmed.length > 0 && (yield* readRunning).some((id) => unconfirmed.includes(id))) {
           return yield* protocolError(
             "GitHub Copilot did not stop its background work, so nothing was rewound. Try again.",
           );
         }
+        yield* Effect.forEach(
+          new Set([...state.shells.keys(), ...running]),
+          (id) => projection.settleBackgroundCommand(id, { interrupted: true }),
+          { discard: true },
+        );
+        // A list requested before the shells ended must not bring them back.
+        state.taskRevision += 1;
+        if (state.shells.size === 0) return;
+        state.shells.clear();
+        yield* publishThread(state);
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -3098,23 +3095,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               Effect.gen(function* () {
                 const state = stateFor(interrupt.providerThread);
                 if (state === undefined) return undefined;
-                const { turn, session } = state;
-                const activeTurn =
-                  session !== null && turn?.providerTurnId === interrupt.providerTurnId
-                    ? { turn, session }
-                    : undefined;
-                if (activeTurn !== undefined) {
-                  activeTurn.turn.interrupted = true;
-                  activeTurn.turn.preserveBackgroundAgents = !stopsAll;
-                  yield* cancelTurnRequests(activeTurn.turn);
-                  // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
-                  if (activeTurn.turn.prompted) {
-                    yield* interruptAnswer(activeTurn.session, activeTurn.turn);
-                  }
-                }
                 // A user Stop ends what the agent left running too; a steer leaves it alone.
                 if (stopsAll) yield* stopBackgroundWork(state);
-                return activeTurn?.turn;
+                const { turn, session } = state;
+                if (turn?.providerTurnId !== interrupt.providerTurnId || session === null) {
+                  return undefined;
+                }
+                turn.interrupted = true;
+                turn.preserveBackgroundAgents = !stopsAll;
+                yield* cancelTurnRequests(turn);
+                // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
+                if (turn.prompted) yield* interruptAnswer(session, turn);
+                return turn;
               }),
             );
             if (active === undefined) {
@@ -3316,7 +3308,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 }
                 // Work the discarded turns left running must not wake the rewound thread.
                 yield* confirmBackgroundWorkStopped(state);
-                yield* stopBackgroundWork(state, true);
+                yield* stopBackgroundWork(state);
                 state.context = undefined;
                 if (state.created) {
                   const session = yield* load(state, input.modelSelection, state.policy);
