@@ -241,13 +241,12 @@ interface ActiveTurn {
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: (TurnTerminal & { readonly marker?: ExecutionMarker }) | undefined;
   awaitingStart: boolean;
-  /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
+  /** Prefixes tool IDs, which some models repeat in other turns, threads and subagents. */
   readonly scope: string;
   usedSubagents: boolean;
 }
 
 interface SubagentCall {
-  readonly toolId: string;
   readonly nativeId: string;
   readonly state: ThreadState;
   readonly turn: ActiveTurn;
@@ -2799,7 +2798,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       call.status = status;
       call.completedAt = yield* DateTime.now;
       if (result !== undefined) call.result = result;
-      call.state.calls.delete(call.toolId);
+      call.state.calls.delete(call.nativeId);
       const child = call.child;
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
@@ -2853,7 +2852,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           runtimePolicy: subagent.call.turn.input.runtimePolicy,
         },
         providerTurn,
-        { scope: `${child.sessionId}:`, awaitingStart: false },
+        { scope: `${nativeTurnId}:tool:`, awaitingStart: false },
       );
       turn.before = subagent.queued;
       subagent.queued = undefined;
@@ -3678,7 +3677,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const nativeId = `${turn.scope}${toolId}`;
       const call: SubagentCall = {
-        toolId,
         nativeId,
         state,
         turn,
@@ -3698,7 +3696,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         completedAt: null,
       };
       turn.usedSubagents = true;
-      state.calls.set(toolId, call);
+      state.calls.set(nativeId, call);
       yield* emitSubagent(call);
     });
 
@@ -3738,7 +3736,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
         case "session.tool.called": {
-          const call = state.calls.get(event.data.id);
+          const call = state.calls.get(`${turn.scope}${event.data.id}`);
           if (call !== undefined) {
             const { input } = event.data;
             call.prompt = stringField(input, "prompt") ?? call.prompt;
@@ -3766,13 +3764,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             else if (started) tool.canBackground = true;
             if (started) yield* backgroundForSteers(state, turn);
           }
-          const call = state.calls.get(event.data.id);
+          const call = state.calls.get(`${turn.scope}${event.data.id}`);
           const childId = stringField(event.data.metadata, "sessionID");
           if (call !== undefined && childId !== undefined) yield* attachChild(call, childId);
           return;
         }
         case "session.tool.success": {
-          const call = state.calls.get(event.data.id);
+          const call = state.calls.get(`${turn.scope}${event.data.id}`);
           if (call !== undefined) {
             const childId = stringField(event.data.metadata, "sessionID");
             if (childId !== undefined) yield* attachChild(call, childId);
@@ -3855,7 +3853,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         case "session.tool.failed": {
           const aborted = event.data.error.type === "aborted";
-          const call = state.calls.get(event.data.id);
+          const call = state.calls.get(`${turn.scope}${event.data.id}`);
           if (call !== undefined) {
             return yield* settleCall(
               call,
@@ -6193,7 +6191,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt,
         completedAt: null,
       };
-      const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      const turn = makeTurn(turnInput, providerTurn, {
+        scope: `${turnInput.attemptId}:`,
+        awaitingStart,
+      });
       if (!isContinuation(turnInput)) {
         turn.promptId = nativeId;
         turn.awaitingFirstMessage = true;
