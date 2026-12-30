@@ -1306,7 +1306,7 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message:
-            "This tool only moves threads to another machine; projectId needs that machine's environmentId. To change the project on this machine, tell the user to choose Move to project… from the thread's menu once your turn ends.",
+            "This tool only moves threads to another machine; projectId needs that machine's environmentId. To change the project on this machine, tell the user to choose Move to project… from the thread's menu once your turn ends. Side chats and subagents cannot change projects.",
         });
       }
       const threadId = scope.thread.threadId;
