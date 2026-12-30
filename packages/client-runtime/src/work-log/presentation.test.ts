@@ -93,6 +93,14 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(start + "Intro\n**Example**\n```\n**Next**\nMore")).toBe("Example");
   });
 
+  it("extends a long unfinished sentence and drops it when an earlier line is rewritten", () => {
+    const lines = "still working\n".repeat(700);
+    const text = "still working ".repeat(700);
+    expect(liveThoughtLine(lines + "on it")).toBe(text + "on it");
+    expect(liveThoughtLine(lines + "on it\n- now. Later")).toBe(text + "on it now.");
+    expect(liveThoughtLine("Now " + lines + "on it")).toBe("Now " + text + "on it");
+  });
+
   it.each([
     ["See [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) now.", "See Foo now."],
     ["See [Foo](https://example.com/a\\)b) now.", "See Foo now."],
