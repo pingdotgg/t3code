@@ -1284,6 +1284,17 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         "failed",
       );
       yield* fs.remove(link);
+      // A cloned repository stays behind, but never with work only this machine has.
+      const clone = path.join(folder, "wine");
+      yield* git(root, ["clone", "--quiet", checkout, clone]);
+      yield* git(clone, ["remote", "set-url", "origin", "https://me:token@example.com/wine.git"]);
+      yield* fs.writeFileString(path.join(clone, "fix.txt"), "unsaved");
+      const unsaved = yield* Effect.flip(
+        a.handoff.start({ threadId, environmentId: box.environmentId }),
+      );
+      expect(unsaved.message).toContain('"wine" has uncommitted changes');
+      yield* fs.remove(path.join(clone, "fix.txt"));
+      const commit = (yield* git(clone, ["rev-parse", "HEAD"])).trim();
       yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
       yield* fs.remove(folder, { recursive: true });
       yield* a.handoff.settle(threadId);
@@ -1299,6 +1310,10 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
       expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
+      expect(yield* fs.exists(path.join(cwd, "wine"))).toBe(false);
+      const told = there.messages.find((message) => message.text.includes("did not move"))?.text;
+      expect(told).toContain(`\`wine\`: https://example.com/wine.git at commit ${commit}`);
+      expect(told).toContain("`private.txt`");
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
       expect(there.runs).toHaveLength(1);
     }),

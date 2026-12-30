@@ -421,18 +421,21 @@ const make = Effect.gen(function* () {
   });
 
   /** A scratch folder that has become a Git checkout still moves with its history. */
+  const movesAsScratch = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    return (
+      thread.worktreePath !== null &&
+      (yield* managedFolders.isScratchProject(thread.projectId)) &&
+      !(yield* git.canPack(thread.worktreePath))
+    );
+  });
+
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
     thread: OrchestrationV2AppThread,
     requested: ProjectId | undefined,
   ) {
-    if (
-      thread.worktreePath !== null &&
-      (yield* managedFolders.isScratchProject(thread.projectId)) &&
-      !(yield* git.canPack(thread.worktreePath))
-    )
-      return undefined;
+    if (yield* movesAsScratch(thread)) return undefined;
     if (requested !== undefined) return requested;
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
@@ -865,9 +868,10 @@ const make = Effect.gen(function* () {
           });
         }
         const archive = yield* HandoffScratch.pack(
+          tempDir,
           project.workspaceRoot,
           thread.worktreePath,
-          tempDir,
+          git.inspectNested,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -955,11 +959,22 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
-      const messagesToMove = yield* conversation(
-        threadId,
-        handoff,
-        subagentReports(subagents, extras),
-      );
+      // Clients hide the continuation prompt, so what stayed here is told in the conversation.
+      const leftBehind =
+        scratch === undefined
+          ? null
+          : yield* HandoffScratch.leftBehind(
+              project?.workspaceRoot ?? "",
+              thread.worktreePath,
+              git.inspectNested,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+      const messagesToMove = yield* conversation(threadId, handoff, [
+        ...(leftBehind === null ? [] : [leftBehind]),
+        ...subagentReports(subagents, extras),
+      ]);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -1408,6 +1423,23 @@ const make = Effect.gen(function* () {
           reason: "refused",
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
+      }
+      // Refuse now what the move would refuse once the user accepts, while the agent can fix it.
+      if (yield* movesAsScratch(thread)) {
+        const project = yield* projects.getById(thread.projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (project !== undefined) {
+          yield* HandoffScratch.check(
+            project.workspaceRoot,
+            thread.worktreePath,
+            git.inspectNested,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+        }
       }
       const suggested =
         input.environmentId === undefined

@@ -77,6 +77,15 @@ export interface HandoffExtra {
   readonly left?: string;
 }
 
+/** A repository inside a No project folder, which a move leaves behind. */
+export interface NestedRepository {
+  /** Without credentials: the moved conversation shows it. */
+  readonly remoteUrl: string | null;
+  readonly commit: string | null;
+  /** Why a fresh clone would lack some of its work, or null when nothing would be missing. */
+  readonly unsaved: string | null;
+}
+
 /** Branches a move makes there for work that came from a subagent's own checkout. */
 export const MOVED_BRANCH_PREFIX = "t3code/moved/";
 
@@ -165,6 +174,7 @@ export class HandoffGit extends Context.Service<
   {
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
+    readonly inspectNested: (cwd: string) => Effect.Effect<NestedRepository>;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -332,6 +342,18 @@ const resolveRelativeSubmoduleUrl = (
   }
   const resolvedBase = repoRoot !== undefined ? pathService.resolve(repoRoot, baseUrl) : baseUrl;
   return pathService.resolve(resolvedBase, rawUrl);
+};
+
+const withoutCredentials = (remoteUrl: string): string => {
+  try {
+    const url = new URL(remoteUrl);
+    if (url.protocol !== "ssh:") url.username = "";
+    url.password = "";
+    url.search = "";
+    return url.toString();
+  } catch {
+    return remoteUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
+  }
 };
 
 const gitSubcommand = (args: ReadonlyArray<string>): string => {
@@ -1679,6 +1701,72 @@ const make = Effect.gen(function* () {
     return remote?.url ?? null;
   });
 
+  const inspectNested: HandoffGit["Service"]["inspectNested"] = Effect.fn(
+    "HandoffGit.inspectNested",
+  )(
+    function* (cwd: string) {
+      // With broken metadata Git would answer for a repository around this folder.
+      if ((yield* outPath(cwd, ["rev-parse", "--show-prefix"])) !== "") return null;
+      const commit = (yield* canPack(cwd)) ? yield* out(cwd, ["rev-parse", "HEAD"]) : null;
+      const remote = yield* readFirstRemote(cwd, [
+        "origin",
+        ...(yield* out(cwd, ["remote"])).split("\n").filter(Boolean),
+      ]);
+      const status = yield* git(
+        cwd,
+        [
+          "--no-optional-locks",
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "status.showStash=false",
+          "status",
+          "--porcelain=v2",
+          "--ignore-submodules=none",
+          "--untracked-files=normal",
+        ],
+        { outputMode: "truncate" },
+      );
+      // A shallow clone of a tag has no remote branch. Its boundary commits came from the remote.
+      const boundary = yield* fileSystem
+        .readFileString(
+          yield* outPath(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "shallow"]),
+        )
+        .pipe(Effect.orElseSucceed(() => ""));
+      // Older Git also negates what --stdin reads after --not, so --stdin comes first.
+      const unpushed = yield* git(
+        cwd,
+        [
+          "rev-list",
+          "-n",
+          "1",
+          "--stdin",
+          ...(commit === null ? [] : ["HEAD"]),
+          "--branches",
+          "--not",
+          "--remotes",
+        ],
+        { stdin: boundary.replace(/^(?=[0-9a-f])/gm, "^") },
+      );
+      return {
+        remoteUrl: remote === null ? null : withoutCredentials(remote.url),
+        commit,
+        unsaved:
+          status.stdout !== "" || status.stdoutTruncated
+            ? "has uncommitted changes"
+            : unpushed.stdout.trim() !== ""
+              ? "has commits that are not on a remote"
+              : (yield* ok(cwd, ["rev-parse", "--verify", "--quiet", "refs/stash"]))
+                ? "has stashed changes"
+                : null,
+      };
+    },
+    Effect.orElseSucceed(() => null),
+    Effect.map(
+      (found) => found ?? { remoteUrl: null, commit: null, unsaved: "cannot be read by Git" },
+    ),
+  );
+
   const resolveDestinationSubmoduleMode = Effect.fn("HandoffGit.resolveDestinationSubmoduleMode")(
     function* (repoRoot: string, savedSetting: WorktreeSubmodules | null | undefined) {
       const projectFile =
@@ -2489,7 +2577,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, inspectNested, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

@@ -5,9 +5,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as IgnoreFile from "effect/IgnoreFile";
 import * as Path from "effect/Path";
 import * as PathFilter from "effect/PathFilter";
+import type * as PlatformError from "effect/PlatformError";
 import * as Tar from "tar";
 
-import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
+import { type HandoffGit, MAX_HANDOFF_BUNDLE_BYTES, type NestedRepository } from "./HandoffGit.ts";
 
 const MAX_ENTRIES = 10_000;
 const tooLarge = new ThreadHandoffError({
@@ -28,8 +29,27 @@ const unsupported = new ThreadHandoffError({
   message: "A No project move cannot include links or special files.",
 });
 
-export const pack = Effect.fn("HandoffScratch.pack")(
-  function* (root: string, folder: string | null, outDir: string) {
+const unreadable = (cause: PlatformError.PlatformError) =>
+  Effect.fail(
+    new ThreadHandoffError({
+      reason: "failed",
+      message: "Could not read the No project folder.",
+      cause,
+    }),
+  );
+
+interface Skipped {
+  readonly path: string;
+  readonly repository?: NestedRepository;
+}
+
+/** What a move of the folder carries, and what it leaves behind. */
+const scan = Effect.fn("HandoffScratch.scan")(
+  function* (
+    root: string,
+    folder: string | null,
+    inspectNested: HandoffGit["Service"]["inspectNested"],
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     // Never walk the shared scratch root, a replacement symlink, or an unrelated workspace.
@@ -46,6 +66,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
 
     // Include the root for an empty folder. Prefix each name so tar treats a leading @ literally.
     const paths = ["./"];
+    const skipped: Array<Skipped> = [];
     let bytes = 0;
     const pending = [{ dir: "", rules: PathFilter.empty }];
     while (pending.length) {
@@ -64,12 +85,23 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         const relative = dir ? `${dir}/${name}` : name;
         const directory = type === "Directory";
         if (
+          directory &&
+          name !== "node_modules" &&
+          (yield* fs.exists(path.join(folder, relative, ".git")))
+        ) {
+          const repository = yield* inspectNested(path.join(folder, relative));
+          skipped.push({ path: relative, repository });
+          continue;
+        }
+        if (
           PathFilter.excludes(ignored, relative, { directory }) ||
           name === "node_modules" ||
           name === ".env" ||
           name.startsWith(".env.")
-        )
+        ) {
+          skipped.push({ path: relative });
           continue;
+        }
         if (invalidName(name)) {
           return yield* new ThreadHandoffError({
             reason: "refused",
@@ -83,6 +115,72 @@ export const pack = Effect.fn("HandoffScratch.pack")(
         paths.push(`./${relative}`);
       }
     }
+    return { folder, paths, skipped };
+  },
+  Effect.catchTags({ PlatformError: unreadable }),
+);
+
+/** Fails with the reason when the folder cannot move, or would leave unsaved work behind. */
+export const check = Effect.fn("HandoffScratch.check")(function* (
+  ...args: Parameters<typeof scan>
+) {
+  const scanned = yield* scan(...args);
+  const unsaved = scanned.skipped.flatMap(({ path, repository }) =>
+    repository?.unsaved ? [`"${path}" ${repository.unsaved}`] : [],
+  );
+  if (unsaved.length > 0) {
+    return yield* new ThreadHandoffError({
+      reason: "refused",
+      message: `Git repositories inside a No project folder do not move, and work in them would stay behind: ${listed(unsaved, 5).join(", ")}. Commit and push it, or delete the repository if nobody needs it, then move again.`,
+    });
+  }
+  return scanned;
+});
+
+const listed = (items: ReadonlyArray<string>, limit: number) =>
+  items.length > limit ? [...items.slice(0, limit), `and ${items.length - limit} more`] : items;
+
+/** Tells the person and the agent there what stayed here, or null when everything moved. */
+export const leftBehind = (...args: Parameters<typeof scan>) =>
+  scan(...args).pipe(
+    Effect.map(({ folder, skipped }) => {
+      if (skipped.length === 0) return null;
+      const name = (path: string) => `- \`${path.replace(/[\x00-\x1f\x7f`]/g, "?")}\``;
+      const repositories = skipped.flatMap(({ path, repository }) =>
+        repository === undefined
+          ? []
+          : [
+              `${name(path)}: ${repository.remoteUrl ?? "no remote"}${repository.commit === null ? "" : ` at commit ${repository.commit}`}`,
+            ],
+      );
+      const files = skipped.flatMap(({ path, repository }) =>
+        repository === undefined ? [name(path)] : [],
+      );
+      return [
+        `Some of this thread's folder did not move. It is still on the source machine in \`${folder}\`.`,
+        ...(repositories.length === 0
+          ? []
+          : [
+              "Git repositories, with any files they ignore. Clone them again if they are needed:",
+              listed(repositories, 100).join("\n"),
+            ]),
+        ...(files.length === 0
+          ? []
+          : ["Ignored files, `.env` files and `node_modules`:", listed(files, 100).join("\n")]),
+      ].join("\n\n");
+    }),
+    // A retry can outlive the folder. Never let the list go missing without a word.
+    Effect.orElseSucceed(
+      () =>
+        "Git repositories, ignored files, `.env` files and `node_modules` in this thread's folder did not move. The folder could not be read again to list them.",
+    ),
+  );
+
+export const pack = Effect.fn("HandoffScratch.pack")(
+  function* (outDir: string, ...args: Parameters<typeof scan>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { folder, paths } = yield* check(...args);
     const bundlePath = path.join(outDir, "scratch.tar");
     let refused = false;
     yield* Effect.tryPromise({
@@ -117,16 +215,7 @@ export const pack = Effect.fn("HandoffScratch.pack")(
     if (bundleBytes > MAX_HANDOFF_BUNDLE_BYTES) return yield* tooLarge;
     return { bundlePath, bundleBytes };
   },
-  Effect.catchTags({
-    PlatformError: (cause) =>
-      Effect.fail(
-        new ThreadHandoffError({
-          reason: "failed",
-          message: "Could not read the No project folder.",
-          cause,
-        }),
-      ),
-  }),
+  Effect.catchTags({ PlatformError: unreadable }),
 );
 
 export const unpack = Effect.fn("HandoffScratch.unpack")(function* (file: string, cwd: string) {
