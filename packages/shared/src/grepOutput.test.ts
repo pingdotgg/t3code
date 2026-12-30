@@ -32,6 +32,9 @@ describe("parseGrepOutput", () => {
   });
 
   it("reads ripgrep's inline and heading forms", () => {
+    expect(parseGrepOutput(" release notes.md:2:needle\n", ".")).toEqual([
+      { fileName: " release notes.md", line: 2, preview: "needle" },
+    ]);
     expect(parseGrepOutput("a:0:b.txt:3:needle\n", ".")).toEqual([
       { fileName: "a:0:b.txt", line: 3, preview: "needle" },
     ]);

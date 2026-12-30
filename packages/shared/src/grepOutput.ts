@@ -19,8 +19,8 @@ const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
 const NUMBERED_LINE = /^\s*(?:(?:Line |L)(\d+): ?|(\d+):)(.*)$/;
 const CONTEXT_LINE = /^\s*\d+-/;
-const PATH_LINE_TEXT = /^(\S.*?):(\d+):(.*)$/;
-const PATH_POSITIVE_LINE_TEXT = /^(\S.*?):(0*[1-9]\d*):(.*)$/;
+const PATH_LINE_TEXT = /^(\s*\S.*?):(\d+):(.*)$/;
+const PATH_POSITIVE_LINE_TEXT = /^(\s*\S.*?):(0*[1-9]\d*):(.*)$/;
 const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
