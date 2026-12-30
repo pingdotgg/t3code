@@ -910,12 +910,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
-      yield* setLease(
-        openingSession,
-        progress.stage === "synchronizing"
-          ? Option.fromUndefinedOr(progress.session)
-          : Option.none(),
-      );
+      yield* setLease(openingSession, Option.fromUndefinedOr(progress.session));
     } else {
       yield* setLease(openingSession, Option.none());
     }
