@@ -180,8 +180,18 @@ function hasCurrentProviderWorkspaceSnapshot(
 // The agent reloads skills on these, but the composer's per-cwd skill list is cached separately.
 const SKILL_RELOAD_COMMANDS = new Set(["/reload-skills", "/reload-plugins"]);
 
-export function isSkillReloadCommand(prompt: string): boolean {
-  return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
+/** The provider refresh a sent message calls for, or null when it does not reload skills. */
+export function skillReloadRefresh(sent: {
+  readonly prompt: string;
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId | null | undefined;
+  readonly cwd: string | null | undefined;
+}) {
+  const { environmentId, instanceId, cwd } = sent;
+  if (!instanceId || !cwd || !SKILL_RELOAD_COMMANDS.has(sent.prompt.trim().toLowerCase())) {
+    return null;
+  }
+  return { environmentId, input: { instanceId, cwd, fresh: true } };
 }
 
 export function resolveProviderSkillsForCwd(
