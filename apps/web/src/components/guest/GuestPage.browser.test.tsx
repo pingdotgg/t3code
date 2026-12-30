@@ -240,6 +240,27 @@ describe("GuestPage", () => {
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
   });
 
+  it("asks for the phone copy of a visual on a phone-width page only", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    for (const [width, phone] of [
+      [360, true],
+      [900, false],
+    ] as const) {
+      const container = document.createElement("div");
+      container.style.cssText = `height: 900px; width: ${width}px; display: flex; flex-direction: column;`;
+      await using screen = await render(<GuestPage />, { container });
+      const frame = screen.getByTitle("Chart");
+      await expect.element(frame).toBeInTheDocument();
+      expect(frame.element().getAttribute("src")?.includes("&t3-phone#")).toBe(phone);
+    }
+  });
+
   it("sends attached files with the message, as form data", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using fetchSpy = vi

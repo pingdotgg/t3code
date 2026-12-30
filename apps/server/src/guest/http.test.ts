@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_HISTORY_ROUTE,
+  GUEST_RENDER_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
   guestSessionCookieName,
@@ -26,6 +27,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -33,6 +35,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "../cloud/RelayClientLedger.ts";
 import * as ServerConfig from "../config.ts";
@@ -172,7 +175,7 @@ async function readFirstThreadSseEventJson(response: Response): Promise<string> 
   return assert.fail("Expected a thread SSE event.");
 }
 
-it.live("negotiates compact guest SSE snapshots and history pages on the wire", () =>
+it.live("negotiates compact guest snapshots, history pages and rendered pages on the wire", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:guest-compact");
@@ -391,6 +394,33 @@ it.live("negotiates compact guest SSE snapshots and history pages on the wire", 
       assert.isArray(rawHistory.ids);
       const decodedHistory = decodeHistoryPage(rawHistory);
       assert.isTrue(decodedHistory.items.some((row) => row.item.id === olderItemId));
+
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const attachmentId = createAttachmentId(threadId, ".html")!;
+      const copyPath = `${attachmentsDir}/${attachmentId}.phone.html`;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(`${attachmentsDir}/${attachmentId}.html`, "page");
+      yield* fs.writeFileString(copyPath, "copy");
+      yield* eventSink.write({
+        events: [
+          turnItem(TurnItemId.make("item:guest-render"), 27, {
+            type: "dynamic_tool",
+            toolName: "mcp__t3-code__html_render",
+            input: null,
+            output: { htmlRender: { attachmentId, title: "Report", height: 200 } },
+          }),
+        ],
+      });
+      const renderedPage = (query: string) =>
+        Effect.promise(async () => {
+          const url = `http://localhost${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&item=item:guest-render${query}`;
+          return (await handler(new Request(url, { headers: { cookie } }))).text();
+        });
+      assert.strictEqual(yield* renderedPage(""), "page");
+      assert.strictEqual(yield* renderedPage("&t3-phone"), "copy");
+      yield* fs.remove(copyPath);
+      assert.strictEqual(yield* renderedPage("&t3-phone"), "page");
     }),
   ).pipe(Effect.provide(makeLayerGuest())),
 );
