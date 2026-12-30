@@ -1,7 +1,8 @@
 # Tandem as a live session: orchestrator, bubbles and one control queue
 
-Status: design, phase 1 of the work. Nothing here is built. It starts from the code on `main` as of
-2026-12-29 and the problems Braden hit with real-time voice that day. Tandem's current shape is in
+Status: being built for The Hub 0.5.0, behind `tandemLiveSession` (default off). The shared types
+are `packages/contracts/src/tandemSession.ts` and `tandemCall.ts`. It starts from the code on `main`
+as of 2026-12-29 and the problems Braden hit with real-time voice that day. Tandem's current shape is in
 [19_desktop-control.md](19_desktop-control.md), [20_tandem-planner-actor.md](20_tandem-planner-actor.md),
 [21_tandem-realtime-voice.md](21_tandem-realtime-voice.md) and
 [22_tandem-task-ledger.md](22_tandem-task-ledger.md).
@@ -151,8 +152,8 @@ How the bubble follows a moving target stays a proposal (above).
 | Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                                             |
 
 **The pill (decided).** It stays as the controller and shows what Tandem is doing now in one or
-two words, with the hearing-you indicator and a clickable microphone button. Leaning: answers mostly
-leave it, though it may show one where that makes sense. Its sizing and flicker problems are to be
+two words, with the hearing-you indicator and a clickable microphone button. With several things
+running it shows the newest. Answers mostly leave it, though it may show one where that makes sense. Its sizing and flicker problems are to be
 solved with Braden (question 20).
 
 **Known what-ifs** (low priority for Braden; nothing added to handle them): a bubble lands beside
@@ -248,11 +249,14 @@ actions (question 9).
   (decided), so it moves with the action, and on pop it goes with the bubble.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
-orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes" counts, more clearly soon
-after the bubble appears, with the orchestrator judging context. **Leaning:** if the bubble's text changes
-just as he says yes, the version he said yes to is sent, then edited to add the change if it can be,
-or followed by a message with the added text if not, with no second yes. Details like this are left
-to the orchestrator in the moment.
+orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes"
+counts, more clearly soon after the bubble appears, with the orchestrator judging context.
+
+**Decided: a yes approves the version he saw.** If the bubble changed just as he said yes, the
+version he saw is sent, then the sent message is edited to add the change, or a follow-up is sent if
+it can't be edited, with no second yes. So the helper reports when each version is on screen, and the
+session matches that to when the yes was spoken. Details like this are left to the orchestrator in
+the moment.
 
 ## Listening: push-to-talk and stop (decided)
 
@@ -264,7 +268,8 @@ Decided by Braden:
   (Parakeet's final pass, 150 / 210 ms in the spike), and Tandem carries on with what it was told.
   The release is context the orchestrator can use, never a gate any step waits on.
 - **The Control key.** Push-to-talk: tap Control, then press and hold it for at least a second,
-  and keep holding to talk; a quick tap or a double tap never starts recording. Stop listening: a
+  and keep holding to talk; a quick tap or a double tap never starts recording. Words said during
+  that first second count (decided), so audio is kept from the start of the press. Stop listening: a
   double press of Control. Tandem tells them apart by whether it is already listening. (The
   Sentinel shortcut clash is ignored; Sentinel is being shut down.)
 - **Stop listening:** the double press of Control, the pill's microphone button, or a voice command.
@@ -275,8 +280,8 @@ Decided by Braden:
   sleeping, off is off."
   - **Sleeping:** Tandem stops processing everything else and listens only for the user getting its
     attention; the pill shows a word such as "sleeping" or "waiting" (not chosen). Waking is by intent
-    only, with no set wake word (decided). Leaning: something small on the cluster hears it rather
-    than the user's computer, since Tandem has to work on Windows too. **The
+    only, with no set wake word (decided). Something small on the cluster hears it rather than the
+    user's computer (decided), since Tandem has to work on Windows too. **The
     privacy trade-off:** while sleeping, audio still goes to the cluster, including anything else
     said near the microphone, though it does not reach the orchestrator.
   - **Off:** the microphone is off and nothing is heard until the user clicks the pill or
@@ -302,7 +307,7 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
 - **Ordinary Control shortcuts** (Control-C, Control-A, Control-click, Control-scroll zoom) press
   another key or button while Control is down; that ends the gesture before or after the one-second
   mark. A stray tap followed by a slow Control-C held past a second would open the microphone
-  briefly until the C arrives; what happens to anything heard in that moment is part of question 22.
+  briefly until the C arrives; what was heard in that moment counts like any other words.
 - **Double press versus tap-then-hold** both start with two Control presses; the listening state
   decides: while listening a double press stops, and from off it turns Tandem back on (decided; a
   double tap still never starts push-to-talk recording). A tap-then-hold while already listening
@@ -739,54 +744,17 @@ phone can watch and stop bubbles remotely.
 Session state is in memory, per server. Long bubbles move into the ledger, which is persisted; a
 restart loses the live board but not threads or tasks.
 
-```ts
-type TandemSessionState = {
-  path: "call" | "fallback" | "thread";
-  transcript: Array<{ text: string; at: number }>; // as shown
-  bubbles: Map<string, Bubble>;
-  queue: Array<QueueEntry>; // kind: "correction" | "approved" | "other"
-  lease?: { bubbleId: string; since: number };
-  lastSpoken?: string; // for the echo filter
-};
+The board, bubbles, actions, approvals and on-screen cards are in
+`packages/contracts/src/tandemSession.ts`, and the call's frames in `tandemCall.ts`, with a sample of
+every frame in `tandemCall.fixtures.json` for the Swift, Python and TruSphere ends to test against.
+What a maintainer would get wrong without knowing:
 
-type Bubble = {
-  id: string; // "b-<uuid>"
-  goal: string; // one line, orchestrator-written
-  threadId: ThreadId; // a thread with kind: "bubble", the record
-  state: "preparing" | "waiting" | "driving" | "landed" | "popped";
-  pending?: {
-    tool: string;
-    what: string;
-    to: string;
-    via?: "instruction" | "spoken-yes";
-  };
-  findings: Array<string>; // short notes, shared on merge
-  plan: Array<DesktopStepInput>; // next steps, described targets
-  taskId?: string; // ledger task, once it is a long job
-};
-
-type Answer = { actions: Array<Action>; slip?: Slip }; // session code starts bubbles from the slip
-type Slip = { action: string | null; target: string | null };
-
-type Action =
-  | { kind: "start"; goal: string }
-  | { kind: "add" | "steer"; bubbleId: string; text: string } // steer: cancel and restart
-  | { kind: "merge"; into: string; from: string }
-  | { kind: "pop"; bubbleId: string }
-  | {
-      kind: "approve";
-      bubbleId: string;
-      tool: string;
-      what: string;
-      to: string;
-    }
-  | { kind: "approved"; bubbleId: string; via: "instruction" | "spoken-yes" }
-  | { kind: "reply"; text: string; subjectChanged?: boolean }
-  | { kind: "ignore"; reason: "filler" | "echo" | "side-talk" | "tv" }
-  | { kind: "keep" };
-```
-
-The board, event and action contracts go in `packages/contracts` so every client can show the board.
+- **The transcript is never on the board.** Only the call, the helper and the session hold it.
+- **The rules travel with the client** (`hello.rules`), so the call and the fallback read the same
+  text. The orchestrator model is the call server's own setting, and nothing may depend on which.
+- **The cluster forgets a call when it drops.** The client sends the board and the last ~30 s again.
+- **Cards name what they are about, not where to draw.** The helper keeps a card beside its target
+  and reports what became of it; the session decides what the bubble does.
 
 ## External dependencies
 
@@ -898,7 +866,10 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Bubbles** are a `kind: "bubble"` thread. **Rollout:** Braden and a few others first.
 - **Bubble start:** as soon as there is an action and a target, no wait for words to settle.
 - **Guidance:** leave in-the-moment behaviour to the models instead of specifying it.
-- **Still open:** the orchestrator model (1).
+- **2026-12-29, for the build:** something small on the cluster listens while Tandem sleeps; words
+  said in the first second of push-to-talk count; a yes approves the version he saw; the pill shows
+  the newest of several things; answers mostly leave the pill.
+- **Still open:** the orchestrator model (1) and the pill's look (20).
 
 ## Open questions for Braden
 
@@ -941,8 +912,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     delegate, or the user asking to reopen it. Anything to add, and what counts as "long"?
 16. _Closed:_ whether new words conflict (`steer` versus `add`) is the Decision Engine's call.
 17. _Closed:_ a bubble starts as soon as there is an action and a target.
-18. _Closed:_ a late change to an approved message (leaning: edit it if possible, else send a
-    follow-up) is left to the orchestrator in the moment.
+18. _Closed:_ a yes approves the version he saw; a late change is an edit, or a follow-up if the
+    message can't be edited.
 19. **Any "yes" counts** (leaning): more clearly soon after the bubble appears, with the
     orchestrator judging context. Confirm?
 20. **The pill, to solve together** (no fixes designed yet): the icon is hard to make out; it
@@ -950,14 +921,13 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     width from its text on each layout: 108–220 pt listening, 120–320 otherwise, 429 composing);
     "thinking" flickers (`agentWorking` and `agentFinished` toggle it every turn); and it grows when
     the Stop button appears (the button exists only while working, and the height goes from 36 to
-    38 pt). Leaning: answers mostly leave the pill, though it may show one where it makes sense.
+    38 pt). Braden picks from mockups before a new look ships.
 21. **Following a moving target:** how (Accessibility element, window id plus offset, visual
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
-22. **The first second of push-to-talk:** leaning that words said during the first second count,
-    so audio is kept from the start of every second Control press. Confirm?
+22. _Closed:_ words said during the first second of push-to-talk count.
 23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
 24. _Closed:_ from off, click the pill or double-press Control.
 25. _Closed:_ "stop" means stop for a minute; the models work out the rest from context.
 26. _Later:_ how he sees the other running tasks, and what the pill shows when the newest one
-    finishes (leaning: the newest in one or two words, such as "Checking Stripe").
+    finishes.

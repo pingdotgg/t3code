@@ -1,0 +1,109 @@
+{
+  "grants": [
+    {
+      "granted": true,
+      "callId": "call-1",
+      "endpoint": "wss://trusphere.example/api/v1/trucode/tandem-call/connect",
+      "token": "one-time",
+      "expiresAt": "2026-12-29T20:01:00.000Z"
+    },
+    { "granted": false, "reason": "busy" }
+  ],
+  "client": [
+    {
+      "type": "hello",
+      "protocol": 1,
+      "rules": "You are Tandem's orchestrator.",
+      "listening": "listening",
+      "bubbles": [
+        {
+          "id": "b-1",
+          "goal": "Reply to Sam about the invoice",
+          "state": "waiting",
+          "finding": "Sam asked for the March total",
+          "approval": {
+            "id": "a-1",
+            "bubbleId": "b-1",
+            "version": 2,
+            "action": "send",
+            "what": "The March total is $420.",
+            "to": "Sam Rivera (Slack DM)"
+          }
+        }
+      ],
+      "screen": "Slack, DM with Sam Rivera",
+      "recent": "see what Sam wants in Slack"
+    },
+    {
+      "type": "board",
+      "changed": [{ "id": "b-2", "goal": "Check Stripe payments", "state": "preparing" }],
+      "removed": ["b-1"]
+    },
+    { "type": "report", "bubbleId": "b-2", "text": "Two payments are incomplete" },
+    { "type": "screen", "summary": "Stripe, Payments" },
+    { "type": "listening", "state": "sleeping" },
+    { "type": "mic", "state": "closed", "pushToTalk": true },
+    { "type": "spoke", "text": "It's right here." }
+  ],
+  "server": [
+    {
+      "type": "ready",
+      "protocol": 1,
+      "model": "qwen3-8b-q4",
+      "speechModel": "parakeet-tdt-0.6b-v2"
+    },
+    {
+      "type": "transcript",
+      "rev": 7,
+      "keep": 4,
+      "settled": ["Sam"],
+      "tail": ["Rivera", "wants"],
+      "audioMs": 2140
+    },
+    {
+      "type": "transcript",
+      "rev": 8,
+      "keep": 5,
+      "settled": ["Rivera", "wants"],
+      "tail": [],
+      "audioMs": 2600,
+      "final": true
+    },
+    {
+      "type": "action",
+      "decisionId": "d-3",
+      "kind": "steer",
+      "bubbleId": "b-1",
+      "heard": { "rev": 7, "settled": 5, "tentative": true, "audioMs": 2140 }
+    },
+    {
+      "type": "decision",
+      "decision": {
+        "id": "d-3",
+        "heard": { "rev": 7, "settled": 5, "tentative": true, "audioMs": 2140 },
+        "actions": [
+          { "kind": "start", "goal": "Find what Sam Rivera wants in Slack" },
+          { "kind": "add", "bubbleId": "b-1", "text": "Open it so I can read it" },
+          { "kind": "steer", "bubbleId": "b-1", "text": "Sam Rivera, not Sam Rivers" },
+          { "kind": "merge", "from": "b-3", "into": "b-1" },
+          { "kind": "pop", "bubbleId": "b-4", "why": "No longer wanted" },
+          {
+            "kind": "approve",
+            "bubbleId": "b-1",
+            "action": "send",
+            "what": "The March total is $420.",
+            "to": "Sam Rivera (Slack DM)"
+          },
+          { "kind": "approved", "bubbleId": "b-1", "via": "spoken-yes" },
+          { "kind": "reply", "text": "Two are incomplete.", "subjectChanged": true },
+          { "kind": "listen", "state": "sleeping" },
+          { "kind": "ignore" },
+          { "kind": "keep" }
+        ],
+        "slip": { "action": "find", "target": "Sam Rivera" }
+      }
+    },
+    { "type": "wake" },
+    { "type": "refused", "reason": "revoked" }
+  ]
+}

@@ -156,6 +156,7 @@
     "tandemCursorColor": { "value": "#6366f1", "locked": true },
     "tandemCursorStyle": { "value": "named", "locked": true },
     "tandemExtendedToolsEnabled": { "value": true, "locked": true },
+    "tandemLiveSession": { "value": false, "locked": true },
     "tandemMemoryEnabled": { "value": true, "locked": true },
     "tandemRoutinesEnabled": { "value": true, "locked": true },
     "tandemTaskLedgerEnabled": { "value": true, "locked": true },

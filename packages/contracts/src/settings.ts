@@ -1717,6 +1717,8 @@ export const ServerSettings = Schema.Struct({
   desktopControlRealtimeVoice: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Tandem as a live session instead of a thread (docs/internals/26_tandem-turns-redesign.md). */
+  tandemLiveSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Voice backend for the Tandem pill: Apple on-device speech or TruSphere-managed Gemini Live. */
   desktopControlVoiceProvider: TandemVoiceProvider.pipe(
     Schema.withDecodingDefault(Effect.succeed("apple" as const)),
@@ -2664,6 +2666,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
+  tandemLiveSession: Schema.optionalKey(Schema.Boolean),
   desktopControlVoiceProvider: Schema.optionalKey(TandemVoiceProvider),
   tandemVoiceReplies: Schema.optionalKey(Schema.Boolean),
   tandemVoiceEngine: Schema.optionalKey(TandemReplyEngine),
