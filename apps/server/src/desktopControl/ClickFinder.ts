@@ -227,6 +227,8 @@ const BUSY_CHECK_EVERY = Duration.seconds(2);
 const LOCATE_TIMEOUT = Duration.seconds(30);
 const PREFETCH_TIMEOUT = Duration.seconds(15);
 const UPLOAD_TIMEOUT = Duration.seconds(10);
+/** Between tries at a configured address that does not answer, for frames nobody waits for. */
+const RETRY_AFTER_MS = 30_000;
 const LOCATE_TIMEOUT_MS = 30_000;
 const textDecoder = new TextDecoder();
 
@@ -244,6 +246,23 @@ const make = Effect.gen(function* () {
     onNone: () => Effect.succeed(true),
     onSome: ({ account }) => Effect.map(account, Option.isSome),
   });
+
+  /** The TruSphere proxy, if the user lets clicks go there. */
+  const throughTruSphere = Effect.gen(function* () {
+    const current = yield* settings.getSettings.pipe(Effect.option);
+    if (Option.isNone(current) || !current.value.desktopControlClickFinderViaTruSphere) {
+      return undefined;
+    }
+    if (Option.isNone(signedHttp)) return undefined;
+    const base = yield* signedHttp.value.baseUrl.pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(base)) return undefined;
+    if (!(yield* signedIn)) return "signed-out" as const;
+    return { kind: "trusphere", client: signedHttp.value } as const;
+  });
+  /** Takes the clicks a configured address does not answer. */
+  const standIn = throughTruSphere.pipe(
+    Effect.map((target) => (target === "signed-out" ? undefined : target?.client)),
+  );
 
   /** Where clicks go: undefined when nowhere, "signed-out" when a sign-in would do. */
   const route: Effect.Effect<ClickFinderTarget | "signed-out" | undefined> = Effect.gen(
@@ -269,22 +288,38 @@ const make = Effect.gen(function* () {
         } as const;
       }
 
-      if (current.value.desktopControlClickFinderViaTruSphere && Option.isSome(signedHttp)) {
-        const base = yield* signedHttp.value.baseUrl.pipe(
-          Effect.orElseSucceed(() => Option.none()),
-        );
-        if (Option.isSome(base)) {
-          if (!(yield* signedIn)) return "signed-out";
-          return { kind: "trusphere", client: signedHttp.value } as const;
-        }
-      }
-
-      return undefined;
+      return yield* throughTruSphere;
     },
   );
   const endpoint = route.pipe(
     Effect.map((target) => (target === "signed-out" ? undefined : target)),
   );
+
+  /** The configured address that did not answer last time, and when. */
+  let silent: { readonly url: string; readonly at: number } | undefined;
+  /** Whether to leave a frame out: thousands of failing uploads help nobody. */
+  const resting = (target: { readonly url: string }) =>
+    Effect.map(
+      Clock.currentTimeMillis,
+      (now) => silent?.url === target.url && now - silent.at < RETRY_AFTER_MS,
+    );
+  const noting =
+    ({ url }: { readonly url: string }) =>
+    <A, E, R>(request: Effect.Effect<A, E, R>) =>
+      request.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (silent?.url === url) silent = undefined;
+          }),
+        ),
+        Effect.tapError(() =>
+          Effect.gen(function* () {
+            const isNew = silent?.url !== url;
+            silent = { url, at: yield* Clock.currentTimeMillis };
+            if (isNew) yield* Effect.logWarning("The configured click finder does not answer");
+          }),
+        ),
+      );
 
   const send = (request: HttpClientRequest.HttpClientRequest, key: string) =>
     request.pipe(
@@ -299,7 +334,7 @@ const make = Effect.gen(function* () {
     send(
       HttpClientRequest.post(target.url).pipe(HttpClientRequest.bodyJsonUnsafe(payload)),
       target.key,
-    );
+    ).pipe(noting(target));
 
   const postTruSphere = (
     client: SignedHttpClient.SignedHttpClient["Service"],
@@ -339,9 +374,14 @@ const make = Effect.gen(function* () {
     Effect.flatMap((target): Effect.Effect<DesktopClickFinderStatus> => {
       if (target === undefined) return Effect.succeed({ state: "off" });
       if (target === "signed-out") return Effect.succeed({ state: "signed-out" });
-      return target.kind === "direct"
-        ? Effect.succeed({ state: "direct" })
-        : statusFrom(target.client);
+      if (target.kind !== "direct") return statusFrom(target.client);
+      if (silent?.url !== target.url) return Effect.succeed({ state: "direct" });
+      return standIn.pipe(
+        Effect.flatMap((client): Effect.Effect<DesktopClickFinderStatus> =>
+          client === undefined ? Effect.succeed({ state: "offline" }) : statusFrom(client),
+        ),
+        Effect.map((status) => (status.state === "online" ? { ...status, standIn: true } : status)),
+      );
     }),
   );
 
@@ -391,7 +431,7 @@ const make = Effect.gen(function* () {
     uploading.add(tile);
     yield* Effect.gen(function* () {
       const target = yield* endpoint;
-      if (target?.kind !== "direct" || stream !== started) return;
+      if (target?.kind !== "direct" || stream !== started || (yield* resting(target))) return;
       const { jpeg, ...meta } = frame;
       const { x, y, w, h } = meta.rect;
       sentTo = target;
@@ -410,7 +450,7 @@ const make = Effect.gen(function* () {
           HttpClientRequest.bodyUint8Array(Buffer.from(jpeg, "base64"), "image/jpeg"),
         ),
         target.key,
-      ).pipe(Effect.timeout(UPLOAD_TIMEOUT));
+      ).pipe(noting(target), Effect.timeout(UPLOAD_TIMEOUT));
       // The mic went off while this was on its way, so the wipe may have run before it arrived.
       if (stream !== started) return yield* wipe(target);
       const maxFps = Number(response.headers["x-max-fps"]);
@@ -460,17 +500,18 @@ const make = Effect.gen(function* () {
       new ClickFinderError({ reason: `The click finder ${why}. Use X Y instead.` });
     const payload = body(asking(source), description, false);
 
+    const response =
+      target.kind === "direct"
+        ? yield* postDirect(target, payload).pipe(
+            Effect.timeoutOrElse({
+              duration: LOCATE_TIMEOUT,
+              orElse: () => Effect.fail(failed("took too long")),
+            }),
+            Effect.catchTags({ HttpClientError: () => Effect.undefined }),
+          )
+        : undefined;
     let completion: typeof Completion.Type;
-    if (target.kind === "direct") {
-      const response = yield* postDirect(target, payload).pipe(
-        Effect.timeoutOrElse({
-          duration: LOCATE_TIMEOUT,
-          orElse: () => Effect.fail(failed("took too long")),
-        }),
-        Effect.mapError((error) =>
-          isClickFinderError(error) ? error : failed("could not be reached"),
-        ),
-      );
+    if (response !== undefined) {
       if (!("data" in source) && (response.status === 404 || response.status === 410)) {
         held.delete(`${source.displayId}/${source.tileId}`);
         return Option.none();
@@ -486,20 +527,23 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failed("answered in a form The Hub does not read")),
       );
     } else {
-      // TruSphere holds no tiles.
+      // TruSphere holds no tiles, and a silent address may have lost them.
       if (!("data" in source)) return Option.none();
+      const client =
+        target.kind === "trusphere" ? target.client : directOnly ? undefined : yield* standIn;
+      if (client === undefined) return yield* failed("could not be reached");
       // One person's own lookups can queue behind each other; that is not other people's doing.
       const watchBusy = Effect.gen(function* () {
         yield* Effect.sleep(BUSY_CHECK_AFTER);
         while (true) {
-          const now = yield* statusFrom(target.client);
+          const now = yield* statusFrom(client);
           if (now.state === "online" && now.people > 1 && now.waiting > 0) {
             yield* onBusy(now.people);
           }
           yield* Effect.sleep(BUSY_CHECK_EVERY);
         }
       });
-      const response = yield* postTruSphere(target.client, payload, LOCATE_TIMEOUT_MS).pipe(
+      const response = yield* postTruSphere(client, payload, LOCATE_TIMEOUT_MS).pipe(
         Effect.raceFirst(watchBusy),
         Effect.timeoutOrElse({
           duration: LOCATE_TIMEOUT,
@@ -559,7 +603,7 @@ const make = Effect.gen(function* () {
   const prefetch = Effect.fn("ClickFinder.prefetch")(
     function* (source: Frame | CachedTile) {
       const target = yield* endpoint;
-      if (target?.kind !== "direct") return;
+      if (target?.kind !== "direct" || (yield* resting(target))) return;
       yield* postDirect(target, body(asking(source), "", true));
     },
     Effect.timeout(PREFETCH_TIMEOUT),

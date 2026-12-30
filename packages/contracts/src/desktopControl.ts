@@ -259,13 +259,15 @@ export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopCo
 
 /**
  * How the click finder is doing. `people` counts everyone whose Hub used the shared one in the last
- * minute, and `waiting` the clicks in line; only the TruSphere route reports them.
+ * minute, and `waiting` the clicks in line; only the TruSphere route reports them. `standIn` says it
+ * takes the clicks because the user's own click finder does not answer.
  */
 export const DesktopClickFinderStatus = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("online"),
     people: Schema.Int,
     waiting: Schema.Int,
+    standIn: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     state: Schema.Literals(["off", "signed-out", "direct", "offline", "unreachable"]),

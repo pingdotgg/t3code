@@ -37,7 +37,12 @@ const Bounds = Schema.Struct({
 export type TandemBounds = typeof Bounds.Type;
 
 const Display = Schema.Struct({
-  id: integer("macOS display id, used as `displayId`, e.g. 2."),
+  id: integer("macOS display id, used as `displayId` by the tandem tools, e.g. 2."),
+  index: Schema.optionalKey(
+    integer(
+      "What desktop_observe and desktop_act take as `display`, e.g. 0; never use `id` there.",
+    ),
+  ),
   name: text('Display name, e.g. "LG ULTRAWIDE".'),
   bounds: Bounds.annotate({ description: "The display's rectangle in global points." }),
   main: flag("True for the main display."),
