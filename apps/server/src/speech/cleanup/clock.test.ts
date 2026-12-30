@@ -43,6 +43,15 @@ it("formats a split range before a verb when no change verb leads its clause", (
   expect(format("Dinner from 18 to 20, 30 works for me.")).toBe(
     "Dinner from 18:00 to 20:30 works for me.",
   );
+  expect(format("The meeting we set for Friday from 18 to 20, 30 is cancelled.")).toBe(
+    "The meeting we set for Friday from 18:00 to 20:30 is cancelled.",
+  );
+  expect(format("The update call from 18 to 20, 30 is cancelled.")).toBe(
+    "The update call from 18:00 to 20:30 is cancelled.",
+  );
+  expect(format("The DJ set from 18 to 20, 30 was great.")).toBe(
+    "The DJ set from 18:00 to 20:30 was great.",
+  );
   expect(format("We bumped the retries, so the call from 18 to 20, 30 is cancelled.")).toBe(
     "We bumped the retries, so the call from 18:00 to 20:30 is cancelled.",
   );

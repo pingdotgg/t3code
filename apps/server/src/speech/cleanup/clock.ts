@@ -159,14 +159,47 @@ const sentenceWord = (word: string | undefined) =>
 const CLAUSE_VERB =
   /^(?:(?:is|was|are|were|would|should|could|does|did|has|had)(?:n['’]t)?|will|won['’]t|can|cannot|can['’]t|might|must|seem(?:s|ed)?|feels?|felt|look(?:s|ed)?|sound(?:s|ed)?|work(?:s|ed)?|fail(?:s|ed)?|breaks?|broke|makes?|made|causes?|caused|gets?|got|takes?|took|needs?|needed)$/;
 
-/** Verbs that change a quantity from one value to another: "bump the retries from 5 to 10". */
+/** Verbs that change their object from one value to another: "bump the retries from 5 to 10". */
 const CHANGE_VERB =
-  /^(?:(?:bump|raise?|increase?|decrease?|lower|reduce?|change?|dropp?|cutt?|scale?|update?|adjust|tweak|crank)(?:s|d|ed|ing)?|sets?|setting|go|goes|going|gone|went|grows?|grew|grown|growing|shr[iau]nks?|shrinking)$/;
+  /^(?:(?:bump|raise?|increase?|decrease?|lower|reduce?|change?|dropp?|cutt?|scale?|update?|adjust|tweak|crank)(?:s|d|ed|ing)?|sets?|setting)$/;
+/** Verbs whose subject moves between two values: "the limit went from 10 to 20". */
+const MOVE_VERB =
+  /^(?:went|goes|grew|rose|fell|jumped|climbed|dropped|increased|decreased|shrank)$/;
+/** Words that put the word after them in a verb position: "we raised", "to bump", "please set". */
+const VERB_LEAD =
+  /^(?:(?:i|we|you|they|he|she|it)(?:['’](?:ll|d|ve))?|to|please|let['’]?s|and|then|just|should|could|would|can|will|must|might|don['’]t|didn['’]t)$/;
+const OBJECT_STARTS = [
+  "the",
+  "this",
+  "that",
+  "these",
+  "those",
+  "my",
+  "your",
+  "our",
+  "its",
+  "their",
+];
+/** A preposition after the verb takes the range away from it: "set for Friday from". */
+const DETOURS = ["for", "on", "at", "in", "with", "by", "after", "before", "during"];
 
-/** Whether a change verb sits between the start of the clause and the range opener at `lead`. */
+/**
+ * Whether the range opened at `lead` is what a verb in its clause changes. Many change verbs are
+ * nouns too ("the update call", "the DJ set"), so one counts only in a verb position and with an
+ * object of its own.
+ */
 function changesQuantity(words: ReadonlyArray<string>, lead: number) {
-  for (let at = lead - 1; at >= 0 && !/[,;:.?!]$/.test(words[at]!); at -= 1)
-    if (CHANGE_VERB.test(norm(words[at]!))) return true;
+  const startsClause = (at: number) => at < 0 || /[,;:.?!]$/.test(words[at]!);
+  for (let at = lead - 1; !startsClause(at); at -= 1) {
+    const word = norm(words[at]!);
+    if (at === lead - 1 && MOVE_VERB.test(word)) return true;
+    if (DETOURS.includes(word)) return false;
+    if (CHANGE_VERB.test(word))
+      return (
+        OBJECT_STARTS.includes(norm(words[at + 1]!)) &&
+        (startsClause(at - 1) || VERB_LEAD.test(norm(words[at - 1]!)))
+      );
+  }
   return false;
 }
 
