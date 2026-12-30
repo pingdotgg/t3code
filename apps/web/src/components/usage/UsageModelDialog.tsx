@@ -33,10 +33,10 @@ import { PROVIDER_PRESENTATION } from "./usageProviders";
 export function UsageModelLabel({ model }: { readonly model: ModelTotals }) {
   const { agentName } = model;
   if (!agentName) return <bdi>{model.model}</bdi>;
-  const direction = textDirection(agentName);
   return (
-    <span dir={direction}>
-      <bdi dir={direction}>{agentName}</bdi> · <bdi>{model.model}</bdi>
+    <span>
+      <bdi dir={textDirection(agentName)}>{agentName}</bdi> ·{" "}
+      <bdi dir={textDirection(model.model)}>{model.model}</bdi>
     </span>
   );
 }

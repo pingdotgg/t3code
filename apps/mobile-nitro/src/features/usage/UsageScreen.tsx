@@ -62,7 +62,7 @@ import {
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
-import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import { formatChartSelection, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
@@ -623,16 +623,18 @@ function ChartCard(props: {
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
-  const axisLabel = (index: number, day: string) =>
-    props.isPast24Hours
-      ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day, locale);
-
-  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const axisLabel = (day: string) =>
+    props.isPast24Hours ? formatHourShort(day, props.timeZone) : formatDayShort(day, locale);
+  const selectedDay = scrubIndex === null ? undefined : props.days[scrubIndex];
   const scrubbed =
-    scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
-      ? chartDays[scrubIndex]!
-      : null;
+    selectedDay === undefined
+      ? null
+      : formatChartSelection(
+          props.daily.find((period) => period.day === selectedDay),
+          props.metric,
+          m,
+          locale,
+        );
 
   return (
     <View
@@ -641,31 +643,18 @@ function ChartCard(props: {
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View layout={{ flex: 1 }}>
-          {scrubbed !== null ? (
+          {selectedDay !== undefined && scrubbed !== null ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
                 <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
-                  {props.metric === "cost"
-                    ? formatUsd(scrubbed.total, locale)
-                    : formatTokens(scrubbed.total, locale)}
+                  {scrubbed.total}
                 </Text>
                 <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
+                  {axisLabel(selectedDay)}
                 </Text>
               </View>
               <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-                {scrubbed.values.length > 0
-                  ? scrubbed.values
-                      .map(
-                        (entry) =>
-                          `${PROVIDER_LABEL[entry.provider]} ${
-                            props.metric === "cost"
-                              ? formatUsd(entry.value, locale)
-                              : formatTokens(entry.value, locale)
-                          }`,
-                      )
-                      .join(" · ")
-                  : m(msg("No activity in this window."))}
+                {scrubbed.detail}
               </Text>
             </View>
           ) : (
@@ -701,10 +690,10 @@ function ChartCard(props: {
       )}
       <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(0, props.sinceDay)}
+          {axisLabel(props.days[0] ?? props.sinceDay)}
         </Text>
         <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(props.days.length - 1, props.untilDay)}
+          {axisLabel(props.days[props.days.length - 1] ?? props.untilDay)}
         </Text>
       </View>
       {props.merged.providers.length > 0 ? (

@@ -105,6 +105,8 @@ export interface ProviderUsageScanInput<Config> {
   readonly instances: ReadonlyArray<ProviderUsageInstance<Config>>;
   readonly settings: ServerSettings;
   readonly windowStartMs: number;
+  /** Exclusive upper bound for readers that can limit historical queries. */
+  readonly windowEndMs?: number;
   readonly retentionCutoffMs: number;
   readonly awaitRefresh: boolean;
   /** Answer from loaded cache without walking disk or querying databases when available. */

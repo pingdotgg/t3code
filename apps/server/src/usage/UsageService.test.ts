@@ -602,6 +602,7 @@ describe("UsageService", () => {
             usage: object | undefined,
             owner = "agent",
             selectionOwner = owner,
+            completedAt = time,
           ) {
             if (id !== "run") {
               for (const [index, model] of ["initial-model", "later-model"].entries()) {
@@ -646,7 +647,7 @@ describe("UsageService", () => {
             });
             yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
             (provider_turn_id,thread_id,provider_thread_id,node_id,run_attempt_id,ordinal,status,completed_at,payload_json)
-            VALUES (${id},${id},${id},${id},${id},1,'completed',${time},${payload})`;
+            VALUES (${id},${id},${id},${id},${id},1,'completed',${completedAt},${payload})`;
           });
           yield* turn("retained", complete);
           yield* turn("run", complete);
@@ -742,6 +743,28 @@ describe("UsageService", () => {
           assert.strictEqual(
             recovered.buckets.filter((b) => b.provider === "acpRegistry").length,
             4,
+          );
+
+          // A window switch may reuse earlier native scans. Do not add newer ACP turns
+          // to that snapshot before their native transcripts can also be read.
+          const today = UsageDay.make("2026-08-11");
+          yield* service.readSummary({ ...WINDOW, untilDay: today });
+          yield* TestClock.adjust("10 seconds");
+          const completedAt = "2026-08-11T10:00:10.000Z";
+          yield* turn("new", complete, "agent", "agent", completedAt);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(NodePath.dirname(transcript), "new.jsonl"),
+              claudeLine(3, 3, "native", "new").replace("2026-08-01T10:00:00Z", completedAt),
+            ),
+          );
+          const narrow = { ...WINDOW, sinceDay: today, untilDay: today };
+          const cached = yield* service.readSummary({ ...narrow, maxStaleMs: 60_000 });
+          assert.deepStrictEqual(cached.buckets, []);
+          const refreshed = yield* service.readSummary(narrow);
+          assert.deepStrictEqual(
+            refreshed.buckets.map((b) => b.provider),
+            ["claude"],
           );
         }).pipe(
           Effect.provide(

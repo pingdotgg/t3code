@@ -6,13 +6,20 @@ import type * as Statement from "effect/sql/Statement";
  * event precedes steering changes and can outlive the run projection. A missing
  * selection there must not fall through to a later event.
  */
-export function withRunSelections(sql: SqlClient.SqlClient, turns: Statement.Fragment) {
+export function withRunSelections(
+  sql: SqlClient.SqlClient,
+  turns: Statement.Fragment,
+  needsSelection: Statement.Fragment = sql`1`,
+) {
   return sql`
     WITH matched AS MATERIALIZED (${turns}),
-    matched_streams AS MATERIALIZED (
-      SELECT DISTINCT thread_id
+    selection_attempts AS MATERIALIZED (
+      SELECT thread_id, attempt_id
       FROM matched
-      WHERE thread_id IS NOT NULL
+      WHERE thread_id IS NOT NULL AND attempt_id IS NOT NULL AND ${needsSelection}
+    ),
+    matched_streams AS MATERIALIZED (
+      SELECT DISTINCT thread_id FROM selection_attempts
     ),
     first_running_selections AS MATERIALIZED (
       SELECT
@@ -43,7 +50,7 @@ export function withRunSelections(sql: SqlClient.SqlClient, turns: Statement.Fra
           AND event.event_type = 'run.updated'
           AND json_extract(event.payload_json, '$.status') = 'running'
           AND json_extract(event.payload_json, '$.activeAttemptId') IN (
-            SELECT attempt_id FROM matched WHERE attempt_id IS NOT NULL
+            SELECT attempt_id FROM selection_attempts
           )
       )
       WHERE rn = 1

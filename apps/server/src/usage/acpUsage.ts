@@ -65,13 +65,20 @@ function asRecord(turn: AcpTurn): UsageRecord | undefined {
 export const acpUsage = {
   kind: "scan",
   provider: "acpRegistry",
-  scan: Effect.fn("acpUsage.scan")(function* ({ instances, windowStartMs, stateDir, fromMemory }) {
+  scan: Effect.fn("acpUsage.scan")(function* ({
+    instances,
+    windowStartMs,
+    windowEndMs,
+    stateDir,
+    fromMemory,
+  }) {
     if (instances.length === 0) return [];
     const ids = instances.map(({ instanceId }) => instanceId);
     if (fromMemory)
       return ids.map((dir) => ({ dir, volumeId: "", files: [], refreshing: true as const }));
     const sql = yield* SqlClient.SqlClient;
     const since = DateTime.formatIso(DateTime.makeUnsafe(windowStartMs));
+    const until = windowEndMs === undefined ? Option.none() : DateTime.make(windowEndMs);
     const volumeId =
       stateDir === undefined ? "" : yield* Effect.promise(() => readDirectoryVolumeId(stateDir));
     // ACP agents can also be used through a native driver. Keep the agent's session ID
@@ -91,12 +98,15 @@ export const acpUsage = {
         AND a.provider_instance_id = p.provider_instance_id
       WHERE p.driver = 'acpRegistry' AND ${sql.in("p.provider_instance_id", ids)}
         AND t.status = 'completed' AND t.completed_at >= ${since}
+        ${Option.isSome(until) ? sql`AND t.completed_at < ${DateTime.formatIso(until.value)}` : sql``}
         AND COALESCE(json_extract(t.payload_json, '$.promptDropped'), 0) = 0
         AND json_extract(t.payload_json, '$.turnTokenUsage.usageStatus') = 'complete'
         AND COALESCE(json_extract(t.payload_json, '$.turnTokenUsage.localCommand'), 0) = 0
     `;
+    // Only consult run history when neither the turn nor its token counts name a model.
+    const needsSelection = sql`turnModel IS NULL AND json_extract(usage, '$.models[0]') IS NULL`;
     const turns = yield* sql<AcpTurn>`
-      ${withRunSelections(sql, recorded)}
+      ${withRunSelections(sql, recorded, needsSelection)}
       SELECT m.instanceId, m.sessionId, m.completedAt, m.usage,
              COALESCE(m.turnModel, CASE
                WHEN s.attempt_id IS NULL THEN json_extract(r.payload_json, '$.modelSelection.model')

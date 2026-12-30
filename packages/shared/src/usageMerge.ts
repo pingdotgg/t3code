@@ -606,11 +606,14 @@ export function mergeUsage(
       providerAccumulator.set(bucket.provider, provider);
 
       const modelKey = usageModelKey(bucket);
+      const agentName =
+        bucket.provider === "acpRegistry" ? (bucket.agentName ?? bucket.sourcePath) : undefined;
       const model = modelAccumulator.get(modelKey) ?? {
         model: bucket.model,
         ...(bucket.provider === "acpRegistry" && bucket.sourcePath
-          ? { sourcePath: bucket.sourcePath, agentName: bucket.agentName ?? bucket.sourcePath }
+          ? { sourcePath: bucket.sourcePath }
           : {}),
+        ...(agentName === undefined ? {} : { agentName }),
         provider: bucket.provider,
         ...emptyAmounts(),
         tokens: {

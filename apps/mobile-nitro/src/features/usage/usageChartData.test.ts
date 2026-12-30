@@ -1,8 +1,9 @@
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildChartBars, buildChartDays } from "./usageChartData.ts";
+import { buildChartBars, buildChartDays, formatChartSelection } from "./usageChartData.ts";
 
 function day(
   date: string,
@@ -53,7 +54,24 @@ describe("buildChartBars", () => {
     expect(bars[2]!.segments).toEqual([]);
   });
 
-  it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {
+  it("keeps unpriced usage visible when scrubbing a zero-height bar", () => {
+    const amounts = { costUsd: 0, totalTokens: 42, records: 1, unpricedRecords: 1 };
+    const period: DailyTotals = {
+      day: days[0]!,
+      ...amounts,
+      byProvider: new Map([["acpRegistry", amounts]]),
+    };
+    expect(formatChartSelection(period, "cost", mSource, "en-US")).toEqual({
+      total: "Unpriced",
+      detail: "ACP Registry Unpriced",
+    });
+    expect(formatChartSelection(period, "tokens", mSource, "en-US").total).toBe("42");
+    expect(formatChartSelection(undefined, "cost", mSource, "en-US").detail).toBe(
+      "No activity in this window.",
+    );
+  });
+
+  it("preserves raw totals and provider breakdowns in buildChartDays", () => {
     const buckets = buildChartDays(days, daily, "cost");
     expect(buckets).toEqual([
       {

@@ -1787,6 +1787,7 @@ export const make = Effect.gen(function* () {
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
     { dirs, pending }: Effect.Success<ReturnType<typeof resolveTranscriptDirs>>,
     windowStartMs: number,
+    windowEndMs: number,
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
@@ -1806,6 +1807,34 @@ export const make = Effect.gen(function* () {
       oldestReusedScanAtMs = lastScanReaderFreshAtMs;
     }
 
+    const transcriptScans = dirs.map((dir) => {
+      const freshAt =
+        !transcriptsFromMemory &&
+        maxStaleMs !== undefined &&
+        maxStaleMs > 0 &&
+        !dirs.some(
+          (other) =>
+            other.provider !== dir.provider &&
+            other.transcriptDirs.some((otherRoot) =>
+              dir.transcriptDirs.some(
+                (root) => isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
+              ),
+            ),
+        )
+          ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
+          : undefined;
+      if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
+        oldestReusedScanAtMs = freshAt;
+      }
+      return scanTranscriptDir(dir, windowStartMs, transcriptsFromMemory || freshAt !== undefined);
+    });
+    // A newer ACP turn could belong to a native transcript absent from this snapshot.
+    // Include the scan instant itself in the exclusive upper bound.
+    const scanEndMs =
+      oldestReusedScanAtMs < startedAtMs
+        ? Math.min(windowEndMs, oldestReusedScanAtMs + 1)
+        : windowEndMs;
+
     const scans = Effect.forEach(
       scanReaders,
       ({ driver, reader }) =>
@@ -1815,6 +1844,7 @@ export const make = Effect.gen(function* () {
               instances,
               settings,
               windowStartMs,
+              windowEndMs: scanEndMs,
               retentionCutoffMs,
               awaitRefresh,
               fromMemory: scansFromMemory,
@@ -1847,38 +1877,9 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
 
-    const [transcripts, scanDirs] = yield* Effect.all(
-      [
-        Effect.forEach(dirs, (dir) => {
-          const freshAt =
-            !transcriptsFromMemory &&
-            maxStaleMs !== undefined &&
-            maxStaleMs > 0 &&
-            !dirs.some(
-              (other) =>
-                other.provider !== dir.provider &&
-                other.transcriptDirs.some((otherRoot) =>
-                  dir.transcriptDirs.some(
-                    (root) =>
-                      isWithinDirectory(otherRoot, root) || isWithinDirectory(root, otherRoot),
-                  ),
-                ),
-            )
-              ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
-              : undefined;
-          if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
-            oldestReusedScanAtMs = freshAt;
-          }
-          return scanTranscriptDir(
-            dir,
-            windowStartMs,
-            transcriptsFromMemory || freshAt !== undefined,
-          );
-        }),
-        scans,
-      ],
-      { concurrency: "unbounded" },
-    );
+    const [transcripts, scanDirs] = yield* Effect.all([Effect.all(transcriptScans), scans], {
+      concurrency: "unbounded",
+    });
     const flattenedScanDirs = scanDirs.flat();
     if (
       !scansFromMemory &&
@@ -2089,6 +2090,7 @@ export const make = Effect.gen(function* () {
           collectDirs(
             resolved,
             windowStartMs,
+            windowEndMs,
             settings,
             retentionCutoffMs,
             awaitRefresh,
