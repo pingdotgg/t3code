@@ -1646,7 +1646,8 @@ export const Composer = memo(function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
-  const message = error ?? editExitNotice ?? attachmentBlock;
+  // What blocks sending comes before the notice, which only a send clears.
+  const message = error ?? attachmentBlock ?? editExitNotice;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
