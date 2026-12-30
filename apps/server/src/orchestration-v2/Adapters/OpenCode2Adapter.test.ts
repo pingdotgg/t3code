@@ -77,6 +77,8 @@ const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
+/** The ID a call of the first turn is stored under. */
+const callId = (id: string) => `attempt:${threadId}:1:${id}`;
 const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
   `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
@@ -1922,6 +1924,51 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps every turn's command when the model reuses a call ID", () =>
+    Effect.gen(function* () {
+      // Kimi K2 names a conversation's first command this way in every conversation.
+      const command = (name: string, sid = SESSION) =>
+        toolOk("functions.bash:0", "shell", { command: name }, [], {}, true, sid);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...command("first turn"),
+        execOk(),
+        ...launchedAndRunning,
+        ...command("second turn"),
+        ...command("subagent's first turn", CHILD),
+        execOk(CHILD),
+        ...callAgain(),
+        subagentReport("msg_report_1", "FIRST_OK"),
+        execStart(CHILD),
+        ...command("subagent's second turn", CHILD),
+        execOk(CHILD),
+        execOk(),
+        subagentReport("msg_report_2", "SECOND_OK"),
+      ]);
+      yield* thread.turn("hi");
+      yield* thread.turn("hi");
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
+      );
+      const commands = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "command_execution" ? [turnItem] : []));
+      const names = [
+        "first turn",
+        "second turn",
+        "subagent's first turn",
+        "subagent's second turn",
+      ];
+      // A row's last update decides what it shows.
+      const byItem = new Map(commands.map((item) => [item.id, item.input]));
+      const byNode = new Map(commands.map((item) => [item.nodeId, item.input]));
+      assert.sameMembers([...byItem.values()], names);
+      assert.sameMembers([...byNode.values()], names);
+    }),
+  );
+
   it.effect("gives native subagents T3 Code's instructions without the thread's model", () =>
     Effect.gen(function* () {
       const forSubagents = buildRuntimeInstructions({ harness: "OpenCode" });
@@ -3295,7 +3342,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(
         harness
           .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "call_gap")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId === callId("call_gap"))
           .map((e) => e.turnItem.status),
         ["interrupted"],
       );
@@ -3323,7 +3370,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, "call-background"]],
+          [[threadId, callId("call-background")]],
         );
       }),
   );
@@ -4294,7 +4341,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
-            e.turnItem.nativeItemRef?.nativeId === "call-image" ? [e.turnItem] : [],
+            e.turnItem.nativeItemRef?.nativeId === callId("call-image") ? [e.turnItem] : [],
           );
         assert.deepEqual(
           items.map((i) => i.status),
@@ -4490,15 +4537,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.isFalse(
           all.some(
-            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.startsWith("call-todo-"),
+            (i) =>
+              i.type === "dynamic_tool" &&
+              i.nativeItemRef?.nativeId?.startsWith(callId("call-todo-")),
           ),
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-denied"),
+          all.find((i) => i.nativeItemRef?.nativeId === callId("call-denied")),
           { type: "dynamic_tool", status: "failed" },
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-malformed"),
+          all.find((i) => i.nativeItemRef?.nativeId === callId("call-malformed")),
           { type: "dynamic_tool", status: "completed" },
         );
         const dyn = all.filter((i) => i.type === "dynamic_tool");
@@ -6026,9 +6075,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              ["call-background", undefined],
+              [callId("call-background"), undefined],
               ["sh_root", undefined],
-              ["sh_child", "call-background"],
+              ["sh_child", callId("call-background")],
             ],
           ],
         ],
