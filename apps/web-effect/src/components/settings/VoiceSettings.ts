@@ -1710,6 +1710,8 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
   // apps/web's rows follow the destination's environment, whatever the settings scope.
   const speechEnvironmentId = context.speechEnvironmentId;
   const onEnvironment = speechEnvironmentId !== null;
+  // The environment's speech catalog is still loading.
+  const speechLoading = onEnvironment && context.speech === null && context.speechError === null;
   const speechStatus =
     context.speech !== null && context.speech.status.supported ? context.speech.status : null;
   const prompt = client.speechPostProcessingPrompt;
@@ -1730,8 +1732,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
           // None while the server config or the catalog is still loading: the search reveal
           // would land here and lose its target once the real row appears.
-          server === null ||
-            (onEnvironment && context.speech === null && context.speechError === null)
+          server === null || speechLoading
             ? []
             : [
                 !(speechStatus !== null || cloudProvider !== null || destination === "device") &&
@@ -1838,7 +1839,11 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               onToggle: setDevice({ voiceCleanupEnabled: !cleanup }),
             }),
           }),
-          [!cleanup && "speech-post-processing-model", !cleanup && "speech-correction-word"],
+          [
+            !cleanup && "speech-cleanup-instructions",
+            !cleanup && "speech-post-processing-model",
+            !cleanup && "speech-correction-word",
+          ],
         ),
         Settings.Row(h, {
           id: "voice-raw-audio",
@@ -1990,6 +1995,9 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               ? AdvancedGroup(h, m(msg("Cleanup")), undefined, [
                   cleanup
                     ? DeviceRow(h, lock, {
+                        // The model list above can push Cleanup off screen after the first
+                        // scroll, so a search jump waits for it.
+                        id: speechLoading ? undefined : "speech-cleanup-instructions",
                         title: m(msg("Instructions")),
                         description:
                           prompt.mode === "custom"
@@ -2162,6 +2170,7 @@ export const VoiceSettings = makeCoreSettingsForm({
         "transcription-test",
         "voice-dictionary",
         "speech-project-dictionary",
+        "speech-cleanup-instructions",
         "speech-post-processing-model",
         "speech-correction-word",
       ],

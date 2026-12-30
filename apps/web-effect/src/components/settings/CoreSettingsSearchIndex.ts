@@ -492,6 +492,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     ],
   },
   {
+    id: "speech-cleanup-instructions",
+    title: msg("Cleanup instructions"),
+    to: "voice",
+    searchTerms: [msg("Custom cleanup instructions")],
+  },
+  {
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "voice",
@@ -1727,6 +1733,7 @@ export const CORE_SETTINGS_SUBSECTIONS: Readonly<
       "speech-models",
       "transcription-test",
       "speech-project-dictionary",
+      "speech-cleanup-instructions",
       "speech-post-processing-model",
       "speech-correction-word",
     ],

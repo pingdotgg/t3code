@@ -222,3 +222,23 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "settings search finds Cleanup instructions under Advanced, or Clean up transcripts while it is off, as apps/web (#68553)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const target = Locator.attr("id", "speech-cleanup-instructions");
+      yield* play.type(search, "cleanup instructions");
+      yield* play.expect(HtmlLocator.role("option", { name: /^Cleanup instructions/ })).toExist();
+      // Off, the target is an anchor over the switch that turns cleanup on.
+      yield* play.expect(target).toHaveAttribute("aria-hidden", "true");
+
+      yield* play.click(HtmlLocator.role("switch", { name: "Clean up transcripts" }));
+      yield* play.expect(target).toBeAbsent();
+      // Under Advanced, the Instructions row carries the target.
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.expect(Locator.inside(target, Locator.text("Instructions"))).toExist();
+    }).pipe(Effect.provide(voiceApp)),
+);
