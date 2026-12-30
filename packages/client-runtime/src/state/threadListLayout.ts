@@ -233,6 +233,26 @@ export function threadRemovalLookup(
   };
 }
 
+// The shell can report new work before cached details catch up. Only local app-owned tasks block Archive.
+function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
+  const native = new Set<ThreadId>();
+  let unlinked = 0;
+  for (const task of chat.subagents ?? []) {
+    if (task.threadId !== id || !isOrchestrationV2WorkActive(task.status)) continue;
+    if (task.childThreadId === null) unlinked++;
+    else if (task.origin === "app_owned") return false;
+    else native.add(task.childThreadId);
+  }
+  if (!chat.runningSubagentCount) return true;
+  for (const agent of chat.environmentThreads?.() ?? []) {
+    if (agent.lineage.parentThreadId !== id || !agent.activityRunStatus) continue;
+    if (agent.lineage.relationshipToParent !== "subagent") continue;
+    if (!isProviderNativeSubagentThread(agent)) return false;
+    native.add(agent.id);
+  }
+  return native.size + unlinked === chat.runningSubagentCount;
+}
+
 // Links and merge-back can leave earlier copies of the same thread in the stack.
 export function routesAfterThreadRemoval<
   Route extends { readonly name: string; readonly params?: object | undefined },
@@ -294,24 +314,7 @@ export function routesAfterThreadRemoval<
           lineage.parentThreadId !== thread.threadId
         )
           return false;
-        // Only app-owned tasks block Archive. Without details, keep unaccounted-for activity.
-        if (!child.subagents) {
-          if (!child.runningSubagentCount) return true;
-          let native = 0;
-          for (const agent of child.environmentThreads?.() ?? []) {
-            if (agent.lineage.parentThreadId !== current || !agent.activityRunStatus) continue;
-            if (agent.lineage.relationshipToParent !== "subagent") continue;
-            if (!isProviderNativeSubagentThread(agent)) return false;
-            native++;
-          }
-          return native === child.runningSubagentCount;
-        }
-        return !child.subagents.some(
-          (task) =>
-            task.origin === "app_owned" &&
-            task.childThreadId !== null &&
-            isOrchestrationV2WorkActive(task.status),
-        );
+        return archivesWithParent(current, child);
       }
       if (!deletedWithParent(lineage)) return false;
       current = lineage.parentThreadId;

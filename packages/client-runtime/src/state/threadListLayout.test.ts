@@ -164,21 +164,18 @@ it("leaves the removed thread and its pages without losing independent forks", (
     Atom.make((get) => get(threads).find((row) => row.id === id) ?? null),
   );
   const owner = Atom.make(side);
-  const origin = Atom.make<"app_owned" | "provider_native">("provider_native");
+  const origin = Atom.make<"app_owned" | "provider_native" | null>(null);
   const detail = Atom.family((id: ThreadId) =>
-    Atom.make((get) => ({
-      projection: {
-        thread: { lineage: id === worker ? agent : sideChat },
-        subagents: [
-          {
-            threadId: get(owner),
-            origin: get(origin),
-            childThreadId: missing,
-            status: "running",
-          } as const,
-        ],
-      },
-    })),
+    Atom.make((get) => {
+      const source = get(origin);
+      const task = { threadId: get(owner), childThreadId: missing, status: "running" } as const;
+      return {
+        projection: {
+          thread: { lineage: id === worker ? agent : sideChat },
+          subagents: source === null ? [] : [{ ...task, origin: source }],
+        },
+      };
+    }),
   );
   const lookup = threadRemovalLookup(
     registry,
@@ -195,6 +192,8 @@ it("leaves the removed thread and its pages without losing independent forks", (
   registry.set(threads, rows);
   expect(archive()).toEqual([child, inherited]);
   const release = registry.mount(detail(side));
+  expect(archive()).toEqual([child, inherited]);
+  registry.set(origin, "provider_native");
   expect(archive()).toEqual([]);
   registry.set(origin, "app_owned");
   expect(archive()).toEqual([child, inherited]);
