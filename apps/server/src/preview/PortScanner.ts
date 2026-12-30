@@ -8,6 +8,7 @@ import {
   type DiscoveredLocalServer,
   type PreviewStopLocalServerInput,
 } from "@t3tools/contracts/preview";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -90,7 +91,10 @@ export class PortDiscovery extends Context.Service<
     /**
      * Whether any of `threadIds` owns a listening local server started by an agent (not a terminal).
      */
-    readonly hasAgentServerForThreads: (threadIds: ReadonlySet<ThreadId>) => Effect.Effect<boolean>;
+    readonly hasAgentServerForThreads: (
+      threadIds: ReadonlySet<ThreadId>,
+      scope?: ListenerScope,
+    ) => Effect.Effect<boolean>;
   }
 >()("t3/preview/PortScanner/PortDiscovery") {}
 
@@ -99,6 +103,22 @@ export class PortDiscovery extends Context.Service<
  * server stays attributed after its launching shell exits or the agent settles.
  */
 export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
+
+// Session ownership narrows idle cleanup only. Preview and stop still use the app thread.
+interface ListenerScope {
+  readonly sessionId: string;
+  readonly loadId?: string | undefined;
+}
+
+const ownsListener = (scope: ListenerScope, marker: string | null | undefined) => {
+  // An older launch or a stripped environment cannot safely rule out this owner.
+  if (!marker) return true;
+  const [session, load] = marker.split("/");
+  return (
+    session === listenerOwner(scope.sessionId) &&
+    (!load || scope.loadId === undefined || load === scope.loadId)
+  );
+};
 
 /**
  * Set next to the thread on a stdio MCP server an agent CLI starts outside its own process group.
@@ -477,6 +497,7 @@ const hasEnvironMcpServer = (raw: string): boolean =>
  * group of its own. An MCP server T3 starts is marked, and what it leaves in its group is its work.
  */
 interface AgentListener {
+  readonly owner?: string | undefined;
   readonly threadId: ThreadId;
   readonly isAgentCli: boolean;
 }
@@ -504,7 +525,12 @@ const parseProcStat = (raw: string): { readonly parent: number; readonly group: 
     : null;
 };
 
+/** The value is URI-encoded, so it ends at the NUL of `environ` or the space of `ps`. */
+const LISTENER_OWNER_ASSIGNMENT = new RegExp(`(?:^|[\\s\\0])${LISTENER_OWNER_ENV}=([^\\s\\0]+)`);
+const parseListenerOwner = (raw: string) => LISTENER_OWNER_ASSIGNMENT.exec(raw)?.[1];
+
 interface PsEnvironmentRow {
+  readonly owner: string | undefined;
   readonly parent: number;
   readonly group: number;
   readonly threadId: ThreadId | null;
@@ -526,6 +552,7 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
     rows.set(Number(match[1]), {
       parent: Number(match[2]),
       group: Number(match[3]),
+      owner: value ? parseListenerOwner(match[4]!) : undefined,
       threadId: value && !isDevTools ? ThreadId.make(value) : null,
       mcpServer: AGENT_MCP_SERVER_ASSIGNMENT.test(match[4]!),
       isDevTools,
@@ -550,11 +577,12 @@ const windowsAgentListeners = (
   launcherPid?: number,
 ): ReadonlyMap<number, AgentListener | null> =>
   new Map(
-    [...processes].map(([pid, { parentPid, value, commandLine }]) => [
+    [...processes].map(([pid, { parentPid, value, secondValue, commandLine }]) => [
       pid,
       value && !DEVTOOLS_PORT_ARGUMENT.test(commandLine)
         ? {
             threadId: ThreadId.make(value),
+            owner: secondValue ?? undefined,
             isAgentCli:
               isServerSpawnedChild(parentPid, serverPid, launcherPid) || mcpServers.has(pid),
           }
@@ -789,7 +817,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         !isAgentCli && stat?.group === pid && mcpServer
           ? (yield* readAgentCli(stat.parent)).isAgentCli
           : false;
-      return [pid, { threadId, isAgentCli: isAgentCli || startedByAgentCli }] as const;
+      return [
+        pid,
+        {
+          threadId,
+          owner: parseListenerOwner(environ),
+          isAgentCli: isAgentCli || startedByAgentCli,
+        },
+      ] as const;
     });
     const readPsListeners = Effect.fnUntraced(function* () {
       const ps = (args: ReadonlyArray<string>) =>
@@ -816,6 +851,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         rows.set(pid, {
           ...row,
           threadId: parseEnvironThread(raw),
+          owner: parseListenerOwner(raw),
           mcpServer: hasEnvironMcpServer(raw),
         });
       }
@@ -853,7 +889,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             .get(pid)
             ?.find((ancestor) => (ancestorRows.get(ancestor)?.threadId ?? null) !== null);
           if (owner === undefined) continue;
-          rows.set(pid, { ...row, threadId: ancestorRows.get(owner)!.threadId });
+          rows.set(pid, {
+            ...row,
+            threadId: ancestorRows.get(owner)!.threadId,
+            owner: ancestorRows.get(owner)!.owner,
+          });
         }
       }
       const readParents = (pids: ReadonlyArray<number>) =>
@@ -902,12 +942,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         );
       };
       return new Map<number, AgentListener | null>(
-        [...rows].map(([pid, { parent, group, threadId, mcpServer }]) => [
+        [...rows].map(([pid, { parent, group, threadId, mcpServer, owner }]) => [
           pid,
           threadId === null
             ? null
             : {
                 threadId,
+                owner,
                 isAgentCli:
                   isServerSpawnedChild(parent, process.pid, launcherPid) ||
                   (!mcpServer &&
@@ -959,6 +1000,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       hostEnvironment,
       unread,
       AGENT_THREAD_ENV,
+      LISTENER_OWNER_ENV,
     ).pipe(
       Effect.flatMap((processes) =>
         processes === null
@@ -1471,20 +1513,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   let sharedOwners: {
     readonly answers: number;
     readonly owners: ReadonlyMap<number, ServerOwner>;
+    readonly listeners: ReadonlyMap<number, AgentListener | null>;
   } | null = null;
 
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
-  )(function* (threadIds) {
+  )(function* (threadIds, scope) {
     if (threadIds.size === 0 || !listenerDiscovery) return false;
     const ownerRequest = ++ownerRequests;
-    const owners = yield* scanSemaphore.withPermits(1)(
+    const { owners, listeners } = yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
         // Threads starting together queue here. A scan that began after this request is as fresh
         // as one of its own, so one scan answers everyone who was waiting when it began. A failed
         // scan answers only its own caller: "no server" lets a live agent be closed.
         if (sharedOwners !== null && sharedOwners.answers >= ownerRequest) {
-          return sharedOwners.owners;
+          return sharedOwners;
         }
         const answers = ownerRequests;
         const state = yield* Ref.get(stateRef);
@@ -1512,11 +1555,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 ),
               )
             : yield* scanUnixListeners(resolveOwners);
+        const listeners = yield* Ref.get(agentThreadsRef);
         // An owner read that failed asks for another scan.
         if (!scan.failed && requestedAgentScan === request) {
-          sharedOwners = { answers, owners: scan.owners };
+          sharedOwners = { answers, owners: scan.owners, listeners };
         }
-        return scan.owners;
+        return { owners: scan.owners, listeners };
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
@@ -1527,9 +1571,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ),
       ),
     );
-    return [...owners.values()].some(
-      (owner) =>
-        owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
+    return [...owners].some(
+      ([pid, owner]) =>
+        owner.terminal === null &&
+        owner.agent != null &&
+        threadIds.has(owner.agent.threadId) &&
+        (scope === undefined || ownsListener(scope, listeners.get(pid)?.owner)),
     );
   });
 

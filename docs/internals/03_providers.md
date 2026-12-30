@@ -67,6 +67,14 @@ and permission claims match what the protocol can enforce.
 - **Health checks must stay passive.** Background status and model probes must never open a session
   that starts MCP servers, runs hooks, or launches a login flow. Reserve heavier probes for explicit
   refresh or setup.
+- **A shared agent process carries nothing of one thread.** Threads of one Antigravity instance use
+  one `agy` through [`SharedAcpProcess`](../../packages/provider-acp/src/server/SharedAcpProcess.ts),
+  which gives each thread's runtime a connection that looks like a private child. Anything only one
+  thread may see, such as its MCP credential, stays out of the process environment and reaches the
+  commands of that thread's session instead. Share only an agent proven to keep the sessions of one
+  process apart: MCP headers, working directory, cancel, and `session/close` ending the session's
+  background work. `agy` keeps the MCP commands it starts until it exits, so a thread that needs one
+  gets its own process.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
   read-only installs (such as Nix) manual-only.
@@ -107,7 +115,7 @@ Traps that have broken multiple adapters:
   report after T3's turn settles. Route subagent updates by subagent (not active run), request
   continuations when needed, and report pending background work so idle cleanup does not kill the
   session. A detached server the agent started, such as a dev server or a database, also ends with the
-  provider process, and no provider reports it. Check for a listening one before any optional
+  provider process (a shared one ends with its last thread), and no provider reports it. Check for a listening one before any optional
   process replacement.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.

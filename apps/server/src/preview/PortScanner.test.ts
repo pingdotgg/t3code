@@ -1327,7 +1327,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               if (path === "/proc/4242/environ") {
                 return Effect.succeed(
-                  reused ? "PATH=/usr/bin\0" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0`,
+                  reused
+                    ? "PATH=/usr/bin\0"
+                    : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0T3CODE_LISTENER_OWNER=session-a/load-1\0`,
                 );
               }
               if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
@@ -1387,7 +1389,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 const rows: Record<string, string> = {
                   "4242": reused
                     ? "4242\t1\t0\t\tnode dev-a.js"
-                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
+                    : `4242\t1\t1\t${threadA}\tnode dev-a.js\tsession-a/load-1`,
                   "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
                   "4500": "4500\t1\t0\t\tnginx",
                   "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
@@ -1413,7 +1415,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               return Effect.succeed(
                 processOutput(
-                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
+                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA} T3CODE_LISTENER_OWNER=session-a/load-1`}\n` +
                     `  4243 1 4243 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
                     "  4500 1 4500 nginx PATH=/usr/bin\n" +
                     `  4300 ${process.pid} 4300 claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
@@ -1440,6 +1442,17 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+      // One conversation can have multiple sessions and multiple loads in one session.
+      const owns = (sessionId: string, loadId?: string) =>
+        scanner.hasAgentServerForThreads(new Set([threadA]), { sessionId, loadId });
+      expect(yield* owns("session-a")).toBe(true);
+      expect(yield* owns("session-b")).toBe(false);
+      expect(yield* owns("session-a", "load-1")).toBe(true);
+      expect(yield* owns("session-a", "load-2")).toBe(false);
+      // No owner marker on B. Preserve that server even across an upgrade.
+      expect(
+        yield* scanner.hasAgentServerForThreads(new Set([threadB]), { sessionId: "session-b" }),
+      ).toBe(true);
       // Agent CLI and terminal-owned servers remain excluded.
       expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);
@@ -1474,6 +1487,31 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
         return [yield* Fiber.join(first), ...(yield* Effect.forEach(waiting, Fiber.join))];
       });
       expect(yield* together).toEqual([true, true, false, true, false]);
+      expect(portReads).toBe(2);
+      // Shared scans still apply each caller's session/load scope after unretained caches clear.
+      portReads = 0;
+      reused = false;
+      reuseOnSecondRead = false;
+      const scopedFirst = yield* Effect.forkChild(
+        scanner.hasAgentServerForThreads(new Set([threadB])),
+        { startImmediately: true },
+      );
+      const scopedWaiting = yield* Effect.forEach(
+        [
+          { sessionId: "session-a" },
+          { sessionId: "session-b" },
+          { sessionId: "session-a", loadId: "load-1" },
+          { sessionId: "session-a", loadId: "load-2" },
+        ],
+        (scope) =>
+          Effect.forkChild(scanner.hasAgentServerForThreads(new Set([threadA]), scope), {
+            startImmediately: true,
+          }),
+      );
+      expect([
+        yield* Fiber.join(scopedFirst),
+        ...(yield* Effect.forEach(scopedWaiting, Fiber.join)),
+      ]).toEqual([true, true, false, true, false]);
       expect(portReads).toBe(2);
       // A failed scan answers only the caller that ran it; the others still find their server.
       failedRead = 2;
