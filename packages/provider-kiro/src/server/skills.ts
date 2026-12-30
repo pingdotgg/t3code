@@ -89,10 +89,12 @@ export const discoverKiroSkills = Effect.fn("discoverKiroSkills")(function* (inp
   readonly cliVersion: string | null;
 }): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
+  // Kiro resolves the home folder as Node's `os.homedir()` does, which ignores HOME on Windows.
   const home =
-    input.environment.HOME?.trim() ||
-    input.environment.USERPROFILE?.trim() ||
-    (yield* HostProcess.HomeDirectory);
+    ((yield* HostProcess.Platform) === "win32"
+      ? input.environment.USERPROFILE
+      : input.environment.HOME
+    )?.trim() || (yield* HostProcess.HomeDirectory);
   const kiroHome = input.environment.KIRO_HOME?.trim() || path.join(home, ".kiro");
   const readsAgentsFolders =
     input.cliVersion === null ||
