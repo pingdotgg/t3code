@@ -532,7 +532,9 @@ it("suggests linked pull requests across project threads on # even when the proj
     ]);
 
     // A `#` left behind in the draft must not keep the composer rendering on shell churn.
-    await renderDraft("check #12 and ");
+    const leftBehind = "check #12 and ";
+    await renderDraft(leftBehind);
+    act(() => menu?.onSelectionChange({ start: leftBehind.length, end: leftBehind.length }));
     const rendersBeforeChurn = renders;
     await act(async () => {
       appAtomRegistry.set(visibleThreadShellsAtom, [{ ...siblingShell }]);
