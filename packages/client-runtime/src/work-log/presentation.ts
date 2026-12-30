@@ -1380,12 +1380,13 @@ function latestThoughtHeading(markdown: string): string | undefined {
   return heading;
 }
 
-let completedLines: { source: string; text: string } | undefined;
+let completedLines: { source: string; text: string; hasSentence: boolean } | undefined;
 
 // Without links or bold, Markdown cannot change earlier lines. Keep the last partial
 // line out of the cache because a delimiter or list marker can still close there.
 function streamedThoughtText(markdown: string): string {
   const previous = matchingPrefix(markdown, completedLines);
+  if (previous?.hasSentence) return previous.text;
   const offset = previous?.source.length ?? 0;
   const rest = markdown.slice(offset);
   if (markdown.length <= maxThoughtPrefix || rest.includes("[") || rest.includes("**")) {
@@ -1397,9 +1398,13 @@ function streamedThoughtText(markdown: string): string {
   if (end > 0) {
     const block = plainText(unlinkedText(rest.slice(0, end))).trimStart();
     const sentence = firstSentence(block);
-    if (sentence !== undefined) return text + sentence;
-    text += block;
-    completedLines = { source: markdown.slice(0, offset + end), text };
+    text += sentence ?? block;
+    completedLines = {
+      source: markdown.slice(0, offset + end),
+      text,
+      hasSentence: sentence !== undefined,
+    };
+    if (sentence !== undefined) return text;
   }
   const tail = plainText(unlinkedText(rest.slice(end))).trim();
   return tail ? text + (firstSentence(tail) ?? tail) : text.trimEnd();
@@ -1417,24 +1422,28 @@ export function liveThoughtLine(
   const source = heading ?? detail;
   const markdown = sliceSource ? sliceSource(source) : source;
   if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
-  // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
-  // length, until one shows the first sentence. Only links and code spans reach across a blank
-  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
-  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
+  // Read short prefixes, doubling in length, until one shows the first sentence. Only links and code
+  // spans reach across a blank line, and bold across a single newline, so a prefix with none left
+  // open reads the same as the whole text up to its end. One that fails costs a full parse on top,
+  // so prefixes stay short.
   const start = markdown.slice(0, maxThoughtPrefix);
-  const blankLine = /\n[ \t]*\n/g;
-  while (blankLine.exec(start) && blankLine.lastIndex * 2 < markdown.length) {
-    const prefix = markdown.slice(0, blankLine.lastIndex);
-    blankLine.lastIndex *= 2;
-    if (prefix.length < enough && !/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
-    const unlinked = unlinkedText(prefix);
-    if (unlinked.includes("[")) continue;
-    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
-    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
-    const text = plainText(unlinked).trimStart();
-    const sentence = firstSentence(text);
-    if (sentence !== undefined) return sentence;
-    if (text.trimEnd().length >= enough) return text;
+  for (const boundary of [/\n[ \t]*\n/g, /\n/g]) {
+    while (boundary.exec(start) && boundary.lastIndex * 2 < markdown.length) {
+      const prefix = markdown.slice(0, boundary.lastIndex);
+      boundary.lastIndex *= 2;
+      if (prefix.length < enough && !/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+      const unlinked = unlinkedText(prefix);
+      if (unlinked.includes("[")) continue;
+      if (unlinked.includes("**")) {
+        if (!/\n[ \t]*\n$/.test(prefix)) break;
+        // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+        if (unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+      }
+      const text = plainText(unlinked).trimStart();
+      const sentence = firstSentence(text);
+      if (sentence !== undefined) return sentence;
+      if (text.trimEnd().length >= enough) return text;
+    }
   }
   // In plain prose even a single space is a safe boundary. Keep the whitespace
   // so a list marker or sentence at the cut is read with its following delimiter.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -99,6 +99,20 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(lines + "on it")).toBe(text + "on it");
     expect(liveThoughtLine(lines + "on it\n- now. Later")).toBe(text + "on it now.");
     expect(liveThoughtLine("Now " + lines + "on it")).toBe("Now " + text + "on it");
+  });
+
+  it.each([
+    ["an early one with an identifier", "I checked user_id.\n"],
+    ["a late one", "still working\n".repeat(200) + "I checked user_id.\n"],
+  ])("does not rescan a growing thought after its first sentence: %s", (_name, start) => {
+    const thought = start + "Checking [field] references\n".repeat(2000);
+    const expected = start.trim().replaceAll("\n", " ");
+    using replace = vi.spyOn(String.prototype, "replace");
+    for (let end = start.length; end < thought.length; end += 200) {
+      expect(liveThoughtLine(thought.slice(0, end))).toBe(expected);
+    }
+    const scanned = replace.mock.contexts.map((text) => String(text).length);
+    expect(Math.max(...scanned)).toBeLessThanOrEqual(4096);
   });
 
   it.each([
