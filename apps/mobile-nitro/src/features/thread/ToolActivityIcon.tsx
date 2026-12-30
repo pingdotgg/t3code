@@ -60,9 +60,11 @@ export function useMcpServerIcon(
   );
 }
 
-// Rows are recycled as the list scrolls, so an image that has loaded once draws at once.
-const loadedUrls = new Set<string>();
-const MAX_LOADED_URLS = 500;
+type IconLoader = ReturnType<typeof iconImageLoaderFor>;
+
+// Rows are recycled as the list scrolls, so an image that has loaded once draws at once. By loader,
+// not URL: an evicted loader's successor may fail to load, and then the glyph has to stay.
+const loadedImages = new WeakSet<IconLoader>();
 
 function ToolActivityImage(props: {
   readonly url: string | null;
@@ -71,28 +73,26 @@ function ToolActivityImage(props: {
 }) {
   const theme = useTheme();
   const { url } = props;
-  const [loaded, setLoaded] = useState<string | null>(null);
+  const image = url === null ? null : iconImageLoaderFor(url, SIZE * 3);
+  const [loaded, setLoaded] = useState<IconLoader | null>(null);
   // An Image never reports a failed load, so the glyph stays until the image has arrived.
   useEffect(() => {
-    if (url === null || loadedUrls.has(url)) return;
+    if (image === null || loadedImages.has(image)) return;
     let current = true;
-    iconImageLoaderFor(url, SIZE * 3)
-      .loadImage()
-      .then(
-        () => {
-          if (loadedUrls.size >= MAX_LOADED_URLS) loadedUrls.clear();
-          loadedUrls.add(url);
-          if (current) setLoaded(url);
-        },
-        () => undefined,
-      );
+    image.loadImage().then(
+      () => {
+        loadedImages.add(image);
+        if (current) setLoaded(image);
+      },
+      () => undefined,
+    );
     return () => {
       current = false;
     };
-  }, [url]);
-  return url !== null && (url === loaded || loadedUrls.has(url)) ? (
+  }, [image]);
+  return image !== null && (image === loaded || loadedImages.has(image)) ? (
     <Image
-      image={iconImageLoaderFor(url, SIZE * 3)}
+      image={image}
       resizeMode="contain"
       layout={IMAGE_LAYOUT}
       style={theme.appearance === "dark" ? IMAGE_STYLE_DARK : IMAGE_STYLE}
