@@ -557,6 +557,34 @@ it("shows the disconnected notice after an offline raw recording when switching 
     });
     await act(() => mocks.voice.cancel());
     expect(mocks.voice.state.phase).toBe("idle");
+
+    // Showing the offline notice in one draft leaves another draft's raw-audio error intact.
+    mocks.connected.add("env-a");
+    mocks.bumpPresentations();
+    await screen.rerender(<Probe ownerKey="draft-b" acceptsAudio persistent showNotice />);
+    await act(() => mocks.voice.start());
+    mocks.connected.delete("env-a");
+    mocks.bumpPresentations();
+    await screen.rerender(<Probe ownerKey="draft-b" acceptsAudio persistent showNotice />);
+    {
+      using _fetch = stubGlobal("fetch", async () => {
+        throw new Error("Recording unavailable");
+      });
+      await act(() => mocks.voice.stop());
+    }
+    expect(mocks.voice.state.errorCode).toBe("finish-failed");
+
+    await screen.rerender(<Probe ownerKey="draft-a" showNotice />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state).toMatchObject({
+      phase: "error",
+      errorCode: "destination-disconnected",
+      errorAction: "settings",
+    });
+    await act(() => mocks.voice.cancel());
+    await screen.rerender(<Probe ownerKey="draft-b" acceptsAudio persistent showNotice />);
+    expect(mocks.voice.state.errorCode).toBe("finish-failed");
+    await act(() => mocks.voice.cancel());
   } finally {
     localStorage.removeItem(key);
   }

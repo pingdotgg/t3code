@@ -652,6 +652,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
+    if (!rawAudio && grantId && destination.disconnected) {
+      if (
+        session?.ownerKey === latestRef.current.input.ownerKey &&
+        session.state.phase === "error"
+      ) {
+        session.cancel();
+      }
+      setDisconnectedNotice(true);
+      return;
+    }
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
@@ -681,16 +691,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       }
       if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
-      return;
-    }
-    if (destination.disconnected) {
-      if (
-        session?.ownerKey === latestRef.current.input.ownerKey &&
-        session.state.phase === "error"
-      ) {
-        session.cancel();
-      }
-      setDisconnectedNotice(true);
       return;
     }
     if (!destinationSession) return;

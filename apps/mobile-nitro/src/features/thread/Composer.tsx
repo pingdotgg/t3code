@@ -1205,6 +1205,7 @@ export const Composer = memo(function Composer(props: {
   const showingAudioHint = useRef(false);
   const startVoiceInput = async () => {
     if (
+      dictation.destinationDisconnected &&
       dictation.state.phase === "error" &&
       dictation.state.errorCode === "destination-disconnected"
     ) {

@@ -122,9 +122,14 @@ export function useVoiceInputController(input: {
       },
     });
   }, [input.ownerKey, route.key, route.name, route.params, session]);
-  const owns = global.ownerKey === input.ownerKey;
+  const owns = input.ownerKey !== null && global.ownerKey === input.ownerKey;
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
-  const state = owns && !globalNote ? global.state : IDLE_STATE;
+  const staleDisconnectedError =
+    owns &&
+    Boolean(input.recordingHandler) &&
+    global.state.phase === "error" &&
+    global.state.errorCode === "destination-disconnected";
+  const state = owns && !globalNote && !staleDisconnectedError ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
@@ -142,6 +147,18 @@ export function useVoiceInputController(input: {
       }
     }, [micVisible, prewarmConnection]),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears a stale offline dictation notice once this draft switches to raw audio
+  useEffect(() => {
+    if (!staleDisconnectedError || input.ownerKey === null) return;
+    const snapshot = session.getSnapshot();
+    if (
+      snapshot.ownerKey === input.ownerKey &&
+      snapshot.state.phase === "error" &&
+      snapshot.state.errorCode === "destination-disconnected"
+    ) {
+      session.cancel(input.ownerKey);
+    }
+  }, [staleDisconnectedError, input.ownerKey, session]);
   return {
     dictationEdit: session.dictationEditFor(input.ownerKey),
     isAvailable,
