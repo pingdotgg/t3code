@@ -230,6 +230,31 @@ describe("server browser element refs", () => {
     await expect.poll(() => page.locator("body").getAttribute("data-answer")).toBe("true");
   });
 
+  it("returns from a key press once it opens a dialog and releases its modifiers before the next key", async () => {
+    await page.setContent(`
+      <input>
+      <script>
+        const keys = [];
+        document.querySelector("input").addEventListener("keydown", (event) => {
+          keys.push([event.key, event.ctrlKey]);
+          if (event.key === "Enter") confirm("sure?");
+        });
+      </script>
+    `);
+    await page.locator("input").focus();
+    const dialog = new Promise<import("playwright-core").Dialog>((resolve) =>
+      page.once("dialog", resolve),
+    );
+    await ServerBrowserPage.press(page, { modifiers: ["Control"], key: "Enter" }, 1_000);
+    await (await dialog).accept();
+    await ServerBrowserPage.press(page, { key: "a" }, 1_000);
+    expect(await page.evaluate("keys")).toEqual([
+      ["Control", true],
+      ["Enter", true],
+      ["a", false],
+    ]);
+  });
+
   it("rejects ambiguous CSS controls without clicking any row", async () => {
     await page.setContent(repeatedRows);
     await expect(
