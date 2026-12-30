@@ -30,6 +30,10 @@ final class HybridImageGalleryView: HybridImageGalleryViewSpec {
   func setOnPageChange(listener: (any Callback<(Double), Void>)?) throws {
     view.onPageChange = listener
   }
+
+  func setOnImageFailed(listener: (any Callback<(String), Void>)?) throws {
+    view.onImageFailed = listener
+  }
 }
 
 final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
@@ -39,6 +43,7 @@ final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
   private var pendingInitialPage: Int?
 
   var onPageChange: (any Callback<(Double), Void>)?
+  var onImageFailed: (any Callback<(String), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -69,6 +74,7 @@ final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
     }
     pages = urls.map { url in
       let page = ZoomableImagePage()
+      page.onFailed = { [weak self] url in self?.onImageFailed?.callAndForget(url) }
       page.loadIfChanged(urlString: url)
       pager.addSubview(page)
       return page
@@ -128,6 +134,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
   private let spinner = UIActivityIndicatorView(style: .medium)
   private var task: URLSessionDataTask?
   private var currentURLString: String?
+  var onFailed: (String) -> Void = { _ in }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -256,6 +263,8 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
             Self.cache.setObject(image, forKey: urlString as NSString)
             self.imageView.image = image
             self.setNeedsLayout()
+          } else {
+            self.onFailed(urlString)
           }
         }
       }
@@ -272,6 +281,8 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
           Self.cache.setObject(image, forKey: urlString as NSString)
           self.imageView.image = image
           self.setNeedsLayout()
+        } else {
+          self.onFailed(urlString)
         }
       }
     }

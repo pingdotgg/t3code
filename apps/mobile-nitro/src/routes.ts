@@ -229,6 +229,8 @@ export type DetailRoutes = AddProjectRoutes & {
   ImagePreview: {
     readonly environmentId: EnvironmentId;
     readonly title: string;
+    /** A web image's own address, offered when it cannot be shown. */
+    readonly originalUrl?: string | undefined;
   } & (
     | { readonly resource: AssetResource }
     /** A web image, such as one a message embeds. */
@@ -236,7 +238,7 @@ export type DetailRoutes = AddProjectRoutes & {
     /** A multi-image swipeable pinch-to-zoom gallery. */
     | {
         readonly items: ReadonlyArray<
-          { readonly title: string } & (
+          { readonly title: string; readonly originalUrl?: string | undefined } & (
             | { readonly url: string }
             | { readonly resource: AssetResource }
           )

@@ -27,6 +27,7 @@ export interface ImageGalleryViewProps extends Pick<SharedViewProps, "layout" | 
   readonly urls: ReadonlyArray<string>;
   readonly initialIndex?: number;
   readonly onPageChange?: (index: number) => void;
+  readonly onImageFailed?: (url: string) => void;
 }
 
 export function ImageGalleryView(props: ImageGalleryViewProps) {
@@ -37,8 +38,10 @@ export function ImageGalleryView(props: ImageGalleryViewProps) {
   const [attach] = useState(() => (view: NativeImageGalleryView | null) => {
     if (view === null) return;
     view.setOnPageChange((index) => handlers.current.onPageChange?.(index));
+    view.setOnImageFailed((url) => handlers.current.onImageFailed?.(url));
     return () => {
       view.setOnPageChange(undefined);
+      view.setOnImageFailed(undefined);
     };
   });
   return (

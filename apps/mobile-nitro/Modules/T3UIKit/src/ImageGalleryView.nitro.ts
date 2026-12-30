@@ -16,4 +16,6 @@ export declare class ImageGalleryView extends View {
   /** Zero-based initial page index. */
   initialIndex: number;
   setOnPageChange(listener: ((index: number) => void) | undefined): void;
+  /** Called with the URL of a page whose image cannot be shown. */
+  setOnImageFailed(listener: ((url: string) => void) | undefined): void;
 }

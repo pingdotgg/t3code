@@ -790,6 +790,7 @@ function openImageInPreview(
   thumbnail?: NativeView | null,
 ) {
   const index = gallery.indexByUrl.get(url);
+  const originalUrl = index === undefined ? undefined : gallery.items[index]?.originalUrl;
   if (gallery.items.length > 1 && index !== undefined) {
     openImagePreview(
       navigation,
@@ -801,15 +802,17 @@ function openImageInPreview(
   if (fallback.resource !== undefined) {
     openImagePreview(
       navigation,
-      { environmentId, title: fallback.title, resource: fallback.resource },
+      { environmentId, title: fallback.title, originalUrl, resource: fallback.resource },
       [thumbnail],
     );
     return;
   }
   if (fallback.uri !== undefined) {
-    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
-      thumbnail,
-    ]);
+    openImagePreview(
+      navigation,
+      { environmentId, title: fallback.title, originalUrl, url: fallback.uri },
+      [thumbnail],
+    );
   }
 }
 
@@ -878,6 +881,16 @@ function InlineResolvedMarkdown(props: {
     [props.text, signedByHref],
   );
 
+  const { onImagePress } = props;
+  // The renderer reports the signed URL it drew; the preview offers the web address behind it.
+  const onSignedImagePress = useCallback(
+    (url: string) => {
+      const written = [...signedByHref].find(([, signed]) => signed === url)?.[0];
+      onImagePress(mediaWebUrl(written) === undefined ? url : written!);
+    },
+    [onImagePress, signedByHref],
+  );
+
   return (
     <>
       {props.inlineAssets.map((entry) => (
@@ -901,7 +914,7 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
+        onImagePress={onSignedImagePress}
         renderImage={props.renderImage}
         renderTemplate={props.renderTemplate}
       />
@@ -1192,6 +1205,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         openImagePreview(navigation, {
           environmentId: threadRef.environmentId,
           title: m(msg("Image")),
+          originalUrl: mediaWebUrl(href),
           url: href.startsWith("//") ? `https:${href}` : href,
         });
         return;

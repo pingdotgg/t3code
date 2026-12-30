@@ -152,6 +152,7 @@ function ForgeInlineImage(props: {
       openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
+        originalUrl,
         resource: media.source.resource,
       });
       return;
@@ -160,6 +161,7 @@ function ForgeInlineImage(props: {
       openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
+        originalUrl,
         url: media.uri,
       });
       return;
@@ -282,8 +284,9 @@ function collectGalleryItems(
     const source = forgeMediaSource(url, location);
     const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
     indexByUrl.set(url, items.length);
+    const page = { title, originalUrl: mediaWebUrl(url) };
     items.push(
-      "resource" in source ? { title, resource: source.resource } : { title, url: source.url },
+      "resource" in source ? { ...page, resource: source.resource } : { ...page, url: source.url },
     );
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {

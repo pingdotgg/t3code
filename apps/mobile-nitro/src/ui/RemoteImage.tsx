@@ -1,4 +1,4 @@
-import { startsLikeMarkup } from "@t3tools/client-runtime/media-reference";
+import { isWholeImage } from "@t3tools/shared/image";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -49,10 +49,7 @@ export async function downloadImage(url: string): Promise<ArrayBuffer> {
 
 const failureListeners = new Map<string, Set<() => void>>();
 
-/**
- * Calls `listener` when the image of `url` cannot be downloaded or is a page. Nitro's Image does not
- * report that, and `loadImage()` decodes and keeps the image at full size to find out.
- */
+/** Calls `listener` when the image of `url` cannot be shown, which Nitro's Image does not report. */
 export function onImageLoadFailure(url: string, listener: () => void): () => void {
   const listeners = failureListeners.get(url) ?? new Set();
   failureListeners.set(url, listeners.add(listener));
@@ -64,22 +61,15 @@ export function onImageLoadFailure(url: string, listener: () => void): () => voi
   };
 }
 
-async function downloadShownImage(url: string): Promise<ArrayBuffer> {
-  try {
-    const bytes = await downloadImage(url);
-    if (startsLikeMarkup(new Uint8Array(bytes))) throw new Error("The URL did not serve an image");
-    return bytes;
-  } catch (error) {
-    for (const listener of failureListeners.get(url) ?? []) listener();
-    throw error;
-  }
+function reportLoadFailure(url: string) {
+  for (const listener of failureListeners.get(url) ?? []) listener();
 }
 
 export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
   if (loaders.size >= MAX_LOADERS) loaders.delete(loaders.keys().next().value!);
-  const loader = new ImageLoader(
+  const loader: ImageLoader = new ImageLoader(
     async () => {
       if (/^data:/i.test(url)) {
         const bytes = decodeDataImageUri(url);
@@ -88,7 +78,18 @@ export function imageLoaderFor(url: string): ImageLoader {
         }
         return bytes;
       }
-      return downloadShownImage(url);
+      let bytes: ArrayBuffer;
+      try {
+        bytes = await downloadImage(url);
+      } catch (error) {
+        reportLoadFailure(url);
+        throw error;
+      }
+      // loadImage() decodes at full size and keeps the bitmap, so only a doubtful file takes it.
+      if (failureListeners.has(url) && !isWholeImage(new Uint8Array(bytes))) {
+        loader.loadImage().catch(() => reportLoadFailure(url));
+      }
+      return bytes;
     },
     // iOS can't prepare a palette .ico off the main thread, and the loader then fails; it does draw.
     { allowCaching: true, decodeOnLoad: !ICO_URL.test(url) },
