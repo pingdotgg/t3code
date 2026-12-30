@@ -505,10 +505,10 @@ type WhileWaiting = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A
 
 interface NfsFlusher {
   readonly whileWaiting: WhileWaiting;
-  /** False until the file system has answered. */
-  readonly isNfs: () => boolean;
+  /** True until the file system has answered. */
+  readonly mayBeNfs: () => boolean;
 }
-const NO_FLUSHER: NfsFlusher = { whileWaiting: (effect) => effect, isNfs: () => false };
+const NO_FLUSHER: NfsFlusher = { whileWaiting: (effect) => effect, mayBeNfs: () => false };
 
 const NFS_SUPER_MAGIC = 0x6969;
 const NFS_FLUSH_INTERVAL = Duration.millis(10);
@@ -521,7 +521,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
 
   const requested = yield* Latch.make(false);
   const files = new Map<string, NodeFSP.FileHandle>();
-  let onNfs: boolean | undefined;
+  let onNfs = true;
   let waiting = 0;
 
   // Closing any descriptor of a file drops all of the process's locks on it, so these stay open
@@ -555,8 +555,10 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
         () => undefined,
       ),
     );
-    onNfs = type === NFS_SUPER_MAGIC;
-    if (!onNfs) return;
+    if (type !== NFS_SUPER_MAGIC) {
+      onNfs = false;
+      return;
+    }
     while (true) {
       yield* requested.await;
       yield* Effect.sleep(NFS_FLUSH_INTERVAL);
@@ -571,7 +573,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
   }).pipe(Effect.forkScoped);
 
   const whileWaiting: WhileWaiting = (effect) =>
-    onNfs !== false
+    onNfs
       ? Effect.acquireUseRelease(
           Effect.sync(() => {
             waiting++;
@@ -584,7 +586,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
             }),
         )
       : effect;
-  return { whileWaiting, isNfs: () => onNfs === true };
+  return { whileWaiting, mayBeNfs: () => onNfs };
 });
 
 // Most writes finish in well under a millisecond, but a reply that arrives as an event waits for a
@@ -604,7 +606,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly readOnly: boolean;
   readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
-  readonly isNfs?: () => boolean;
+  readonly mayBeNfs?: () => boolean;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -809,7 +811,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             // needs a flush that this thread starts later, so waiting would only delay it.
             while (
               replies &&
-              options.isNfs?.() !== true &&
+              options.mayBeNfs?.() !== true &&
               pending.size === 1 &&
               pending.has(id) &&
               waitForReply(replied, seen)
@@ -1332,7 +1334,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
   const semaphore = yield* Semaphore.make(1);
   const writerWorker = options.writerWorker === true && isFileDatabase;
-  const { whileWaiting, isNfs } =
+  const { whileWaiting, mayBeNfs } =
     isFileDatabase && options.readonly !== true && (writerWorker || options.readerWorker === true)
       ? yield* makeNfsFlusher(options.filename)
       : NO_FLUSHER;
@@ -1343,7 +1345,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         role: "writer",
         readOnly: options.readonly ?? false,
         whileWaiting,
-        isNfs,
+        mayBeNfs,
         onReply: () => checkpointAfterWrite?.(),
       })
     : Effect.succeed(yield* makeConnection);
