@@ -527,7 +527,7 @@ const program = Effect.gen(function* () {
         currentModeId = request.value;
       }
       if (request.configId === "model" && typeof request.value === "string") {
-        currentModelId = request.value;
+        if (process.env.T3_ACP_RETAIN_MODEL !== "1") currentModelId = request.value;
         if (antigravityProfile && antigravityThoughtLevel) {
           currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
         }
