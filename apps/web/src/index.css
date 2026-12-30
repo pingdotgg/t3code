@@ -2944,7 +2944,11 @@ code {
   flex: none;
   height: 1lh;
   cursor: pointer;
-  /* Otherwise extending a selection up to the first line's checkbox stops without selecting. */
+}
+
+/* Otherwise Shift+Up on a first line with a checkbox selects nothing. Not while the pointer is
+   down, so a drag that ends on a checkbox still selects its line. */
+.composer-tiptap:not(:active) li[data-checked] > label {
   user-select: none;
 }
 
