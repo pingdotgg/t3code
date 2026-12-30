@@ -194,7 +194,7 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
-  it("baselines existing failures and conflicts, then reports new ones", () => {
+  it("baselines existing failures but reports an existing conflict and rebase once", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
       mergeability: "conflicting",
@@ -205,7 +205,7 @@ describe("evaluatePullRequestWatch", () => {
       broken,
       noRemarks,
     );
-    assert.deepEqual(baseline.changes, []);
+    assert.deepEqual(baseline.changes, [{ kind: "conflicting" }, { kind: "needs-rebase" }]);
     assert.deepEqual(baseline.next.failedChecks, ["lint"]);
     assert.isFalse(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
@@ -222,7 +222,7 @@ describe("evaluatePullRequestWatch", () => {
       {
         kind: "checks-finished",
         passed: 0,
-        failing: [check("lint", "failure"), check("test", "failure")],
+        failing: [check("test", "failure"), check("lint", "failure")],
       },
     ]);
     const clean = evaluatePullRequestWatch(
@@ -286,7 +286,7 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-  it("reports remarks after the watch started while baselining checks and conflicts", () => {
+  it("reports a conflict and new remarks on the first read while baselining checks", () => {
     const green = detail({
       checks: [check("test", "success")],
       mergeability: "conflicting",
@@ -296,10 +296,13 @@ describe("evaluatePullRequestWatch", () => {
       remark("reviewer", "2026-10-02T12:06:00Z"),
     ];
     const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), green, comments);
-    assert.deepEqual(baseline.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
+    assert.deepEqual(baseline.changes, [
+      { kind: "remarks", remarks: [comments[1]!] },
+      { kind: "conflicting" },
+    ]);
     assert.isTrue(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
-    assert.equal(baseline.next.wakes, 1);
+    assert.equal(baseline.next.wakes, 0);
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
@@ -786,12 +789,23 @@ describe("evaluatePullRequestWatch", () => {
 
   it("wakes when a rerun finishes while another failure still blocks the checks", () => {
     const labels = check("labels", "failure");
-    const test = check("test", "failure");
+    const test = { ...check("test", "failure"), attemptId: "CR_7", url: `${run(1)}/job/7` };
     const both = detail({ checks: [labels, test] });
     // Nothing else ran when these failed, so their own wake is the last word.
     const failed = evaluatePullRequestWatch(watch(), both, noRemarks);
     assert.deepEqual(failed.changes, [{ kind: "checks-failed", failed: [labels, test] }]);
     assert.deepEqual(evaluatePullRequestWatch(failed.next, both, noRemarks).changes, []);
+
+    // A retry can fail on the same head before the next read ever sees it pending.
+    const legacy = watch({ headSha: failed.next.headSha, failedChecks: ["test", "test"] });
+    const status = { ...check("test", "failure"), url: `${run(2)}/job/9` };
+    const seeded = evaluatePullRequestWatch(legacy, detail({ checks: [status, test] }), noRemarks);
+    assert.deepEqual(seeded.changes, []);
+    const retry = { ...test, attemptId: "CR_8", url: `${run(1)}/job/8` };
+    const red = detail({ checks: [retry, { ...status, url: `${run(2)}/job/10` }] });
+    const retried = evaluatePullRequestWatch(seeded.next, red, noRemarks);
+    assert.deepEqual(retried.changes, [{ kind: "checks-failed", failed: [retry] }]);
+    assert.deepEqual(evaluatePullRequestWatch(retried.next, red, noRemarks).changes, []);
 
     const rerun = evaluatePullRequestWatch(
       failed.next,
@@ -1253,6 +1267,7 @@ describe("pullRequestWatchMessage", () => {
       headSha: "0123456789abcdef",
       report: {
         changes: [{ kind: "checks-passed", count: 8, required: true }],
+        currentFailures: [],
         next: watch(),
         exhausted: false,
       },
