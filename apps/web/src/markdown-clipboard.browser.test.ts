@@ -226,3 +226,18 @@ describe("copying a selection with a diagram at its edge", () => {
     root.remove();
   });
 });
+
+it("keeps the partly selected first block of another window's selection", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  try {
+    const popout = frame.contentDocument!;
+    popout.body.innerHTML = `<ul><li><input type="checkbox" checked>Ship it</li><li>Test it</li></ul>`;
+    const [ship, test] = popout.querySelectorAll("li");
+    const selection = popout.getSelection()!;
+    selection.setBaseAndExtent(ship!.lastChild!, 5, test!.firstChild!, 4);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("- [x] it\n- Test");
+  } finally {
+    frame.remove();
+  }
+});
