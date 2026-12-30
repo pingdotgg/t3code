@@ -870,6 +870,10 @@ const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$
 // One for each path Git could not read, Git-quoted and relative to the captured folder.
 const SKIPPED_TRAILER = "T3-Skipped";
 const SKIPPED_TRAILER_PATTERN = new RegExp(`^${SKIPPED_TRAILER}: ([^\\n]+)$`, "gm");
+// The same for a folder Git could not open. Git only warns about those and exits 0.
+const UNOPENED_TRAILER = "T3-Unopened";
+const UNOPENED_TRAILER_PATTERN = new RegExp(`^${UNOPENED_TRAILER}: ([^\\n]+)$`, "gm");
+const UNOPENED_WARNING = /^warning: could not open directory '(.+?)\/?': /gm;
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -2811,7 +2815,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusions,
             ],
             {
-              env: ignoreErrors ? { ...commitEnv, LC_ALL: "C" } : commitEnv,
+              // LANGUAGE keeps messages in English without changing the locale of the user's filters.
+              env: { ...commitEnv, LANGUAGE: "C", ...(ignoreErrors ? { LC_ALL: "C" } : {}) },
               ...(ignoreErrors
                 ? { maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES, outputMode: "error" }
                 : {}),
@@ -2822,6 +2827,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 return null;
               },
             },
+          ).pipe(
+            Effect.tap(({ stderr }) =>
+              Effect.sync(() => {
+                stagingErrors = stderr;
+              }),
+            ),
           );
         const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
           Effect.suspend(() => {
@@ -2951,6 +2962,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ),
           }),
         );
+
+        const unopened = Array.from(
+          stagingErrors.matchAll(UNOPENED_WARNING),
+          ([, entry = ""]) => entry,
+        )
+          .filter((entry) => entry.startsWith(prefix))
+          .map((entry) => quoteGitPatchPath(entry.slice(prefix.length)));
+        if (unopened.length > 0) captureIncomplete = true;
 
         // Also before preparing publishes: a later capture finds those stored and measures nothing.
         if (!input.anySize) {
@@ -3180,7 +3199,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
         const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
           headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }${skipped.map((entry) => `\n${SKIPPED_TRAILER}: ${entry}`).join("")}`;
+        }${skipped.map((entry) => `\n${SKIPPED_TRAILER}: ${entry}`).join("")}${unopened
+          .map((entry) => `\n${UNOPENED_TRAILER}: ${entry}`)
+          .join("")}`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
           !headExists || head !== undefined
@@ -3320,7 +3341,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly rewritePaths: ReadonlyArray<string>;
     readonly untrackedPaths: ReadonlySet<string>;
     /** Kept as an exit: failing the probe would drop the token, and with it the guard against links. */
-    readonly metadata: Exit.Exit<{ capturedAt: number; skipped: string[] }, VcsError>;
+    readonly metadata: Exit.Exit<
+      { capturedAt: number; skipped: string[]; unopened: string[] },
+      VcsError
+    >;
   }
 
   const preparedRestores = new WeakMap<VcsDriver.VcsPreparedRestore, GitPreparedRestore>();
@@ -3510,6 +3534,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ),
         skipped: Array.from(stdout.matchAll(SKIPPED_TRAILER_PATTERN), ([, entry = ""]) =>
           unquoteGitPatchPath(entry).replace(/\/$/, ""),
+        ),
+        unopened: Array.from(stdout.matchAll(UNOPENED_TRAILER_PATTERN), ([, entry = ""]) =>
+          unquoteGitPatchPath(entry),
         ),
       })),
     );
@@ -3760,11 +3787,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "--ignore-submodules=none",
         ],
         // A status that refreshes the index would take the lock a user's Git command needs.
-        env: { GIT_OPTIONAL_LOCKS: "0" },
+        env: { GIT_OPTIONAL_LOCKS: "0", LANGUAGE: "C" },
         maxOutputBytes: 4_096,
         outputMode: "truncate",
       });
-      if (status.stdoutTruncated) return null;
+      // Only a capture records the folders Git could not open.
+      if (status.stdoutTruncated || status.stderr.search(UNOPENED_WARNING) !== -1) return null;
       const lines = status.stdout.split("\n").filter((line) => line.length > 0);
       if (lines.some((line) => !line.startsWith("# "))) return null;
       const head = lines.find((line) => line.startsWith("# branch.oid "))?.slice(13);
@@ -4099,34 +4127,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // A skipped file has no copy in the checkpoint, or only HEAD's. If it was deleted
       // since capture, restore whatever version the checkpoint does have.
       const recorded = isCheckpoint
-        ? (yield* prepared?.metadata ?? readRestoreMetadata(operation, input.cwd, commitOid))
-            .skipped
-        : [];
+        ? yield* prepared?.metadata ?? readRestoreMetadata(operation, input.cwd, commitOid)
+        : { skipped: [], unopened: [] };
       // Like Git, core.ignoreCase folds only ASCII. The file may have been renamed in case alone.
       const foldCase =
-        recorded.length > 0 &&
+        recorded.skipped.length + recorded.unopened.length > 0 &&
         (prepared ?? (yield* readRestoreConfig(operation, input.cwd))).ignoreCase;
       const fold = (entry: string) =>
         foldCase ? entry.replace(/[A-Z]+/g, (letters) => letters.toLowerCase()) : entry;
-      const protectedPaths = new Set(
-        (yield* Effect.filter(
-          recorded,
+      const stillThere = (entries: ReadonlyArray<string>) =>
+        Effect.filter(
+          entries,
           (entry) =>
             fileSystem.exists(path.join(input.cwd, entry)).pipe(Effect.orElseSucceed(() => true)),
           { concurrency: 32 },
-        )).map(fold),
-      );
-      const isProtected = (entry: string) => protectedPaths.has(fold(entry));
+        ).pipe(Effect.map((kept) => new Set(kept.map(fold))));
+      const protectedPaths = yield* stillThere(recorded.skipped);
+      const protectedFolders = yield* stillThere(recorded.unopened);
+      const isProtected = (entry: string) =>
+        protectedPaths.has(fold(entry)) ||
+        Array.from(protectedFolders).some((folder) => fold(entry).startsWith(`${folder}/`));
       const protectedMagic = foldCase ? "icase,literal" : "literal";
       // Folders with checkpoints of their own are another restore's to change.
       const scope = [".", ...excludedPathspecs(input.excludePaths)];
 
       const writePaths = [
         ...scope,
-        ...Array.from(protectedPaths, (entry) => `:(exclude,${protectedMagic})${entry}`),
+        ...Array.from(
+          [...protectedPaths, ...protectedFolders],
+          (entry) => `:(exclude,${protectedMagic})${entry}`,
+        ),
       ];
       const writeScope = (args: string[], extra: string[] = []) =>
-        protectedPaths.size === 0 && extra.length === 0
+        protectedPaths.size + protectedFolders.size === 0 && extra.length === 0
           ? { args: [...args, "--", ...scope] }
           : {
               args: [...args, "--pathspec-from-file=-"],
@@ -4286,7 +4319,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const linked = yield* removeNewLinks(operation, input.cwd, prepared, changedFolders);
         const cleanDirs = prepared.cleanDryRunDirs ?? [];
         const plan =
-          protectedPaths.size > 0 ||
+          protectedPaths.size + protectedFolders.size > 0 ||
           prepared.cleanDryRunDirs === undefined ||
           linked ||
           diff?.stdoutTruncated
@@ -4630,10 +4663,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           env: cleanEnv,
         });
       }
+      // -e patterns start at the top of the worktree.
+      const keepFolders: string[] = [];
+      if (protectedFolders.size > 0) {
+        const prefix =
+          prepared?.prefix ?? (yield* resolveCaptureRepository(input.cwd, operation)).prefix;
+        for (const folder of protectedFolders)
+          keepFolders.push("-e", `/${(prefix + folder).replace(/[\\*?[\]]/g, "\\$&")}/`);
+      }
       const clean = execute({
         operation,
         cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
+        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, ...keepFolders, "--", ...scope],
         env: cleanEnv,
         allowNonZeroExit: true,
         onSpawn,
@@ -4652,7 +4693,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const remaining = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, "--", ...scope],
+          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, ...keepFolders, "--", ...scope],
           env: cleanEnv,
         });
         if (/^Would remove /m.test(remaining.stdout)) {

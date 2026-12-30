@@ -1256,7 +1256,7 @@ it.effect("checkpoint capture skips untracked nested repositories without a comm
 
 // Root reads mode-000 files, so the permission failure only exists for other users.
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-  "checkpoints capture without files they cannot read, and restore leaves those alone",
+  "checkpoints capture without files and folders they cannot read, and restore leaves those alone",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1274,15 +1274,20 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       yield* fileSystem.makeDirectory(path.join(cwd, "drafts"));
       yield* fileSystem.writeFileString(path.join(cwd, secret), "untracked\n");
       yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
+      const vault = path.join(cwd, "drafts/vault [1]");
+      yield* fileSystem.makeDirectory(vault);
+      yield* fileSystem.writeFileString(path.join(vault, "key.txt"), "untracked\n");
       yield* Effect.acquireRelease(
         Effect.all([
           fileSystem.chmod(path.join(cwd, "locked.txt"), 0),
           fileSystem.chmod(path.join(cwd, secret), 0),
+          fileSystem.chmod(vault, 0),
         ]),
         () =>
           Effect.all([
             fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644),
             fileSystem.chmod(path.join(cwd, secret), 0o644),
+            fileSystem.chmod(vault, 0o755),
           ]).pipe(Effect.orDie),
       );
 
@@ -1298,6 +1303,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
 
       yield* fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644);
       yield* fileSystem.chmod(path.join(cwd, secret), 0o644);
+      yield* fileSystem.chmod(vault, 0o755);
       const currentCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/current");
       for (const targeted of [true, false]) {
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "turn\n");
@@ -1315,6 +1321,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         assert.isFalse(yield* fileSystem.exists(path.join(cwd, "drafts/turn.txt")));
         assert.strictEqual(yield* read("locked.txt"), "changed\n");
         assert.strictEqual(yield* read(secret), "untracked\n");
+        assert.strictEqual(yield* read("drafts/vault [1]/key.txt"), "untracked\n");
       }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
