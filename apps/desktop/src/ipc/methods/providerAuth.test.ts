@@ -22,14 +22,16 @@ const target = {
   flowId: "flow-1",
 };
 
-function makeFakeWindow() {
+function makeFakeWindow(loading = false) {
   const listeners = new Map<string, (...args: unknown[]) => void>();
   const send = vi.fn();
   const window = {
     isDestroyed: () => false,
     webContents: {
       isDestroyed: () => false,
+      isLoadingMainFrame: () => loading,
       send,
+      once: (event: string, listener: () => void) => listeners.set(event, listener),
       on: (event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener),
       removeListener: (event: string) => listeners.delete(event),
     },
@@ -41,19 +43,20 @@ it.effect.each(["stays", "closes", "reloads"] as const)(
   "completes ChatGPT sign-in once when the main window %s meanwhile",
   (scenario) => {
     const original = makeFakeWindow();
-    const reopened = makeFakeWindow();
+    const reopened = makeFakeWindow(true);
     const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const callback = Promise.withResolvers<string>();
-    const navigateMain = vi.fn((_url: string) => Effect.void);
     let main = Option.some(original.window);
+    const navigateMain = vi.fn((_url: string) =>
+      Effect.sync(() => {
+        if (scenario === "closes") main = Option.some(reopened.window);
+      }),
+    );
 
     return Effect.gen(function* () {
       yield* installProviderAuth(() => callback.promise);
       const invoke = (channel: string, payload?: unknown) =>
         Promise.resolve(handlers.get(channel)!({ sender: { id: 1 } }, payload));
-      const ready = Effect.promise(() => invoke(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL));
-
-      yield* ready;
       const reply = invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, {
         ...target,
         authorizationUrl: "https://auth.openai.com/api/accounts/authorize",
@@ -65,13 +68,11 @@ it.effect.each(["stays", "closes", "reloads"] as const)(
       }
       if (scenario === "reloads") {
         original.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-        yield* ready;
       }
       callback.resolve(CALLBACK_URL);
       expect(yield* Effect.promise(() => reply)).toBe(CALLBACK_URL);
-      if (scenario === "closes") main = Option.some(reopened.window);
-      yield* ready;
-      yield* ready;
+      expect(reopened.send).not.toHaveBeenCalled();
+      reopened.emit("did-stop-loading");
 
       const delivery = [
         IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,

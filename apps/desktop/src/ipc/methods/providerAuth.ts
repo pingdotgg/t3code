@@ -55,23 +55,6 @@ export const installProviderAuth = Effect.fn("desktop.ipc.installProviderAuth")(
   const { isDevelopment } = yield* DesktopEnvironment.DesktopEnvironment;
   const { quitting } = yield* DesktopState.DesktopState;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<ElectronShell.ElectronShell>());
-  const pending: Array<DesktopProviderAuthCallbackDelivery> = [];
-  let listening: Electron.WebContents | null = null;
-  let detachListening: (() => void) | null = null;
-  const stopListening = () => {
-    detachListening?.();
-    detachListening = null;
-    listening = null;
-  };
-  const flush = Effect.gen(function* () {
-    if (listening === null || pending.length === 0) return;
-    const main = yield* windows.main;
-    if (Option.isNone(main) || main.value.webContents !== listening) return;
-    if (listening.isDestroyed()) return stopListening();
-    for (const delivery of pending.splice(0)) {
-      listening.send(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, delivery);
-    }
-  });
 
   yield* ipc.handle(
     DesktopIpc.makeIpcMethod({
@@ -113,54 +96,46 @@ export const installProviderAuth = Effect.fn("desktop.ipc.installProviderAuth")(
           return callbackUrl;
         }
 
-        const reopen =
-          typeof raw === "string"
-            ? desktopWindow.activate
-            : Effect.gen(function* () {
-                const { environmentId, instanceId, flowId, returnUrl } = raw;
-                pending.push({ environmentId, instanceId, flowId, callbackUrl });
-                const destination =
-                  desktopProviderAuthReturnUrl(returnUrl, isDevelopment) ??
-                  `${getDesktopUrl(isDevelopment)}#/settings/providers?${new URLSearchParams({
-                    environmentId,
-                    instanceId,
-                  })}`;
-                yield* desktopWindow.navigateMain(destination);
-              });
-        yield* reopen.pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not reopen main window for provider auth callback", cause),
-          ),
-        );
-        yield* flush;
+        if (typeof raw === "string") {
+          yield* desktopWindow.activate.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not reopen main window for provider auth callback", cause),
+            ),
+          );
+          return callbackUrl;
+        }
+
+        const { environmentId, instanceId, flowId, returnUrl } = raw;
+        const delivery: DesktopProviderAuthCallbackDelivery = {
+          environmentId,
+          instanceId,
+          flowId,
+          callbackUrl,
+        };
+        const destination =
+          desktopProviderAuthReturnUrl(returnUrl, isDevelopment) ??
+          `${getDesktopUrl(isDevelopment)}#/settings/providers?${new URLSearchParams({
+            environmentId,
+            instanceId,
+          })}`;
+        yield* desktopWindow
+          .navigateMain(destination)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not reopen main window for provider auth callback", cause),
+            ),
+          );
+        const reopened = yield* windows.main;
+        if (Option.isNone(reopened) || reopened.value.isDestroyed()) return callbackUrl;
+        const { webContents } = reopened.value;
+        const send = () =>
+          webContents.send(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, delivery);
+        // The page being replaced must not take the callback. `did-finish-load` can already have
+        // fired while this still reports loading; `did-stop-loading` has not.
+        if (webContents.isLoadingMainFrame()) webContents.once("did-stop-loading", send);
+        else send();
         return callbackUrl;
       }),
-    }),
-  );
-
-  yield* ipc.handle(
-    DesktopIpc.makeIpcMethod({
-      channel: IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL,
-      payload: Schema.Void,
-      result: Schema.Void,
-      handler: Effect.fn("desktop.ipc.providerAuth.ready")(function* () {
-        const main = yield* windows.main;
-        if (Option.isNone(main) || main.value.webContents.isDestroyed()) return;
-        const webContents = main.value.webContents;
-        if (listening !== webContents) {
-          stopListening();
-          listening = webContents;
-          detachListening = watchRendererExit(webContents, stopListening);
-        }
-        yield* flush;
-      }),
-    }),
-  );
-
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      stopListening();
-      pending.length = 0;
     }),
   );
 });

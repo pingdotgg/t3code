@@ -108,6 +108,15 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
+type ProviderAuthListener = Parameters<NonNullable<DesktopBridge["onProviderAuthCallback"]>>[0];
+let providerAuthListener: ProviderAuthListener | undefined;
+const heldProviderAuthDeliveries: Array<Parameters<ProviderAuthListener>[0]> = [];
+// The page can finish loading before the app subscribes, so a delivery waits here for it.
+ipcRenderer.on(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, (_event, delivery) => {
+  if (providerAuthListener) providerAuthListener(delivery);
+  else heldProviderAuthDeliveries.push(delivery);
+});
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
   isCustomFrontend: () => ipcRenderer.sendSync(IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL) === true,
@@ -297,17 +306,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   onProviderAuthCallback: (listener) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, delivery: unknown) => {
-      if (typeof delivery === "object" && delivery !== null) {
-        listener(delivery as Parameters<typeof listener>[0]);
-      }
+    providerAuthListener = listener;
+    for (const delivery of heldProviderAuthDeliveries.splice(0)) listener(delivery);
+    return () => {
+      if (providerAuthListener === listener) providerAuthListener = undefined;
     };
-    ipcRenderer.on(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrapped);
-    void ipcRenderer
-      .invoke(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)
-      .catch(() => undefined);
-    return () =>
-      ipcRenderer.removeListener(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrapped);
   },
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
