@@ -104,7 +104,11 @@ import {
   canSuggestPrompt,
   offerablePromptSuggestion,
 } from "@t3tools/provider-core/server/promptSuggestion";
-import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import {
+  makeAcpMcpOverAcpBridge,
+  toAcpRequestError,
+  type AcpMcpOverAcpBridge,
+} from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -9763,14 +9767,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           mcpBridge: AcpMcpOverAcpBridge | undefined,
         ) {
           if (mcpBridge === undefined) return;
-          const mapMcpBridgeError = Effect.mapError(
-            (error: Error) =>
-              new EffectAcpErrors.AcpRequestError({
-                code: -32603,
-                errorMessage: error.message,
-                cause: error,
-              }),
-          );
+          const mapMcpBridgeError = Effect.mapError(toAcpRequestError);
           yield* targetRuntime.handleMcpConnect((request) =>
             mcpBridge.connect(request).pipe(mapMcpBridgeError),
           );

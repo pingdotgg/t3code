@@ -1,4 +1,7 @@
-import { environmentRenameLock } from "@t3tools/client-runtime/environment-identity";
+import {
+  environmentRenameLock,
+  resolveEnvironmentNameEdit,
+} from "@t3tools/client-runtime/environment-identity";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
@@ -57,6 +60,22 @@ function RenameEnvironmentForm({
     trimmed !== target.label &&
     trimmed.length <= ENVIRONMENT_NAME_MAX_LENGTH;
 
+  // An input method's text is provisional until its composition ends, so the limit waits for that.
+  const textBeforeComposition = useRef<string | null>(null);
+  const changeName = (next: string) => setDraft(next === target.label ? null : next);
+  const acceptEdit = (input: HTMLInputElement, text: string) => {
+    const proposedText = input.value;
+    const afterCaret = proposedText.length - (input.selectionEnd ?? proposedText.length);
+    const next = resolveEnvironmentNameEdit({ text, proposedText, afterCaret });
+    if (next !== proposedText) {
+      const caret = Math.max(0, next.length - afterCaret);
+      // Written here because React moves the caret to the end when it corrects the value itself.
+      input.value = next;
+      input.setSelectionRange(caret, caret);
+    }
+    changeName(next);
+  };
+
   const save = async () => {
     if (!canSave) return;
     const onDone = onSaveStart();
@@ -93,11 +112,19 @@ function RenameEnvironmentForm({
           <Input
             id="environment-label"
             value={name}
-            onChange={(event) =>
-              setDraft(event.target.value === target.label ? null : event.target.value)
-            }
+            onChange={(event) => {
+              if (textBeforeComposition.current === null) acceptEdit(event.currentTarget, name);
+              else changeName(event.currentTarget.value);
+            }}
+            onCompositionStart={(event) => {
+              textBeforeComposition.current = event.currentTarget.value;
+            }}
+            onCompositionEnd={(event) => {
+              const text = textBeforeComposition.current ?? name;
+              textBeforeComposition.current = null;
+              acceptEdit(event.currentTarget, text);
+            }}
             placeholder={gt`Machine name`}
-            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
             disabled={saving || blocked !== null}
             autoFocus
           />

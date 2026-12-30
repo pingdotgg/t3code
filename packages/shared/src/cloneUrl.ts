@@ -1,3 +1,4 @@
+import { decodeGitRemotePathSeparators } from "./git.ts";
 import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
@@ -20,7 +21,7 @@ function parseCloneUrl(url: string): {
   customPort: boolean;
   scp: boolean;
 } | null {
-  const trimmed = url.trim();
+  const trimmed = decodeGitRemotePathSeparators(url.trim());
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
