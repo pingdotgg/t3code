@@ -22,6 +22,7 @@
     android:usesCleartextTraffic="true">
     <activity
       android:name=".MainActivity"
+      android:configChanges="keyboard|keyboardHidden|navigation"
       android:enableOnBackInvokedCallback="true"
       android:exported="true"
       android:launchMode="singleTask"
