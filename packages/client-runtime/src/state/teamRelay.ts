@@ -14,6 +14,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -41,10 +42,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     label: "environment-data:team-relay:status",
     tag: WS_METHODS.teamRelayStatus,
   });
-  const people = createEnvironmentRpcQueryAtomFamily(runtime, {
-    label: "environment-data:team-relay:people",
-    tag: WS_METHODS.teamRelayPeople,
-  });
+  const chat = createTeamRelayChatAtoms(runtime, commandScheduler);
   const bots = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:bots",
     tag: WS_METHODS.teamRelayBots,
@@ -60,7 +58,7 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
   const refreshAll = (environmentId: EnvironmentId, registry: AtomRegistry.AtomRegistry) =>
     Effect.sync(() => {
       registry.refresh(status({ environmentId, input: {} }));
-      registry.refresh(people({ environmentId, input: {} }));
+      registry.refresh(chat.people({ environmentId, input: {} }));
       registry.refresh(bots({ environmentId, input: {} }));
       registry.refresh(org({ environmentId, input: {} }));
       registry.refresh(holds({ environmentId, input: {} }));
@@ -69,10 +67,8 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   };
-  const chat = createTeamRelayChatAtoms(runtime, commandScheduler);
   return {
     status,
-    people,
     bots,
     org,
     holds,
@@ -266,7 +262,14 @@ let overviewRevision = 0;
 export const overviewChangeSignals = <E, R>(stream: Stream.Stream<TeamRelayChatEvent, E, R>) =>
   stream.pipe(
     Stream.filter((event) => event._tag === "overviewChanged"),
-    Stream.map(() => (overviewRevision += 1)),
+    Stream.mapAccum(
+      () => 0,
+      (previous, event) => {
+        const revision = ++overviewRevision;
+        const people = event.people ? revision : previous;
+        return [people, [{ revision, people }]] as const;
+      },
+    ),
   );
 
 function createTeamRelayChatAtoms<R, E>(
@@ -278,6 +281,14 @@ function createTeamRelayChatAtoms<R, E>(
     tag: WS_METHODS.teamRelayChatSubscribe,
     transform: overviewChangeSignals,
   });
+  const peopleChanges = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(
+      overviewChanges({ environmentId, input: { conversation: null } }),
+      (result) => AsyncResult.getOrElse(result, () => ({ people: 0 })).people,
+    ),
+  );
+  const refreshOnPeopleChange = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+    peopleChanges(environmentId);
   const chatOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview",
     tag: WS_METHODS.teamRelayChatOverview,
@@ -289,6 +300,7 @@ function createTeamRelayChatAtoms<R, E>(
   const threadSharing = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:thread-sharing",
     tag: WS_METHODS.teamRelayThreadSharing,
+    refreshTrigger: refreshOnPeopleChange,
   });
   const myProfile = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:my-profile",
@@ -297,10 +309,16 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    people: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:people",
+      tag: WS_METHODS.teamRelayPeople,
+      refreshTrigger: refreshOnPeopleChange,
+    }),
     /** People who can be named in a team bot's access list, by relay person id. */
     peopleCandidates: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:people-candidates",
       tag: WS_METHODS.teamRelayPeopleCandidates,
+      refreshTrigger: refreshOnPeopleChange,
       staleTimeMs: 60_000,
     }),
     /** One page of a conversation; `before` pages back from the oldest message shown. */

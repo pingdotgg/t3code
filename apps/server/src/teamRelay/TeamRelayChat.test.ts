@@ -2020,6 +2020,105 @@ describe("TeamRelayChat presence, typing and receipts", () => {
     });
 
   it.effect(
+    "discovers new profiles and previously unknown active keys without refreshing on heartbeats",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          expect((yield* chat.overview).people.map((p) => p.pubkey)).not.toContain(CAROL);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent>();
+          yield* chat.subscribe({ conversation: null }).pipe(
+            Stream.runForEach((event) => Queue.offer(live, event)),
+            Effect.forkScoped,
+          );
+          const bob = yield* bobConnection(fake);
+          const beat = (key: Uint8Array) =>
+            signEvent(key, { ...presenceDraft("online", NOW), created_at: NOW });
+          yield* bob.publish(beat(BOB_KEY));
+          expect(yield* Queue.take(live)).toMatchObject({ _tag: "presence", pubkey: BOB });
+
+          fake.people.set(CAROL, { id: "p-carol", name: "Carol", confidential: false });
+          const carol = yield* bobConnection(fake, CAROL_KEY);
+          yield* carol.publish(
+            signEvent(CAROL_KEY, {
+              kind: KIND.profile,
+              tags: [],
+              content: JSON.stringify({ name: "Caroline" }),
+              created_at: NOW,
+            }),
+          );
+          yield* TestClock.adjust("1 second");
+          expect(yield* Queue.poll(live)).toEqual(
+            Option.some({ _tag: "overviewChanged", people: true }),
+          );
+          expect((yield* chat.overview).people).toContainEqual({
+            pubkey: CAROL,
+            displayName: "Caroline",
+          });
+
+          // A new device can sign in without publishing a profile.
+          fake.people.set(BOB_LAPTOP, fake.people.get(BOB)!);
+          const laptop = yield* bobConnection(fake, BOB_LAPTOP_KEY);
+          yield* laptop.publish(beat(BOB_LAPTOP_KEY));
+          yield* TestClock.adjust("1 second");
+          expect(yield* Queue.takeAll(live)).toEqual([
+            expect.objectContaining({ _tag: "presence", pubkey: BOB_LAPTOP }),
+            { _tag: "overviewChanged", people: true },
+          ]);
+          expect((yield* chat.overview).people).toContainEqual({
+            pubkey: BOB_LAPTOP,
+            displayName: "Bob",
+            sameAs: BOB,
+          });
+          yield* laptop.publish(beat(BOB_LAPTOP_KEY));
+          yield* carol.publish(beat(CAROL_KEY));
+          yield* TestClock.adjust("1 second");
+          expect(yield* Queue.takeAll(live)).toEqual([
+            expect.objectContaining({ _tag: "presence", pubkey: BOB_LAPTOP }),
+            expect.objectContaining({ _tag: "presence", pubkey: CAROL }),
+          ]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "recovers presence and invalidates missed profiles after only the relay socket drops",
+    () =>
+      withRelay({ checkLevels: true, presence: true }, (fake) =>
+        Effect.gen(function* () {
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          yield* chat.overview;
+          const bob = yield* bobConnection(fake);
+          const live = yield* Queue.unbounded<TeamRelayChatEvent, TeamRelayError>();
+          yield* chat.subscribe({ conversation: null }, { present: true }).pipe(
+            Stream.filter((event) => event._tag !== "presence" || event.pubkey !== ALICE),
+            Stream.runForEach((event) => Queue.offer(live, event)),
+            Effect.catch((error) => Queue.fail(live, error)),
+            Effect.forkScoped,
+          );
+          yield* bob.publish(
+            signEvent(BOB_KEY, { ...presenceDraft("online", NOW), created_at: NOW }),
+          );
+          expect(yield* Queue.take(live)).toMatchObject({ _tag: "presence", pubkey: BOB });
+          yield* TestClock.adjust("10 minutes");
+          yield* fake.drop(ALICE);
+          yield* TestClock.adjust("5 seconds");
+          expect(yield* Queue.take(live)).toEqual({ _tag: "overviewChanged", people: true });
+          yield* bob.publish(
+            signEvent(BOB_KEY, { ...presenceDraft("away", NOW + 605), created_at: NOW + 605 }),
+          );
+          expect(yield* Queue.take(live)).toMatchObject({
+            _tag: "presence",
+            pubkey: BOB,
+            status: "away",
+          });
+          const renewed = fake.relayed.findLast((event) => event.pubkey === ALICE)!;
+          expect(tagValue(renewed, "status")).toBe("away");
+        }),
+      ),
+  );
+
+  it.effect(
     "sends presence while a client is connected, away after ten idle minutes, offline when it leaves",
     () =>
       withRelay({ checkLevels: true, presence: true }, (fake) =>

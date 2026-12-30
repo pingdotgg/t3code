@@ -18,12 +18,15 @@ describe("overviewChangeSignals", () => {
         pubkey: "b".repeat(64),
         expiresIn: 6,
       };
+      const joined = { _tag: "overviewChanged", people: true } as const;
       const signals = [
         ...(yield* Stream.runCollect(
-          overviewChangeSignals(Stream.fromIterable([changed, typing, changed, changed])),
+          overviewChangeSignals(Stream.fromIterable([changed, typing, joined, changed])),
         )),
       ];
       expect(signals).toHaveLength(3);
+      expect(signals[1]?.people).not.toEqual(signals[0]?.people);
+      expect(signals[2]?.people).toEqual(signals[1]?.people);
       expect(Equal.equals(signals[0], signals[1])).toBe(false);
       expect(Equal.equals(signals[1], signals[2])).toBe(false);
     }),
