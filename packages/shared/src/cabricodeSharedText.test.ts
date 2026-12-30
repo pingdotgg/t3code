@@ -16,8 +16,8 @@ describe("sanitizeSharedText", () => {
     ["CabriCode tokens", "cabshare_Zm9vYmFyYmF6 t3env_Zm9vYmFyYmF6", "[redacted] [redacted]"],
     [
       "admin secrets",
-      "cabri_adm_0123456789abcdef cabri_scim_0123456789abcdef whsec_Zm9vYmFyYmF6",
-      "[redacted] [redacted] [redacted]",
+      "cabri_adm_0123456789abcdef cabri_scim_0123456789abcdef whsec_Zm9vYmFyYmF6 cops_Zm9vYmFyYmF6",
+      "[redacted] [redacted] [redacted] [redacted]",
     ],
     [
       "bearer tokens",

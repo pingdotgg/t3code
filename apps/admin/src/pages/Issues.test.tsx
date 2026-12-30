@@ -12,8 +12,23 @@ import {
 import { CabriCodeAdminWorkflowState } from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeIssueScopeKey, CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import * as Schema from "effect/Schema";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
+import { AutomationPanel } from "../components/issues/AutomationPanel";
+import {
+  createEndpoint,
+  deleteEndpoint,
+  rotateEndpointSecret,
+  updateEndpoint,
+} from "../components/issues/ChatOpsEndpoints";
+import {
+  createRule,
+  deleteRule,
+  replaceRule,
+  RuleFields,
+} from "../components/issues/DispatchRules";
+import { cancelDispatch } from "../components/issues/RecentDispatches";
 import {
   createLabel,
   deleteLabel,
@@ -270,4 +285,221 @@ it("creates, replaces and deletes a template, keeping its text as typed", async 
   const html = await page.html();
   expect(html).toContain("Bug report");
   expect(buttonTag(html, "Edit template Bug report")).toContain("disabled=");
+});
+
+describe("the automation of a scope", () => {
+  const ADMIN = "/v1/admin/orgs/org_acme";
+  const machine = (environmentId: string, change: object = {}) => ({
+    linkId: `link_${environmentId}`,
+    environmentId,
+    label: `Machine ${environmentId}`,
+    orgId,
+    orgName: "Acme",
+    ownerUserId: "user_ada",
+    ownerEmail: "ada@example.test",
+    ownershipMode: "personal",
+    providerKind: "manual",
+    tunnelHostname: null,
+    online: true,
+    activeGrantCount: 0,
+    linkedAt: AT,
+    lastConnectedAt: null,
+    revokedAt: null,
+    policyCompliance: "unmanaged",
+    expectedPolicyFingerprint: null,
+    serverVersion: null,
+    osPlatform: null,
+    hostname: null,
+    policyFingerprint: null,
+    policyOrganization: null,
+    activeProviders: [],
+    lastHeartbeatAt: null,
+    ...change,
+  });
+  const rule = {
+    id: "rule_1",
+    scopeKey: "WEB",
+    name: "Fix bugs",
+    triggerType: "label_added",
+    triggerLabel: "agent",
+    targetEnvironmentId: "env_1",
+    targetEnvironmentLabel: "Machine env_1",
+    promptTemplate: "Fix {{issue.key}}",
+    defaultProvider: "codex",
+    defaultModel: null,
+    enabled: true,
+    createdByUserId: "user_ada",
+    createdAt: AT,
+    updatedAt: AT,
+  } as const;
+  const endpoint = {
+    id: "endpoint_1",
+    scopeKey: "WEB",
+    provider: "generic",
+    name: "Alerts",
+    url: "https://cloud.test/v1/integrations/chatops/endpoint_1",
+    defaultRuleId: "rule_1",
+    defaultLabel: "alert",
+    enabled: true,
+    createdByUserId: null,
+    createdAt: AT,
+    updatedAt: AT,
+  };
+  const dispatch = (id: string, change: object = {}) => ({
+    id,
+    scopeKey: "WEB",
+    issueKey: `WEB-${id}`,
+    environmentId: "env_1",
+    environmentLabel: "Machine env_1",
+    status: "queued",
+    triggerSource: "auto_rule",
+    ruleId: "rule_1",
+    ruleName: "Fix bugs",
+    threadId: null,
+    requestedByUserId: null,
+    errorMessage: null,
+    dispatchedAt: null,
+    completedAt: null,
+    createdAt: AT,
+    updatedAt: AT,
+    ...change,
+  });
+  const answers = {
+    ...asOrgAdmin,
+    [`GET ${ADMIN}/dispatch-rules`]: () => Response.json({ rules: [rule] }),
+    [`GET ${ADMIN}/chatops-endpoints`]: () => Response.json({ endpoints: [endpoint] }),
+    [`GET ${ADMIN}/dispatches`]: () =>
+      Response.json({
+        items: [
+          dispatch("1"),
+          dispatch("2", { status: "failed", errorMessage: "No project here." }),
+          dispatch("3", { status: "completed", threadId: "thread-7" }),
+        ],
+        nextCursor: null,
+      }),
+    "GET /v1/admin/environments": () => Response.json({ environments: [machine("env_1")] }),
+  };
+
+  it("lists the scope's rules, webhooks and dispatches, and cancels what is queued", async () => {
+    const cloud = fakeCloud({
+      ...answers,
+      [`POST ${ADMIN}/dispatches/1/cancel`]: () =>
+        Response.json(dispatch("1", { status: "cancelled" })),
+    });
+    const open = (readOnly: boolean) =>
+      openPage("/issues", () => (
+        <AutomationPanel params={params} labels={[label]} readOnly={readOnly} />
+      ));
+    const html = await (await open(false)).html();
+    for (const part of [
+      "Fix bugs",
+      "On label added",
+      endpoint.url,
+      "No project here.",
+      "thread-7",
+    ]) {
+      expect(html).toContain(part);
+    }
+    expect(cloud.to(`GET ${ADMIN}/dispatches`)[0]?.query).toMatchObject({ scopeKey: "WEB" });
+    expect(buttonTag(html, "Cancel the dispatch of WEB-1")).toBeDefined();
+    expect(buttonTag(html, "Cancel the dispatch of WEB-2")).toBeUndefined();
+    expect(buttonTag(html, "Rotate the secret of Alerts")).not.toContain("disabled=");
+    expect(buttonTag(html, "Edit rule Fix bugs")).not.toContain("disabled=");
+    await cancelDispatch(params, "1");
+    expect(cloud.to(`POST ${ADMIN}/dispatches/1/cancel`)).toHaveLength(1);
+
+    const archived = await (await open(true)).html();
+    for (const name of ["Edit rule Fix bugs", "Delete webhook Alerts"]) {
+      expect(buttonTag(archived, name)).toContain("disabled=");
+    }
+  });
+
+  it("offers each linked machine once, and keeps one that is gone", () => {
+    const form = (machines: ReadonlyArray<object>, change: object = {}) =>
+      renderToString(
+        <RuleFields
+          rule={{ ...rule, ...change } as never}
+          labels={[label]}
+          machines={machines as never}
+        />,
+      );
+    expect(
+      form([machine("env_1"), machine("env_1", { linkId: "later", label: "Copy" })]),
+    ).toContain("Machine env_1 (ada@example.test)");
+    expect(form([machine("env_2")])).toContain("A machine that is no longer linked");
+    expect(form([])).toContain("Trigger label");
+    expect(form([], { triggerType: "manual", triggerLabel: null })).not.toContain("Trigger label");
+  });
+
+  it("saves a rule as its form says, without the label of another trigger", async () => {
+    const cloud = fakeCloud({
+      ...answers,
+      [`POST ${ADMIN}/dispatch-rules`]: () => Response.json(rule),
+      [`PUT ${ADMIN}/dispatch-rules/rule_1`]: () => Response.json(rule),
+      [`DELETE ${ADMIN}/dispatch-rules/rule_1`]: () => Response.json({ deleted: true }),
+    });
+    const fields = {
+      name: " Fix bugs ",
+      triggerType: "label_added",
+      triggerLabel: "agent",
+      targetEnvironmentId: "env_1",
+      promptTemplate: "    Fix\n",
+      defaultProvider: "codex",
+      defaultModel: "",
+    };
+    await createRule(params, formOf({ ...fields, enabled: "on" }));
+    await replaceRule(params, "rule_1", formOf({ ...fields, triggerType: "manual" }));
+    await deleteRule(params, "rule_1");
+    const saved = {
+      scopeKey: "WEB",
+      name: "Fix bugs",
+      triggerType: "label_added",
+      triggerLabel: "agent",
+      targetEnvironmentId: "env_1",
+      promptTemplate: "    Fix\n",
+      defaultProvider: "codex",
+      defaultModel: null,
+      enabled: true,
+    };
+    expect(cloud.to(`POST ${ADMIN}/dispatch-rules`)[0]?.body).toEqual(saved);
+    expect(cloud.to(`PUT ${ADMIN}/dispatch-rules/rule_1`)[0]?.body).toEqual({
+      ...saved,
+      triggerType: "manual",
+      triggerLabel: null,
+      enabled: false,
+    });
+    expect(cloud.to(`DELETE ${ADMIN}/dispatch-rules/rule_1`)).toHaveLength(1);
+  });
+
+  it("sends Slack's secret along, and lets the server make the others", async () => {
+    const withSecret = { endpoint, secret: "cops_new" };
+    const cloud = fakeCloud({
+      ...answers,
+      [`POST ${ADMIN}/chatops-endpoints`]: () => Response.json(withSecret),
+      [`PATCH ${ADMIN}/chatops-endpoints/endpoint_1`]: () => Response.json(endpoint),
+      [`POST ${ADMIN}/chatops-endpoints/endpoint_1/rotate-secret`]: () => Response.json(withSecret),
+      [`DELETE ${ADMIN}/chatops-endpoints/endpoint_1`]: () => Response.json({ deleted: true }),
+    });
+    const fields = { name: "Alerts", defaultRuleId: "", defaultLabel: "alert", enabled: "on" };
+    const saved = { name: "Alerts", defaultRuleId: null, defaultLabel: "alert", enabled: true };
+    const secret = "slack-signing-secret";
+    await createEndpoint(params, formOf({ ...fields, provider: "slack", secret }));
+    await createEndpoint(params, formOf({ ...fields, provider: "generic" }));
+    await updateEndpoint(params, "endpoint_1", formOf(fields));
+    expect(await rotateEndpointSecret(params, "endpoint_1", formOf({}))).toMatchObject({
+      secret: "cops_new",
+    });
+    await rotateEndpointSecret(params, "endpoint_1", formOf({ secret }));
+    await deleteEndpoint(params, "endpoint_1");
+    const bodies = (route: string) => cloud.to(route).map(({ body }) => body);
+    expect(bodies(`POST ${ADMIN}/chatops-endpoints`)).toEqual([
+      { scopeKey: "WEB", provider: "slack", ...saved, secret },
+      { scopeKey: "WEB", provider: "generic", ...saved },
+    ]);
+    expect(bodies(`PATCH ${ADMIN}/chatops-endpoints/endpoint_1`)).toEqual([saved]);
+    expect(bodies(`POST ${ADMIN}/chatops-endpoints/endpoint_1/rotate-secret`)).toEqual([
+      {},
+      { secret },
+    ]);
+  });
 });

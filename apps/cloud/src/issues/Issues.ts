@@ -68,6 +68,7 @@ import {
   issueTemplates,
   issueThreadLinks,
 } from "../persistence/schema.ts";
+import { auditDispatches, type DispatchedIssue, issueKeyOf, queueTriggered } from "./dispatches.ts";
 import * as IssueAccess from "./IssueAccess.ts";
 import * as IssueStream from "./IssueStream.ts";
 import { insertScope, keyTaken, lockWritableScope, scopeArchived } from "./scopes.ts";
@@ -408,6 +409,81 @@ const resolveAssignees = async (
   return rows;
 };
 
+/** The one issue `issueKey` names in this scope, or a refusal. */
+export const findIssue = async (
+  tx: CloudDb.CloudDatabase,
+  scope: { readonly id: string; readonly key: string },
+  issueKey: string,
+  lock = false,
+): Promise<IssueRow> => {
+  const separator = issueKey.lastIndexOf("-");
+  const number = Number(issueKey.slice(separator + 1));
+  const query = tx
+    .select()
+    .from(issues)
+    .where(and(eq(issues.scopeId, scope.id), eq(issues.number, number)))
+    .$dynamic();
+  const [row] =
+    issueKey.slice(0, separator) === scope.key && number <= MAX_ISSUE_NUMBER
+      ? await (lock ? query.for("update") : query)
+      : [];
+  if (!row) throw new CabriCodeNotFoundError({ detail: `${issueKey} was not found.` });
+  return row;
+};
+
+interface NewIssue {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly assigneeIds?: ReadonlyArray<string>;
+  readonly externalLinks?: ReadonlyArray<string>;
+  readonly authorUserId: string | null;
+}
+
+/** Files an issue. Whoever calls it queues what the scope's rules say, and then tells the org. */
+export const insertIssue = async (
+  tx: CloudDb.CloudDatabase,
+  scopeId: string,
+  input: NewIssue,
+): Promise<DispatchedIssue> => {
+  // Locks the scope until commit, so numbers have no gaps and no repeats.
+  const [scope] = await tx
+    .update(issueScopes)
+    .set({ nextIssueNumber: sql`${issueScopes.nextIssueNumber} + 1` })
+    .where(eq(issueScopes.id, scopeId))
+    .returning();
+  const { nextIssueNumber, workflowStates: states, archivedAt, orgId } = scope!;
+  if (archivedAt !== null) throw scopeArchived();
+  const state = states.find(({ category }) => category === "open") ?? states[0]!;
+  const [issue] = await tx
+    .insert(issues)
+    .values({
+      orgId,
+      scopeId,
+      number: nextIssueNumber - 1,
+      title: input.title,
+      body: input.body,
+      stateName: state.name,
+      stateCategory: state.category,
+      authorUserId: input.authorUserId,
+      ...(input.externalLinks && { externalLinks: input.externalLinks }),
+    })
+    .returning();
+  const issueId = issue!.id;
+  const labels = await ensureLabels(tx, scopeId, input.labels);
+  if (labels.length > 0) {
+    await tx
+      .insert(issueLabelAssignments)
+      .values(labels.map((label) => ({ issueId, labelId: label.id })));
+  }
+  if (input.assigneeIds && input.assigneeIds.length > 0) {
+    await tx
+      .insert(issueAssignees)
+      .values(input.assigneeIds.map((userId) => ({ issueId, userId })));
+  }
+  return { scope: scope!, issue: issue!, labels: labels.map(({ name }) => name) };
+};
+
 /** A machine acts as its owner; the entry still says that it was the machine. */
 const machineOf = ({ environment }: Principal) =>
   environment === null ? {} : { environmentId: environment.environmentId };
@@ -456,28 +532,6 @@ export const layer = Layer.effect(
             isWriteRefusal(error.cause) ? error.cause : error,
           ),
         );
-
-    /** The one issue `issueKey` names in this scope, or a refusal. */
-    const findIssue = async (
-      tx: CloudDb.CloudDatabase,
-      scope: { readonly id: string; readonly key: string },
-      issueKey: string,
-      lock = false,
-    ): Promise<IssueRow> => {
-      const separator = issueKey.lastIndexOf("-");
-      const number = Number(issueKey.slice(separator + 1));
-      const query = tx
-        .select()
-        .from(issues)
-        .where(and(eq(issues.scopeId, scope.id), eq(issues.number, number)))
-        .$dynamic();
-      const [row] =
-        issueKey.slice(0, separator) === scope.key && number <= MAX_ISSUE_NUMBER
-          ? await (lock ? query.for("update") : query)
-          : [];
-      if (!row) throw new CabriCodeNotFoundError({ detail: `${issueKey} was not found.` });
-      return row;
-    };
 
     /** Changes one issue under a row lock, then tells the org's clients to read it again. */
     const change = Effect.fn("Issues.change")(function* (
@@ -782,56 +836,18 @@ export const layer = Layer.effect(
 
       create: Effect.fn("Issues.create")(function* (principal, scopeKey, input) {
         const { scope } = yield* access.requireIssueAccess(principal, scopeKey, "write");
-        const number = yield* writeTransaction("create-issue", async (tx) => {
+        const key = yield* writeTransaction("create-issue", async (tx) => {
           const assignees = await resolveAssignees(tx, scope.orgId, input.assignees);
-          // Locks the scope until commit, so numbers have no gaps and no repeats.
-          const [counter] = await tx
-            .update(issueScopes)
-            .set({ nextIssueNumber: sql`${issueScopes.nextIssueNumber} + 1` })
-            .where(eq(issueScopes.id, scope.id))
-            .returning({
-              next: issueScopes.nextIssueNumber,
-              states: issueScopes.workflowStates,
-              archivedAt: issueScopes.archivedAt,
-            });
-          const { next, states, archivedAt } = counter!;
-          if (archivedAt !== null) throw scopeArchived();
-          const state = states.find(({ category }) => category === "open") ?? states[0]!;
-          const [issue] = await tx
-            .insert(issues)
-            .values({
-              orgId: scope.orgId,
-              scopeId: scope.id,
-              number: next - 1,
-              title: input.title,
-              body: input.body,
-              stateName: state.name,
-              stateCategory: state.category,
-              authorUserId: principal.userId,
-            })
-            .returning({ id: issues.id });
-          const issueId = issue!.id;
-          const labels = await ensureLabels(tx, scope.id, input.labels);
-          if (labels.length > 0) {
-            await tx
-              .insert(issueLabelAssignments)
-              .values(labels.map((label) => ({ issueId, labelId: label.id })));
-          }
-          if (assignees.length > 0) {
-            await tx
-              .insert(issueAssignees)
-              .values(assignees.map((assignee) => ({ issueId, userId: assignee.id })));
-          }
-          return next - 1;
+          const created = await insertIssue(tx, scope.id, {
+            ...input,
+            assigneeIds: assignees.map(({ id }) => id),
+            authorUserId: principal.userId,
+          });
+          const queued = await queueTriggered(tx, created, "issue_created", principal.userId);
+          await auditDispatches(tx, created, queued);
+          return issueKeyOf(created);
         });
-        const key = `${scope.key}-${number}`;
-        yield* stream.publish(scope.orgId, [
-          {
-            type: "issue",
-            scopeKey,
-            issueKey: key as CabriCodeIssueKey,
-          },
-        ]);
+        yield* stream.publish(scope.orgId, [{ type: "issue", scopeKey, issueKey: key }]);
         return { key, displayKey: key, url: issueUrl(key) };
       }),
 
@@ -841,6 +857,8 @@ export const layer = Layer.effect(
         }
         yield* change(principal, params, "issue", async (tx, issue, scope) => {
           const events: Array<Pick<IssueEvent, "kind" | "detail">> = [];
+          let labels: ReadonlyArray<string> = [];
+          let labelsAdded: ReadonlyArray<string> = [];
           if (input.labels) {
             const next = await ensureLabels(tx, scope.id, input.labels);
             const current = await tx
@@ -849,6 +867,8 @@ export const layer = Layer.effect(
               .innerJoin(issueLabels, eq(issueLabels.id, issueLabelAssignments.labelId))
               .where(eq(issueLabelAssignments.issueId, issue.id));
             const { added, removed } = difference(current, next);
+            labels = next.map(({ name }) => name);
+            labelsAdded = added.map(({ name }) => name);
             if (removed.length > 0) {
               await tx.delete(issueLabelAssignments).where(
                 and(
@@ -922,6 +942,13 @@ export const layer = Layer.effect(
             })
             .where(eq(issues.id, issue.id));
           await recordEvents(tx, issue.id, principal.userId, events);
+          const updated = {
+            scope,
+            issue: { ...issue, title: input.title ?? issue.title, body: input.body ?? issue.body },
+            labels,
+          };
+          const queued = await queueTriggered(tx, updated, { labelsAdded }, principal.userId);
+          await auditDispatches(tx, updated, queued);
         });
       }),
 

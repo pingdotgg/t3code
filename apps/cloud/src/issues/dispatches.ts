@@ -1,0 +1,267 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CabriCodeDispatchTriggerSource,
+  CabriCodeIssueDispatch,
+  CabriCodeIssueKey,
+} from "@t3tools/contracts/cabricodeCloud";
+import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+
+import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import type { CloudDatabase } from "../db.ts";
+import { findEnvironmentAccess } from "../environments/EnvironmentGrants.ts";
+import { selectActiveLinks } from "../environments/EnvironmentLinks.ts";
+import {
+  environmentLinks,
+  issueDispatches,
+  issueDispatchRules,
+  type issues,
+  type issueScopes,
+} from "../persistence/schema.ts";
+import { consumeRateLimit } from "../rateLimits.ts";
+
+export type DispatchRule = typeof issueDispatchRules.$inferSelect;
+export type DispatchRow = typeof issueDispatches.$inferSelect;
+type ScopeRow = typeof issueScopes.$inferSelect;
+type IssueRow = typeof issues.$inferSelect;
+
+/** An issue as a prompt names it. */
+export interface DispatchedIssue {
+  readonly scope: Pick<ScopeRow, "id" | "key" | "orgId">;
+  readonly issue: Pick<IssueRow, "id" | "number" | "title" | "body">;
+  readonly labels: ReadonlyArray<string>;
+}
+
+/** An agent may file the issue that starts the next one, so a rule has to stop somewhere. */
+export const MAX_AUTOMATIC_DISPATCHES_PER_HOUR = 60;
+const MAX_PROMPT_LENGTH = 100_000;
+
+/** Still waiting for a machine, or being worked on. */
+const ACTIVE = ["queued", "dispatched", "running"] as const;
+
+export const issueKeyOf = ({ scope, issue }: Pick<DispatchedIssue, "scope" | "issue">) =>
+  `${scope.key}-${issue.number}` as CabriCodeIssueKey;
+
+/**
+ * Fills the placeholders in one pass, so that text from an issue is never read as a template. A
+ * template that repeats the body could grow without end, so what goes in is limited in total.
+ */
+export const renderPrompt = (template: string, dispatched: DispatchedIssue): string => {
+  const values: Readonly<Record<string, string>> = {
+    "issue.key": issueKeyOf(dispatched),
+    "issue.title": dispatched.issue.title,
+    "issue.body": dispatched.issue.body,
+    "issue.labels": dispatched.labels.join(", "),
+    "scope.key": dispatched.scope.key,
+  };
+  let left = MAX_PROMPT_LENGTH;
+  return template.replace(/\{\{(issue\.(?:key|title|body|labels)|scope\.key)\}\}/g, (_, name) => {
+    const text = values[name as string]!.slice(0, left);
+    left -= text.length;
+    return text;
+  });
+};
+
+/** Several people can link one environment id. Only the first of them is ever sent work. */
+export const findTarget = async (tx: CloudDatabase, orgId: string, environmentId: string) => {
+  const [link] = await selectActiveLinks(
+    tx,
+    and(eq(environmentLinks.orgId, orgId), eq(environmentLinks.environmentId, environmentId))!,
+  );
+  return link;
+};
+type Target = NonNullable<Awaited<ReturnType<typeof findTarget>>>;
+
+/** Whether someone may have agents work on a machine: their own, or one they hold a grant for. */
+export const mayOperate = async (tx: CloudDatabase, userId: string | null, target: Target) => {
+  if (userId === null) return false;
+  if (target.ownerUserId === userId) return true;
+  const access = await findEnvironmentAccess(tx, userId, target.environmentId);
+  return access?.link.id === target.id && access.grantedAccessLevel !== "connect";
+};
+
+/** The org's own machines take work from any of its rules, personal ones from their people's. */
+export const mayRuleReach = async (tx: CloudDatabase, userId: string | null, target: Target) =>
+  target.ownershipMode === "org" || (await mayOperate(tx, userId, target));
+
+interface QueueInput {
+  readonly dispatched: DispatchedIssue;
+  readonly work: Pick<
+    DispatchRule,
+    "targetEnvironmentId" | "promptTemplate" | "defaultProvider" | "defaultModel"
+  > & { readonly id: string | null };
+  readonly triggerSource: CabriCodeDispatchTriggerSource;
+  readonly requestedByUserId: string | null;
+}
+
+export const queueDispatch = async (
+  tx: CloudDatabase,
+  { dispatched, work, triggerSource, requestedByUserId }: QueueInput,
+): Promise<DispatchRow> => {
+  const [row] = await tx
+    .insert(issueDispatches)
+    .values({
+      ruleId: work.id,
+      orgId: dispatched.scope.orgId,
+      scopeId: dispatched.scope.id,
+      issueId: dispatched.issue.id,
+      environmentId: work.targetEnvironmentId,
+      triggerSource,
+      promptRendered: renderPrompt(work.promptTemplate, dispatched),
+      defaultProvider: work.defaultProvider,
+      defaultModel: work.defaultModel,
+      requestedByUserId,
+    })
+    .returning();
+  return row!;
+};
+
+/** Ends the transaction's writes, as every audit entry does. Never holds the prompt. */
+export const auditDispatches = async (
+  tx: CloudDatabase,
+  dispatched: DispatchedIssue,
+  rows: ReadonlyArray<DispatchRow>,
+  headers?: AuditHeaders,
+) => {
+  for (const row of rows) {
+    await recordAudit(tx, {
+      action: "issue.dispatched",
+      orgId: row.orgId,
+      actorUserId: row.requestedByUserId,
+      targetType: "issue",
+      targetId: issueKeyOf(dispatched),
+      metadata: {
+        dispatchId: row.id,
+        environmentId: row.environmentId,
+        ruleId: row.ruleId,
+        triggerSource: row.triggerSource,
+      },
+      headers,
+    });
+  }
+};
+
+/** Why a rule does not run now, or undefined. Hold the lock of the issue, or two could both run. */
+export const ruleProblem = async (
+  tx: CloudDatabase,
+  rule: DispatchRule,
+  issueId: string,
+): Promise<string | undefined> => {
+  if (!rule.enabled) return "The rule is turned off.";
+  const target = await findTarget(tx, rule.orgId, rule.targetEnvironmentId);
+  if (!target) return "The rule's machine is not linked to the organization.";
+  if (!(await mayRuleReach(tx, rule.createdByUserId, target))) {
+    return "Whoever set up the rule may not use its machine any more.";
+  }
+  const [active] = await tx
+    .select({ id: issueDispatches.id })
+    .from(issueDispatches)
+    .where(
+      and(
+        eq(issueDispatches.issueId, issueId),
+        eq(issueDispatches.ruleId, rule.id),
+        inArray(issueDispatches.status, ACTIVE),
+      ),
+    )
+    .limit(1);
+  if (active) return "The rule already has an agent on this issue.";
+  const { allowed } = await consumeRateLimit(tx, {
+    bucket: "dispatch-rule",
+    subject: rule.id,
+    max: MAX_AUTOMATIC_DISPATCHES_PER_HOUR,
+    windowSeconds: 3_600,
+  });
+  return allowed ? undefined : "The rule started too many agents in the last hour.";
+};
+
+/** Queues what the scope's rules say about a new issue, or about labels that were just added. */
+export const queueTriggered = async (
+  tx: CloudDatabase,
+  dispatched: DispatchedIssue,
+  trigger: "issue_created" | { readonly labelsAdded: ReadonlyArray<string> },
+  requestedByUserId: string | null,
+): Promise<ReadonlyArray<DispatchRow>> => {
+  const created = trigger === "issue_created";
+  if (!created && trigger.labelsAdded.length === 0) return [];
+  const rules = await tx
+    .select()
+    .from(issueDispatchRules)
+    .where(
+      and(
+        eq(issueDispatchRules.scopeId, dispatched.scope.id),
+        eq(issueDispatchRules.enabled, true),
+        eq(issueDispatchRules.triggerType, created ? "issue_created" : "label_added"),
+        created
+          ? undefined
+          : inArray(
+              sql`lower(${issueDispatchRules.triggerLabel})`,
+              trigger.labelsAdded.map((label) => label.toLowerCase()),
+            ),
+      ),
+    )
+    .orderBy(asc(issueDispatchRules.id))
+    .for("key share");
+  const queued: Array<DispatchRow> = [];
+  for (const rule of rules) {
+    // The issue is saved either way: a rule that cannot run must not stop people from filing one.
+    if ((await ruleProblem(tx, rule, dispatched.issue.id)) !== undefined) continue;
+    queued.push(
+      await queueDispatch(tx, {
+        dispatched,
+        work: rule,
+        triggerSource: "auto_rule",
+        requestedByUserId,
+      }),
+    );
+  }
+  return queued;
+};
+
+export const toDispatch = (
+  row: DispatchRow,
+  { scopeKey, number }: { readonly scopeKey: ScopeRow["key"]; readonly number: number },
+): CabriCodeIssueDispatch => ({
+  id: row.id,
+  scopeKey,
+  issueKey: `${scopeKey}-${number}` as CabriCodeIssueKey,
+  environmentId: row.environmentId as EnvironmentId,
+  status: row.status,
+  triggerSource: row.triggerSource,
+  createdAt: row.createdAt.toISOString(),
+});
+
+/** Ends what no machine will finish, or a rule would wait for it and never run on the issue again. */
+export const failAbandonedDispatches = async (tx: CloudDatabase): Promise<void> => {
+  const isLost = and(
+    inArray(issueDispatches.status, ["dispatched", "running"]),
+    lt(issueDispatches.dispatchedAt, sql`now() - interval '24 hours'`),
+  );
+  const isStranded = and(
+    eq(issueDispatches.status, "queued"),
+    sql`not exists (
+      select 1 from ${environmentLinks} where ${environmentLinks.revokedAt} is null
+        and ${environmentLinks.orgId} = ${issueDispatches.orgId}
+        and ${environmentLinks.environmentId} = ${issueDispatches.environmentId}
+        and ${environmentLinks.createdAt} <= ${issueDispatches.createdAt})`,
+  );
+  await tx
+    .update(issueDispatches)
+    .set({
+      status: "failed",
+      errorMessage: sql`case when ${issueDispatches.status} = 'queued'
+        then 'The machine was unlinked before it took this.'
+        else 'The machine did not report back within 24 hours.' end`,
+      completedAt: sql`now()`,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      inArray(
+        issueDispatches.id,
+        tx
+          .select({ id: issueDispatches.id })
+          .from(issueDispatches)
+          .where(or(isLost, isStranded))
+          .orderBy(asc(issueDispatches.id))
+          .for("update", { skipLocked: true }),
+      ),
+    );
+};

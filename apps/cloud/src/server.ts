@@ -17,6 +17,7 @@ import * as AccountService from "./account/AccountService.ts";
 import * as AdminService from "./admin/AdminService.ts";
 import * as AdminTokens from "./admin/AdminTokens.ts";
 import * as AnalyticsAdminService from "./admin/AnalyticsAdminService.ts";
+import * as AutomationAdminService from "./admin/AutomationAdminService.ts";
 import * as InstanceKeysAdminService from "./admin/InstanceKeysAdminService.ts";
 import * as IssueAdminService from "./admin/IssueAdminService.ts";
 import * as McpCatalogService from "./admin/McpCatalogService.ts";
@@ -44,7 +45,10 @@ import * as EnvironmentSessions from "./environments/EnvironmentSessions.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import { isTunnelHost } from "./environments/TunnelAllocations.ts";
 import * as App from "./http/app.ts";
+import * as ChatOps from "./issues/ChatOps.ts";
+import { failAbandonedDispatches } from "./issues/dispatches.ts";
 import * as IssueAccess from "./issues/IssueAccess.ts";
+import * as IssueDispatchService from "./issues/IssueDispatchService.ts";
 import * as Issues from "./issues/Issues.ts";
 import * as IssueStream from "./issues/IssueStream.ts";
 import * as Handoffs from "./multiplayer/Handoffs.ts";
@@ -70,9 +74,12 @@ export const layerServices = Layer.mergeAll(
   EnvironmentConnector.layer,
   HostRequests.layer,
   Issues.layer,
+  IssueDispatchService.layer,
+  ChatOps.layer,
   Bootstrap.layer,
   AdminService.layer,
   IssueAdminService.layer,
+  AutomationAdminService.layer,
   SsoAdminService.layer,
   PolicyAdminService.layer,
   McpCatalogService.layer,
@@ -136,6 +143,7 @@ const prune = Effect.gen(function* () {
     ),
     db.run("prune-rate-limits", pruneRateLimits),
     db.run("prune-pending-revocations", EnvironmentSessions.pruneRevocations),
+    db.run("fail-abandoned-dispatches", failAbandonedDispatches),
   ];
   yield* Effect.forEach(
     jobs,

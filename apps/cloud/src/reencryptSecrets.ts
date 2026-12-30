@@ -11,8 +11,10 @@ import { decryptSecretWithFallback, encryptSecret, type SecretUse } from "./auth
 import { clientSecretUse } from "./auth/ssoCrypto.ts";
 import * as CloudConfig from "./config.ts";
 import * as CloudDb from "./db.ts";
+import { chatOpsSecretUse } from "./issues/ChatOps.ts";
 import { account, jwks } from "./persistence/auth-schema.ts";
 import {
+  chatOpsEndpoints,
   mintKeys,
   orgPolicyKeys,
   sandboxTemplates,
@@ -132,6 +134,11 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
     .from(sandboxTemplates)
     .orderBy(sandboxTemplates.id)
     .for(LOCK);
+  const endpoints = await tx
+    .select({ row: chatOpsEndpoints.id, encrypted: chatOpsEndpoints.secretEncrypted })
+    .from(chatOpsEndpoints)
+    .orderBy(chatOpsEndpoints.id)
+    .for(LOCK);
   const hooks = await tx
     .select({ row: webhooks.id, encrypted: webhooks.secretEncrypted })
     .from(webhooks)
@@ -217,6 +224,18 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
             .where(eq(sandboxTemplates.id, stored.row)),
       })),
       ours(templateSecretUse),
+    ),
+    cabricode_chatops_endpoints: await move(
+      "cabricode_chatops_endpoints",
+      endpoints.map((stored) => ({
+        ...stored,
+        write: (secretEncrypted) =>
+          tx
+            .update(chatOpsEndpoints)
+            .set({ secretEncrypted })
+            .where(eq(chatOpsEndpoints.id, stored.row)),
+      })),
+      ours(chatOpsSecretUse),
     ),
     cabricode_webhooks: await move(
       "cabricode_webhooks",

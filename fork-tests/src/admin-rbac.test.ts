@@ -127,6 +127,9 @@ interface Target {
   readonly scopeKey: string;
   readonly labelId: string;
   readonly templateId: string;
+  readonly ruleId: string;
+  readonly dispatchId: string;
+  readonly endpointId: string;
   readonly providerId: string;
   readonly keyId: string;
   readonly serverId: string;
@@ -259,6 +262,29 @@ const SANDBOX_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/orgs/:orgId/sandbox-templates/:templateId": undefined,
   "POST /v1/admin/sandboxes/:instanceId/stop": undefined,
 };
+
+const RULE = {
+  scopeKey: ":scopeKey",
+  name: "Mine",
+  triggerType: "manual",
+  targetEnvironmentId: ":environmentId",
+  promptTemplate: "Fix {{issue.key}}",
+};
+const CHATOPS_ENDPOINT = { scopeKey: ":scopeKey", provider: "generic", name: "Mine" };
+/** In an order in which one target can take them all. */
+const AUTOMATION_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/dispatch-rules": undefined,
+  "POST /v1/admin/orgs/:orgId/dispatch-rules": RULE,
+  "PUT /v1/admin/orgs/:orgId/dispatch-rules/:ruleId": { ...RULE, name: "Also mine" },
+  "GET /v1/admin/orgs/:orgId/dispatches": undefined,
+  "POST /v1/admin/orgs/:orgId/dispatches/:dispatchId/cancel": undefined,
+  "DELETE /v1/admin/orgs/:orgId/dispatch-rules/:ruleId": undefined,
+  "GET /v1/admin/orgs/:orgId/chatops-endpoints": undefined,
+  "POST /v1/admin/orgs/:orgId/chatops-endpoints": CHATOPS_ENDPOINT,
+  "PATCH /v1/admin/orgs/:orgId/chatops-endpoints/:endpointId": { enabled: false },
+  "POST /v1/admin/orgs/:orgId/chatops-endpoints/:endpointId/rotate-secret": {},
+  "DELETE /v1/admin/orgs/:orgId/chatops-endpoints/:endpointId": undefined,
+};
 /** Nothing answers at this name, and nothing that happens here is sent to it. */
 const WEBHOOK = {
   orgId: ":orgId",
@@ -303,6 +329,8 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/environments/:environmentId": undefined,
   "DELETE /v1/admin/shared-threads/:snapshotId": undefined,
   ...TEAM_ROUTES,
+  // Before the routes that delete the scope, and its rules with it.
+  ...AUTOMATION_ROUTES,
   ...ISSUE_ROUTES,
   ...POLICY_ROUTES,
   ...MCP_ROUTES,
@@ -396,6 +424,26 @@ const newScope = async (by: CloudUser, orgId: string) => {
     by.api("POST", `${path}/${scopeKey}/templates`, { name: "Bug report", body: "Steps" }),
   );
   return { scopeKey, labelId: label.json.id, templateId: template.json.id };
+};
+/** A rule for the machine, an issue it is waiting to work on, and an endpoint. */
+const newAutomation = async (
+  by: CloudUser,
+  { orgId, scopeKey, environmentId }: Pick<Target, "orgId" | "scopeKey" | "environmentId">,
+  member = by,
+) => {
+  const at = `/v1/admin/orgs/${orgId}`;
+  const rule = { ...RULE, scopeKey, targetEnvironmentId: environmentId };
+  const { id: ruleId } = (await done(by.api("POST", `${at}/dispatch-rules`, rule))).json;
+  // In a scope of its own, as the states of one that has issues cannot all be replaced.
+  const issues = `/v1/issue-scopes/${(await newScope(by, orgId)).scopeKey}/issues`;
+  const issue = { title: "Fix the login", body: "", labels: [], assignees: [] };
+  const { key } = (await done(member.api("POST", issues, issue))).json;
+  const work = { targetEnvironmentId: environmentId };
+  const dispatch = await done(member.api("POST", `${issues}/${key}/dispatch`, work));
+  const { endpoint } = (
+    await done(by.api("POST", `${at}/chatops-endpoints`, { ...CHATOPS_ENDPOINT, scopeKey }))
+  ).json;
+  return { ruleId, dispatchId: dispatch.json.id, endpointId: endpoint.id };
 };
 let teams = 0;
 const newTeam = async (by: CloudUser, orgId: string): Promise<string> =>
@@ -513,16 +561,19 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
       content: { version: 1, repository: null, branch: null, items: [] },
     }),
   );
+  const scope = await newScope(by, orgId);
+  const { environmentId } = machine;
   return {
     orgId,
     snapshotId: shared.json.snapshot.id,
     memberId: await memberId(orgId, someone),
     teamId: await newTeam(by, orgId),
     invitationId: invited.json.invitation.id,
-    environmentId: machine.environmentId,
+    environmentId,
     grantId: granted.json.id,
     userId: someone.id,
-    ...(await newScope(by, orgId)),
+    ...scope,
+    ...(await newAutomation(by, { orgId, scopeKey: scope.scopeKey, environmentId })),
     providerId: await newProvider(),
     keyId: await newRetiringKey(by, orgId),
     serverId: await newMcpServer(by, orgId),
@@ -555,6 +606,15 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   scopes: await rows(`select * from cabricode_issue_scopes where org_id = '${orgId}' order by id`),
   labels: await rows("select * from cabricode_issue_labels order by id"),
   templates: await rows("select * from cabricode_issue_templates order by id"),
+  dispatchRules: await rows(
+    `select * from cabricode_issue_dispatch_rules where org_id = '${orgId}' order by id`,
+  ),
+  dispatches: await rows(
+    `select * from cabricode_issue_dispatches where org_id = '${orgId}' order by id`,
+  ),
+  chatOpsEndpoints: await rows(
+    `select * from cabricode_chatops_endpoints where org_id = '${orgId}' order by id`,
+  ),
   providers: await rows("select * from cabricode_sso_providers order by provider_id"),
   policies: await rows(`select * from cabricode_org_policies where org_id = '${orgId}'`),
   policyKeys: await rows(
@@ -713,11 +773,11 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/(.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId|budgetId|themeId|skillId)|sandbox-templates\/:templateId)/u.test(
+        /:orgId\/(.*:(memberId|teamId|invitationId|environmentId|scopeKey|ruleId|dispatchId|endpointId|keyId|serverId|budgetId|themeId|skillId)|sandbox-templates\/:templateId)/u.test(
           route,
         ),
       );
-      expect(byChildId).toHaveLength(34);
+      expect(byChildId).toHaveLength(40);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );
@@ -734,16 +794,21 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its teams, issues, policy, MCP servers, budgets, themes, skills, sandboxes and integrations, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its teams, issues, automation, policy, MCP servers, budgets, themes, skills, sandboxes and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
       );
+    // Or only the owner's rules could send it work.
+    const ownership = `/v1/admin/orgs/${ours.orgId}/environments/${ours.environmentId}/ownership`;
+    await done(owner.api("PATCH", ownership, { ownershipMode: "org" }));
     for (const who of [owner, admin, root]) {
+      const scope = await newScope(who, ours.orgId);
       const target = {
         ...ours,
         teamId: await newTeam(who, ours.orgId),
-        ...(await newScope(who, ours.orgId)),
+        ...scope,
+        ...(await newAutomation(who, { ...ours, ...scope }, owner)),
         keyId: await newRetiringKey(who, ours.orgId),
         serverId: await newMcpServer(who, ours.orgId),
         budgetId: await newBudget(who, ours.orgId),
@@ -754,6 +819,7 @@ describe("the admin API", () => {
       };
       const routes = {
         ...TEAM_ROUTES,
+        ...AUTOMATION_ROUTES,
         ...ISSUE_ROUTES,
         ...POLICY_ROUTES,
         ...MCP_ROUTES,

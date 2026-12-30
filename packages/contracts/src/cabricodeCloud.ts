@@ -359,9 +359,11 @@ export const CabriCodeIssuePage = Schema.Struct({
 });
 export type CabriCodeIssuePage = typeof CabriCodeIssuePage.Type;
 
-const ExternalLinks = Schema.Array(
-  Schema.String.check(Schema.isMaxLength(2_048), Schema.isPattern(/^https?:\/\/\S+$/)),
-).check(Schema.isMaxLength(50));
+const ExternalLink = Schema.String.check(
+  Schema.isMaxLength(2_048),
+  Schema.isPattern(/^https?:\/\/\S+$/),
+);
+const ExternalLinks = Schema.Array(ExternalLink).check(Schema.isMaxLength(50));
 
 /** `TrackerIssueDetail` on the wire, plus the external links no tracker port carries. */
 export const CabriCodeIssueDetail = Schema.Struct({
@@ -458,6 +460,114 @@ export const CabriCodeEnvironmentPostureInput = Schema.Struct({
   activeProviders: Schema.Array(shortText(64)).check(Schema.isMaxLength(32)),
 });
 export type CabriCodeEnvironmentPostureInput = typeof CabriCodeEnvironmentPostureInput.Type;
+
+// Issue dispatch
+
+export const CabriCodeDispatchStatus = Schema.Literals([
+  "queued",
+  "dispatched",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type CabriCodeDispatchStatus = typeof CabriCodeDispatchStatus.Type;
+
+export const CabriCodeDispatchTriggerSource = Schema.Literals(["manual", "auto_rule", "chatops"]);
+export type CabriCodeDispatchTriggerSource = typeof CabriCodeDispatchTriggerSource.Type;
+
+/** What a prompt template may name. Anything else in braces stays as it is written. */
+export const CABRICODE_DISPATCH_PLACEHOLDERS = [
+  "{{issue.key}}",
+  "{{issue.title}}",
+  "{{issue.body}}",
+  "{{issue.labels}}",
+  "{{scope.key}}",
+] as const;
+
+export const CABRICODE_DISPATCH_DEFAULT_PROMPT = `Work on issue {{issue.key}}: {{issue.title}}
+
+{{issue.body}}`;
+
+/** Not trimmed, as a prompt is markdown. Postgres refuses a NUL. */
+export const CabriCodeDispatchPromptTemplate = Schema.String.check(
+  Schema.isMaxLength(8_192),
+  Schema.isPattern(/^[^\0]*\S[^\0]*$/),
+);
+
+/** The provider and model the machine should use, by its own names. Without them it decides. */
+export const CabriCodeDispatchProvider = shortText(64);
+export const CabriCodeDispatchModel = shortText(128);
+
+/** Through a rule, whose machine and prompt then apply, or straight to a machine. */
+export const CabriCodeIssueDispatchInput = Schema.Union([
+  Schema.Struct({ ruleId: TrimmedNonEmptyString }),
+  Schema.Struct({
+    targetEnvironmentId: EnvironmentId,
+    promptTemplate: Schema.optional(CabriCodeDispatchPromptTemplate),
+    defaultProvider: Schema.optional(CabriCodeDispatchProvider),
+    defaultModel: Schema.optional(CabriCodeDispatchModel),
+  }),
+]);
+export type CabriCodeIssueDispatchInput = typeof CabriCodeIssueDispatchInput.Type;
+
+export const CabriCodeIssueDispatch = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  scopeKey: CabriCodeIssueScopeKey,
+  issueKey: CabriCodeIssueKey,
+  environmentId: EnvironmentId,
+  status: CabriCodeDispatchStatus,
+  triggerSource: CabriCodeDispatchTriggerSource,
+  createdAt: IsoDateTime,
+});
+export type CabriCodeIssueDispatch = typeof CabriCodeIssueDispatch.Type;
+
+/** Everything the machine needs to start, which only the claim that won gets. */
+export const CabriCodeClaimedDispatch = Schema.Struct({
+  ...CabriCodeIssueDispatch.fields,
+  issueTitle: TrimmedNonEmptyString,
+  issueUrl: TrimmedNonEmptyString,
+  prompt: Schema.String,
+  defaultProvider: Schema.NullOr(Schema.String),
+  defaultModel: Schema.NullOr(Schema.String),
+});
+export type CabriCodeClaimedDispatch = typeof CabriCodeClaimedDispatch.Type;
+
+const CABRICODE_DISPATCH_ERROR_MAX_LENGTH = 500;
+
+/** A failed dispatch may name its thread too: it can have started and then gone wrong. */
+export const CabriCodeDispatchCompleteInput = Schema.Struct({
+  status: Schema.Literals(["completed", "failed"]),
+  threadId: Schema.optional(ThreadId.check(Schema.isMaxLength(256))),
+  canonicalRepoKey: Schema.optional(Schema.NullOr(CabriCodeRepoKey)),
+  errorMessage: Schema.optional(
+    TrimmedNonEmptyString.check(
+      Schema.isMaxLength(CABRICODE_DISPATCH_ERROR_MAX_LENGTH),
+      Schema.isPattern(/^[^\0]*$/),
+    ),
+  ),
+});
+export type CabriCodeDispatchCompleteInput = typeof CabriCodeDispatchCompleteInput.Type;
+
+// Inbound ChatOps
+
+export const CabriCodeChatOpsProvider = Schema.Literals(["slack", "generic"]);
+export type CabriCodeChatOpsProvider = typeof CabriCodeChatOpsProvider.Type;
+
+const ChatOpsLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+
+/** The JSON a `generic` endpoint takes. */
+export const CabriCodeChatOpsIssueInput = Schema.Struct({
+  title: IssueCreateInput.fields.title,
+  body: Schema.optional(IssueCreateInput.fields.body),
+  labels: Schema.optional(Schema.Array(ChatOpsLabel).check(Schema.isMaxLength(20))),
+  externalUrl: Schema.optional(ExternalLink),
+  /** False only files the issue. True needs a rule that can run. */
+  dispatch: Schema.optional(Schema.Boolean),
+  /** Instead of the endpoint's own rule. */
+  ruleId: Schema.optional(TrimmedNonEmptyString),
+});
+export type CabriCodeChatOpsIssueInput = typeof CabriCodeChatOpsIssueInput.Type;
 
 // Usage reporting
 
@@ -1297,6 +1407,45 @@ const EnvironmentPostureGroup = HttpApiGroup.make("environmentPosture")
   )
   .middleware(CabriCodeCloudAuth);
 
+const EnvironmentParams = { environmentId: EnvironmentId };
+const DispatchParams = { ...EnvironmentParams, dispatchId: TrimmedNonEmptyString };
+
+/** Conflicts are a suspended org, a machine that is not linked, or work another request took. */
+const IssueDispatchClientGroup = HttpApiGroup.make("issueDispatchClient")
+  .add(
+    HttpApiEndpoint.post("dispatch", "/v1/issue-scopes/:scopeKey/issues/:issueKey/dispatch", {
+      params: IssueParams,
+      payload: CabriCodeIssueDispatchInput,
+      success: CabriCodeIssueDispatch,
+      error: [...WriteErrors, CabriCodeConflictError],
+    }),
+  )
+  // Work for someone's machine is a person's decision: an agent must not start more agents.
+  .middleware(CabriCodeSessionAuth)
+  .add(
+    // These three only with the credential of this very machine.
+    HttpApiEndpoint.get("listQueued", "/v1/environments/:environmentId/dispatches", {
+      params: EnvironmentParams,
+      success: Schema.Struct({ dispatches: Schema.Array(CabriCodeIssueDispatch) }),
+      error: CabriCodeForbiddenError,
+    }).middleware(CabriCodeCloudAuth),
+    HttpApiEndpoint.post("claim", "/v1/environments/:environmentId/dispatches/:dispatchId/claim", {
+      params: DispatchParams,
+      success: CabriCodeClaimedDispatch,
+      error: [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeConflictError],
+    }).middleware(CabriCodeCloudAuth),
+    HttpApiEndpoint.post(
+      "complete",
+      "/v1/environments/:environmentId/dispatches/:dispatchId/complete",
+      {
+        params: DispatchParams,
+        payload: CabriCodeDispatchCompleteInput,
+        success: CabriCodeIssueDispatch,
+        error: [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeConflictError],
+      },
+    ).middleware(CabriCodeCloudAuth),
+  );
+
 /** A machine's credential or a session JWT. API keys are refused. */
 const UsageReportsGroup = HttpApiGroup.make("usageReports")
   .add(
@@ -1505,6 +1654,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   IssueScopesGroup,
   IssuesGroup,
   EnvironmentPostureGroup,
+  IssueDispatchClientGroup,
   UsageReportsGroup,
   BudgetsClientGroup,
   OrgWorkspaceDefaultsGroup,

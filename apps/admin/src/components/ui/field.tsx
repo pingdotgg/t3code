@@ -87,10 +87,12 @@ export function NameField({
   label = "Name",
   name = "name",
   defaultValue,
+  maxLength = 100,
 }: {
   readonly label?: string;
   readonly name?: string;
   readonly defaultValue?: string | undefined;
+  readonly maxLength?: number;
 }) {
   return (
     <Field label={label}>
@@ -98,7 +100,7 @@ export function NameField({
         name={name}
         defaultValue={defaultValue}
         required
-        maxLength={100}
+        maxLength={maxLength}
         pattern=".*\S.*"
         autoComplete="off"
       />

@@ -4,6 +4,7 @@ import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 
+import { AutomationPanel } from "../components/issues/AutomationPanel";
 import { LabelsPanel } from "../components/issues/LabelsPanel";
 import { CreateScope, ScopeActions, ScopeList } from "../components/issues/ScopeList";
 import { TemplatesPanel } from "../components/issues/TemplatesPanel";
@@ -49,6 +50,7 @@ function ScopeDetail({
               <Tab value="workflow">Workflow</Tab>
               <Tab value="labels">Labels</Tab>
               <Tab value="templates">Templates</Tab>
+              <Tab value="automation">Automation</Tab>
             </TabList>
             {/* Mounted throughout, so that a look at the labels does not lose unsaved states. */}
             <Tabs.Panel value="workflow" keepMounted>
@@ -64,6 +66,9 @@ function ScopeDetail({
                 labels={labels}
                 readOnly={readOnly}
               />
+            </Tabs.Panel>
+            <Tabs.Panel value="automation">
+              <AutomationPanel params={params} labels={labels} readOnly={readOnly} />
             </Tabs.Panel>
           </Tabs.Root>
         )}
@@ -85,7 +90,7 @@ function Scopes({ orgId }: { readonly orgId: CabriCodeOrgId }) {
             <ScopeDetail key={selected.id} orgId={orgId} scope={selected} />
           ) : (
             <p className="rounded-xl border border-dashed px-3 py-10 text-center text-muted-foreground">
-              Pick a scope to manage its workflow, labels and templates.
+              Pick a scope to manage its workflow, labels, templates and automation.
             </p>
           )}
         </div>
