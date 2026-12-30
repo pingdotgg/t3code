@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -56,6 +57,11 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly withSessionMutation: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    readonly registerAuthRefresh: (
+      agentId: string,
+      instanceId: ProviderInstanceId,
+      refresh: Effect.Effect<void>,
+    ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly clearAvailableCommands: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
     readonly publishAvailableCommands: (
       instanceId: ProviderInstanceId,
@@ -125,6 +131,10 @@ const selectedChanges = <S, A>(
   );
 
 const make = Effect.gen(function* () {
+  const authChanges = yield* PubSub.unbounded<{
+    agentId: string;
+    instanceId: ProviderInstanceId;
+  }>();
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   // Each publish stores a new object, so a repeated advertisement still reaches the watchers.
@@ -320,6 +330,16 @@ const make = Effect.gen(function* () {
     ).pipe(Stream.runForEach(onUpdate));
 
   return AcpRegistryRuntimeCoordinator.of({
+    // Only registry agents share credentials. Notify peers after sign-in or logout finishes.
+    registerAuthRefresh: Effect.fnUntraced(function* (agentId, instanceId, refresh) {
+      const subscription = yield* PubSub.subscribe(authChanges);
+      yield* Stream.fromSubscription(subscription).pipe(
+        Stream.filter((change) => change.agentId === agentId && change.instanceId !== instanceId),
+        Stream.runForEach(() => refresh),
+        Effect.forkScoped,
+      );
+      return PubSub.publish(authChanges, { agentId, instanceId }).pipe(Effect.asVoid);
+    }),
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

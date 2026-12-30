@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -667,20 +668,75 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
-  Layer.provideMerge(IdAllocator.layer),
-  Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(
-    Layer.succeed(
-      ProviderEventLoggers.ProviderEventLoggers,
-      ProviderEventLoggers.NoOpProviderEventLoggers,
+const makeDriverLayer = (runBackgroundWork: boolean) =>
+  TestProviderHost.layer({ runBackgroundWork }).pipe(
+    Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
+    Layer.provideMerge(IdAllocator.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
     ),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
-it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
+it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
+  it.effect(
+    "skips signed-out interval probes until an explicit refresh clears the auth error",
+    () =>
+      Effect.gen(function* () {
+        let probes = 0;
+        let signedOut = true;
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId: identity.instanceId,
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ agentId: "test-agent" }),
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalogWithInspection({
+              status: "ready",
+              agentId: "test-agent",
+              version: "1.0.0",
+              distribution: "npx",
+            }),
+            resolve: () => {
+              probes++;
+              return Effect.fail(
+                new AcpRegistrySupport.AcpRegistryError({
+                  reason: signedOut ? "authentication_failed" : "probe_failed",
+                  detail: "Probe failed",
+                }),
+              );
+            },
+          }),
+        );
+        const waitForProbe = instance.snapshot.streamChanges.pipe(
+          Stream.filter((s) => s.auth.status === "unauthenticated"),
+          Stream.runHead,
+        );
+        const first = yield* waitForProbe.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(first);
+        expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+        const initial = probes;
+        yield* TestClock.adjust("15 minutes");
+        expect(probes).toBe(initial);
+        signedOut = false;
+        yield* instance.snapshot.refresh;
+        yield* TestClock.adjust("1 second");
+        expect(probes).toBeGreaterThan(initial);
+        const refreshed = probes;
+        yield* TestClock.adjust("5 minutes");
+        expect(probes).toBeGreaterThan(refreshed);
+      }),
+  );
+});
+
+it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriver", (it) => {
   it.effect("creates without inspecting the agent, which may fetch the registry", () =>
     Effect.gen(function* () {
       const instance = yield* AcpRegistryDriver.create({

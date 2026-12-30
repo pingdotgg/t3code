@@ -1288,6 +1288,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           cause,
         }),
     });
+    const notifyAuthPeers =
+      hasRegistryAgent && Option.isSome(runtimeCoordinator)
+        ? yield* runtimeCoordinator.value.registerAuthRefresh(
+            effectiveConfig.agentId,
+            instanceId,
+            liveSnapshotSemaphore
+              .withPermit(invalidateEnrichmentCache)
+              .pipe(Effect.andThen(snapshot.refresh), Effect.asVoid),
+          )
+        : Effect.void;
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
@@ -1298,6 +1308,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           .set(authenticated)
           .pipe(
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
+            Effect.andThen(notifyAuthPeers),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),
             Effect.asVoid,

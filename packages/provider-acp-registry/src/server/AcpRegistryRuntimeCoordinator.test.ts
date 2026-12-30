@@ -9,6 +9,30 @@ import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
 describe("AcpRegistryRuntimeCoordinator", () => {
+  it.effect("rechecks only other instances of the same agent after credentials change", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const refreshed = yield* Deferred.make<void>();
+      let calls = 0;
+      const register = coordinator.registerAuthRefresh;
+      const own = yield* register(
+        "kilo",
+        ProviderInstanceId.make("first"),
+        Effect.gen(function* () {
+          calls++;
+          yield* Deferred.succeed(refreshed, undefined);
+        }),
+      );
+      const peer = yield* register("kilo", ProviderInstanceId.make("second"), Effect.void);
+      const unrelated = yield* register("other", ProviderInstanceId.make("third"), Effect.void);
+      yield* own;
+      yield* unrelated;
+      yield* peer;
+      yield* Deferred.await(refreshed);
+      expect(calls).toBe(1);
+    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+  );
+
   it.effect("interrupts an active background probe when foreground startup begins", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
