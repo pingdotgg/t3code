@@ -257,6 +257,7 @@ function normalBoundsOnWindowDisplay(
 }
 
 // Every pop-out opens at the same default place, where it would hide the one before it.
+// A step away from one pop-out must not fully cover a smaller one either.
 function cascadedPopoutBounds(
   bounds: DisplayBounds,
   openPopouts: readonly DisplayBounds[],
@@ -266,8 +267,12 @@ function cascadedPopoutBounds(
   const coversPopout = () =>
     openPopouts.some(
       (open) =>
-        Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
-        Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX,
+        (Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
+          Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX) ||
+        (open.x >= x &&
+          open.y >= y &&
+          open.x + open.width <= x + bounds.width &&
+          open.y + open.height <= y + bounds.height),
     );
   const tried = new Set<string>();
   while (coversPopout()) {

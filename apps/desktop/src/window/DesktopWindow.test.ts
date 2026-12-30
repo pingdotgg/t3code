@@ -1308,18 +1308,26 @@ describe("DesktopWindow", () => {
             bounds = next;
           });
           didCreateWindow(popout.window, { frameName: `t3-thread-popout:${index}` });
-          return { x: bounds.x, y: bounds.y };
+          return popout;
+        };
+        const position = (popout: ReturnType<typeof open>) => {
+          const { x, y } = popout.getBounds();
+          return { x, y };
         };
 
+        const first = open(1);
+        const second = open(2);
         // The third has no room left below, so it starts again from the top.
-        assert.deepEqual(
-          [open(1), open(2), open(3)],
-          [
-            { x: 420, y: 60 },
-            { x: 448, y: 88 },
-            { x: 476, y: 25 },
-          ],
-        );
+        assert.deepEqual([first, second, open(3)].map(position), [
+          { x: 420, y: 60 },
+          { x: 448, y: 88 },
+          { x: 476, y: 25 },
+        ]);
+
+        // Every step to the right of the first would fully cover the smaller second one.
+        first.setBounds({ x: 400, y: 60, width: 1080, height: 800 });
+        second.setBounds({ x: 900, y: 150, width: 620, height: 500 });
+        assert.deepEqual(position(open(4)), { x: 0, y: 81 });
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
