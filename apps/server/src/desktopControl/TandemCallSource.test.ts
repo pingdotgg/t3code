@@ -785,6 +785,24 @@ it.effect("every call that joins is told the thread's question with its answer, 
   }).pipe(Effect.scoped),
 );
 
+it.effect("a call that joins is told what a corrected yes answered, before the next question", () =>
+  Effect.gen(function* () {
+    const { asks, reported, told, hears, drops } = yield* threadThenCalls;
+    const mail = yield* asks("u1", "mail Kim the notes");
+    yield* reported("Send them to Kim?", mail);
+    yield* told("c1");
+    yield* hears("c1", 1, "yes");
+    yield* reported("Also text Sam?", mail);
+    yield* hears("c1", 2, "Yes.", { final: true });
+    yield* drops("c1");
+    const recent = yield* told("c2");
+    const places = ["Send them to Kim?", "Yes.", "Also text Sam?"].map((text) =>
+      recent.indexOf(text),
+    );
+    assert.isTrue(places[0]! >= 0 && places[0]! < places[1]! && places[1]! < places[2]!, recent);
+  }).pipe(Effect.scoped),
+);
+
 it.effect(
   "a call that joins, or joins again, is told no answer to a request from before Stop",
   () =>
@@ -1070,6 +1088,29 @@ const texting = Effect.gen(function* () {
   return { ...all, decides, step, told, drops, report };
 });
 const GIVEN = "[Approved by the user] send (Sam): Running late";
+
+it.effect("a step dropped at No stays dropped when the whole sentence is judged a yes", () =>
+  Effect.gen(function* () {
+    // Heard as "No", the bubble goes; heard as "Yes", the same decision at the end sends.
+    for (const [first, middle, given] of [
+      ["no", { kind: "pop", bubbleId: "b1" }, []],
+      ["yes", yes(), [GIVEN]],
+    ] as const) {
+      yield* Effect.gen(function* () {
+        const { hears, decides, step, told, sent } = yield* texting;
+        yield* decides("c1", "d2", 1, ask());
+        yield* Queue.clear(sent);
+        yield* hears("c1", 2, first, { utterance: 2 });
+        yield* decides("c1", "d3", 2, middle);
+        yield* hears("c1", 3, `${first} don't send it`, { utterance: 2, final: true });
+        yield* decides("c1", "d4", 3, yes());
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* told, [...given]);
+        assert.strictEqual(yield* step(), given.length === 0 ? "off-board" : "approved");
+      }).pipe(Effect.scoped);
+    }
+  }),
+);
 
 it.effect("an approval from the call waits for its words, and one that was misheard is none", () =>
   Effect.gen(function* () {

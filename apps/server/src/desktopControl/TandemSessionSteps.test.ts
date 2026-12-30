@@ -140,6 +140,21 @@ it.effect("a yes that is taken back in the same sentence sends nothing", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("a step dropped at No stays dropped when the whole sentence is judged a yes", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, yes, sent, approvals } = yield* asking;
+    yield* say("no");
+    yield* decide({ actions: [{ kind: "pop", bubbleId }] });
+    yield* Queue.clear(sent);
+    yield* say("no don't send it", true);
+    yield* yes;
+    yield* TestClock.adjust("10 seconds");
+    assert.strictEqual(yield* Queue.size(sent), 0);
+    assert.notStrictEqual(yield* mayStep(approvals), "approved");
+    assert.lengthOf((yield* session.board).bubbles, 0);
+  }).pipe(Effect.scoped),
+);
+
 it.effect.each(["never", "unreadable", "asleep", "stopped", "declined", "typed"] as const)(
   "a yes in a sentence that goes on: %s",
   (then) =>
