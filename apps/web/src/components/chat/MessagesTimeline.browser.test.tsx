@@ -155,6 +155,18 @@ vi.mock(import("~/state/session"), async (original) => {
   };
 });
 
+const readAloud = vi.hoisted(() => ({ reveal: null as ((id: string) => boolean) | null }));
+vi.mock(import("../../speech/readAloudHighlight"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    setReadAloudRevealer: (reveal) => {
+      readAloud.reveal = reveal;
+      return actual.setReadAloudRevealer(reveal);
+    },
+  };
+});
+
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
 
@@ -1266,6 +1278,42 @@ describe("MessagesTimeline messages", () => {
       expect(onIsAtEndChange).toHaveBeenLastCalledWith(false);
     });
     expect(screen.text()).toContain("Latest answer.");
+  });
+
+  it("scrolls to the reply being read after opening at the last user message", async () => {
+    using _settings = openThreadsAtLastUserMessage();
+    const props = baseProps();
+    // Uneven replies: drawing one the list only estimated resizes the content.
+    const timelineEntries = Array.from({ length: 40 }, (_, turn) => [
+      message(`Question ${turn}.`, {}, `question-${turn}`),
+      message(
+        `Answer ${turn}.\n\n${"More of the answer.\n\n".repeat(10 + ((turn * 7) % 30))}`,
+        { role: "assistant" },
+        `answer-${turn}`,
+      ),
+    ]).flat();
+    await using _screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={timelineEntries} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const topOf = (text: string) => {
+      const element = page.getByText(text, { exact: true }).query();
+      return element && element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    };
+    await vi.waitFor(() => {
+      expect(topOf("Question 39.")).not.toBeNull();
+      expect(viewport.closest(".invisible")).toBeNull();
+    });
+    expect(topOf("Answer 20.")).toBeNull();
+
+    await act(() => readAloud.reveal?.(`${props.routeThreadKey}:answer-20`));
+
+    await vi.waitFor(() => {
+      const top = topOf("Answer 20.");
+      expect(top).not.toBeNull();
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(top).toBeLessThan(80);
+    }, 5_000);
   });
 
   it.each([
