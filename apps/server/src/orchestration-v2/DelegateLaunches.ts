@@ -440,6 +440,8 @@ const make = Effect.gen(function* () {
   );
   const hubResets = yield* UsageLimitResetFallback;
   const accounts = new Map<string, Account>();
+  // Where each gateway route's hold lives, so a turn's end finds it without walking the accounts.
+  const routeHolds = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
@@ -719,20 +721,16 @@ const make = Effect.gen(function* () {
       let longHold = (account.quota?.reset ?? 0) > longAfter;
       for (const [model, hold] of account.modelResets) {
         let { reset } = hold;
-        // A hub refill changes no provider snapshot. Once a start waits on the hold, read the
-        // hub's last poll for the route.
-        if (reset > now && hold.hub && pending.size && typeof hold.model === "string") {
-          const polled = yield* hubResets.polledResetAt(
-            hold.hub.driver,
-            hold.hub.endpoint,
-            hold.model,
-          );
-          if (polled !== undefined) {
-            reset = polled === null ? 0 : Date.parse(polled);
-            if (reset > now && reset !== hold.reset)
-              account.modelResets.set(model, { ...hold, reset });
-          }
-        }
+        // A hub refill changes no provider snapshot. Once a start waits on the hold, the hub's
+        // last poll can show an account with room again.
+        if (
+          reset > now &&
+          hold.hub &&
+          pending.size &&
+          typeof hold.model === "string" &&
+          (yield* hubResets.polledRefill(hold.hub.driver, hold.hub.endpoint, hold.model))
+        )
+          reset = 0;
         if (reset > now) {
           deadline = Math.min(deadline, reset);
           longHold ||= reset > longAfter;
@@ -1018,6 +1016,7 @@ const make = Effect.gen(function* () {
             auth,
             route: instanceId,
           });
+        routeHolds.set(`${instanceId}\0${routeModel}`, account);
         limit(account, now, until);
         return yield* signal;
       }
@@ -1069,13 +1068,15 @@ const make = Effect.gen(function* () {
       yield* signal;
     }),
     finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, turn) {
-      if (succeeded && turn?.startedAt) {
-        const startedAt = DateTime.toEpochMillis(turn.startedAt);
-        for (const account of accounts.values()) {
-          const hold = account.modelResets.get(turn.model);
-          // Only a turn sent after the refusal shows the route serves again.
-          if (hold?.route !== turn.instanceId || hold.at >= startedAt) continue;
-          account.modelResets.delete(turn.model);
+      const routeKey = turn && `${turn.instanceId}\0${turn.model}`;
+      const held = routeKey === undefined ? undefined : routeHolds.get(routeKey);
+      if (held && routeKey !== undefined && turn) {
+        const hold = held.modelResets.get(turn.model);
+        if (hold?.route !== turn.instanceId) routeHolds.delete(routeKey);
+        // Only a turn sent after the refusal shows the route serves again.
+        else if (succeeded && turn.startedAt && hold.at < DateTime.toEpochMillis(turn.startedAt)) {
+          held.modelResets.delete(turn.model);
+          routeHolds.delete(routeKey);
           yield* signal;
         }
       }

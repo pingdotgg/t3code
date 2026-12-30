@@ -591,7 +591,11 @@ export function delegatedTaskResultRun(
   const awaited = taskRuns.filter(
     (run) =>
       !cancelledBeforeStart(run) &&
-      !(run.status === "queued" && run.queueHeld === true && !answerRunIds.has(run.id)),
+      !(
+        run.status === "queued" &&
+        (run.queueHeld === true || run.limitBlocked === true) &&
+        !answerRunIds.has(run.id)
+      ),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

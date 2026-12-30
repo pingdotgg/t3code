@@ -226,6 +226,24 @@ export const layer = Layer.effectDiscard(
               },
             })
             .pipe(
+              // A result queued behind this thread's usage limit starts no turn, so no turn's end
+              // tells the thread above that the work here has stopped on the limit.
+              Effect.tap(({ storedEvents }) =>
+                storedEvents.some(
+                  ({ event }) => event.type === "run.created" && event.payload.limitBlocked,
+                )
+                  ? threads
+                      .recoverDelegatedTask(request.threadId)
+                      .pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning(
+                            "orchestration-v2.provider-continuation.limit-report-failed",
+                            { threadId: request.threadId, cause },
+                          ),
+                        ),
+                      )
+                  : Effect.void,
+              ),
               Effect.catchTags({
                 ThreadManagementProviderInstanceDisabledError: (error) =>
                   Effect.logInfo(

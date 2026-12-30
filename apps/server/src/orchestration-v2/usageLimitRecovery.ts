@@ -1,9 +1,26 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2LimitRecovery,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether the server armed this resume from the setting. Servers before the `automatic` flag
+ * left only the request ID, which still names the worker's arm inside a deferred resume's ID. A
+ * restart or an archive gives the resume a fresh ID; those count as the user's choice.
+ */
+export function armedBySetting(
+  recovery: Pick<OrchestrationV2LimitRecovery, "automatic" | "requestId">,
+): boolean {
+  if (recovery.automatic !== undefined) return recovery.automatic;
+  const id = recovery.requestId ?? "";
+  return SETTING_ARM_IDS.some((part) => id.includes(part));
+}
+const SETTING_ARM_IDS = ["limit-arm:", "usage-limit-recovery:retry-arm"];
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -50,7 +67,7 @@ export function limitRecoveryCommand(
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
         // A retry of a resume the user chose stays the user's choice.
-        ...(resumes && (!carried || recovery.automatic === true) ? { automatic: true } : {}),
+        ...(resumes && (!carried || armedBySetting(recovery)) ? { automatic: true } : {}),
         snooze: snooze && resetMs > nowMs,
       },
     };

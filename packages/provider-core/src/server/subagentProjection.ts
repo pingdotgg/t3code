@@ -445,7 +445,8 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery"> &
+        Partial<Pick<OrchestrationV2ThreadProjection["subagents"][number], "id">>
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
@@ -464,7 +465,9 @@ export function delegatedTaskProgress(
   const workRuns = projection.runs.filter(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
-  const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
+  // A run queued behind a usage limit waits as long as a held one, and for nobody.
+  const held = (run: OrchestrationV2Run) =>
+    run.status === "queued" && (run.queueHeld === true || run.limitBlocked === true);
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
@@ -475,8 +478,29 @@ export function delegatedTaskProgress(
     ),
   );
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
+  // A child's result queued behind this thread's usage limit is delivered when the thread
+  // resumes; until then the thread owes nothing it can do.
+  const limitBlockedMessageIds = new Set(
+    projection.runs.flatMap((run) =>
+      run.status === "queued" && run.limitBlocked === true ? [run.userMessageId] : [],
+    ),
+  );
+  const limitBlockedTaskIds = new Set(
+    limitBlockedMessageIds.size === 0
+      ? []
+      : projection.runs.flatMap((run) => {
+          const delivery = run.delegatedCompletion?.delivery;
+          return delivery && limitBlockedMessageIds.has(delivery.messageId) ? delivery.taskIds : [];
+        }),
+  );
   const children =
-    projection.subagents.some(subagentHoldsCompletion) ||
+    projection.subagents.some(
+      (task) =>
+        subagentHoldsCompletion(task) &&
+        (isOrchestrationV2WorkActive(task.status) ||
+          task.id === undefined ||
+          !limitBlockedTaskIds.has(task.id)),
+    ) ||
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );

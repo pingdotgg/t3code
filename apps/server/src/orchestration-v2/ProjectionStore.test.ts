@@ -9870,6 +9870,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
         WHERE thread_id = ${threadId}`;
       assert.isTrue((yield* selected(false, reset))?.workflowStep);
+      // An arm the server made for the step, on an older server too, is left to the workflow.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.requestId', 'limit-arm:step')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(yield* selected(false, reset));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.requestId', ${recovery.requestId})
+        WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_remove(payload_json, '$.lineage.workflowStep')
         WHERE thread_id = ${threadId}`;
@@ -9891,6 +9899,27 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         SET payload_json = json_set(payload_json, '$.limitRecovery.automatic', json('true'))
         WHERE thread_id = ${threadId}`;
       assert.isFalse(yield* dueNow);
+      // An arm an older server made from the setting has no flag, only the worker's request ID,
+      // which a deferred resume wraps.
+      for (const requestId of [
+        `limit-arm:${threadId}:${original.id}:1`,
+        `limit-resume:${threadId}:${original.id}:1:limit-arm:${threadId}:${original.id}:1`,
+      ]) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(json_remove(payload_json, '$.limitRecovery.automatic'),
+            '$.limitRecovery.requestId', ${requestId})
+          WHERE thread_id = ${threadId}`;
+        assert.isFalse(yield* dueNow);
+      }
+      // A deferred resume the user chose still names their request.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.requestId',
+          ${`limit-resume:${threadId}:${original.id}:1:user-choice`})
+        WHERE thread_id = ${threadId}`;
+      assert.isTrue(yield* dueNow);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.automatic', json('true'))
+        WHERE thread_id = ${threadId}`;
       yield* settleParent(false);
       assert.isTrue(yield* dueNow);
       // An open subagent between them does not hide the settled thread above it.

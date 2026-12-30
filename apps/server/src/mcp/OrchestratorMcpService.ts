@@ -890,7 +890,7 @@ function hasPendingChildRuns(
   return childProjection.runs.some(
     (run) =>
       !ThreadManagementService.isTerminalRunStatus(run.status) &&
-      !(run.status === "queued" && run.queueHeld === true) &&
+      !(run.status === "queued" && (run.queueHeld === true || run.limitBlocked === true)) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
 }

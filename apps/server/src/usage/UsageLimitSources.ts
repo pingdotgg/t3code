@@ -450,22 +450,49 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/**
+ * Whether a read account that routes the model has room. A failed poll lists no accounts and an
+ * unread account says nothing, so neither is a refill.
+ */
+export function hubPoolRefilled(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  now: number,
+): boolean {
+  const routes = hubRoutes(sources, driver, model);
+  return sources
+    .flatMap((source) => source.accounts)
+    .some(
+      (account) =>
+        routes(account) &&
+        !account.usageLimits.unavailable &&
+        account.usageLimits.windows.length > 0 &&
+        !account.usageLimits.windows.some(
+          (window) =>
+            window.usedPercent >= 100 &&
+            windowLimitsModel(window, model) &&
+            !(Date.parse(window.resetsAt ?? "") <= now),
+        ),
+    );
+}
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
   ) => Effect.Effect<string | null>;
-  /** The same answer from the last poll, without asking the hub. Undefined: no hub at the endpoint. */
-  readonly polledResetAt: (
+  /** Whether the hub's last poll, without asking it again, shows an account that can serve the model. */
+  readonly polledRefill: (
     driver: ProviderDriverKind,
     endpoint: string,
     model: string | null,
-  ) => Effect.Effect<string | null | undefined>;
+  ) => Effect.Effect<boolean>;
 }>("t3/usage/UsageLimitResetFallback", {
   defaultValue: () => ({
     resetAt: () => Effect.succeed(null),
-    polledResetAt: () => Effect.undefined,
+    polledRefill: () => Effect.succeed(false),
   }),
 }) {}
 
@@ -489,14 +516,10 @@ export const layerResetFallback = Layer.effect(
           DateTime.toEpochMillis(yield* DateTime.now),
         );
       }),
-      polledResetAt: Effect.fn("UsageLimitResetFallback.polledResetAt")(
+      polledRefill: Effect.fn("UsageLimitResetFallback.polledRefill")(
         function* (driver, endpoint, model) {
-          const atEndpoint = (yield* sources.current).filter(
-            (source) => source.origin === endpoint,
-          );
-          if (atEndpoint.length === 0) return undefined;
-          return hubPoolResetAt(
-            atEndpoint,
+          return hubPoolRefilled(
+            (yield* sources.current).filter((source) => source.origin === endpoint),
             driver,
             model,
             DateTime.toEpochMillis(yield* DateTime.now),

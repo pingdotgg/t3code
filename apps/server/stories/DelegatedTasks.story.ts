@@ -885,8 +885,30 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     });
 
   it.effect(
-    "[#41583] a limited parent with a resume armed keeps its children's results until it resumes",
+    "[#51044] a limited child with work queued behind the limit reports to its parent",
     () => {
+      const parent = Thread.ref("limit-queued-parent");
+      const child = Thread.ref("limit-queued-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.queue(child, "Check one more case", { createdBy: "agent", creationSource: "mcp" }),
+        ),
+        Story.emit(Provider.turnFailed(child, usageLimit)),
+        // The queued message cannot start before the reset, so the parent is told now. It stays
+        // unheld and starts once the limit lifts.
+        Story.turnStarts(parent, /Usage limit reached/),
+        Story.runs(child, ["failed", "queued"]),
+      );
+    },
+  );
+
+  it.effect.each(["no restart", "a restart before the reset"] as const)(
+    "[#41583] a limited parent with a resume armed keeps its children's results until it resumes, with %s",
+    (restart) => {
       const parent = Thread.ref("limited-parent");
       const first = Thread.ref("limited-parent-first");
       const second = Thread.ref("limited-parent-second");
@@ -908,6 +930,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.runs(parent, ["failed", "queued"]),
         Story.projection(parent, ({ thread }) => assert.isTrue(thread.limitRecovery?.autoResume)),
 
+        // A restart holds the queue; the resume still delivers the results.
+        ...(restart === "no restart"
+          ? []
+          : [Story.reconcile("startup"), Story.runs(parent, ["failed", "queued:held"])]),
         Story.advance("61 minutes"),
         recover(parent, false),
         Story.turnStarts(parent, /Continue where you left off/),
@@ -946,9 +972,13 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
         Story.emit(Provider.turnCompleted(child)),
         // The server skips the resume below a settled thread, so the result is taken at once.
+        // Otherwise it waits for the resume, and the thread above hears of the limit now.
         ...(top === "settled"
           ? [Story.turnStarts(middle, /CHILD_DONE/)]
-          : [Story.runs(middle, ["failed", "queued"])]),
+          : [
+              Story.runs(middle, ["failed", "queued"]),
+              Story.turnStarts(outer, /Usage limit reached/),
+            ]),
       );
     },
   );

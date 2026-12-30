@@ -7720,6 +7720,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         OR parent.deleted_at IS NOT NULL
     )`;
 
+    const armed = sql`(
+      json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+      AND (
+        json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+        OR NOT ${laterReset}
+      )
+      AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+    )`;
+    // armedBySetting in usageLimitRecovery.ts: the flag, or an older server's request ID.
+    const armedBySettingSql = sql`COALESCE(
+      json_extract(t.payload_json, '$.limitRecovery.automatic'),
+      instr(COALESCE(json_extract(t.payload_json, '$.limitRecovery.requestId'), ''), 'limit-arm:') > 0
+        OR instr(COALESCE(json_extract(t.payload_json, '$.limitRecovery.requestId'), ''), 'usage-limit-recovery:retry-arm') > 0
+    )`;
+
     const hasAbandonedAncestor = Effect.fn("ProjectionStore.hasAbandonedAncestor")(
       function* (threadId: ThreadId) {
         const rows = yield* sql<{ readonly abandoned: number }>`
@@ -7854,20 +7869,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
             )
-            -- A subagent of a settled, archived or deleted parent is abandoned work: nothing new
-            -- is armed for it, and a resume the server armed does not start it. One the user
-            -- chose on the subagent still does.
+            -- A resume the user chose on the thread always runs. One the server armed from the
+            -- setting, and anything it would arm now, does not start a subagent below a settled,
+            -- archived or deleted thread, and does not start a workflow step.
             AND (
-              (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND (
-                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                  OR NOT ${laterReset}
-                )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND json_extract(t.payload_json, '$.limitRecovery.automatic') IS NOT 1
+              (${armed} AND NOT ${armedBySettingSql})
+              OR (
+                NOT ${abandonedAncestorOfT}
+                AND NOT (${armed} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS 1)
               )
-              OR NOT ${abandonedAncestorOfT}
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request

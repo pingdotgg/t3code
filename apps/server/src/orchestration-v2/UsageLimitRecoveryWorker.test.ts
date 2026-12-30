@@ -44,6 +44,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { hubPoolRefilled } from "../usage/UsageLimitSources.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
@@ -192,6 +193,37 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   };
   return candidate;
 };
+
+describe("hubPoolRefilled", () => {
+  const window = (usedPercent: number) => ({
+    id: "weekly",
+    label: "Weekly",
+    usedPercent,
+    resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + HOUR_MS)),
+  });
+  const source = (accounts: ReadonlyArray<unknown>, error?: string) =>
+    [
+      { id: "hub", origin: "https://hub.test", accounts, ...(error ? { error } : {}) },
+    ] as unknown as Parameters<typeof hubPoolRefilled>[0];
+  const account = (usedPercent: number, unavailable = false) => ({
+    driver: "codex",
+    models: ["model-a"],
+    usageLimits: {
+      checkedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+      windows: [window(usedPercent)],
+      ...(unavailable ? { unavailable: { reason: "probeFailed" } } : {}),
+    },
+  });
+  const refilled = (sources: Parameters<typeof hubPoolRefilled>[0]) =>
+    hubPoolRefilled(sources, ProviderDriverKind.make("codex"), "model-a", nowMs);
+
+  it("takes only a read account with room as a refill, never a failed poll", () => {
+    assert.isTrue(refilled(source([account(100), account(40)])));
+    assert.isFalse(refilled(source([account(100)])));
+    assert.isFalse(refilled(source([], "Could not read the HTTP quota source.")));
+    assert.isFalse(refilled(source([account(40, true)])));
+  });
+});
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {

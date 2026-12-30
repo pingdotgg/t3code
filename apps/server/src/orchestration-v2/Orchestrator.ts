@@ -324,7 +324,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { armedBySetting, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -3399,6 +3399,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           options?.userStarted === true ? undefined : yield* DateTime.now,
         )
       ) {
+        // The queue stays unheld and starts once the limit lifts. A task that waits on this
+        // thread must not wait that long, so the runs say what blocks them.
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents(
+          projection.runs
+            .filter((run) => run.status === "queued" && run.limitBlocked !== true)
+            .map((run) => ({
+              type: "run.updated" as const,
+              threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, limitBlocked: true as const },
+            })),
+        );
         return;
       }
       // Waits without a hold: lowering the thread's mode starts the queue again.
@@ -10366,7 +10381,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       limitRecovery.runId === latestRun.id &&
       projection.thread.settledOverride !== "settled" &&
       !(
-        limitRecovery.automatic === true &&
+        armedBySetting(limitRecovery) &&
         projection.thread.lineage.relationshipToParent === "subagent" &&
         (yield* projectionStore
           .hasAbandonedAncestor(command.threadId)
@@ -10413,13 +10428,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A client send resumes a held queue. Answering a question leaves it paused.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupBlocksQueue(projection);
+    const heldRuns = projection.runs.filter(
+      (run) => run.status === "queued" && run.queueHeld === true,
+    );
     const heldRunsToRelease =
       sentByUserFromClient &&
       !options?.preserveQueueHold &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-        : [];
+        ? heldRuns
+        : command.usageLimitContinuationOfRunId !== undefined
+          ? // A restart holds every queued run. A child's result that waited for this resume
+            // has nobody to release it, so the resume does.
+            heldRuns.filter(
+              (run) =>
+                run.limitBlocked === true &&
+                projection.runs.some(
+                  (owner) => owner.delegatedCompletion?.delivery?.messageId === run.userMessageId,
+                ),
+            )
+          : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
       yield* emit(
@@ -10615,6 +10643,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
+        ...(resumingRun === undefined ? {} : { limitBlocked: true as const }),
         queuePosition:
           promotedRun?.queuePosition ??
           (command.steerFollowUpAfterRunOrdinal === undefined
