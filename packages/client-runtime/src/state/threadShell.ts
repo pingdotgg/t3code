@@ -85,8 +85,8 @@ export function isShownUnderParent(
 }
 
 /**
- * Keys of the copies that moved threads left behind, where this client also lists the thread
- * they continue as. The two are one conversation, so lists show only where it continues. A copy
+ * Keys of the copies that moved threads left behind, where this client also lists a thread
+ * they continue as. They are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
  * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
  */
@@ -94,11 +94,15 @@ export function movedThreadCopyKeys(
   threads: ReadonlyArray<
     Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
       readonly handoff?: EnvironmentThreadShell["handoff"];
+      readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
     }
   >,
 ): ReadonlySet<string> {
+  const copies = new Set<string>();
   const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
   for (const thread of threads) {
+    // A source that went offline before this client heard of the move has a copy without `handoff`.
+    if (thread.movedFrom !== undefined) copies.add(threadKey(thread.movedFrom));
     if (thread.handoff?.state === "departed") {
       departed.push({
         key: threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
@@ -109,13 +113,17 @@ export function movedThreadCopyKeys(
       });
     }
   }
-  if (departed.length === 0) return new Set();
+  if (departed.length === 0) return copies;
   const listed = new Set(
     threads.map((thread) =>
       threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
     ),
   );
-  return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
+  for (const copy of departed) {
+    // After a second move, the latest thread names a middle copy this client may not have.
+    if (listed.has(copy.continuesAs) || copies.has(copy.continuesAs)) copies.add(copy.key);
+  }
+  return copies;
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,

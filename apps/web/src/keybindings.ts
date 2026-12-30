@@ -685,6 +685,16 @@ export function findStepFromShortcut(
   return event.shiftKey ? -1 : 1;
 }
 
+/** The step a key asks of a find bar: Enter in its input, or Mod+G anywhere in the bar. */
+export function findBarStepFromKey(
+  event: KeyboardEvent,
+  input: HTMLInputElement | null,
+): 1 | -1 | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.key === "Enter" && event.target === input) return event.shiftKey ? -1 : 1;
+  return findStepFromShortcut(event);
+}
+
 export function terminalDeleteShortcutData(
   event: ShortcutEventLike,
   platform = navigator.platform,

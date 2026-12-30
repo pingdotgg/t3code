@@ -433,52 +433,43 @@ describe("snapshot coordinates after compression", () => {
     },
   };
 
-  it.each(["delivery"])(
-    "rescales the source and restores it with the compressed %s image",
-    async (path) => {
-      stubCanvasPipeline(() => 100);
-      vi.stubGlobal(
-        "createImageBitmap",
-        vi.fn(async () => ({ width: 2560, height: 1600, close: vi.fn() })),
-      );
-      const original = makeFile(2000);
-      const compressed =
-        path === "stash"
-          ? await compressImageForStash(original, 1000)
-          : await compressImageToByteLimit(original, 1000);
-      expect(compressed.ok).toBe(true);
-      if (!compressed.ok) throw new Error("Compression failed");
-      const image =
-        "image" in compressed
-          ? compressed.image
-          : {
-              ...compressed,
-              mimeType: compressed.file.type,
-              sizeBytes: compressed.file.size,
-              dataUrl: `data:${compressed.file.type};base64,${Buffer.from(await compressed.file.arrayBuffer()).toString("base64")}`,
-            };
-      expect(image.imageSize).toEqual({ width: 2000, height: 1250 });
-      const resized = resizeSnapShotSource(source, image.imageSize);
-      const [restored] = hydrateImagesFromPersisted([
-        {
-          id: "capture",
-          name: "window.webp",
-          mimeType: image.mimeType,
-          sizeBytes: image.sizeBytes,
-          dataUrl: image.dataUrl,
-          source: resized,
-        },
-      ]);
-      expect(restored?.source?.accessibility).toMatchObject({
-        imageSize: { width: 2000, height: 1250 },
-        root: {
-          bounds: { x: 0, y: 0, width: 2000, height: 1250 },
-          children: [{ bounds: { x: 1875, y: 1094, width: 78, height: 78 } }, { bounds: null }],
-        },
-      });
-      expect(source.accessibility).toMatchObject({ imageSize: { width: 2560, height: 1600 } });
-    },
-  );
+  it("rescales the source and restores it with the compressed delivery image", async () => {
+    stubCanvasPipeline(() => 100);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 2560, height: 1600, close: vi.fn() })),
+    );
+    const original = makeFile(2000);
+    const compressed = await compressImageToByteLimit(original, 1000);
+    expect(compressed.ok).toBe(true);
+    if (!compressed.ok) throw new Error("Compression failed");
+    const image = {
+      ...compressed,
+      mimeType: compressed.file.type,
+      sizeBytes: compressed.file.size,
+      dataUrl: `data:${compressed.file.type};base64,${Buffer.from(await compressed.file.arrayBuffer()).toString("base64")}`,
+    };
+    expect(image.imageSize).toEqual({ width: 2000, height: 1250 });
+    const resized = resizeSnapShotSource(source, image.imageSize);
+    const [restored] = hydrateImagesFromPersisted([
+      {
+        id: "capture",
+        name: "window.webp",
+        mimeType: image.mimeType,
+        sizeBytes: image.sizeBytes,
+        dataUrl: image.dataUrl,
+        source: resized,
+      },
+    ]);
+    expect(restored?.source?.accessibility).toMatchObject({
+      imageSize: { width: 2000, height: 1250 },
+      root: {
+        bounds: { x: 0, y: 0, width: 2000, height: 1250 },
+        children: [{ bounds: { x: 1875, y: 1094, width: 78, height: 78 } }, { bounds: null }],
+      },
+    });
+    expect(source.accessibility).toMatchObject({ imageSize: { width: 2560, height: 1600 } });
+  });
 });
 
 describe("readImageColorSpace", () => {
