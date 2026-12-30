@@ -1,8 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  disconnectedVoiceDestinationAtom,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
+  dictationEnabled: true,
 }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
@@ -40,11 +47,17 @@ vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async ()
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
+vi.mock("../../state/preferences", () => ({
+  mobilePreferencesAtom: Atom.make(() =>
+    AsyncResult.success({ dictationEnabled: mocks.dictationEnabled }),
+  ),
+}));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
       return Atom.make({
+        entry: { target: { label: id } },
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
           environment: {
@@ -227,6 +240,20 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
     unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it.each([
+  [true, "offline"],
+  [false, null],
+])("names an offline cloud destination only while dictation is on: %s", (enabled, label) => {
+  mocks.dictationEnabled = enabled;
+  try {
+    chooseVoiceDestination(EnvironmentId.make("offline"), "openai");
+    expect(appAtomRegistry.get(disconnectedVoiceDestinationAtom)).toBe(label);
+  } finally {
+    mocks.dictationEnabled = true;
     appAtomRegistry.reset();
   }
 });

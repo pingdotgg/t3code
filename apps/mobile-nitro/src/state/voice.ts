@@ -281,6 +281,7 @@ function makeEnvironmentTranscriber(
 
 /** Names the granted environment while it is out of reach, so the mic stays and can say so. */
 export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
+  if (!get(preferencesAtom).dictationEnabled) return null;
   const grant = get(voiceGrantAtom);
   if (!grant) return null;
   const environment = get(

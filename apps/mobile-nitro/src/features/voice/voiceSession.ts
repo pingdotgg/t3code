@@ -538,7 +538,7 @@ export function useGlobalVoiceInput() {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
-    disconnectedDestination: enabled ? disconnectedDestination : null,
+    disconnectedDestination,
     canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,

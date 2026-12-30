@@ -35,6 +35,7 @@ import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -276,6 +277,9 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
 
 /** Names the granted environment while it is out of reach, so the mic stays and can say so. */
 export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)
+    return null;
   const grant = get(voiceGrantAtom);
   if (!grant || !hasEnvironmentVoiceCapture) return null;
   const environment = get(
