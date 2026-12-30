@@ -51,23 +51,31 @@ function visibleText(maxNodes, roles) {
   }
 
   // A label elsewhere on the page can lend a control its masked text as a name, also through
-  // something inside the control.
+  // something inside the control or an open shadow root.
   const maskedLabels = new Map();
   const outer = new Map();
+  function composedElements(root, out = []) {
+    if (root.shadowRoot) composedElements(root.shadowRoot, out);
+    for (const el of root.querySelectorAll("*")) {
+      out.push(el);
+      if (el.shadowRoot) composedElements(el.shadowRoot, out);
+    }
+    return out;
+  }
   function namedByMasked(element) {
-    const root = element.getRootNode();
     const labels = [...(element.labels ?? [])];
-    for (const named of [element, ...element.querySelectorAll("[aria-labelledby]")])
-      for (const id of (named.getAttribute("aria-labelledby") ?? "").split(/\s+/))
-        if (id) labels.push(root.getElementById(id));
+    for (const named of [element, ...composedElements(element)]) {
+      const ids = named.getAttribute("aria-labelledby");
+      if (!ids) continue;
+      const root = named.getRootNode();
+      for (const id of ids.split(/\s+/)) if (id) labels.push(root.getElementById(id));
+    }
     return labels.some((label) => {
       if (!label) return false;
       if (!maskedLabels.has(label))
         maskedLabels.set(
           label,
-          [label, ...label.querySelectorAll("*")].filter((el) =>
-            isMasked(el, getComputedStyle(el)),
-          ),
+          [label, ...composedElements(label)].filter((el) => isMasked(el, getComputedStyle(el))),
         );
       return maskedLabels.get(label).some((el) => el !== element);
     });
