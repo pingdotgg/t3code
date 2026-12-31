@@ -418,7 +418,9 @@ const make = Effect.gen(function* () {
   // before it fails, so one lookup settles those first. Untraced: it runs for every thread.
   const realPathIfPresent = Effect.fnUntraced(function* (target: string) {
     if (!(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true)))) return null;
-    return yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    return yield* fs
+      .realPath(target)
+      .pipe(Effect.catchIf(TaskFolders.leadsNowhere, () => Effect.succeed(target)));
   });
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
@@ -736,7 +738,7 @@ const make = Effect.gen(function* () {
         const resolved = path.resolve(row.worktreePath);
         referenced.add(pathKey(resolved));
         if (isWslSharePath(row.worktreePath)) return;
-        const realPath = yield* realPathIfPresent(resolved);
+        const realPath = yield* realPathIfPresent(resolved).pipe(Effect.orElseSucceed(() => null));
         if (realPath !== null) referenced.add(pathKey(realPath));
       }),
       { concurrency: 8, discard: true },
@@ -1885,7 +1887,10 @@ const make = Effect.gen(function* () {
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      let realPath = yield* realPathIfPresent(resolved);
+      let realPath = yield* realPathIfPresent(resolved).pipe(
+        Effect.tapError(() => Effect.sync(() => unreadablePaths.add(resolved))),
+        Effect.orElseSucceed(() => resolved),
+      );
       if (realPath === null) {
         missingPaths.add(resolved);
         // Once Git removes a checkout, its parent can still resolve the owner's layout link.

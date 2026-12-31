@@ -433,7 +433,7 @@ export const isNetworkWorktreePath = (path: Path.Path, value: string) =>
   isNetworkPath(value) && (path.sep === "\\" || !value.startsWith("//") || isWslSharePath(value));
 
 /** No folder is behind the path. Any other failure leaves open which folder it is. */
-const leadsNowhere = (error: PlatformError.PlatformError) =>
+export const leadsNowhere = (error: PlatformError.PlatformError) =>
   error.reason._tag === "NotFound" || error.reason._tag === "BadResource";
 
 const unreadPath = (error: PlatformError.PlatformError) =>
