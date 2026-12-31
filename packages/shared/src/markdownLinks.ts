@@ -1211,7 +1211,7 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
-  const quotedComment = skipQuotedComments ? `|=(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--` : "";
+  const quotedComment = skipQuotedComments ? `|=\\s*(?:"[^"\`<\n]*|'[^'\`<\n]*)<!--` : "";
   const bracket = new RegExp(
     skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--${quotedComment}` : INLINE_TOKEN_PATTERN,
     "g",
