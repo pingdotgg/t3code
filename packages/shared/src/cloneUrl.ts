@@ -21,7 +21,9 @@ function parseCloneUrl(url: string): {
   customPort: boolean;
   scp: boolean;
 } | null {
-  const trimmed = decodeGitRemotePathSeparators(url.trim());
+  const trimmed = decodeGitRemotePathSeparators(
+    url.trim().replace(/^(?:git\+ssh|ssh\+git):\/\//, "ssh://"),
+  );
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
@@ -158,17 +160,12 @@ const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
 const WINDOWS_DEVICE_NAME =
   /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
 
-// Resolve Git's SSH aliases for folder naming only, without changing transport fallback.
-export function normalizeCloneUrlForPath(url: string): string {
-  return url.trim().replace(/^(?:git\+ssh|ssh\+git):\/\//, "ssh://");
-}
-
 /**
  * The `<host>/<owner>/<repo>` folders ghq clones a URL into, or null for local paths and
  * anything with a folder that could leave the root.
  */
 export function cloneUrlRepositoryPath(url: string): string | null {
-  const parsed = parseCloneUrl(normalizeCloneUrlForPath(url));
+  const parsed = parseCloneUrl(url);
   if (!parsed) return null;
   let repositoryPath = parsed.scp
     ? withoutScpQuery(parsed.path)
