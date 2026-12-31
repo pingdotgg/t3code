@@ -46,6 +46,17 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
   { message: Schema.String },
 ) {}
 
+// A single JSON string proves the chunk contains no closing quote, raw control or
+// unfinished escape. Structural boundaries still need the streaming parser.
+function isStringInterior(chunk: string) {
+  try {
+    JSON.parse('"' + chunk + '"');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createTranscriptJsonReader(
   reserve: (bytes: number) => void,
   selectPath: (path: JsonPath) => boolean,
@@ -98,6 +109,8 @@ export function createTranscriptJsonReader(
   // Preserve actual keys; adjacent duplicates share a path, but JSON.parse keeps the last value.
   const stack: Array<{ path: JsonPath; key: string | number | null; selected: boolean }> = [];
   let selectedValue = false;
+  let discardingString = false;
+  let mayHavePendingEscape = false;
   const startValue = () => {
     const parent = stack.at(-1);
     const path = parent?.selected ? [...parent.path, parent.key] : [];
@@ -134,10 +147,12 @@ export function createTranscriptJsonReader(
       case "startString":
       case "startNumber":
         selectedValue = startValue().selected;
+        discardingString = token.name === "startString" && !selectedValue;
         if (selectedValue) assemble(token);
         return;
       case "endString":
       case "endNumber":
+        discardingString = false;
         if (selectedValue) {
           const parent = stack[0];
           if (token.name === "endString" && stack.length === 1 && typeof parent?.key === "string") {
@@ -159,8 +174,20 @@ export function createTranscriptJsonReader(
   };
   const consume = (input: string | typeof none) => {
     if (malformed) return;
+    if (
+      discardingString &&
+      typeof input === "string" &&
+      !mayHavePendingEscape &&
+      input.length >= 4096 &&
+      isStringInterior(input)
+    )
+      return;
     try {
       const tokens = tokenize(input);
+      // stream-json can buffer up to five characters of a split escape or
+      // malformed string, including writes that emitted no tokens.
+      mayHavePendingEscape =
+        typeof input === "string" && (input.length < 5 || /[\\\p{Cc}]/u.test(input.slice(-5)));
       if (tokens === none) return;
       for (const token of tokens.values) {
         if (token.name === "startObject" || token.name === "startArray") {
