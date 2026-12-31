@@ -9,6 +9,7 @@ import {
 import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
+  inlineCodeFileLinkSourceFor,
   inlineCodeFilePathCandidate,
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
@@ -290,7 +291,7 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
   // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
   // rejects the pattern: no inline code path was a file link in either iOS app.
   it("has no unescaped bracket inside a character class", () => {
-    const source = INLINE_CODE_FILE_LINK_REGEX.source;
+    const source = inlineCodeFileLinkSourceFor(true);
     let inClass = false;
     const nested: number[] = [];
     for (let index = 0; index < source.length; index += 1) {
@@ -302,6 +303,19 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     }
     expect(nested).toEqual([]);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
+  });
+
+  // Nitro's iOS renderer has only this pattern, so it must agree with the shared classifier.
+  it.each([
+    ["~\\My Documents\\notes.md", true],
+    ["/Users/me/My Docs/plan.md:12", true],
+    ["C:\\My Files\\a.md", true],
+    ["~\\$235 / mo", false],
+    ["/usr/bin/python3 -m venv .venv", false],
+    ["/Users/me/.../my file.md", false],
+  ])("gives native renderers the classifier's answer for %s", (code, linked) => {
+    expect(new RegExp(inlineCodeFileLinkSourceFor(true), "u").test(code)).toBe(linked);
+    expect(isInlineCodeFileLink(code, INLINE_CODE_FILE_LINK_REGEX)).toBe(linked);
   });
 
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {

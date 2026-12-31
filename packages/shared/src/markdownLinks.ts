@@ -71,32 +71,6 @@ const POSITION_ONLY_PATTERN = /^\d+(?::\d+|[-\u2013]\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 
-// Inline code with spaces is a file only when it is absolute and every word is a plain name:
-// `/Users/me/Mobile Documents/a - b.md` is, `/usr/bin/python3 -m venv .venv` (a flag) is not.
-// A space only in the last segment reads as a command (`/usr/local/bin/node server.js`), so it
-// must sit under a user root or name an app bundle. Nothing after a bin folder counts.
-const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\)/;
-const SPACED_PATH_BODY_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
-
-function isSpacedAbsoluteFilePath(text: string): boolean {
-  const root = SPACED_ABSOLUTE_PATH_ROOT_PATTERN.exec(text)?.[0];
-  if (root === undefined) return false;
-  const body = text.slice(root.length).replace(INLINE_CODE_POSITION_PATTERN, "");
-  if (!SPACED_PATH_BODY_PATTERN.test(body)) return false;
-  const firstSpace = body.indexOf(" ");
-  const foldersBeforeSpace = body.slice(0, firstSpace).split(PATH_SEPARATOR_PATTERN).slice(0, -1);
-  if (foldersBeforeSpace.some((folder) => folder === "bin" || folder === "sbin")) return false;
-  const spaceInFolder = PATH_SEPARATOR_PATTERN.test(body.slice(firstSpace));
-  if (root === "\\\\" && foldersBeforeSpace.length < (spaceInFolder ? 1 : 2)) return false;
-  if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) {
-    return body.startsWith("Applications/") && /\.app$/i.test(body);
-  }
-  if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
-  const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
-  return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
-}
-
 const PATH_SEPARATOR_PATTERN = /[\\/]/;
 // Agents shorten long paths with a `...` or `…` segment, which no file chip can open.
 const ELIDED_PATH_SEGMENT_PATTERN = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
@@ -237,6 +211,36 @@ const inlineCodeFileLinkRegex = (drives: string) =>
 export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
 const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
 
+// `/Users/me/Mobile Documents/a - b.md` is a file, `/usr/bin/python3 -m venv .venv` a command. A
+// space only in the last segment also reads as a command (`/usr/local/bin/node server.js`), so it
+// needs a user root or an app bundle, and nothing after a bin folder counts. A pattern because
+// Nitro's iOS renderer matches code itself; it also compiles as ICU.
+const SPACED_NAME_WORD = String.raw`[\p{L}\p{M}\p{N}._$+@()\[\]-]+`;
+const SPACED_NAME = String.raw`${SPACED_NAME_WORD}(?: +(?!-+\p{L})${SPACED_NAME_WORD})*`;
+const spacedFilePathRegex = (drives: string) => {
+  const end = `(?:${INLINE_FILE_POSITION_PATTERN})?$`;
+  const spaceInFolder = String.raw`[^ ]* .*[\\/]`;
+  const root = [
+    String.raw`~(?:\/|\\(?!\$\d))`,
+    String.raw`\/(?=(?:Users|home)[\\/]|${spaceInFolder}|Applications\/.*\.[aA][pP][pP]${end})`,
+    String.raw`\\\\(?=[^ \\/]+[\\/](?:[^ \\/]+[\\/]|${spaceInFolder}))`,
+  ].join("|");
+  const file = String.raw`.*(?:[\\/]|\.[A-Za-z0-9_-]+|[\\/](?:${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN}))${end}`;
+  return new RegExp(
+    String.raw`^(?:${root}${drives})(?=[^ ]* )(?!(?:[^ ]*[\\/])?s?bin[\\/])(?!(?:.*[\\/])?\.{3,}[\\/])(?=${file})${SPACED_NAME}(?:[\\/]${SPACED_NAME})*[\\/]?${end}`,
+    "u",
+  );
+};
+const SPACED_FILE_PATH_REGEX = spacedFilePathRegex(String.raw`|[A-Za-z]:[\\/]`);
+const SPACED_FILE_PATH_WITHOUT_DRIVES_REGEX = spacedFilePathRegex("");
+
+/** What `isInlineCodeFileLink` accepts, as one pattern for a renderer that matches code itself. */
+export function inlineCodeFileLinkSourceFor(windowsDrivePaths: boolean | undefined): string {
+  const spaced =
+    windowsDrivePaths === false ? SPACED_FILE_PATH_WITHOUT_DRIVES_REGEX : SPACED_FILE_PATH_REGEX;
+  return `${inlineCodeFileLinkRegexFor(windowsDrivePaths).source}|${spaced.source}`;
+}
+
 /** The inline code file pattern for a host. Only a host that says it cannot open drive paths
  * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
 export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
@@ -306,7 +310,7 @@ function looksLikeHostname(segment: string, hasPosition: boolean): boolean {
 export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const trimmed = codeText.trim();
   if (trimmed.length === 0 || trimmed.includes("`") || /[<>]/.test(trimmed)) return null;
-  if (INLINE_CODE_WHITESPACE_PATTERN.test(trimmed) && !isSpacedAbsoluteFilePath(trimmed)) {
+  if (INLINE_CODE_WHITESPACE_PATTERN.test(trimmed) && !SPACED_FILE_PATH_REGEX.test(trimmed)) {
     return null;
   }
 

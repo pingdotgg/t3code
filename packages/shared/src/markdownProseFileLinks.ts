@@ -2,38 +2,26 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import {
-  absoluteFilePathMatches,
-  inlineCodeFileLinkRegexFor,
-  isInlineCodeFileLink,
-  mayHaveProseFilePath,
-} from "./markdownLinks.ts";
+import { absoluteFilePathMatches, mayHaveProseFilePath } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
-import { isNetworkPath, isWindowsDrivePath } from "./path.ts";
+import { isWindowsDrivePath } from "./path.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 
 const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 
-const SPACED_CODE_PATH = /`\s*((?:~[\\/]|\/|[A-Za-z]:[\\/])[^\s`]*\s[^`]*)(?=`)/g;
-
 /**
  * Writes each bare absolute file path and `file:///` URL in prose as a Markdown link, for a
- * renderer that links only what the source marks as one. Inline code is linked only when it is a
- * path with spaces, which the pattern native renderers match code against cannot hold. Other
- * code, existing links and HTML keep their text. `windowsDrivePaths: false` leaves `C:\x` as text.
+ * renderer that links only what the source marks as one. Code, existing links and HTML keep
+ * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
-  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const isSpacedPath = (code: string) =>
-    /\s/.test(code) && !isNetworkPath(code) && isInlineCodeFileLink(code, fileLink);
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
   if (
     !mayHaveProseFilePath(markdown, windowsDrivePaths) &&
-    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0 &&
-    ![...markdown.matchAll(SPACED_CODE_PATH)].some((match) => isSpacedPath(match[1]!.trim()))
+    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
   )
     return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
@@ -63,17 +51,6 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
         parts.push(source.slice(cursor, start + index), `[${escaped(path)}](<${escaped(href)}>)`);
         cursor = start + index + path.length;
       }
-    } else if (node.type === "inlineCode") {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      const code = node.value.trim();
-      if (start === undefined || end === undefined || !isSpacedPath(code)) return;
-      if (math.some((range) => start >= range.start && start < range.end)) return;
-      if (source.startsWith("](", end)) return;
-      // Android's renderer does not unescape a destination, so it is written without `\`.
-      const href = code.replaceAll("\\", "/");
-      parts.push(source.slice(cursor, start), `[${escaped(code)}](<${href}>)`);
-      cursor = end;
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {
       node.children.forEach(visit);
     }
