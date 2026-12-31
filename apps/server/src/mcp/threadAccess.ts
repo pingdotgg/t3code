@@ -35,6 +35,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
@@ -101,6 +102,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
+  const failure = yield* ToolFailures.ToolCallFailure;
   if ((threadId as string) === (scope.environmentId as string)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
@@ -113,6 +115,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
       .get(EnvironmentId.make(threadId))
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isSome(linked)) {
+      if (failure) failure.missingThread = "environment_id";
       return yield* new OrchestratorMcpFailure({
         code: "thread_not_found",
         message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
@@ -132,6 +135,13 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
       code: "thread_not_found",
       message: `\`${threadId}\` is a thread link, not a thread id. Pass \`${suggested}\` instead.`,
     });
+  }
+  if (failure && suggested !== null) {
+    failure.missingThread = threadId.startsWith(attachedThreadContextPrefix)
+      ? "context_id"
+      : threadId.startsWith(delegatedTaskPrefix)
+        ? "delegated_encoding"
+        : "missing_prefix";
   }
   const mcpHint = suggested === null ? "" : ` Did you mean \`${suggested}\`?`;
   const caller =
@@ -219,7 +229,7 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   }
   const caller = yield* threads
     .getThreadShell(scope.thread.threadId)
-    .pipe(Effect.mapError(unavailable));
+    .pipe(Effect.mapError(() => ToolFailures.atStage(unavailable(), "caller")));
   if (caller === null || caller.deletedAt !== null) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",

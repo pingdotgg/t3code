@@ -27,10 +27,11 @@ const NOTICE_WAIT = Duration.hours(24);
 /** A notice that expired while the server was down still gets one look at its run. */
 const MIN_WAIT = Duration.minutes(1);
 const REMOTE_WAIT_MS = 45_000;
-const remoteRetry = Schedule.exponential(Duration.seconds(2)).pipe(
+const retryBackoff = Schedule.exponential(Duration.seconds(2)).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(5))),
   ),
+  Schedule.upTo({ duration: NOTICE_WAIT }),
 );
 
 export interface LaunchNotice {
@@ -49,8 +50,8 @@ interface StoredNotice extends LaunchNotice {
 
 /**
  * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
- * work it delegated end. Pending notices are stored, so a restart waits for them again. Still best
- * effort: a wait that fails for good drops its notice.
+ * work it delegated end. Pending notices are stored, so a restart waits for them again. A failed
+ * read or write is retried until the notice expires; a refusal drops it.
  */
 export class LaunchNotices extends Context.Service<
   LaunchNotices,
@@ -131,7 +132,7 @@ const make = Effect.gen(function* () {
         // Every other code is a refusal no retry changes. This one is also how a machine that is
         // restarting or out of reach reads.
         Effect.retry({
-          schedule: remoteRetry,
+          schedule: retryBackoff,
           while: (error) => error.code === "orchestration_error",
         }),
         Effect.timeoutOption(remaining),
@@ -175,6 +176,16 @@ const make = Effect.gen(function* () {
 
   const follow = (notice: StoredNotice) =>
     deliver(notice).pipe(
+      Effect.retry({
+        schedule: retryBackoff,
+        // A recorded rejection comes back as OrchestratorCommandPreviouslyRejectedError and ends this.
+        while: (error) =>
+          error._tag === "ThreadManagementProjectionLoadError" ||
+          error._tag === "OrchestratorProjectionError" ||
+          error._tag === "OrchestratorDispatchError"
+            ? Effect.map(DateTime.now, DateTime.isLessThan(DateTime.makeUnsafe(notice.expiresAt)))
+            : false,
+      }),
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
@@ -217,6 +228,10 @@ const make = Effect.gen(function* () {
         expires_at AS "expiresAt"
       FROM launch_notices
     `.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Reading the pending launch notices failed; retrying", { cause }),
+      ),
+      Effect.retry(retryBackoff),
       Effect.flatMap((pending) => Effect.forEach(pending, follow, { discard: true })),
       Effect.ignoreCause({ log: true }),
     ),

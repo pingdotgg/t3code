@@ -107,7 +107,7 @@ export function GitBranchesScreen() {
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
   const finish = (result: unknown) => {
-    if (result !== null) returnToThread(navigation, threadRef);
+    if (result !== null && navigation.isFocused()) returnToThread(navigation, threadRef);
   };
 
   return (

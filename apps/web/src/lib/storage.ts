@@ -12,8 +12,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  /** Returns false when `serialize` deferred the pending write. */
-  flush: () => boolean;
+  /** The write stays pending when `serialize` deferred it or storage refused it. */
+  flush: () => "saved" | "deferred" | "refused";
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -81,6 +81,7 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
 }
 
 export function createDeferredStorage<TValue>(
+  /** `setItem` returns false when it could not save, which keeps the write for the next flush. */
   baseStorage: Partial<StateStorage> | null | undefined,
   serialize: (value: TValue) => string | null,
   debounceMs: number = 300,
@@ -88,12 +89,12 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
   const writePending = () => {
-    if (!pending) return true;
+    if (!pending) return "saved";
     const text = serialize(pending.value);
-    if (text === null) return false;
-    resolvedStorage.setItem(pending.name, text);
+    if (text === null) return "deferred";
+    if (resolvedStorage.setItem(pending.name, text) === false) return "refused";
     pending = undefined;
-    return true;
+    return "saved";
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
@@ -134,21 +135,35 @@ export function mergeTabRecord<V>(
   return merged;
 }
 
-type RecordFields = Record<string, Record<string, unknown>>;
+type SavedField = Record<string, unknown> | string;
+type SavedFields = Record<string, SavedField>;
+
+const recordOf = (field: SavedField | undefined) =>
+  typeof field === "string" ? {} : (field ?? {});
 
 /** Local storage for a store of keyed records that keeps the entries other tabs saved. */
-export function createTabMergedStorage(): PersistStorage<RecordFields> & {
-  /** Also drops an entry that only another tab saved, with the next write. */
-  forget: (key: string) => void;
+export function createTabMergedStorage(options?: {
+  /** Each companion entry is saved from the same tab as the source entry it describes. */
+  readonly pairedFields?: ReadonlyArray<readonly [sourceField: string, companionField: string]>;
+}): PersistStorage<SavedFields> & {
+  /**
+   * Saves what this tab holds for a record key, or for a field with one value, with the next write:
+   * also when it did not change here, and also when this tab holds nothing for it. Naming a record
+   * field leaves the key's entries in the other fields to the merge.
+   */
+  claim: (key: string, recordField?: string) => void;
 } {
   const memory = createMemoryStorage();
   const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
   const parse = (text: unknown) =>
-    typeof text === "string" ? (JSON.parse(text) as StorageValue<RecordFields> | null) : null;
+    typeof text === "string" ? (JSON.parse(text) as StorageValue<SavedFields> | null) : null;
   /** This tab's own state as of its last read or write; entries it still matches were not edited here. */
-  let baseline: StorageValue<RecordFields> | null = null;
-  let lastWrite: { text: string; value: StorageValue<RecordFields> } | null = null;
-  const forgotten = new Set<string>();
+  let baseline: StorageValue<SavedFields> | null = null;
+  let lastWrite: { text: string; value: StorageValue<SavedFields> } | null = null;
+  /** Stored text without entries from other tabs. While it is still stored there is nothing to merge. */
+  let ownText: string | null = null;
+  /** Claimed keys by the record field they were claimed for; `undefined` holds those for every field. */
+  const claimed = new Map<string | undefined, Set<string>>();
 
   const readStored = (text: unknown) => {
     if (text === lastWrite?.text) return lastWrite?.value;
@@ -162,38 +177,82 @@ export function createTabMergedStorage(): PersistStorage<RecordFields> & {
   return {
     getItem: (name) => {
       baseline = null;
+      ownText = null;
       let text: unknown = null;
       try {
         text = storage().getItem(name);
       } catch {}
-      return (baseline = parse(text));
+      baseline = parse(text);
+      if (typeof text === "string") ownText = text;
+      return baseline;
     },
     setItem: (name, value) => {
-      if (forgotten.size === 0 && baseline && Equal.equals(baseline, value)) return;
       try {
         // A failed read or write leaves the baseline alone, so the next change saves this one too.
-        const stored = readStored(storage().getItem(name));
-        const state: RecordFields = { ...value.state };
-        if (stored && stored.version === value.version) {
+        const storedText = storage().getItem(name);
+        const own = storedText === ownText;
+        if (!own && claimed.size === 0 && baseline && Equal.equals(baseline, value)) return;
+        const stored = own ? null : readStored(storedText);
+        const merges = stored?.version === value.version;
+        const state: SavedFields = { ...value.state };
+        if (stored && merges) {
           for (const [field, local] of Object.entries(value.state)) {
-            state[field] = mergeTabRecord(stored.state[field], local, baseline?.state[field] ?? {});
-            for (const key of forgotten) delete state[field][key];
+            if (typeof local === "string") {
+              if (!claimed.get(undefined)?.has(field)) state[field] = stored.state[field] ?? local;
+              continue;
+            }
+            const entries = mergeTabRecord(
+              recordOf(stored.state[field]),
+              local,
+              recordOf(baseline?.state[field]),
+            );
+            for (const keys of [claimed.get(undefined), claimed.get(field)]) {
+              for (const key of keys ?? []) {
+                if (key in local) entries[key] = local[key];
+                else delete entries[key];
+              }
+            }
+            state[field] = entries;
+          }
+          for (const [sourceField, companionField] of options?.pairedFields ?? []) {
+            const local = recordOf(value.state[sourceField]);
+            const previous = recordOf(baseline?.state[sourceField]);
+            const companion = recordOf(state[companionField]);
+            state[companionField] = companion;
+            for (const key of new Set([
+              ...Object.keys(recordOf(state[sourceField])),
+              ...Object.keys(previous),
+            ])) {
+              const changed = !Equal.equals(local[key], previous[key]);
+              const paired = recordOf((changed ? value : stored).state[companionField])[key];
+              if (companion[key] === paired) continue;
+              if (!changed && Equal.equals(local[key], recordOf(stored.state[sourceField])[key]))
+                continue;
+              if (paired === undefined) delete companion[key];
+              else companion[key] = paired;
+            }
           }
         }
         const merged = { ...value, state };
         const text = JSON.stringify(merged);
-        storage().setItem(name, text);
+        if (text !== storedText) storage().setItem(name, text);
         lastWrite = { text, value: merged };
+        ownText = merges ? null : text;
         baseline = value;
-        forgotten.clear();
+        claimed.clear();
       } catch {}
     },
     removeItem: (name) => {
       baseline = null;
+      ownText = null;
       try {
         storage().removeItem(name);
       } catch {}
     },
-    forget: (key) => void forgotten.add(key),
+    claim: (key, recordField) => {
+      const keys = claimed.get(recordField);
+      if (keys) keys.add(key);
+      else claimed.set(recordField, new Set([key]));
+    },
   };
 }

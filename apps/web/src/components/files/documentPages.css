@@ -58,6 +58,13 @@ span[data-odf-whitespace],
 p[data-rtf-whitespace] {
   white-space: pre-wrap;
 }
+[data-rtf-caps],
+[data-odf-caps] {
+  text-transform: uppercase;
+}
+[data-rtf-small-caps] {
+  font-variant-caps: small-caps;
+}
 [data-odf-normal-weight] {
   font-weight: 400;
 }
@@ -80,6 +87,10 @@ li[data-odf-bullet="☒"] {
 li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";
+}
+/* Chromium's counter() ignores an item's own number, so set the counter from it. */
+li[data-odf-suffix][value] {
+  counter-set: list-item attr(value type(<integer>));
 }
 li[data-odf-format] {
   --odf-counter: decimal;

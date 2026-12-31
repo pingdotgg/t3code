@@ -34,7 +34,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm, dismissKeyboard } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   askToCloseCustomModel,
   changeCustomModel,
@@ -317,6 +317,8 @@ function ModelForm({ form, page }: FormProps) {
   );
 }
 
+const CUSTOM_OPTION = "";
+
 export function CustomModelOptionScreen() {
   const m = useMessages();
   const navigation = useSettingsNavigation();
@@ -333,29 +335,25 @@ export function CustomModelOptionScreen() {
   return (
     <SheetPage title={option.label.trim() || m(msg("Option"))}>
       {presets.length === 0 ? null : (
-        <GroupedSection key="preset" separated title={m(msg("Option id"))}>
-          {presets.map((candidate) => (
-            <ChoiceRow
-              key={candidate.id}
-              title={candidate.label}
-              description={candidate.id}
-              selected={candidate === preset}
-              disabled={locked}
-              onPress={() => {
-                if (candidate !== preset) {
-                  changeCustomModel(id, (draft) => withOptionPreset(draft, optionKey, candidate));
-                }
-              }}
-            />
-          ))}
-          <ChoiceRow
-            key="custom"
-            title={m(msg("Custom…"))}
-            selected={preset === undefined}
+        <GroupedSection key="preset">
+          <ChoiceMenuRow
+            label={m(msg("Option id"))}
+            options={[
+              ...presets.map(({ id: presetId, label }) => ({
+                id: presetId,
+                title: label,
+                description: presetId,
+              })),
+              { id: CUSTOM_OPTION, title: msg("Custom…") },
+            ]}
+            selected={preset?.id ?? CUSTOM_OPTION}
             disabled={locked}
-            onPress={() => {
-              if (preset !== undefined) {
-                changeCustomModel(id, (draft) => withOptionPreset(draft, optionKey, null));
+            onSelect={(chosen) => {
+              const picked = presets.find((candidate) => candidate.id === chosen);
+              if (picked !== preset) {
+                changeCustomModel(id, (draft) =>
+                  withOptionPreset(draft, optionKey, picked ?? null),
+                );
               }
             }}
           />
@@ -383,18 +381,19 @@ export function CustomModelOptionScreen() {
           onChange={(label) => change({ label })}
         />
       </GroupedSection>
-      <GroupedSection key="type" separated title={m(msg("Option type"))}>
-        <ChoiceRow
-          title={m(msg("Choices"))}
-          selected={option.type === "select"}
+      <GroupedSection key="type">
+        <ChoiceMenuRow
+          label={m(msg("Option type"))}
+          options={[
+            { id: "select", title: msg("Choices") },
+            {
+              id: "boolean",
+              title: msg({ context: "noun, on/off option type" })`Toggle`,
+            },
+          ]}
+          selected={option.type}
           disabled={locked}
-          onPress={() => change({ type: "select" })}
-        />
-        <ChoiceRow
-          title={m(msg({ context: "noun, on/off option type" })`Toggle`)}
-          selected={option.type === "boolean"}
-          disabled={locked}
-          onPress={() => change({ type: "boolean" })}
+          onSelect={(type) => change({ type })}
         />
       </GroupedSection>
       {option.type === "boolean" ? null : (
