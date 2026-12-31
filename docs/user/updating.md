@@ -33,6 +33,20 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 For a version mismatch, update the side named in the notice. Reload the web app. Check that only one server owns the T3 home. If desktop reports incompatible migrations, use the last build that wrote the database or a compatible update.
 
+### Linux .deb updates without a graphical session
+
+On Ubuntu and Debian, the desktop app installs its own `.deb` updates. In a graphical session it asks for your password with a polkit dialog (`pkexec`). Without a graphical session (SSH, a remote VM, or a service with no `DISPLAY` or `WAYLAND_DISPLAY`), no dialog can appear, so T3 Code runs the install with non-interactive `sudo -n` instead.
+
+- If the account running T3 Code has passwordless sudo for the update command, the update installs normally.
+- Otherwise the update fails with `sudo: a password is required` and names the file to install. Install it on that machine, then restart the app:
+
+  ```sh
+  sudo dpkg -i <path-to-downloaded>.deb
+  sudo apt-get install -f -y   # only if dpkg reports missing dependencies
+  ```
+
+- If a graphical session has a broken or missing polkit authentication agent, T3 Code still tries `sudo -n` after `pkexec` fails. When neither works, the error includes the helper's own message, such as `No authentication agent found`.
+
 ### Update refused: old service launcher
 
 If the error gives a `t3 service restart` command, run it on the host including any `--base-dir`, wait for reconnect and retry the app update. Otherwise, for an unverified launcher or database timeout directing you to update manually, follow these steps.

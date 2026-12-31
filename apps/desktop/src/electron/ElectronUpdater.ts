@@ -18,6 +18,11 @@ import {
 } from "electron-updater";
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
+import {
+  hasGraphicalSession,
+  isMissingElevationAgentFailure,
+  NON_INTERACTIVE_SUDO,
+} from "./linuxDebElevation.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -45,33 +50,100 @@ interface DebUpdaterInternals {
     error: (message: string) => void;
   };
   hasCommand: (cmd: string) => boolean;
+  isRunningAsRoot: () => boolean;
   detectPackageManager: (pms: Array<string>) => string;
+  sudoWithArgs: (installComment: string) => Array<string>;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
   spawnSyncLog: (cmd: string, args?: Array<string>, env?: object) => string;
   sanitizeEnvPath: (envPath: string) => string;
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
-// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
-// quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
-  let resolved: { cmd: string; args: Array<string> } | undefined;
+interface ResolvedCommand {
+  readonly cmd: string;
+  readonly args: Array<string>;
+}
+
+const stderrSummary = (stderr: string): string => {
+  const line =
+    stderr
+      .split(/\r?\n/)
+      .map((value) => value.trim())
+      .find(Boolean) ?? "";
+  return line.slice(0, 300);
+};
+
+// sudo's own refusals when -n cannot ask for a password. The spawn below runs with LC_ALL=C, so
+// these messages stay in English regardless of the user's locale.
+const NON_INTERACTIVE_SUDO_REFUSAL =
+  /^sudo: (?:a password is required|a terminal is required|no tty present|sorry, user .+ is not allowed)/i;
+
+class DebInstallCommandError extends Schema.TaggedError<DebInstallCommandError>()(
+  "DebInstallCommandError",
+  {
+    command: Schema.String,
+    exitCode: Schema.NullOr(Schema.Number),
+    stderr: Schema.String,
+    // sudo -n refused to elevate, so running another command through it cannot help.
+    elevationRefused: Schema.Boolean,
+    hint: Schema.String,
+  },
+) {
+  override get message(): string {
+    const detail = stderrSummary(this.stderr);
+    return `Command ${this.command} exited with code ${this.exitCode}${detail ? `: ${detail}` : ""}${this.hint}`;
+  }
+}
+
+const isDebInstallCommandError = Schema.is(DebInstallCommandError);
+
+// Resolves the DebUpdater command electron-updater would run. Without a display, no graphical
+// helper can prompt (pkexec is also run with --disable-internal-agent), so sudo -n is used
+// instead: it installs where passwordless sudo is configured and fails immediately where not.
+const resolveInstallCommand = (
+  updater: DebUpdaterInternals,
+  commandWithArgs: Array<string>,
+  nonInteractiveSudo: boolean,
+): ResolvedCommand => {
+  if (nonInteractiveSudo && !updater.isRunningAsRoot() && !updater.hasCommand("sudo")) {
+    throw new Error(
+      "Could not authorize the update: sudo is not installed and no graphical password prompt is available. Install the downloaded .deb manually with dpkg.",
+    );
+  }
+  let resolved: ResolvedCommand | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
     resolved = { cmd, args };
     return "";
   };
+  if (nonInteractiveSudo) {
+    // Upstream's sudoWithArgs calls determineSudoCommand(); replacing it skips the graphical
+    // helpers and adds -n so sudo never waits for a password on a terminal.
+    updater.sudoWithArgs = () => [...NON_INTERACTIVE_SUDO];
+  }
   try {
     updater.runCommandWithSudoIfNeeded(commandWithArgs);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
+    delete (updater as Partial<DebUpdaterInternals>).sudoWithArgs;
   }
-  const { cmd, args } = resolved!;
+  return resolved!;
+};
+
+const runInstallCommand = (
+  updater: DebUpdaterInternals,
+  { cmd, args }: ResolvedCommand,
+  commandWithArgs: Array<string>,
+) => {
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
   return new Promise<void>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
-      env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
+      env: {
+        ...process.env,
+        // sudo prints its refusal in English, so elevationRefused below recognizes it.
+        LC_ALL: "C",
+        PATH: updater.sanitizeEnvPath(process.env.PATH ?? ""),
+      },
       shell: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -83,9 +155,68 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     child.once("close", (status) => {
       if (status === 0) return resolve();
       updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      const summary = stderrSummary(stderr);
+      const elevationRefused =
+        cmd === "sudo" && args[0] === "-n" && NON_INTERACTIVE_SUDO_REFUSAL.test(summary);
+      const installerPath = commandWithArgs[0] === "dpkg" ? commandWithArgs[2] : undefined;
+      const hint =
+        elevationRefused && installerPath
+          ? `. No graphical session is available to ask for a password. Install the update manually: sudo dpkg -i ${installerPath}`
+          : "";
+      reject(
+        new DebInstallCommandError({
+          command: cmd,
+          exitCode: status,
+          stderr,
+          elevationRefused,
+          hint,
+        }),
+      );
     });
   });
+};
+
+// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
+// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
+// quoting, PATH sanitizing) and runs it asynchronously instead.
+const runWithSudoInBackground = async (
+  updater: DebUpdaterInternals,
+  commandWithArgs: Array<string>,
+) => {
+  const graphicalSession = hasGraphicalSession(process.env);
+  try {
+    await runInstallCommand(
+      updater,
+      resolveInstallCommand(updater, commandWithArgs, !graphicalSession),
+      commandWithArgs,
+    );
+  } catch (error) {
+    // A graphical helper can exist while no agent answers it: no polkit agent is running, it
+    // stopped after a restart, or the dialog was dismissed on the remote machine. Passwordless
+    // sudo may still be configured, so try it before failing with the helper's own error.
+    if (
+      graphicalSession &&
+      isDebInstallCommandError(error) &&
+      isMissingElevationAgentFailure(error.command, error.exitCode)
+    ) {
+      updater._logger.warn(
+        `${error.command} could not elevate the update; retrying with ${NON_INTERACTIVE_SUDO.join(" ")}`,
+      );
+      try {
+        await runInstallCommand(
+          updater,
+          resolveInstallCommand(updater, commandWithArgs, true),
+          commandWithArgs,
+        );
+        return;
+      } catch (sudoError) {
+        updater._logger.warn(
+          `Non-interactive sudo fallback failed: ${sudoError instanceof Error ? sudoError.message : String(sudoError)}`,
+        );
+      }
+    }
+    throw error;
+  }
 };
 
 const installDebInBackground = async (
@@ -115,6 +246,9 @@ const installDebInBackground = async (
   try {
     await runWithSudoInBackground(updater, install!).catch((error) => {
       if (install![0] !== "dpkg") throw error;
+      // Passwordless sudo was refused; apt-get through the same sudo -n would be refused too,
+      // and its error would hide the manual install hint.
+      if (isDebInstallCommandError(error) && error.elevationRefused) throw error;
       updater._logger.warn(String(error instanceof Error ? error.message : error));
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
