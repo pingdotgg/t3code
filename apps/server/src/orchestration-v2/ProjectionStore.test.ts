@@ -4382,49 +4382,26 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
     );
 
-    // The fork's own heavy turn: its prompt leads the window, and both cursors page on.
-    const heavyRun = RunId.make("run:fork-long-turn:heavy");
-    yield* completedTurn(forkId, heavyRun, 300, 600, "x".repeat(4_096));
-    const heavyOptions = {
-      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
-      detachPrompt: true,
-    };
-    // Released clients place a gap's pages by ordinal, and inherited rows share the fork's.
-    const released = buildBoundedThreadProjection(
-      yield* store.getThreadSnapshotWindow(forkId, heavyOptions),
+    // Clients place a gap's pages by ordinal, and inherited rows carry the parent's ordinals,
+    // so a fork's own long turn opens without a gap for a client that draws them too.
+    yield* completedTurn(
+      forkId,
+      RunId.make("run:fork-long-turn:heavy"),
+      300,
+      600,
+      "x".repeat(4_096),
     );
-    assert.isUndefined(released.historyGapCursor);
     const heavy = buildBoundedThreadProjection(
-      yield* store.getThreadSnapshotWindow(forkId, { ...heavyOptions, detachForkPrompt: true }),
+      yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        detachPrompt: true,
+      }),
     );
-    const key = (row: { readonly sourceThreadId: string; readonly sourceItemId: string }) =>
-      `${row.sourceThreadId}:${row.sourceItemId}`;
-    const [prompt, ...tail] = heavy.projection.visibleTurnItems;
-    assert.equal(prompt?.sourceItemId, `turn-item:${heavyRun}:0`);
-    assert.deepEqual(tail.map(key), released.projection.visibleTurnItems.map(key));
-    const between: Array<string> = [];
-    let gapCursor: string | null = heavy.historyGapCursor ?? null;
-    assert.isDefined(heavy.historyGapCursor);
-    while (gapCursor !== null) {
-      const page = yield* store.getThreadHistoryPage(forkId, gapCursor);
-      const inGap = page.items.filter(
-        (row) => row.visibility === "local" && row.item.ordinal > prompt!.item.ordinal,
-      );
-      between.unshift(...inGap.map(key));
-      gapCursor =
-        inGap.length === page.items.length && page.hasMoreHistory ? page.nextCursor : null;
-    }
-    const above: Array<string> = [];
-    let topCursor = heavy.historyCursor;
-    while (topCursor !== null) {
-      const page = yield* store.getThreadHistoryPage(forkId, topCursor);
-      above.unshift(...page.items.map(key));
-      topCursor = page.hasMoreHistory ? page.nextCursor : null;
-    }
-    const whole = (yield* store.getThreadSnapshot(forkId)).projection.visibleTurnItems;
-    assert.isTrue(whole.some((row) => row.visibility === "inherited"));
-    assert.deepEqual([...above, key(prompt!), ...between, ...tail.map(key)], whole.map(key));
+    assert.isUndefined(heavy.historyGapCursor);
+    assert.isTrue(
+      heavy.projection.visibleTurnItems.every((row) => row.item.type !== "user_message"),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

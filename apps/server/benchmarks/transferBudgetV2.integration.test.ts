@@ -121,7 +121,6 @@ const CLIENT_BOUNDED_OPT_INS = {
   deferWork: "1",
   deferTurns: "1",
   historyGap: "1",
-  forkGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
   dedupeBodies: "1",
@@ -155,7 +154,6 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-  acceptForkGap: true,
 } satisfies Required<
   Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
 >;

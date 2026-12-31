@@ -1878,7 +1878,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }
     };
     for (let index = 0; index < presented.length; index += 1) {
-      listGapsBefore(presented[index]!.id);
+      if (gapSeams.size > 0) listGapsBefore(presented[index]!.id);
       // The worktree setup card sits between two messages, so the second starts a group of its own.
       listed.push(
         toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
@@ -1921,7 +1921,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         });
       }
     }
-    listGapsBefore(null);
+    if (gapSeams.size > 0) listGapsBefore(null);
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
         type: "history",
