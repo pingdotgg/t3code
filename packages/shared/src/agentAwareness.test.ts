@@ -50,6 +50,22 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
+  it("asks for input on a blocked goal only after the follow-up ends", () => {
+    const thread = {
+      ...v2Thread({
+        status: "completed",
+        pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
+      }),
+      goal: { objective: "Ship", status: "blocked" as const },
+    };
+    const input = { environmentId: "env-1" as EnvironmentId, project, thread };
+    expect(projectThreadAwarenessV2(input)?.phase).toBe("waiting_for_input");
+    expect(
+      projectThreadAwarenessV2({ ...input, thread: { ...thread, activityRunStatus: "running" } })
+        ?.phase,
+    ).toBe("running");
+  });
+
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     [

@@ -111,6 +111,7 @@ import {
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
+  blockedGoalNeedsAttention,
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
@@ -299,6 +300,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "goal"
   | "latestRunId"
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
@@ -328,6 +330,7 @@ export function isSnoozed(
     ProjectionSettlementCandidate,
     | "snoozedUntil"
     | "snoozedAt"
+    | "goal"
     | "latestRunCompletedAt"
     | "status"
     | "pendingRuntimeRequest"
@@ -362,6 +365,12 @@ export function isSnoozed(
     return false;
   }
   const completedAtMs = epochMillis(thread.latestRunCompletedAt);
+  if (
+    blockedGoalNeedsAttention(thread) &&
+    (snoozedAtMs === null || completedAtMs === null || completedAtMs > snoozedAtMs)
+  ) {
+    return false;
+  }
   const wokeOnError =
     thread.status === "failed" &&
     (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
@@ -14294,6 +14303,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_resuming_message_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
+                  goal: activeProviderGoalForShell(
+                    providerThreadsByThreadId.get(thread.id) ?? [],
+                    thread.activeProviderThreadId,
+                  ),
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,
@@ -15077,6 +15090,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
+              goal: state.goal,
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,

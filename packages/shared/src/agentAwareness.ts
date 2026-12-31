@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  blockedGoalNeedsAttention,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -126,6 +127,7 @@ export interface ProjectThreadAwarenessV2Input {
   readonly project: Pick<Project, "title">;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
+    | "goal"
     | "activityRunStatus"
     | "delegatedFrom"
     | "id"
@@ -140,7 +142,8 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > &
+    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId">>;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -225,6 +228,7 @@ function resolveThreadAwarenessPhaseV2(
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
+  if (blockedGoalNeedsAttention(thread)) return "waiting_for_input";
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
     case "starting":

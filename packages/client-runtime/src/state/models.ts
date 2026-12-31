@@ -1,6 +1,7 @@
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  blockedGoalNeedsAttention,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
@@ -320,6 +321,8 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     // These need the user now, whatever still runs.
     thread.status !== "failed" &&
+    // Keep the live run visible when the provider still reports its previous blocked goal.
+    (thread.goal?.status !== "blocked" || blockedGoalNeedsAttention(thread)) &&
     !hasUnseenPermissionDenial({
       source: thread,
       latestRun: { completedAt: nullableIso(thread.latestRunCompletedAt ?? null) },
@@ -379,6 +382,13 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
+  // Goals have no blocked-at stamp. A later manual settlement acknowledges this run.
+  const wakeSettled =
+    thread.settledOverride === "settled" &&
+    blockedGoalNeedsAttention(thread) &&
+    (thread.settledAt == null ||
+      thread.latestRunCompletedAt == null ||
+      DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.settledAt));
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
   // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
   // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
@@ -453,8 +463,8 @@ export function presentThreadShell(
     createdAt: iso(thread.createdAt),
     updatedAt,
     archivedAt: nullableIso(thread.archivedAt),
-    settledOverride: thread.settledOverride,
-    settledAt: nullableIso(thread.settledAt),
+    settledOverride: wakeSettled ? null : thread.settledOverride,
+    settledAt: wakeSettled ? null : nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),

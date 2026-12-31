@@ -3,6 +3,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
+import { threadHasBlockedGoal } from "@t3tools/client-runtime/state/thread-settled";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -892,6 +893,7 @@ type ThreadStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  goal?: SidebarThreadSummary["goal"];
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
@@ -1298,6 +1300,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
+  if (threadHasBlockedGoal(thread)) return needsYou;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) {
     return {

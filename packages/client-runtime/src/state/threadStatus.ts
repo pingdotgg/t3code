@@ -1,5 +1,9 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
+import {
+  threadHasBlockedGoal,
+  hasUnseenPermissionDenial,
+  hasUnseenRunFailure,
+} from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -27,6 +31,7 @@ export type ThreadListStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  readonly goal?: EnvironmentThreadShell["goal"];
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
 };
@@ -89,6 +94,7 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
   const request = resolveThreadRequest(thread);
   if (request) return request;
+  if (threadHasBlockedGoal(thread)) return "action";
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {

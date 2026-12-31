@@ -44,6 +44,24 @@ describe("createInboxReturnTracker", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
   });
+  it("returns a blocked goal immediately even with work parked in the background", () => {
+    const tracker = createInboxReturnTracker();
+    const active = {
+      ...thread("goal", true),
+      goal: { objective: "Ship", status: "blocked" as const },
+    };
+    const parked = { ...active, runtime: { ...active.runtime!, status: "idle" as const } };
+    tracker.observe([active]);
+    expect(resolveThreadListStatus(active)).toBe("working");
+    expect(tracker.isWorking(active)).toBe(true);
+    tracker.observe([parked]);
+    expect(tracker.isWorking(parked)).toBe(false);
+    expect(resolveThreadListStatus(parked)).toBe("action");
+    expect(resolveThreadListStatus({ ...parked, runtime: null })).toBe("action");
+    tracker.observe([active]);
+    expect(tracker.isWorking(active)).toBe(true);
+  });
+
   it("stamps a thread when it stops working, but never on the first observation", () => {
     const tracker = createInboxReturnTracker();
     const first = tracker.observe([thread("a", true), thread("b", false)]);

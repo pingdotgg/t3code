@@ -39,6 +39,24 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
 
+// A provider can keep the previous goal status while a follow-up is running.
+export function blockedGoalNeedsAttention(thread: {
+  readonly goal?: OrchestrationV2ThreadShell["goal"];
+  readonly activeRunId?: RunId | null;
+  readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
+  readonly status?: string;
+}): boolean {
+  if (thread.goal?.status !== "blocked" || thread.activeRunId != null) return false;
+  const status = thread.activityRunStatus ?? thread.status;
+  return (
+    status !== "preparing" &&
+    status !== "queued" &&
+    status !== "starting" &&
+    status !== "running" &&
+    status !== "waiting"
+  );
+}
+
 export function turnItemUpdateCanEndBackgroundWork(
   item: Pick<OrchestrationV2TurnItem, "type" | "status">,
 ): boolean {

@@ -239,7 +239,8 @@ it.effect(
       const rolledBack = yield* createThread("rolled-back-background");
       yield* createItem(rolledBack, yield* createRun(rolledBack, "rolled_back"), "running");
       yield* createRun(rolledBack, "completed", 2);
-      const roster = yield* createThread("provider-roster");
+      const providerId = ProviderThreadId.make("provider-thread:settlement");
+      const roster = yield* createThread("provider-roster", { activeProviderThreadId: providerId });
       yield* createRun(roster);
       yield* store.apply({
         id: EventId.make("event:settlement:roster"),
@@ -247,7 +248,8 @@ it.effect(
         threadId: roster,
         occurredAt: old,
         payload: {
-          id: ProviderThreadId.make("provider-thread:settlement"),
+          id: providerId,
+          goal: { objective: "Ship", status: "blocked" },
           appThreadId: roster,
           ownerNodeId: null,
           driver: ProviderDriverKind.make("codex"),
@@ -303,6 +305,9 @@ it.effect(
       }
       const candidates = yield* store.getSettlementCandidates();
       const shell = yield* store.getShellSnapshot({ location: "active" });
+      assert.equal(candidates.find((thread) => thread.id === roster)?.goal?.status, "blocked");
+      const awareness = yield* store.getAgentAwarenessSnapshot(roster);
+      assert.equal(awareness.threads[0]?.goal?.status, "blocked");
       const eligible = candidates.filter((thread) =>
         ThreadSettlementService.isAutoSettlementCandidate(thread, DateTime.toEpochMillis(now)),
       );
