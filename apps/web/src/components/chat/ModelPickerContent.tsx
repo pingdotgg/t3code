@@ -22,7 +22,6 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
-  useMemo,
   useRef,
   type ReactNode,
   type RefObject,
@@ -130,6 +129,78 @@ function shouldIncludeModelPickerOption(input: {
     input.option.slug === input.activeModel &&
     input.option.isUnavailable === true
   );
+}
+
+// Keep the compiler's catalog cache independent of the query that consumes it.
+function useModelPickerCatalog(
+  environmentId: EnvironmentId | null,
+  modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, readonly ModelEsque[]>,
+  instanceEntries: readonly ProviderInstanceEntry[],
+  activeInstanceId: ProviderInstanceId,
+  selectedModel: string,
+) {
+  const { favorites } = useEnvironmentModelPreferences(environmentId);
+  const favoritesSet = favorites.length
+    ? new Set(favorites.map((favorite) => providerModelKey(favorite.provider, favorite.model)))
+    : EMPTY_FAVORITE_KEYS;
+  const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);
+  const activeModel = resolveModelPickerSelectedModel({
+    driverKind: activeEntry?.driverKind,
+    model: selectedModel,
+    options: modelOptionsByInstance.get(activeInstanceId) ?? [],
+  });
+  const activeModelSlug =
+    activeModel?.slug ?? (selectedModel === ANTIGRAVITY_DEFAULT_MODEL ? "" : selectedModel);
+  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  const out: ModelPickerItem[] = [];
+  const seenKeys = new Set<string>();
+  for (const [instanceId, models] of modelOptionsByInstance) {
+    const entry = entryByInstanceId.get(instanceId);
+    if (!entry) {
+      continue;
+    }
+    for (const model of models) {
+      const key = modelPickerModelKey(instanceId, model.slug);
+      if (
+        seenKeys.has(key) ||
+        !shouldIncludeModelPickerOption({
+          entry,
+          option: model,
+          activeInstanceId,
+          activeModel: activeModelSlug,
+        })
+      ) {
+        continue;
+      }
+      seenKeys.add(key);
+      out.push({
+        slug: model.slug,
+        name: model.name,
+        ...(model.shortName ? { shortName: model.shortName } : {}),
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+        ...(model.badge ? { badge: model.badge } : {}),
+        ...(model.isLegacy ? { isLegacy: true } : {}),
+        ...(model.notice ? { notice: model.notice } : {}),
+        ...(model.isUnavailable ? { isUnavailable: true } : {}),
+        instanceId,
+        driverKind: entry.driverKind,
+        instanceDisplayName: entry.displayName,
+        ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
+        ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
+        ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
+        ...(entry.continuationGroupKey ? { continuationGroupKey: entry.continuationGroupKey } : {}),
+      });
+    }
+  }
+  return {
+    activeEntry,
+    activeModel,
+    activeModelSlug,
+    flatModels: out,
+    entryByInstanceId,
+    favorites,
+    favoritesSet,
+  };
 }
 
 function shouldOfferModelPickerSetup(
@@ -433,17 +504,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     [view, props.preparing],
   );
   const highlightedModelKeyRef = useRef<string | null>(null);
-  const { favorites } = useEnvironmentModelPreferences(props.environmentId);
-  const activeEntry = props.instanceEntries.find(
-    (entry) => entry.instanceId === props.activeInstanceId,
+  const {
+    activeEntry,
+    activeModel,
+    activeModelSlug,
+    flatModels,
+    entryByInstanceId,
+    favorites,
+    favoritesSet,
+  } = useModelPickerCatalog(
+    props.environmentId,
+    modelOptionsByInstance,
+    instanceEntries,
+    activeInstanceId,
+    props.model,
   );
-  const activeModel = resolveModelPickerSelectedModel({
-    driverKind: activeEntry?.driverKind,
-    model: props.model,
-    options: modelOptionsByInstance.get(props.activeInstanceId) ?? [],
-  });
-  const activeModelSlug =
-    activeModel?.slug ?? (props.model === ANTIGRAVITY_DEFAULT_MODEL ? "" : props.model);
   const activeModelKey = activeModelSlug
     ? modelPickerModelKey(props.activeInstanceId, activeModelSlug)
     : null;
@@ -511,9 +586,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = favorites.length
-    ? new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)))
-    : EMPTY_FAVORITE_KEYS;
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -605,7 +677,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
-  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
   const matchesLockedProvider = (
     entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
   ): boolean => {
@@ -631,53 +702,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
   })();
-
-  // oxlint-disable-next-line t3code/no-manual-memo -- the search cache uses the catalog's identity across keystrokes
-  const flatModels = useMemo(() => {
-    const out: ModelPickerItem[] = [];
-    const seenKeys = new Set<string>();
-    for (const [instanceId, models] of modelOptionsByInstance) {
-      const entry = entryByInstanceId.get(instanceId);
-      if (!entry) {
-        continue;
-      }
-      for (const model of models) {
-        const key = modelPickerModelKey(instanceId, model.slug);
-        if (
-          seenKeys.has(key) ||
-          !shouldIncludeModelPickerOption({
-            entry,
-            option: model,
-            activeInstanceId,
-            activeModel: activeModelSlug,
-          })
-        ) {
-          continue;
-        }
-        seenKeys.add(key);
-        out.push({
-          slug: model.slug,
-          name: model.name,
-          ...(model.shortName ? { shortName: model.shortName } : {}),
-          ...(model.subProvider ? { subProvider: model.subProvider } : {}),
-          ...(model.badge ? { badge: model.badge } : {}),
-          ...(model.isLegacy ? { isLegacy: true } : {}),
-          ...(model.notice ? { notice: model.notice } : {}),
-          ...(model.isUnavailable ? { isUnavailable: true } : {}),
-          instanceId,
-          driverKind: entry.driverKind,
-          instanceDisplayName: entry.displayName,
-          ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
-          ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
-          ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
-          ...(entry.continuationGroupKey
-            ? { continuationGroupKey: entry.continuationGroupKey }
-            : {}),
-        });
-      }
-    }
-    return out;
-  }, [activeInstanceId, activeModelSlug, entryByInstanceId, modelOptionsByInstance]);
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -753,6 +777,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const searchingModels =
     isSearching && lockedProvider !== null ? flatModels.filter(matchesLockedProvider) : flatModels;
+
   const [searchModels] = useState(() =>
     createModelPickerSearch((model: ModelPickerItem, favoriteKeys: ReadonlySet<string>) => ({
       name: model.name,
