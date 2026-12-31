@@ -27,6 +27,7 @@ export function PullRequestMarkdownEditor({
   label,
   saving,
   allowEmpty = false,
+  autoFocus = true,
   className,
   onSave,
   onCancel,
@@ -41,6 +42,7 @@ export function PullRequestMarkdownEditor({
   readonly label: string;
   readonly saving: boolean;
   readonly allowEmpty?: boolean;
+  readonly autoFocus?: boolean;
   readonly className?: string | undefined;
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
@@ -123,7 +125,7 @@ export function PullRequestMarkdownEditor({
       <div hidden={preview}>
         <PullRequestMarkdownTextarea
           ref={textarea}
-          autoFocus
+          autoFocus={autoFocus}
           disabled={saving}
           completionScope={completionScope}
           value={draft}

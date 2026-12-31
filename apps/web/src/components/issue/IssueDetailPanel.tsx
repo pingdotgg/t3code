@@ -664,7 +664,12 @@ export function IssueDetailPanel({
     const result = await update({ environmentId, input: { ...reference, ...patch } });
     setSaving(false);
     if (result._tag === "Failure") {
-      setRefusedText(field, patch[field] ?? "");
+      const button = (field === "title" ? editTitleButtonRef : editDescriptionButtonRef).current;
+      const focused = button !== null && button === document.activeElement;
+      flushSync(() => {
+        if (focused) setEditing({ field });
+        setRefusedText(field, patch[field] ?? "");
+      });
       toastManager.add({
         type: "error",
         title: messages(msg("The issue could not be updated")),
@@ -826,7 +831,7 @@ export function IssueDetailPanel({
               }}
             >
               <Input
-                autoFocus
+                autoFocus={editing !== null}
                 aria-label={gt`Issue title`}
                 dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
@@ -927,6 +932,7 @@ export function IssueDetailPanel({
                   completionScope={null}
                   saving={saving}
                   allowEmpty
+                  autoFocus={editing !== null}
                   onSave={(next) => void save({ body: next })}
                   onCancel={() => cancelEditing("body")}
                   onDraftChange={() => setEditing((current) => current ?? { field: "body" })}
