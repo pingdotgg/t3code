@@ -12388,13 +12388,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // An unborn branch lists an all-zero commit.
         if (worktree === undefined || head === undefined || /^0+$/.test(head)) continue;
         if ((yield* workspaceKey(worktree)) !== key) continue;
+        const savedRef = `${yield* savedHeadPrefix(input.path)}${value("branch")?.slice("refs/".length) ?? "detached"}`;
         const stale = yield* findSavedWorktreeHead(input);
-        if (stale !== null) yield* forgetWorktreeHead({ cwd: input.cwd, saved: stale });
+        if (stale !== null && stale.savedRef !== savedRef)
+          yield* forgetWorktreeHead({ cwd: input.cwd, saved: stale });
         yield* runGit(operation, input.cwd, [
           "-c",
           "core.hooksPath=/dev/null",
           "update-ref",
-          `${yield* savedHeadPrefix(input.path)}${value("branch")?.slice("refs/".length) ?? "detached"}`,
+          savedRef,
           head,
         ]);
         break;

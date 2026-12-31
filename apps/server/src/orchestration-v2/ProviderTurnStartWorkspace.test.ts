@@ -590,6 +590,8 @@ it.effect(
       const deleteFolder = fs.remove(worktreePath, { recursive: true });
 
       yield* deleteFolder;
+      const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+      assert.deepStrictEqual(yield* findRemovedWorktree(moved), Option.some(worktreePath));
       yield* restore.restore(moved);
       assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
