@@ -15926,6 +15926,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  /** Steers that joined a prompt: they return to the queue if the agent drops the prompt unread. */
+  const loadJoinedSteers = (command: OrchestrationV2ServerCommand, held: boolean) =>
+    loadProjectionForCommand(command, ["runs"], { runStatuses: ["cancelled"] }).pipe(
+      Effect.map(({ runs }) =>
+        runs.filter(
+          (run) => run.steerWhenReadyRunId !== undefined && (run.queueHeld === true) === held,
+        ),
+      ),
+    );
+
   /** The records `snoozeBlocker` reads: queued runs, the last executed run and open requests. */
   const loadSnoozeRecords = (command: OrchestrationV2ServerCommand) =>
     loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
@@ -17087,12 +17097,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, queueHeld: true },
       });
     }
-    // A steer that joined a prompt comes back to the queue if the agent drops the prompt unread.
-    const { runs: settledRuns } = yield* loadProjectionForCommand(input.command, ["runs"], {
-      runStatuses: ["cancelled"],
-    });
-    for (const run of settledRuns) {
-      if (run.steerWhenReadyRunId === undefined || run.queueHeld === true) continue;
+    for (const run of yield* loadJoinedSteers(input.command, false)) {
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
@@ -20818,7 +20823,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         // A turn-end capture can defer the start; the selected message stays next in line.
         const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
-        for (const run of queued) {
+        for (const run of [...queued, ...(yield* loadJoinedSteers(command, true))]) {
           yield* emit(
             events,
             command,
