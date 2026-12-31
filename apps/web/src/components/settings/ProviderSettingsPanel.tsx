@@ -910,6 +910,7 @@ export function EnvironmentProviderSettings({
         />
         <CompactIdleThreadsRow />
         <SettingsRow
+          serverScoped
           {...searchableSetting("compact-snoozed-threads")}
           settingKeys={["compactSnoozedThreads"]}
           description={gt`Include snoozed Claude threads when compacting before the cache expires. They stay snoozed.`}
