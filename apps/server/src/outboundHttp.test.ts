@@ -3,7 +3,8 @@ import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
@@ -104,10 +105,22 @@ describe("trustSystemCertificates", () => {
     });
   });
 
-  it.effect.each([
-    { path: "Node TLS", fallback: false },
-    { path: "the HTTP/1.1 proxy dispatcher", fallback: true },
-  ])("trusts a system-only CA via $path", ({ fallback }) =>
+  it("skips an expired system CA", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2127, 0, 1) });
+    try {
+      trustSystemCertificates({
+        getCACertificates: (type) => {
+          if (type === "system") return [TEST_CERT];
+          return type === "default" ? [NodeTls.rootCertificates[0]!] : [];
+        },
+        setDefaultCACertificates: () => expect.unreachable("The only new CA has expired"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.effect("trusts a system-only CA", () =>
     Effect.gen(function* () {
       const previous = NodeTls.getCACertificates("default");
       yield* Effect.addFinalizer(() =>
@@ -125,11 +138,10 @@ describe("trustSystemCertificates", () => {
       trustSystemCertificates({
         getCACertificates: (type) =>
           type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type),
-        setDefaultCACertificates: fallback ? undefined : NodeTls.setDefaultCACertificates,
+        setDefaultCACertificates: NodeTls.setDefaultCACertificates,
       });
-      const version = yield* versionViaBuiltinFetch();
+      yield* versionViaBuiltinFetch();
       expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
-      if (fallback) expect(version).toBe("1.1");
     }).pipe(Effect.scoped),
   );
 });

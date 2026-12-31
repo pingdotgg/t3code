@@ -1,13 +1,12 @@
 import {
   officialAcpRegistryIconUrlForAgentId,
-  ProviderDriverKind,
   resolveOfficialAcpRegistryIconUrl,
   AcpRegistryOperationError,
   type AcpRegistryProbeModel,
-  type CustomModelSetting,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import type { CustomModelSetting } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -76,6 +75,9 @@ const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 // An agent that always reports one model should stop costing a startup every 30 seconds.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
+// A sign-in outside T3 Code sends no event, so a signed-out agent is still started now and then.
+const SIGNED_OUT_RECHECK_MS = 5 * 60 * 1_000;
+const SIGNED_OUT_RECHECK_MAX_MS = 30 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
 const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
@@ -115,6 +117,8 @@ interface AcpRegistryEnrichmentCache {
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
   } | null;
+  /** Backs off interval checks. Invalidating the cache, as every sign-in change does, resets it. */
+  readonly signedOut?: { readonly probes: number; readonly recheckAt: number } | undefined;
 }
 
 export function isAcpRegistryCacheValid(
@@ -918,7 +922,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
-        Effect.provideService(SecureRandom.SecureRandom, random),
       );
       return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
     });
@@ -1007,8 +1010,22 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
         }
+        const completedAt = yield* Clock.currentTimeMillis;
+        if (enriched.auth.status === "unauthenticated") {
+          yield* Ref.update(enrichmentCache, (current) => {
+            if (current.generation !== cacheState.generation) return current;
+            // An early refresh must not push the next scheduled check further away.
+            if (current.signedOut && completedAt < current.signedOut.recheckAt) return current;
+            const probes = (current.signedOut?.probes ?? 0) + 1;
+            // The first recheck waits only for the next interval; later ones wait twice as long.
+            const delay = Math.min(
+              SIGNED_OUT_RECHECK_MS * (2 ** Math.min(probes - 1, 10) - 1),
+              SIGNED_OUT_RECHECK_MAX_MS,
+            );
+            return { ...current, signedOut: { probes, recheckAt: completedAt + delay } };
+          });
+        }
         if (enriched.status === "ready") {
-          const completedAt = yield* Clock.currentTimeMillis;
           // A new version or launch identity starts its own backoff. A local agent's new version
           // is only known from the probe itself, so compare that too.
           const sameRuntime = !runtimeChanged && cached?.provider.version === enriched.version;
@@ -1019,6 +1036,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             current.generation === cacheState.generation
               ? {
                   ...current,
+                  signedOut: undefined,
                   entry: {
                     provider: enriched,
                     probeStartLiveRevision,
@@ -1059,6 +1077,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+    const clock = yield* Clock.Clock;
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
@@ -1069,6 +1088,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
+      refreshOnInterval: (provider) =>
+        provider.auth.status !== "unauthenticated" ||
+        clock.currentTimeMillisUnsafe() >=
+          (Ref.getUnsafe(enrichmentCache).signedOut?.recheckAt ?? 0),
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
         snapshot,
         getSnapshot,
@@ -1207,14 +1230,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       }
                     }
                     const now = yield* Clock.currentTimeMillis;
-                    yield* Ref.update(enrichmentCache, (cache) =>
-                      updateAcpRegistryEnrichmentCache({
+                    yield* Ref.update(enrichmentCache, (cache) => {
+                      const next = updateAcpRegistryEnrichmentCache({
                         cache,
                         configuration,
                         customModels: effectiveConfig.customModels,
                         now,
-                      }),
-                    );
+                      });
+                      // Session activity hints at a sign-in outside T3 Code but does not prove one,
+                      // so the next interval checks and the auth status stays until then.
+                      return next.signedOut === undefined
+                        ? next
+                        : { ...next, signedOut: { ...next.signedOut, recheckAt: now } };
+                    });
                     yield* publishSnapshot(updated);
                   }),
                 ),
@@ -1262,15 +1290,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       effect: Effect.Effect<
         A,
         E,
-        | AcpRegistrySupport.AcpRegistryCatalog
-        | ChildProcessSpawner.ChildProcessSpawner
-        | SecureRandom.SecureRandom
+        AcpRegistrySupport.AcpRegistryCatalog | ChildProcessSpawner.ChildProcessSpawner
       >,
     ): Effect.Effect<A, E> => {
       const provided = effect.pipe(
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(SecureRandom.SecureRandom, random),
       );
       return Option.isSome(runtimeCoordinator)
         ? provided.pipe(
@@ -1470,7 +1495,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
             Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(SecureRandom.SecureRandom, random),
             Effect.tap(() => confirmedAuthentication.set(false)),
             Effect.tap(() =>
               liveSnapshotSemaphore.withPermit(

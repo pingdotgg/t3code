@@ -1,54 +1,52 @@
 # Product analytics
 
-The server owns analytics delivery, opt-out, and identity for every connected client. Clients never
-load an analytics browser SDK, and visiting hosted web without an authenticated connection does not
-count as product use.
+[User promises and precedence](../user/telemetry.md) · [Tier resolution](../../packages/shared/src/otelEnvironment.ts)
+· [Fleet decisions](../../apps/web/src/lib/telemetryFleet.logic.ts)
 
-## Identity
+## Consent
 
-- **`distinct_id` is the install id.** Both are the hash of a random id persisted in the state
-  directory. Events carry it under both names because older builds derived `distinct_id` from the
-  Codex or Claude sign-in files, so the ingest side counts installs by `installId`.
-- **Identity never comes from a provider.** Do not read a provider's sign-in files or derive an id
-  or owner from a user's OpenAI, Claude, or other provider account, even hashed: users did not sign
-  in to those to be identified by T3 Code.
-- **Resolve owners at query time.** `install.owner_observed` links installs to owners (Connect
-  account, client device). Two Connect accounts are never merged as one person.
-- **Hash everywhere with [one helper](../../packages/shared/src/telemetryId.ts).** Clients and
-  servers hash with the same SHA-256 helper so IDs correlate; the server accepts only hashes from
-  clients.
+- Only missing preferences default to Minimal. Unreadable consent means Off without a timestamp.
+  Desktop sends nothing until the preferred shell answers. A working fallback PATH cannot establish consent.
+- Only `server.setTelemetryTier` changes host consent. Keep the saved tier and timestamp together.
+  Locks and pauses cap collection without changing saved choices.
+  Check consent before and after reading IDs on web and desktop, including for remote connections.
+- Until the primary host reports, [web and desktop](../../apps/web/src/lib/telemetryFleet.ts)
+  apply the last stored lock, if any. A remote host that connects first can receive client details
+  before a new Off lock takes effect or miss them until reconnect after that lock is removed.
+- Background sync only lowers. Skip offline, legacy, locked and read-only hosts. Never propagate
+  defaults or overwrite a newer choice. Ties favor privacy. Try each choice once per host
+  per connection. Retry failed writes after reconnect.
+- Raise only explicit, still-eligible targets. Review raises to Minimal. Full applies immediately
+  unless a target host is Off, which requires review. Failed local saves can lower but never raise.
+- Enforce the tier at collection and delivery. Never backfill past events on a raise.
+  On reduction reproject queued batches or drop them, clear pending repeats and invalidate in-flight
+  retries even if consent returns. Off neither flushes nor reports the change.
+- Web relay tracing needs device and primary-host permission. Respect exporter kill switches.
+  [End the consent interval](../../packages/shared/src/relayTracing.ts) immediately on withdrawal.
+  Mobile usage follows each host. Mobile crash and trace switches are independent. Nitro sends no
+  telemetry of its own.
 
-## Attribution boundaries
+## Data boundaries
 
-- Client dimensions (`surface`, etc.) belong to the event's WebSocket connection, never a
-  server-global "current client". Keep client and server dimensions separate, and leave missing
-  client metadata unknown rather than backfilling from server properties.
-- Active-use reports count `client.turn.requested` (deduplicated by command ID), not connections
-  (T3 Connect sessions renew hourly).
-
-## Collection boundary and delivery
-
-- Payloads stay strictly to product metadata, closed contract enums, and normalized measurements:
-  never attach prompts, file paths, credentials, raw provider payloads, device names, conversation
-  IDs, or user-named provider instance IDs. Models in the bundled manifest or a vendor's own
-  model list report their catalog slug, with aliases and routed IDs mapped to it. Any other model
-  ID can name a user, a deployment, or a local file, so it reports only `custom:<driver>`.
-- The sole exception is opt-in `agent.feedback`, which
-  [`FeedbackService`](../../apps/server/src/feedback/FeedbackService.ts) scrubs of paths, private
-  values, and secret-shaped strings, and only attaches bounded conversation traces when the user
-  explicitly previews and sends them. Each report is sent under its own id without `installId` or
-  host properties, in a request of its own, so it links to no install or other report; reports sent
-  without a preview carry only their categories and the closed code of the tool failure they
-  follow. With no install to count, the machine dedupes instead: it sends one such report per
-  subject and code a day and keeps repeats local, so a day's reports of a problem count machines.
-- A declared tool failure reaches the MCP result as its message alone. Its code is only known where
-  the handler fails, so [`ToolFailures.ts`](../../apps/server/src/mcp/ToolFailures.ts) carries it
-  to `mcp.tool.invoked` and to feedback; reading it from the result reports `unknown`.
-- Delivery ([`AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)) attaches a
-  UUID per event, backs off on failure, and drops batches after bounded retries so a stuck batch
-  cannot loop forever.
-- Dev-runner servers and servers on CI runners disable telemetry (and relay tracing) by default so
-  they do not inflate install counts. CI detection is `isCiEnvironment` in
-  [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts). An explicit
-  `T3CODE_TELEMETRY_ENABLED=true` overrides both defaults; a managed policy that denies telemetry
-  overrides everything.
+- Generate a random install identity only when permitted. Never derive identity from provider
+  accounts. Accept only [hashed IDs](../../packages/shared/src/telemetryId.ts) from clients.
+  Ingest keys owner IDs. Resolve owners at query time and never merge distinct Connect accounts.
+- Attribute fields to the originating socket. Never infer a client from the server.
+  Count turns by command ID. Reconnecting inflates connection counts.
+- Deploy ingest allowlists before adding [sender fields](../../apps/server/src/telemetry/eventProjection.ts).
+  Drop unknown fields. No repository names, credentials, prompts or paths in usage events.
+  At Minimal treat unverified model names as custom. [Provider routes](../../apps/server/src/telemetry/ProviderDimensions.ts)
+  must distinguish direct sign-in from custom, tenant and unknown endpoints.
+- Even at Full use closed tool names and setting names only. Aggregate calls. Per-call events
+  once generated a million rows daily. Client errors need Full on both ends. Extract app frames
+  on device after stripping the message. Never send messages or raw stacks.
+- For `t3_thread_read` rates, use only `mcp.tool.invoked` rows with `batchSize` and sum that field
+  by outcome. These are Full counts at the caller. `delivery` distinguishes local and linked reads.
+  On `thread_not_found`, `mode` describes the ID form when known. Minimal and inbound peer
+  failures have no denominator. A missing shell can also mean the thread was deleted.
+- [Feedback](../../apps/server/src/feedback/FeedbackService.ts) gets no install ID or host context.
+  Scrub reports. Conversation text requires preview and explicit send even in Automatic.
+  Off keeps approved feedback local.
+- Keep network metadata out of v2 rows. Update public retention promises with ingest changes.
+  Before downgrading to a build that ignores saved consent, set and verify
+  `T3CODE_TELEMETRY_ENABLED=false`.

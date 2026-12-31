@@ -3,7 +3,7 @@ import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/th
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
-  isWholeNameMatch,
+  isNamePhraseMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import {
   filterSearchableThreads,
+  insertLead,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
@@ -28,23 +29,23 @@ import {
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef, EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
 import {
-  type ScopedThreadRef,
-  type EnvironmentId,
-  type ProjectId,
-  type EnvironmentMachineKind,
-  type FilesystemBrowseEntry,
   type KeybindingCommand,
-  type SourceControlDiscoveryResult,
-  type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type {
+  SourceControlDiscoveryResult,
+  SourceControlRepositoryInfo,
+} from "@t3tools/contracts/sourceControl";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -76,12 +77,12 @@ export function browseInputEndPaddingClass(input: {
   readonly hasHighlightedBrowseItem: boolean;
 }): string {
   if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pe-38!";
+    return "*:data-[slot=autocomplete-input]:pr-38!";
   }
   if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pe-30!";
+    return "*:data-[slot=autocomplete-input]:pr-30!";
   }
-  return "*:data-[slot=autocomplete-input]:pe-24!";
+  return "*:data-[slot=autocomplete-input]:pr-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";
@@ -227,6 +228,8 @@ export interface CommandPaletteItem {
   readonly title: ReactNode;
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
+  /** The start of a string `title` that is laid out apart from the name after it. */
+  readonly titlePrefix?: string;
   readonly description?: ReactNode;
   /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
@@ -476,6 +479,7 @@ export type BuildThreadActionItemsThread = Pick<
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
+      | "movedFrom"
       | "settledOverride"
       | "pinnedAt"
     >
@@ -576,6 +580,7 @@ function rankPaletteItem(
   readonly explain?: () => SearchMatchHint | undefined;
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
+  readonly contextOnly?: boolean;
 } | null {
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
@@ -603,7 +608,8 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Exact message phrases go after whole names and before weaker matches.
+ * Exact message phrases go after names that hold the phrase and before weaker matches. The leading
+ * message match joins the threads, above those matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -620,6 +626,10 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** After interaction, only phrases already shown above the other results can stay there. */
+    heldPhraseValues?: ReadonlySet<string> | undefined;
+    /** The value of the message item that leads; see `leadFor`. */
+    leadingMessageValue?: string | null;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -696,6 +706,7 @@ export function filterCommandPaletteGroups(
   const phraseItems = messageItems.filter(
     (item) =>
       item.threadContentMatch?.query === currentQuery &&
+      (input.heldPhraseValues === undefined || input.heldPhraseValues.has(item.value)) &&
       isMessagePhraseMatch(item.threadContentMatch.quality),
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));
@@ -716,8 +727,9 @@ export function filterCommandPaletteGroups(
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
-  const wholeNames: CommandPaletteGroup[] = [];
+  const namePhrases: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
+  const contextOnly = new Set<string>();
   for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
@@ -733,31 +745,42 @@ export function filterCommandPaletteGroups(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (exactItems.length + items.length >= limit) break;
-      const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
-      if (!wholeName && phraseValues.has(item.value)) continue;
+      const namePhrase =
+        !item.secondary && phraseValues.size > 0 && isNamePhraseMatch(match.quality);
+      if (!namePhrase && phraseValues.has(item.value)) continue;
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
-      (wholeName ? exactItems : items).push(result);
+      (namePhrase ? exactItems : items).push(result);
+      if (match.contextOnly) contextOnly.add(item.value);
     }
     if (exactItems.length > 0) {
-      wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
+      namePhrases.push({ ...group, value: `${group.value}-exact`, items: exactItems });
     }
     if (items.length > 0) groups.push({ ...group, items });
   }
 
   if (messageItems.length === 0) return groups;
   const listed = new Set(
-    [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+    [...namePhrases, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
   const phrases = phraseItems.filter((item) => !listed.has(item.value));
-  const otherMessages = messageItems.filter(
+  const unlistedMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
+  const lead =
+    contextOnly.size === 0
+      ? undefined
+      : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
+  const otherMessages = unlistedMessages.filter((item) => item !== lead);
   const label = resolve(msg("In messages"));
   return [
-    ...wholeNames,
+    ...namePhrases,
     ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups,
+    ...groups.map((group) =>
+      lead === undefined || group.value !== "threads-search"
+        ? group
+        : { ...group, items: insertLead(group.items, lead, (item) => contextOnly.has(item.value)) },
+    ),
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]
       : []),
@@ -787,7 +810,7 @@ export function buildNestedSearchItems(
         if (topLevelNames.has(title)) return [];
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
-        return [{ ...rest, title, searchTerms: [title] }];
+        return [{ ...rest, title, titlePrefix: prefix, searchTerms: [title] }];
       }),
     );
   });

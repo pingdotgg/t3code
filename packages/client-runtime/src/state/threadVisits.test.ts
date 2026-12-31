@@ -1,11 +1,10 @@
 import { it as effectIt } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
-  ThreadId,
   type OrchestrationV2Command,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -17,7 +16,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
@@ -66,6 +66,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
   const threadOpens = makeThreadOpenLedger();
+  const viewingAtom = Atom.make(true).pipe(Atom.keepAlive);
   const tracker = createThreadVisitTracker({
     threadOpens,
     threadShellAtom: () => shellAtom,
@@ -84,6 +85,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
         }),
     },
     markLocalVisit: (_ref, visitedAt) => localVisits.push(visitedAt),
+    viewingAtom,
   });
   const registry = AtomRegistry.make();
   return {
@@ -99,6 +101,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     setOnline: (value: boolean) => {
       online = value;
     },
@@ -133,6 +136,27 @@ it("records the open once, then throttles streaming visits", () => {
 
   vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 1_000);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(12) }]);
+});
+
+it("leaves the open to the window that shows the thread", () => {
+  using t = setup("thread-hidden-window", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  const claimInOtherWindow = () =>
+    t.threadOpens.claim(t.ref.environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
+  t.setViewing(false);
+  const unmount = t.mount();
+  expect(claimInOtherWindow()).toBe(true);
+  unmount();
+  expect(claimInOtherWindow()).toBe(false);
+
+  t.threadOpens.release(t.ref.environmentId, t.ref.threadId);
+  t.mount();
+  expect(t.visits).toEqual([]);
+  t.setViewing(true);
+  expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10), opened: true }]);
 });
 
 it("sends an unseen completion without waiting for the throttle", () => {

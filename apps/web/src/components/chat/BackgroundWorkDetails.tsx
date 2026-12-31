@@ -3,12 +3,8 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -128,7 +124,7 @@ function BackgroundWorkBranchRow({
         aria-hidden
         className="pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
       >
-        {isLast ? null : <span className="absolute inset-y-0 start-0 w-px bg-current" />}
+        {isLast ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
         <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current" />
       </span>
       {children}
@@ -271,7 +267,10 @@ function BackgroundWorkDetailsContent(
       className="grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-200 ease-out starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none"
     >
       <div className="min-h-0 overflow-hidden">
-        <div className="relative mb-1.5 max-h-96 overflow-y-auto pe-0.5 [&>section:not(:first-child)]:pt-1">
+        <div
+          aria-keyshortcuts="Space Shift+Space"
+          className="relative mb-1.5 max-h-96 overflow-y-auto pe-0.5 [&>section:not(:first-child)]:pt-1"
+        >
           {agents.length > 0 ? (
             <section aria-labelledby={subagentsId}>
               <h3
@@ -325,6 +324,7 @@ function BackgroundWorkDetailsContent(
                 const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
                   <BackgroundWorkStatus
+                    environmentId={props.environmentId}
                     label={
                       waiting
                         ? gt({ context: "status of background work" })`Waiting`

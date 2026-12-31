@@ -3,7 +3,7 @@ import {
   PREVIEW_VIEWPORT_MAX_DIMENSION,
   PREVIEW_VIEWPORT_MIN_DIMENSION,
   type PreviewViewportSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import { PREVIEW_VIEWPORT_PRESETS, resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import { Link2, Unlink2, X } from "lucide-react";
 import { useState } from "react";
@@ -88,6 +88,8 @@ export function BrowserDeviceToolbar({
     typedHeight >= PREVIEW_VIEWPORT_MIN_DIMENSION &&
     typedHeight <= PREVIEW_VIEWPORT_MAX_DIMENSION &&
     customWidth * customHeight <= PREVIEW_VIEWPORT_MAX_AREA;
+  const hasCustomSize =
+    customValid && (customWidth !== setting.width || customHeight !== setting.height);
 
   const apply = (next: PreviewViewportSetting, nextAspectRatio = aspectRatio) => {
     setPending(true);
@@ -101,7 +103,9 @@ export function BrowserDeviceToolbar({
   };
 
   const applyCustomSize = () => {
-    if (!customValid || (customWidth === setting.width && customHeight === setting.height)) {
+    // Disabling the focused input mid-commit blurs it; a second commit would undo the first's lock.
+    if (pending) return;
+    if (!hasCustomSize) {
       setCustomSize(null);
       return;
     }
@@ -144,8 +148,12 @@ export function BrowserDeviceToolbar({
   const selectViewport = (value: string | null) => {
     if (!value) return;
     if (value === RESPONSIVE_VALUE) {
-      if (setting._tag === "freeform") return;
-      apply({ _tag: "freeform", width: setting.width, height: setting.height });
+      if (setting._tag === "freeform" && !hasCustomSize) return;
+      apply({
+        _tag: "freeform",
+        width: hasCustomSize ? customWidth : setting.width,
+        height: hasCustomSize ? customHeight : setting.height,
+      });
       return;
     }
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
@@ -157,8 +165,6 @@ export function BrowserDeviceToolbar({
   };
 
   const rotate = () => {
-    const hasCustomSize =
-      customValid && (customWidth !== setting.width || customHeight !== setting.height);
     const source = hasCustomSize
       ? ({ _tag: "freeform", width: customWidth, height: customHeight } as const)
       : setting;
@@ -169,6 +175,13 @@ export function BrowserDeviceToolbar({
   };
 
   const toggleAspectRatio = () => {
+    if (aspectRatio === null && hasCustomSize) {
+      apply(
+        { _tag: "freeform", width: customWidth, height: customHeight },
+        customWidth / customHeight,
+      );
+      return;
+    }
     onAspectRatioChange(aspectRatio === null ? customWidth / customHeight : null);
   };
 

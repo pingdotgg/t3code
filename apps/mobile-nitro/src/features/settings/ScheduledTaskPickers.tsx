@@ -6,15 +6,16 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
   type ThreadId,
-  type VcsListRefsResult,
-  type VcsRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -23,7 +24,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
-import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadFamilies,
+} from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -37,18 +42,31 @@ import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { scheduledTaskEditorAtom, updateScheduledTaskEditorDraft } from "./scheduledTaskDraft.ts";
 
 const NO_THREAD_SHELL = Atom.make(null);
+const NO_THREAD_FAMILY = Atom.make(AsyncResult.initial<never, never>());
 const PAGE_SIZE = 100;
 const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<VcsListRefsResult, unknown>>>([]);
+const NO_BRANCHES: ReadonlyArray<VcsRef> = [];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 export function useScheduledTaskThread(
   environmentId: EnvironmentId | null,
   threadId: ThreadId | null,
 ) {
-  return useAtomValue(
+  const shell = useAtomValue(
     environmentId !== null && threadId !== null
       ? environmentThreadShells.quietThreadShellAtom({ environmentId, threadId })
       : NO_THREAD_SHELL,
+  );
+  // The shell can omit older settled threads; their family read still carries the row.
+  const family = useAtomValue(
+    environmentId !== null && threadId !== null && shell === null
+      ? threadFamilies.familyAtom(environmentId, threadId)
+      : NO_THREAD_FAMILY,
+  );
+  return (
+    shell ??
+    AsyncResult.getOrElse(family, () => null)?.threads.find((row) => row.id === threadId) ??
+    null
   );
 }
 
@@ -86,51 +104,58 @@ export function useScheduledTaskBranches(
   environmentId: EnvironmentId | null,
   cwd: string | null,
   query: string,
+  m?: MessageResolver,
 ) {
+  const targetKey =
+    environmentId === null || cwd === null || cwd === ""
+      ? null
+      : JSON.stringify([environmentId, cwd, query]);
   const [pagination, setPagination] = useState<{
-    readonly query: string;
+    readonly targetKey: string | null;
     readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ query, cursors: FIRST_PAGE });
-  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       environmentId === null || cwd === null || cwd === ""
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId,
-                  input: {
-                    cwd,
-                    limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId,
+                    input: {
+                      cwd,
+                      limit: PAGE_SIZE,
+                      ...(query.length > 0 ? { query } : {}),
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, cwd, environmentId, query],
   );
-  const results = useAtomValue(pagesAtom);
-  const pages = results.flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null);
-    return page === null ? [] : [page];
-  });
-  const refs = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
-  const failed = results.find((result) => result._tag === "Failure");
-  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
+  const pages = useAtomValue(pagesAtom);
+  const nextCursor = pages.loadingMore ? null : (pages.data?.nextCursor ?? null);
   return {
-    branches: [...refs.values()],
-    loaded: pages.length > 0,
-    loading: results.length > 0 && pages.length < results.length && failed === undefined,
-    error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
+    branches: pages.data?.refs ?? NO_BRANCHES,
+    loaded: pages.data !== null,
+    loading: pages.loadingInitial || pages.loadingMore,
+    error: pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null,
     loadMore:
-      nextCursor === null
+      targetKey === null || nextCursor === null
         ? null
-        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
+        : () =>
+            setPagination((current) => {
+              const currentCursors = current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
+              return {
+                targetKey,
+                cursors: appendBranchPageCursor(currentCursors, nextCursor),
+              };
+            }),
   };
 }
 
@@ -172,6 +197,7 @@ export function ScheduledTaskBranchScreen() {
     session?.environmentId ?? null,
     project?.workspaceRoot ?? null,
     sanitizedQuery,
+    m,
   );
 
   if (session === null) return <MissingDraft />;
@@ -271,6 +297,17 @@ export function ScheduledTaskBranchScreen() {
             );
           })
         )}
+        {visibleBranches.length > 0 && pages.error !== null ? (
+          <Text
+            key="page-error"
+            fontSize={13}
+            color={theme.secondary}
+            numberOfLines={0}
+            layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 4, paddingBottom: 8 }}
+          >
+            {pages.error}
+          </Text>
+        ) : null}
         {pages.loadMore === null ? null : (
           <MoreRow key={`more:${visibleBranches.length}`} onLoad={pages.loadMore} />
         )}
@@ -280,7 +317,9 @@ export function ScheduledTaskBranchScreen() {
 }
 
 // Only this screen reads it, so it reseeds from live rows each time the screen opens.
-const destinationThreadShellsAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
 
 export function ScheduledTaskThreadScreen() {
   const theme = useTheme();

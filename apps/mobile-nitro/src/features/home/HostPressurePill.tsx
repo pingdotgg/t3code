@@ -13,17 +13,16 @@ import {
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   HOST_PRESSURE_KINDS,
+  hostPressureRanking,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
-  type RunId,
-  hostPressureRanking,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { createContext, use, useEffect, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -49,11 +48,12 @@ import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
+import { StoreUpdatePill, useOfferedStoreUpdate } from "../appStore/StoreUpdatePill.tsx";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage.ts";
 
 export type OpenThread = (target: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: import("@t3tools/contracts").ThreadId;
+  readonly threadId: import("@t3tools/contracts/baseSchemas").ThreadId;
   readonly title?: string;
 }) => void;
 
@@ -122,13 +122,16 @@ export function HostPressurePill(props: {
     }
   }
   const visible = loaded && strained.length > 0;
-  const clearance = visible ? bottomOffset + HOST_PRESSURE_COLLAPSED_HEIGHT : 0;
+  // With no machine to warn about, the slot offers a store update.
+  const storeUpdate = useOfferedStoreUpdate();
+  const clearance =
+    visible || storeUpdate !== null ? bottomOffset + HOST_PRESSURE_COLLAPSED_HEIGHT : 0;
   const { onClearanceChange } = props;
   useEffect(() => {
     onClearanceChange?.(clearance);
   }, [clearance, onClearanceChange]);
 
-  if (!visible) return null;
+  if (!visible) return storeUpdate === null ? null : <StoreUpdatePill update={storeUpdate} />;
 
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(
@@ -414,7 +417,15 @@ function HostPressureAgentRow(props: {
   };
 
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+    <View
+      layout={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        columnGap: 10,
+      }}
+    >
       <Pressable
         onPress={() => {
           if (threadId !== null) {
@@ -425,7 +436,7 @@ function HostPressureAgentRow(props: {
             });
           }
         }}
-        layout={{ flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" }}
+        layout={{ flex: 1, minWidth: 72, minHeight: 48, justifyContent: "center" }}
       >
         <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
           {name}

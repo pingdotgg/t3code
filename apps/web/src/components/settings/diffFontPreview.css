@@ -6,6 +6,15 @@
   --diffs-bg: var(--code-background);
   --diffs-light-bg: var(--code-background);
   --diffs-dark-bg: var(--code-background);
+  /* Pierre's own values use `rgb(from ...)`, which crashes Chrome 123 and 124 on a light-dark() color. */
+  --diffs-bg-addition-emphasis: light-dark(
+    color-mix(in srgb, var(--diffs-addition-base) 15%, transparent),
+    color-mix(in srgb, var(--diffs-addition-base) 20%, transparent)
+  );
+  --diffs-bg-deletion-emphasis: light-dark(
+    color-mix(in srgb, var(--diffs-deletion-base) 15%, transparent),
+    color-mix(in srgb, var(--diffs-deletion-base) 20%, transparent)
+  );
 }
 [data-diffs-header] {
   background-color: var(--code-background);

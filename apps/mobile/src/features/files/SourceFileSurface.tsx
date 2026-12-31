@@ -1,8 +1,8 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentType } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { WebView } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -186,14 +187,15 @@ function useSourceFileModel(props: SourceFileSurfaceProps) {
 }
 
 function SourceHighlightStatusView(props: { readonly status: SourceHighlightStatus }) {
+  const gt = useGT();
   if (props.status === "highlighting") {
     return <LoadingStrip />;
   }
   if (props.status === "error") {
     return (
       <View className="border-b border-border bg-card px-4 py-2">
-        <Text className="text-2xs font-t3-medium uppercase text-foreground-muted">
-          <T>Plain text</T>
+        <Text className="text-2xs font-t3-medium text-foreground-muted">
+          {gt`Plain text`.toUpperCase()}
         </Text>
       </View>
     );
@@ -277,8 +279,10 @@ function NativeSourceFileSurface(
 }
 
 function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
+  const gt = useGT();
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
-  const insets = useSafeAreaInsets();
+  const unadjustedBottomInset = useUnadjustedBottomInset();
+  const bottomInset = props.embedded ? 0 : unadjustedBottomInset;
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
   const { codeSurface, codeWordBreak, monoFontFamily } = useAppearanceCodeSurface();
@@ -391,6 +395,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
           fontSize: codeSurface.fontSize,
           rowHeight: codeSurface.rowHeight,
           wordBreak: codeWordBreak,
+          longLineNote: gt`This line is too long for screen readers. Disable line wrapping to read it.`,
         }),
       }}
       originWhitelist={["*"]}
@@ -405,7 +410,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       cacheEnabled={false}
       setSupportMultipleWindows={false}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
-      style={{ flex: 1, backgroundColor: "transparent" }}
+      style={{ flex: 1, marginBottom: bottomInset, backgroundColor: "transparent" }}
     />
   ) : null;
 
@@ -426,9 +431,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       recycleItems
       contentContainerStyle={{
         minWidth: codeWordBreak ? undefined : "100%",
-        paddingBottom:
-          codeSurface.rowHeight +
-          (hasSelection ? 128 + (usesAutomaticInsets ? 0 : insets.bottom) : 0),
+        paddingBottom: codeSurface.rowHeight + bottomInset + (hasSelection ? 128 : 0),
         paddingTop: 8,
       }}
       renderItem={renderLine}

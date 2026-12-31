@@ -1,12 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  type DesktopBridge,
-  type DesktopPendingSnapShot,
-  type DesktopSnapShotEvent,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  DesktopBridge,
+  DesktopPendingSnapShot,
+  DesktopSnapShotEvent,
+} from "@t3tools/contracts/ipc";
 import { getMessages, useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -23,6 +25,11 @@ import {
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import type { ThreadRouteTarget } from "../../threadRoutes";
@@ -31,6 +38,7 @@ import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachment
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
+import { readNewThreadProjectRef } from "../../lib/newThreadProject";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -47,6 +55,7 @@ import {
   countQuestionRequestAttachments,
   openQuestionAttachmentDraft,
 } from "../../questionAttachments";
+import { useThreadPopoutStore, workingThreadPopout } from "../../threadPopoutStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 
@@ -169,6 +178,21 @@ export async function deliverSnapShot(
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
 ): Promise<void> {
+  // The window is captured: what joins the draft while it is read and compressed goes behind it.
+  const addition = beginAttachmentAddition();
+  try {
+    await deliverSnapShotAddition(bridge, item, resolveTarget, addition);
+  } finally {
+    endAttachmentAddition(addition);
+  }
+}
+
+async function deliverSnapShotAddition(
+  bridge: DesktopBridge,
+  item: DesktopPendingSnapShot,
+  resolveTarget: () => CaptureTarget,
+  addition: AttachmentAddition,
+): Promise<void> {
   const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
@@ -209,9 +233,9 @@ export async function deliverSnapShot(
     // Only question drafts may bypass addImage's thread-session gate.
     const added =
       questionAttachmentCount === null
-        ? store.addImage(target, image)
+        ? store.addImage(target, image, addition)
         : questionAttachmentCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-          store.addImages(target, [image]).includes(capture.id);
+          store.addImages(target, [image], { addition }).includes(capture.id);
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
   const persisted: PersistedComposerImageAttachment = {
@@ -330,7 +354,7 @@ function Active({
       handleNewThread,
     });
     if (!projectRef) return null;
-    const created = await handleNewThread(projectRef);
+    const created = await handleNewThread(readNewThreadProjectRef(projectRef));
     if (!created) return null;
     settleTarget(routeTarget, created.draftId);
     return created.draftId;
@@ -456,7 +480,9 @@ function Active({
       if (!getClientSettings().snapShotEnabled) return;
       switch (event.type) {
         case "requested": {
-          const current = readSettledTarget(readLastRouteTarget());
+          // Read now: bringing the main window forward makes it the window last worked in.
+          const current =
+            workingThreadPopout()?.threadRef ?? readSettledTarget(readLastRouteTarget());
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {
@@ -553,6 +579,19 @@ function Active({
       dismissOnBlur();
     };
   }, [pendingAnimationStartsRef]);
+
+  const popouts = useThreadPopoutStore((store) => store.popouts);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving a pop-out dismisses the SnapShot flying to it, as leaving the main window does
+  useEffect(() => {
+    const dismissOnBlur = () => {
+      pendingAnimationStartsRef.current.clear();
+      dismissAllSnapShotAnimations();
+    };
+    for (const popout of popouts) popout.window.addEventListener("blur", dismissOnBlur);
+    return () => {
+      for (const popout of popouts) popout.window.removeEventListener("blur", dismissOnBlur);
+    };
+  }, [popouts, pendingAnimationStartsRef]);
 
   return null;
 }

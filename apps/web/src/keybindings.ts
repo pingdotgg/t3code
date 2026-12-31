@@ -3,12 +3,12 @@ import {
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
-  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ResolvedKeybindingsConfig,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
   type ModelPickerJumpKeybindingCommand,
   type ThreadJumpKeybindingCommand,
-} from "@t3tools/contracts";
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts/keybindings";
 import {
   createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
@@ -671,6 +671,16 @@ export function isUseSelectionForFindShortcut(
   );
 }
 
+/** The system copy chord, which is not a configurable command. */
+export const COPY_SHORTCUT: KeybindingShortcut = {
+  key: "c",
+  modKey: true,
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+};
+
 /** Mod+G steps an open find bar to the next match and Mod+Shift+G to the previous one. */
 export function findStepFromShortcut(
   event: ShortcutEventLike,
@@ -683,6 +693,19 @@ export function findStepFromShortcut(
     : event.ctrlKey && !event.metaKey;
   if (!mod) return null;
   return event.shiftKey ? -1 : 1;
+}
+
+/** The step a key asks of a find bar: Enter in its input, or Mod+G anywhere in the bar. */
+export function findBarStepFromKey(
+  event: KeyboardEvent,
+  input: HTMLInputElement | null,
+): 1 | -1 | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.key === "Enter" && event.target === input) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return null;
+    return event.shiftKey ? -1 : 1;
+  }
+  return findStepFromShortcut(event);
 }
 
 export function terminalDeleteShortcutData(

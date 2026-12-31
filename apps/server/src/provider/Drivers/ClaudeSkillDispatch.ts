@@ -1,5 +1,6 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -8,7 +9,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+  return matchSkillMentions(text).length > 0;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -20,19 +21,29 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
+/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
+export function steerInvokesClaudeSkill(
+  text: string,
+  skills: ReadonlyMap<string, ClaudeSkillTarget>,
+): boolean {
+  return (
+    planClaudeSkillDispatch(text, skills) !== undefined &&
+    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
+  );
+}
+
 export function planClaudeSkillDispatch(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
-    const name = match[2] ?? "";
-    const skill = skills.get(name);
-    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
-  });
+  const mentions = matchSkillMentions(prompt.slice(mentionsFrom)).flatMap(
+    ({ name, start, end }) => {
+      const skill = skills.get(name);
+      return skill ? [{ name, skill, start: start + mentionsFrom, end: end + mentionsFrom }] : [];
+    },
+  );
   const last = mentions.at(-1);
   if (!last) {
     return undefined;
