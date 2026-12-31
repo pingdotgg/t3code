@@ -691,9 +691,26 @@ describe("PreviewManager", () => {
             expect(preventDefault).toHaveBeenCalledOnce();
             expect(preview.reload).toHaveBeenCalledOnce();
 
-            beforeInput({ preventDefault } as never, { ...input, isAutoRepeat: true } as never);
+            // Some macOS versions report held repeats as ordinary keydowns.
+            beforeInput({ preventDefault } as never, { ...input, isAutoRepeat: false } as never);
             expect(preventDefault).toHaveBeenCalledTimes(2);
             expect(preview.reload).toHaveBeenCalledOnce();
+
+            beforeInput(
+              { preventDefault } as never,
+              {
+                ...input,
+                type: "keyUp",
+                key: meta ? "Meta" : "Control",
+                code: meta ? "MetaLeft" : "ControlLeft",
+                meta: false,
+                control: false,
+                isAutoRepeat: false,
+              } as never,
+            );
+            beforeInput({ preventDefault } as never, input as never);
+            expect(preventDefault).toHaveBeenCalledTimes(3);
+            expect(preview.reload).toHaveBeenCalledTimes(2);
           }),
         platform,
       ),
@@ -785,6 +802,99 @@ describe("PreviewManager", () => {
         expect(navigatedAfterStop).toEqual([true]);
       }),
     ),
+  );
+
+  effectIt.effect("does not reload a guest replaced while the refresh probe waits", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        const probeStarted = yield* Deferred.make<void>();
+        const previewDebugger = (preview.webContents as unknown as Electron.WebContents).debugger;
+        vi.mocked(previewDebugger.sendCommand).mockImplementation(async (method: string) => {
+          if (method === "Runtime.evaluate") {
+            Deferred.doneUnsafe(probeStarted, Effect.void);
+            await new Promise(() => {});
+          }
+          return undefined;
+        });
+        yield* manager.createTab("tab_refresh_stale");
+        yield* manager.registerWebview("tab_refresh_stale", 42);
+        yield* Effect.yieldNow;
+
+        const preventDefault = vi.fn();
+        preview.listeners.get("before-input-event")!(
+          { preventDefault } as never,
+          {
+            type: "keyDown",
+            key: "r",
+            code: "KeyR",
+            meta: true,
+            control: false,
+            shift: false,
+            alt: false,
+          } as never,
+        );
+        yield* Deferred.await(probeStarted);
+        const closing = yield* Effect.forkChild(manager.closeTab("tab_refresh_stale"));
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(1_000);
+        yield* Fiber.join(closing);
+        yield* Effect.yieldNow;
+
+        expect(preview.reload).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
+  effectIt.effect("does not intercept an agent refresh dispatched through CDP", () =>
+    Effect.gen(function* () {
+      const manager = yield* PreviewManager.PreviewManager;
+      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const preview = makeFaviconWebContents();
+      fromId.mockReturnValue(preview.webContents);
+      const sendInputEvent = vi.fn();
+      Object.assign(preview.webContents, { sendInputEvent });
+      yield* manager.createTab("tab_refresh_agent", {
+        serverTab: { threadId: "thread-refresh", tabId: "agent-refresh" },
+      });
+      yield* manager.registerWebview("tab_refresh_agent", 42);
+      const beforeInput = preview.listeners.get("before-input-event")!;
+      const preventDefault = vi.fn();
+      sendInputEvent.mockImplementation((input: { readonly type: string }) => {
+        if (input.type !== "rawKeyDown") return;
+        beforeInput(
+          { preventDefault } as never,
+          {
+            type: "keyDown",
+            key: "r",
+            code: "KeyR",
+            meta: true,
+            control: false,
+            shift: false,
+            alt: false,
+          } as never,
+        );
+      });
+      yield* Effect.yieldNow;
+      yield* host.handleCommandLine(
+        JSON.stringify({
+          type: "cdp",
+          threadId: "thread-refresh",
+          tabId: "agent-refresh",
+          message: JSON.stringify({
+            id: 1,
+            method: "Input.dispatchKeyEvent",
+            sessionId: "t3-preview-page",
+            params: { type: "keyDown", key: "r", code: "KeyR", modifiers: 4 },
+          }),
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(preview.reload).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(managerLayer())),
   );
 
   effectIt.effect("keeps mouse back and forward buttons inside the preview tab", () =>
