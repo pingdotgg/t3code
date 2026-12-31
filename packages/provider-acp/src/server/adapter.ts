@@ -121,7 +121,7 @@ import {
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
-  type AcpMcpToolCallIdentity,
+  type AcpKnownMcpToolCall,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -2160,8 +2160,7 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
-  /** The T3 calls so far; a later title can stop naming them. */
-  readonly mcpIdentities: Map<string, AcpMcpToolCallIdentity>;
+  readonly mcpCalls: Map<string, AcpKnownMcpToolCall>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -7105,6 +7104,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next;
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
+          // Also for updates that are not persisted: they can change the arguments.
+          const mcpIdentity = trackMcpToolCallIdentity(context.mcpCalls, toolCall, {
+            embeddedTerminalCommands: embeddedTerminalCommands(
+              context.nativeThreadId,
+              toolCall.toolCallId,
+            ),
+          });
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -7235,12 +7241,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
-          const mcpIdentity = trackMcpToolCallIdentity(context.mcpIdentities, toolCall, {
-            embeddedTerminalCommands: embeddedTerminalCommands(
-              context.nativeThreadId,
-              toolCall.toolCallId,
-            ),
-          });
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
             const summary =
@@ -13155,7 +13155,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
-              mcpIdentities: new Map(),
+              mcpCalls: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),

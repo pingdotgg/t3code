@@ -970,9 +970,8 @@ const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\
 const T3_MCP_COMMAND_PROXY_ARGS =
   /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
 
-// Devin titles calls "Calling <tool> from t3-code", then "Called" or "Failed to call".
 const T3_MCP_TITLE_SUFFIX_CALL =
-  /^(?:(?:Calling|Called|Failed to call) )?(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|(?: from |[-_.])t3[-_ ]?code$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -1085,17 +1084,15 @@ export function extractMcpToolCallIdentity(
   }
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
-  // Devin's arguments are `{ server_name, tool_name, arguments }`.
-  const inputServer = typeof rawInput?.tool_name === "string" ? rawInput.server_name : undefined;
-  const foreignServer = [metaServerId, gooseExtension, inputServer].find(
-    (name): name is string => typeof name === "string" && !/^(?:t3[-_ ]?code)?$/i.test(name.trim()),
-  );
+  const assertsForeignOrigin =
+    (metaServerId.length > 0 && !/^t3[-_ ]?code$/i.test(metaServerId)) ||
+    (gooseExtension.length > 0 && !/^t3[-_ ]?code$/i.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
-  if (foreignServer !== undefined) {
+  if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) {
       // A title left from a T3 call must not name the row after T3's tool.
-      const titledTool = resolveT3McpToolId(toolCall.title);
-      return titledTool === null ? undefined : { server: foreignServer, tool: titledTool };
+      const tool = resolveT3McpToolId(toolCall.title);
+      return tool === null ? undefined : { server: metaServerId || gooseExtension, tool };
     }
     const prefix = [`mcp__${metaServerId}__`, `mcp::${metaServerId}::`].find((prefix) =>
       metaToolName.startsWith(prefix),
@@ -1159,10 +1156,7 @@ export function extractMcpToolCallIdentity(
     const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
-      // A new title can name the tool while the input is still the proxy's.
-      const proxy = { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY };
-      const proxied = unwrapT3ToolCallProxy(proxy, rawInput);
-      return proxied.tool === candidateTool ? proxied : { server: "t3-code", tool: candidateTool };
+      return { server: "t3-code", tool: candidateTool };
     }
   }
   const commands = [
@@ -1178,40 +1172,121 @@ export function extractMcpToolCallIdentity(
   return undefined;
 }
 
+const DEVIN_T3_TITLE =
+  /^(?:Calling|Called|Failed to call) (?<tool>[A-Za-z0-9_]+) from t3[-_ ]?code$/i;
 // "Merged pull request" describes a call. Identifiers, "from <server>" and "(<server> MCP Server)" name one.
 const DESCRIPTIVE_TITLE = /^(?!.*\b(?:from|mcp)\b)[a-z]+(?: [a-z0-9#]+)+$/i;
+const ORIGIN_FIELD = /^(?:is_mcp|mcp|server|tool|goose|kiro|claude)/i;
+const INPUT_WRAPPERS = ["arguments", "Arguments", "args", "tool_input"];
+const INPUT_ENVELOPE_FIELD = /^(?:server|tool|name$|command$|path$)/i;
+
+function carriesNoArguments(input: unknown): boolean {
+  return (
+    input === undefined ||
+    input === null ||
+    (isRecord(input) &&
+      Object.entries(input).every(
+        ([key, value]) => INPUT_WRAPPERS.includes(key) && carriesNoArguments(value),
+      ))
+  );
+}
+
+/** The tool's own arguments, or undefined when the input only says which tool runs. */
+function callArguments(rawInput: unknown): Record<string, unknown> | undefined {
+  let input = rawInput;
+  while (isRecord(input)) {
+    const fields = input;
+    const wrapper = INPUT_WRAPPERS.find((key) => Object.hasOwn(fields, key));
+    if (wrapper === undefined) {
+      const isEnvelope =
+        fields === rawInput && Object.keys(fields).some((key) => INPUT_ENVELOPE_FIELD.test(key));
+      return isEnvelope ? undefined : fields;
+    }
+    input = fields[wrapper];
+  }
+  return undefined;
+}
+
+export interface AcpKnownMcpToolCall {
+  readonly title: string;
+  readonly rawInput: unknown;
+  /** Absent once the call was not T3's, or its arguments changed. */
+  readonly identity?: AcpMcpToolCallIdentity & { readonly input: Record<string, unknown> };
+}
 
 /**
- * Keeps T3's calls in `known`, name and arguments together, for updates that only describe them.
- * Anything else that does not name T3's tool drops the call: it may be another server's.
+ * Remembers a T3 call as first reported, name and arguments together. Only an update without
+ * arguments, server or other tool name is read as that call: a wrong guess loses a watch's wake.
  */
 export function trackMcpToolCallIdentity(
-  known: Map<string, AcpMcpToolCallIdentity>,
+  known: Map<string, AcpKnownMcpToolCall>,
   toolCall: AcpToolCallState,
   options?: Parameters<typeof extractMcpToolCallIdentity>[1],
 ): AcpMcpToolCallIdentity | undefined {
+  const { rawInput, meta, name } = toolCall.data;
+  const title = typeof toolCall.data.title === "string" ? toolCall.data.title : "";
+  const devinTool = DEVIN_T3_TITLE.exec(title)?.groups?.tool;
+  const named = extractMcpToolCallIdentity(toolCall, options);
+  const namesOrigin =
+    name !== undefined ||
+    (isRecord(meta) && Object.keys(meta).some((field) => ORIGIN_FIELD.test(field)));
   const call = known.get(toolCall.toolCallId);
-  known.delete(toolCall.toolCallId);
-  let identity = extractMcpToolCallIdentity(toolCall, options);
-  if (identity === undefined && call && DESCRIPTIVE_TITLE.test(toolCall.title ?? "")) {
-    // Its fields can still name another server, so they are read again under T3's title.
-    const t3 = { title: `t3-code_${call.tool}` };
-    identity = extractMcpToolCallIdentity({
-      ...toolCall,
-      ...t3,
-      data: { ...toolCall.data, ...t3 },
+  if (call === undefined) {
+    if (carriesNoArguments(rawInput) && (named === undefined || named.server === "t3-code")) {
+      return named;
+    }
+    const t3Title = devinTool === undefined ? title : `t3-code_${devinTool}`;
+    const titled = extractMcpToolCallIdentity({
+      toolCallId: toolCall.toolCallId,
+      data: { title: t3Title },
     });
+    const isForeign =
+      namesOrigin ||
+      titled?.server !== "t3-code" ||
+      (isRecord(rawInput) &&
+        Object.entries(rawInput).some(
+          ([field, value]) => /^server/i.test(field) && !/^t3[-_ ]?code$/i.test(String(value)),
+        ));
+    const first =
+      named ??
+      (devinTool !== undefined
+        ? extractMcpToolCallIdentity({
+            ...toolCall,
+            data: { ...toolCall.data, title: t3Title },
+          })
+        : undefined);
+    const input = first?.input ?? callArguments(rawInput);
+    const identity =
+      !isForeign &&
+      first?.server === "t3-code" &&
+      first.tool !== T3_MCP_TOOL_CALL_PROXY &&
+      input !== undefined &&
+      !carriesNoArguments(input)
+        ? { ...first, input }
+        : undefined;
+    known.set(toolCall.toolCallId, {
+      title,
+      rawInput,
+      ...(identity === undefined ? {} : { identity }),
+    });
+    return named ?? identity;
   }
-  if (identity?.server !== "t3-code" || identity.tool === T3_MCP_TOOL_CALL_PROXY) return identity;
-  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : {};
-  const input = identity.input ?? (isRecord(rawInput.arguments) ? rawInput.arguments : rawInput);
-  // An update can clear the arguments or repeat only some of them.
-  const repeats = Object.entries(input).every(([key, value]) => call?.input?.[key] === value);
-  const tracked = call?.tool === identity.tool && repeats ? call : { ...identity, input };
-  if (!isEmptyRecord(tracked.input)) known.set(toolCall.toolCallId, tracked);
-  // Devin reports arguments with every call. Without them a merge would count for any pull request.
-  else if (toolCall.data.rawInput === undefined && / from \S+$/.test(toolCall.title ?? "")) return;
-  return tracked;
+  const describesCall =
+    title === call.title ||
+    DESCRIPTIVE_TITLE.test(title) ||
+    devinTool === call.identity?.tool ||
+    devinTool === T3_MCP_TOOL_CALL_PROXY;
+  if (
+    call.identity &&
+    (rawInput === call.rawInput || carriesNoArguments(rawInput)) &&
+    describesCall &&
+    !namesOrigin &&
+    (named === undefined || named.server === "t3-code")
+  ) {
+    return named ?? call.identity;
+  }
+  known.set(toolCall.toolCallId, { title, rawInput });
+  return named;
 }
 
 // The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell

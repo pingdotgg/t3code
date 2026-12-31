@@ -2273,19 +2273,26 @@ describe("AcpAdapter", () => {
                 },
               }),
               u.done("merge", { title: "Merged pull request", rawInput: {} }),
-              ...[{}, { rawInput: proxied }, { rawInput: null }].flatMap((fields, index) => [
-                u.tc(`auto ${index}`, "Calling tool_call from t3-code", "other", "in_progress", {
-                  rawInput: proxied,
-                }),
-                u.done(`auto ${index}`, {
-                  title: "Called pull_request_merge from t3-code",
-                  ...fields,
-                }),
-              ]),
+              ...[{}, { rawInput: structuredClone(proxied) }, { rawInput: null }].flatMap(
+                (fields, index) => [
+                  u.tc(`auto ${index}`, "Calling tool_call from t3-code", "other", "in_progress", {
+                    rawInput: proxied,
+                  }),
+                  u.done(`auto ${index}`, {
+                    title: "Called pull_request_merge from t3-code",
+                    ...fields,
+                  }),
+                ],
+              ),
               u.tc("auto direct", "t3-code_pull_request_merge", "other", "in_progress", {
                 rawInput: auto,
               }),
               u.done("auto direct", { title: "Merged pull request", rawInput: null }),
+              u.tc("changed", "t3-code_pull_request_merge", "other", "in_progress", {
+                rawInput: { number: 7 },
+              }),
+              u.tcu("changed", { status: "in_progress", rawInput: auto }),
+              u.done("changed", { title: "Merged pull request", rawInput: null }),
               u.tc("named proxy", "t3-code_tool_call", "other", "in_progress", {
                 name: "t3-code_tool_call",
                 rawInput: proxied.arguments,
@@ -2317,10 +2324,13 @@ describe("AcpAdapter", () => {
       };
       assert.equal(tool("merge")?.toolName, "t3-code.pull_request_merge");
       assert.deepEqual(tool("merge")?.input, { number: 7 });
-      for (const id of ["auto 0", "auto 1", "auto 2", "auto direct"]) {
+      for (const id of ["auto 0", "auto 2", "auto direct"]) {
         assert.equal(tool(id)?.toolName, "t3-code.pull_request_merge");
         assert.deepEqual(tool(id)?.input, auto);
       }
+      // Arguments sent again may be partial, so the call is read as if it had just started.
+      assert.equal(tool("auto 1")?.toolName, "Called pull_request_merge from t3-code");
+      assert.equal(tool("changed")?.toolName, "Merged pull request");
       assert.equal(tool("named proxy")?.toolName, "t3-code.tool_call");
       // A server the call names beats both its title and what the call was known as.
       assert.deepEqual(

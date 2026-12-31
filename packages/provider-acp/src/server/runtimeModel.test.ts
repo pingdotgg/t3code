@@ -1317,9 +1317,6 @@ describe("extractMcpToolCallIdentity", () => {
       "Running delegate_task",
       "Run mcp_t3-code_delegate_task",
       "Run mcp_t3-code_delegate_task?",
-      "Calling delegate_task from t3-code",
-      "Called delegate_task from t3-code",
-      "Failed to call delegate_task from t3-code",
     ]) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
