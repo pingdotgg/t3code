@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Scheduler from "effect/Scheduler";
 
 import {
   createEnvironmentQueryStore,
@@ -507,6 +509,167 @@ describe("createEnvironmentQueryStore", () => {
         // Evict "target" from the 1-entry memory LRU; if pendingSaves leaked, load would still return "interrupted-value".
         yield* interruptStore.store.save(envA, "other", "other-value");
         expect(yield* interruptStore.store.load(envA, "target")).toEqual(Option.some("disk-value"));
+      }),
+  );
+
+  it.effect(
+    "atomically registers save seq/generation with pendingSaves even when the scheduler yields",
+    () =>
+      Effect.gen(function* () {
+        const BlockIdle = Context.Reference<boolean>("t3/environmentQueryStore.test/BlockIdle", {
+          defaultValue: () => false,
+        });
+
+        // 1a. A yielded pre-clear save must never clobber a post-clear save's pendingSaves entry,
+        //     drop the post-clear save from disk, or overwrite "post-clear" once its outer save
+        //     body has started before clearEnvironment (yields >= 4 under MaxOpsBeforeYield = 1).
+        for (let yields = 0; yields <= 8; yields++) {
+          const files = new Map<string, string>();
+          const idleEntered = Promise.withResolvers<void>();
+          const releaseIdle = Promise.withResolvers<void>();
+
+          const queryStore = createEnvironmentQueryStore({
+            readFile: async (file) => files.get(file),
+            writeFile: async (file, contents) => {
+              files.set(file, contents);
+            },
+            removeFiles: async (directory) => {
+              for (const file of files.keys()) {
+                if (file.startsWith(`${directory}/`)) files.delete(file);
+              }
+            },
+            waitUntilIdle: Effect.gen(function* () {
+              if (!(yield* BlockIdle)) return;
+              idleEntered.resolve();
+              yield* Effect.promise(() => releaseIdle.promise);
+            }),
+          });
+
+          const preClearSave = yield* Effect.forkChild(
+            queryStore.store
+              .save(envA, "key", "pre-clear")
+              .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
+          );
+          for (let i = 0; i < yields; i++) {
+            yield* Effect.yieldNow;
+          }
+
+          yield* Effect.promise(() => queryStore.clearEnvironment(envA));
+          const postClearSave = yield* Effect.forkChild(
+            queryStore.store
+              .save(envA, "key", "post-clear")
+              .pipe(Effect.provideService(BlockIdle, true)),
+          );
+          yield* Effect.promise(() => idleEntered.promise);
+
+          yield* Fiber.join(preClearSave);
+          releaseIdle.resolve();
+          yield* Fiber.join(postClearSave);
+
+          const inMemory = yield* queryStore.store.load(envA, "key");
+          const reopened = createEnvironmentQueryStore({
+            readFile: async (file) => files.get(file),
+            writeFile: async () => {},
+            removeFiles: async () => {},
+          });
+          const onDisk = yield* reopened.store.load(envA, "key");
+          expect(Option.isSome(onDisk)).toBe(true);
+          expect(inMemory).toEqual(onDisk);
+          if (yields >= 4) {
+            expect(inMemory).toEqual(Option.some("post-clear"));
+            expect(onDisk).toEqual(Option.some("post-clear"));
+          }
+        }
+
+        // 1b. With no later save, a pre-clear save whose outer body already started before
+        //     clearEnvironment must never resurrect its stale payload to memory or disk.
+        for (let yields = 0; yields <= 8; yields++) {
+          const files = new Map<string, string>();
+          const queryStore = createEnvironmentQueryStore({
+            readFile: async (file) => files.get(file),
+            writeFile: async (file, contents) => {
+              files.set(file, contents);
+            },
+            removeFiles: async (directory) => {
+              for (const file of files.keys()) {
+                if (file.startsWith(`${directory}/`)) files.delete(file);
+              }
+            },
+          });
+
+          const preClearSave = yield* Effect.forkChild(
+            queryStore.store
+              .save(envA, "key", "pre-clear")
+              .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
+          );
+          for (let i = 0; i < yields; i++) {
+            yield* Effect.yieldNow;
+          }
+
+          yield* Effect.promise(() => queryStore.clearEnvironment(envA));
+          yield* Fiber.join(preClearSave);
+
+          const inMemory = yield* queryStore.store.load(envA, "key");
+          const reopened = createEnvironmentQueryStore({
+            readFile: async (file) => files.get(file),
+            writeFile: async () => {},
+            removeFiles: async () => {},
+          });
+          const onDisk = yield* reopened.store.load(envA, "key");
+          expect(inMemory).toEqual(onDisk);
+          if (yields >= 4) {
+            expect(inMemory).toEqual(Option.none());
+            expect(onDisk).toEqual(Option.none());
+          }
+        }
+
+        // 2. A concurrent load + LRU eviction racing with a yielded save must never observe
+        //    nextSaveSeq incremented before pendingSaves is populated and resurrect stale disk data.
+        for (let yields = 0; yields <= 6; yields++) {
+          const path = queryCachePath(envA, "target");
+          const files = new Map<string, string>([
+            [path, JSON.stringify({ key: "target", payload: "old" })],
+          ]);
+          const releaseRead = Promise.withResolvers<string | undefined>();
+          let interceptFirstRead = true;
+
+          const raceStore = createEnvironmentQueryStore({
+            maxEntries: 2,
+            readFile: async (file) => {
+              if (interceptFirstRead) {
+                interceptFirstRead = false;
+                return releaseRead.promise;
+              }
+              return files.get(file);
+            },
+            writeFile: async (file, contents) => {
+              files.set(file, contents);
+            },
+            removeFiles: async () => {},
+          });
+
+          const saving = yield* Effect.forkChild(
+            raceStore.store
+              .save(envA, "target", "new")
+              .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
+          );
+          for (let i = 0; i < yields; i++) {
+            yield* Effect.yieldNow;
+          }
+
+          const loading = yield* Effect.forkChild(raceStore.store.load(envA, "target"));
+          yield* Effect.yieldNow;
+
+          yield* Fiber.join(saving);
+          yield* raceStore.store.save(envA, "evict-1", "e1");
+          yield* raceStore.store.save(envA, "evict-2", "e2");
+
+          releaseRead.resolve(JSON.stringify({ key: "target", payload: "old" }));
+          const loadResult = yield* Fiber.join(loading);
+          interceptFirstRead = false;
+          expect(loadResult).not.toEqual(Option.some("old"));
+          expect(yield* raceStore.store.load(envA, "target")).toEqual(Option.some("new"));
+        }
       }),
   );
 });

@@ -211,10 +211,13 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
     ) {
       const fullKey = cacheKey(environmentId, key);
       const generation = generations.get(environmentId) ?? 0;
-      const seq = ++nextSaveSeq;
+      let registeredSeq: number | undefined;
       let writeEnqueued = false;
 
       yield* Effect.gen(function* () {
+        if ((generations.get(environmentId) ?? 0) !== generation) return;
+        const seq = ++nextSaveSeq;
+        registeredSeq = seq;
         pendingSaves.set(fullKey, { seq, payload, generation });
 
         const activeClear = clears.get(environmentId);
@@ -273,7 +276,11 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            if (!writeEnqueued && pendingSaves.get(fullKey)?.seq === seq) {
+            if (
+              !writeEnqueued &&
+              registeredSeq !== undefined &&
+              pendingSaves.get(fullKey)?.seq === registeredSeq
+            ) {
               pendingSaves.delete(fullKey);
             }
           }),
