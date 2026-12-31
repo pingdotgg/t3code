@@ -73,7 +73,6 @@ export type JiraStatus = typeof Status.Type;
 const TransitionField = Schema.Struct({
   required: Schema.optional(Schema.Boolean),
   hasDefaultValue: Schema.optional(Schema.Boolean),
-  name: Schema.optional(Schema.String),
   // Jira's untyped `List<Object>`: any field on the screen, plugins' included, may send null,
   // strings or objects here, so only a name that is a string is read, by `allowedNames`.
   allowedValues: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
@@ -129,6 +128,7 @@ const Issue = Schema.Struct({
     labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
     created: Schema.String,
     updated: Schema.String,
+    resolution: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.String }))),
     resolutiondate: Schema.optional(Schema.NullOr(Schema.String)),
     description: Schema.optional(Schema.Unknown),
   }),
@@ -159,6 +159,7 @@ const ISSUE_FIELDS = [
   "labels",
   "created",
   "updated",
+  "resolution",
   "resolutiondate",
 ];
 

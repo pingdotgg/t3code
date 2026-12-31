@@ -451,8 +451,9 @@ describe("JiraIssueTracker on Data Center", () => {
           hasDefaultValue: false,
           allowedValues,
         });
+        let resolution: { name: string } | null = null;
         const { tracker, requests } = fakeDataCenter({
-          "GET /issue/PROJ-7": () => issue("PROJ-7"),
+          "GET /issue/PROJ-7": () => issue("PROJ-7", { resolution }),
           "GET /issue/PROJ-7/transitions": ({ query }) => {
             expect(query.get("expand")).toBe("transitions.fields");
             return {
@@ -461,7 +462,14 @@ describe("JiraIssueTracker on Data Center", () => {
                   id: "31",
                   name: "Resolve",
                   to: status("Done", "done"),
-                  fields: { resolution: field(true, "Resolution", [{ name: "Fixed" }, null, "x"]) },
+                  fields: {
+                    resolution: field(true, "Resolution", [
+                      { name: "Fixed" },
+                      null,
+                      "x",
+                      { name: "Won't Fix" },
+                    ]),
+                  },
                 },
                 {
                   id: "41",
@@ -472,7 +480,13 @@ describe("JiraIssueTracker on Data Center", () => {
               ],
             };
           },
-          "POST /issue/PROJ-7/transitions": () => undefined,
+          "POST /issue/PROJ-7/transitions": ({ body }) =>
+            JSON.stringify(body?.["transition"]) === '{"id":"41"}'
+              ? Response.json(
+                  { errorMessages: [], errors: { fixVersions: "Fix Version/s is required." } },
+                  { status: 400 },
+                )
+              : undefined,
         });
         const api = yield* tracker;
         yield* api.setState({ ...target, key: "PROJ-7", state: "Done" });
@@ -480,11 +494,20 @@ describe("JiraIssueTracker on Data Center", () => {
           transition: { id: "31" },
           fields: { resolution: { name: "Fixed" } },
         });
+        // An issue that is already resolved keeps the outcome it has.
+        resolution = { name: "Won't Fix" };
+        yield* api.setState({ ...target, key: "PROJ-7", state: "Done" });
+        expect(requests.at(-1)?.body).toEqual({
+          transition: { id: "31" },
+          fields: { resolution: { name: "Won't Fix" } },
+        });
 
         const asked = yield* api
           .setState({ ...target, key: "PROJ-7", state: "Closed" })
           .pipe(Effect.flip);
-        expect(asked.detail).toContain("asks for Fix versions");
+        // The issue may already hold what a move requires, so Jira decides, in its own words.
+        expect(requests.at(-1)?.body).toEqual({ transition: { id: "41" } });
+        expect(asked.detail).toBe("Fix Version/s is required.");
         const refused = yield* api
           .setState({ ...target, key: "PROJ-7", state: "To Do" })
           .pipe(Effect.flip);

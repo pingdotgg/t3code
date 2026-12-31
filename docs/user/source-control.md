@@ -70,7 +70,7 @@ Choose **Open issues** in the command palette and **Link to this thread** to tra
 
 - **Linear** with an API key and project teams. New issues default to the first team. Full URLs can reach other issues your account can access.
 - **Jira Cloud** with site, email and [API token](https://id.atlassian.com/manage-profile/security/api-tokens), then bind projects. Service Management comments default to **Internal note**. Choose **Reply to customer** for a public reply.
-- **Jira Data Center** 8.14+: set **Type** to **Jira Data Center / Server**, save the server's web URL including any subpath and a personal access token, then bind projects. When a status change requires a resolution, T3 Code uses the first allowed one. Finish changes that require other fields in Jira.
+- **Jira Data Center** 8.14+: set **Type** to **Jira Data Center / Server**, save the server's web URL including any subpath and a personal access token, then bind projects. When a status change requires a resolution, T3 Code keeps the issue's own or uses the first allowed one. Fill in any other field Jira asks for in Jira.
 
 ## Troubleshooting
 

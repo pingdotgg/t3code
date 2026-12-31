@@ -328,7 +328,12 @@ describe("JiraIssueTracker", () => {
             {},
             {
               transitions: [
-                { id: "31", name: "Finish", to: DONE },
+                {
+                  id: "31",
+                  name: "Finish",
+                  to: DONE,
+                  fields: { summary: { required: true, hasDefaultValue: false, name: "Summary" } },
+                },
                 { id: "41", name: "Cancel", to: DONE },
               ],
             },

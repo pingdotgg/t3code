@@ -647,10 +647,6 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             // Data Center moves often ask for a resolution, which only the transitions route lists.
             const transitions =
               deployment === "cloud" ? (issue.transitions ?? []) : yield* jira.transitions(key);
-            const required = (transition: JiraApi.JiraTransition) =>
-              Object.entries(transition.fields ?? {}).filter(
-                ([, field]) => field.required === true && field.hasDefaultValue !== true,
-              );
             // A move's own name picks one of several that reach the same status (Resolve, Cancel).
             const named = transitions.find((transition) => transition.name === input.state);
             const reaching = transitions.filter((transition) => transition.to.name === input.state);
@@ -669,21 +665,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 `This issue's workflow has no move to "${input.state}" from "${issue.fields.status.name}".`,
               );
             }
-            // shortcut: a required resolution is filled with the workflow's first, upgrade to ask for it
-            const missing = required(wanted);
-            const resolutionField = missing.find(([id]) => id === "resolution")?.[1];
-            const resolution =
-              resolutionField === undefined ? undefined : JiraApi.allowedNames(resolutionField)[0];
-            const others = missing.filter(
-              ([id]) => id !== "resolution" || resolution === undefined,
-            );
-            if (others.length > 0) {
-              return yield* JiraApi.fail(
-                "setState",
-                "failed",
-                `Moving to "${input.state}" asks for ${others.map(([id, field]) => field.name ?? id).join(", ")}, which Jira only collects in its own screen.`,
-              );
-            }
+            // shortcut: a required resolution is filled with the workflow's first, upgrade to ask for it.
+            // Jira judges any other required field, because the issue may already have a value there.
+            const asked = wanted.fields?.["resolution"];
+            const allowed =
+              asked?.required === true && asked.hasDefaultValue !== true
+                ? JiraApi.allowedNames(asked)
+                : [];
+            const current = issue.fields.resolution?.name;
+            const resolution = allowed.find((name) => name === current) ?? allowed[0];
             yield* jira.transition(
               key,
               wanted.id,
