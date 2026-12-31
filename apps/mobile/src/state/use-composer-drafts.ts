@@ -1650,13 +1650,28 @@ export function setComposerDraftText(draftKey: string, value: string): void {
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
 
-export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
+/** A citation chip's place in the draft text it was inserted into. */
+export interface InsertedComposerCitation {
+  readonly text: string;
+  readonly source: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Null when the quote would make the message too long to send. */
+export function insertComposerCitation(
+  draftKey: string,
+  citation: AssistantCitation,
+): InsertedComposerCitation | null {
   const target = captureComposerDraftInsertion(draftKey);
-  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)} `;
+  const source = serializeAssistantCitation(citation);
+  const boundary = leadingBoundary(target.text, target.start);
+  const value = `${boundary}${source} `;
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
-  if (!assistantCitationDraftWithinLimit(text)) return false;
+  if (!assistantCitationDraftWithinLimit(text)) return null;
   insertComposerDraftText(draftKey, value, target);
-  return true;
+  const start = target.start + boundary.length;
+  return { text, source, start, end: start + source.length };
 }
 
 export function insertComposerDraftText(

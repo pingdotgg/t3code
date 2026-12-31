@@ -347,6 +347,7 @@
     "./composer-editor/mentions": "./src/composerEditor/mentions.ts",
     "./composer-editor/trigger-continuation": "./src/composerEditor/triggerContinuation.ts",
     "./composer-editor/inline-context-references": "./src/composerEditor/inlineContextReferences.ts",
+    "./composer-editor/citation-chip": "./src/composerEditor/citationChip.ts",
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"

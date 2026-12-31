@@ -405,7 +405,7 @@ export function AssistantCitationChip({
       kind="citation"
       contentEditable={false}
       data-assistant-citation-chip="true"
-      data-markdown-copy={serializeAssistantCitation(citation)}
+      data-markdown-copy={citationKey}
     >
       {composerSourceLink}
       {commentEditor ? (

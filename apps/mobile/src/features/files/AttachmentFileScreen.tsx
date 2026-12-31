@@ -1,6 +1,7 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   clampFileAttachmentUploadBytes,
@@ -21,6 +22,7 @@ import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import {
   insertComposerCitation,
+  type InsertedComposerCitation,
   removeComposerDraftAttachment,
   useComposerDraft,
 } from "../../state/use-composer-drafts";
@@ -36,6 +38,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
+import { InsertedCitationSheet } from "./InsertedCitationSheet";
 
 export type AttachmentFileRouteParams = {
   readonly environmentId?: string;
@@ -83,6 +86,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     environmentId,
     attachment: localAttachment,
   });
+  const [cited, setCited] = useState<{
+    readonly draftKey: string;
+    readonly citation: AssistantCitation;
+    readonly inserted: InsertedComposerCitation;
+  } | null>(null);
   const [nativeOpen, setNativeOpen] = useState(false);
   const nativeKind = nativeViewerKind(document.kind);
   const [nativeViewer, setNativeViewer] = useState<"pending" | "open" | "unavailable" | null>(
@@ -298,13 +306,13 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                   text,
                 );
                 const inserted = insertComposerCitation(citeDraft, citation);
-                if (inserted) handleBack();
+                if (inserted) setCited({ draftKey: citeDraft, citation, inserted });
                 else
                   Dialog.alert(
                     gt`Could not add quote`,
                     gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
                   );
-                return inserted;
+                return inserted !== null;
               }
             : undefined
         }
@@ -315,6 +323,13 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           setNativeOpen(true);
         }}
       />
+      {cited ? (
+        <InsertedCitationSheet
+          {...cited}
+          editable={!saving && pendingSendOwnerKey !== cited.draftKey}
+          onClose={() => setCited(null)}
+        />
+      ) : null}
       {nativeOpen && nativeSource ? (
         <FilePreviewModal
           source={nativeSource}
