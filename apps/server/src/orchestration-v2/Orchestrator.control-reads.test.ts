@@ -3283,46 +3283,75 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+const returnedBlockedThread = Effect.fn(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const threadId = ThreadId.make("thread:resettle-blocked");
+  const run = yield* finishedThreadToSettle(threadId, false);
+  const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+  yield* TestClock.setTime(DateTime.toEpochMillis(completedAt) + 1000);
+  const settle = (id: string, settledAt?: DateTime.Utc) =>
+    orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make(id),
+      threadId,
+      ...(settledAt ? { settledAt } : {}),
+    });
+  yield* settle("first", completedAt);
+  yield* store.apply({
+    id: EventId.make("event:late-goal"),
+    type: "provider-thread.updated",
+    threadId,
+    occurredAt: completedAt,
+    payload: {
+      id: ProviderThreadId.make("provider:late-goal"),
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      providerSessionId: null,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: run.ordinal,
+      lastRunOrdinal: run.ordinal,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: completedAt,
+      updatedAt: completedAt,
+      goal: { objective: "Ship", status: "blocked" },
+    },
+  });
+  return { store, orchestrator, threadId, settle };
+});
+
+it.effect(
+  "reordering promotes a returned blocked goal but respects a later manual settlement",
+  () =>
+    Effect.gen(function* () {
+      const { store, orchestrator, threadId, settle } = yield* returnedBlockedThread();
+      const reorder = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.active.reorder",
+          commandId: CommandId.make(id),
+          threadId,
+          orderKey: "a0",
+        });
+      yield* reorder("move-returned");
+      const moved = yield* store.getThread(threadId);
+      assert.equal(moved.activeOrderKey, "a0");
+      assert.equal(moved.settledOverride, "active");
+      assert.isNull(moved.settledAt);
+      yield* settle("dismiss");
+      const rejected = yield* reorder("move-dismissed").pipe(Effect.flip);
+      assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+      assert.equal((yield* store.getThread(threadId)).settledOverride, "settled");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("settling a returned blocked goal acknowledges the run only once", () =>
   Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make("thread:resettle-blocked");
-    const run = yield* finishedThreadToSettle(threadId, false);
-    const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
-    yield* TestClock.setTime(DateTime.toEpochMillis(completedAt) + 1000);
-    const settle = (id: string, settledAt?: DateTime.Utc) =>
-      orchestrator.dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make(id),
-        threadId,
-        ...(settledAt ? { settledAt } : {}),
-      });
-    yield* settle("first", completedAt);
-    yield* store.apply({
-      id: EventId.make("event:late-goal"),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: completedAt,
-      payload: {
-        id: ProviderThreadId.make("provider:late-goal"),
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        providerSessionId: null,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: null,
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: run.ordinal,
-        lastRunOrdinal: run.ordinal,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: completedAt,
-        updatedAt: completedAt,
-        goal: { objective: "Ship", status: "blocked" },
-      },
-    });
+    const { store, threadId, settle } = yield* returnedBlockedThread();
     const acknowledgedAt = yield* DateTime.now;
     yield* settle("acknowledge");
     assert.deepEqual((yield* store.getThread(threadId)).settledAt, acknowledgedAt);

@@ -6164,11 +6164,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.active.reorder" &&
       (thread.pinnedAt != null || thread.settledOverride === "settled")
     ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
-      });
+      // The Inbox can show a blocked run as active before the stored settlement changes.
+      const shell =
+        thread.pinnedAt == null
+          ? yield* projectionStore.getThreadShell(command.threadId).pipe(mapDispatchError(command))
+          : null;
+      if (shell === null || !blockedGoalReopensSettlement(shell)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
+        });
+      }
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -6832,11 +6839,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.active.reorder": {
+          const promote = thread.settledOverride === "settled";
           return {
             ...thread,
+            ...(promote
+              ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
+              : {}),
             activeOrderKey: command.orderKey,
             activeOrderAt: now,
-            updatedAt: thread.updatedAt,
+            updatedAt: promote ? now : thread.updatedAt,
           };
         }
         case "thread.tool-overrides.set":
