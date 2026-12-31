@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
+  type RelayAgentAwarenessPreferences,
   RelayDpopTokenExchangeGrantType,
   RelayEnvironmentConnectScope,
   RelayEnvironmentLinkResponse,
@@ -57,14 +58,7 @@ export interface DpopRef {
   readonly name: string;
 }
 
-export interface DevicePreferences {
-  readonly liveActivitiesEnabled: boolean;
-  readonly notificationsEnabled: boolean;
-  readonly notifyOnApproval: boolean;
-  readonly notifyOnInput: boolean;
-  readonly notifyOnCompletion: boolean;
-  readonly notifyOnFailure: boolean;
-}
+export type DevicePreferences = RelayAgentAwarenessPreferences;
 
 export const ALL_ENABLED_PREFERENCES: DevicePreferences = {
   liveActivitiesEnabled: true,
