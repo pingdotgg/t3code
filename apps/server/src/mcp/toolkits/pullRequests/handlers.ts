@@ -1804,6 +1804,7 @@ const make = Effect.gen(function* () {
         let layers: ReadonlyArray<{ readonly number: number }> = stack?.expectedStackHeads ?? [
           target,
         ];
+        let layersKnown = true;
         if (landsStack) {
           // Without a choice, a failed read must not refuse the merge.
           const implicit = yield* pullRequests
@@ -1811,7 +1812,10 @@ const make = Effect.gen(function* () {
             .pipe(
               Effect.catch((error) =>
                 input.settleThread === undefined
-                  ? Effect.succeed(null)
+                  ? Effect.sync(() => {
+                      layersKnown = false;
+                      return null;
+                    })
                   : Effect.fail(forgeFailure(error)),
               ),
             );
@@ -1838,7 +1842,9 @@ const make = Effect.gen(function* () {
           ? merge
           : agentEnds.trackMerge(
               thread.id,
-              new Set(layers.map(({ number }) => threadPullRequestKeyOf({ ...target, number }))),
+              layersKnown
+                ? new Set(layers.map(({ number }) => threadPullRequestKeyOf({ ...target, number })))
+                : "any",
               merge,
             );
         // Save the choice even when the host queued the merge or its read-back fails.

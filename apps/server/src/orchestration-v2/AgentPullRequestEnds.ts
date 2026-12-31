@@ -32,7 +32,7 @@ export class AgentPullRequestEnds extends Context.Service<
      */
     readonly trackMerge: <A, E, R>(
       threadId: ThreadId,
-      named: ReadonlySet<string>,
+      named: ReadonlySet<string> | "any",
       merge: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     /** Tool merges that ended and still need the read that lets them go. */
@@ -51,7 +51,7 @@ export const layer = Layer.effect(
       endedMerges,
       trackMerge: Effect.fn("AgentPullRequestEnds.trackMerge")(function* <A, E, R>(
         threadId: ThreadId,
-        named: ReadonlySet<string>,
+        named: ReadonlySet<string> | "any",
         merge: Effect.Effect<A, E, R>,
       ) {
         const id = `merge-tool:${++calls}`;
