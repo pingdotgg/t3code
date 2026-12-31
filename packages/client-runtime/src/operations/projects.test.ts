@@ -54,17 +54,24 @@ describe("add project shared logic", () => {
   it("clones the repository when given a clone command", () => {
     const url = "https://github.com/octocat/Hello-World.git";
     expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+    expect(normalizePastedCloneUrl(`gh repo clone ${url}`)).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
     expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
       "https://github.com/octocat_acme/notes.git",
     );
     for (const unchanged of [
       `git clone --depth 1 ${url}`,
+      `gh repo clone ${url} folder`,
       "git clone demo.git",
       "gh repo clone _org/repo",
     ]) {
       expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
     }
+  });
+
+  it("clones the repository when given a clone command with a git:// address", () => {
+    const url = "git://git.kernel.org/pub/scm/git/git.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
   });
 
   it("clones the repository when given a page URL copied from the browser", () => {
@@ -131,6 +138,7 @@ describe("add project shared logic", () => {
         "https://source.tanstack.com/TanStack/router/settings",
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
+      ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",

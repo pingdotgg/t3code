@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
@@ -76,6 +77,8 @@ import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
+import com.t3tools.media.beginBackgroundDownload
+import com.t3tools.media.endBackgroundDownload
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -525,6 +528,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               val which = when {
                 button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
                 index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                // Buttons sharing a slot replace each other, so a second action takes the one left over.
+                index == 1 && buttons[0].style != "cancel" ->
+                  if (buttons.last().style == "cancel") DialogInterface.BUTTON_POSITIVE
+                  else DialogInterface.BUTTON_NEGATIVE
                 else -> DialogInterface.BUTTON_NEUTRAL
               }
               when (which) {
@@ -532,8 +539,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
-              // Buttons sharing a slot replace each other, so the last one decides its color.
-              if (button.style == "destructive") destructive.add(which) else destructive.remove(which)
+              if (button.style == "destructive") destructive.add(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -664,6 +670,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         val target =
           resolver.insert(collection, values)
             ?: error("Could not create the $kind in the gallery.")
+        // Before the connection opens: Android only accepts the job while the app is on screen.
+        val download =
+          if (video && url.startsWith("http")) beginBackgroundDownload(context, safeName) else 0
         runCatching {
           val parsed = Uri.parse(url)
           if (parsed.scheme == "http" || parsed.scheme == "https") {
@@ -697,7 +706,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             null,
             null,
           )
-        }.onFailure {
+        }.also { endBackgroundDownload(context, download) }.onFailure {
           resolver.delete(target, null, null)
           throw it
         }
@@ -1411,6 +1420,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun reducesMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
+
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 
   override fun bottomBarLine(): Double? =
@@ -1681,6 +1692,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
+          KeyEvent.KEYCODE_O -> "arrangeThreads"
           else -> null
         }
       }

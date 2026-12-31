@@ -409,15 +409,16 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const fs = yield* FileSystem.FileSystem;
-      const writeImg = Effect.fn("PiTest.writeImg")(function* (
+      const writeAttachment = Effect.fn("PiTest.writeAttachment")(function* (
         id: string,
+        type: "image" | "file",
         name: string,
         mimeType: string,
         bytes: Uint8Array,
       ) {
         const attachment: ChatAttachment = {
           id: ChatAttachmentId.make(id),
-          type: "image",
+          type,
           name,
           mimeType,
           sizeBytes: bytes.byteLength,
@@ -426,20 +427,35 @@ describe("PiAdapter", () => {
         yield* fs.writeFile(filePath, bytes);
         return { attachment, filePath };
       });
-      const png = yield* writeImg("image", "image.png", "image/png", new Uint8Array([1, 2, 3]));
-      const mislabelled = yield* writeImg(
+      const png = yield* writeAttachment(
+        "image",
+        "image",
+        "image.png",
+        "image/png",
+        new Uint8Array([1, 2, 3]),
+      );
+      const mislabelled = yield* writeAttachment(
         "mislabelled",
+        "image",
         "screenshot.jpg",
         "image/jpeg",
         new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       );
+      const fileImage = yield* writeAttachment(
+        "large-png",
+        "file",
+        "large.png",
+        "image/png",
+        new Uint8Array([4, 5, 6]),
+      );
       const { fake, thread } = yield* openPi();
       yield* thread.startTurn("Hello pi", {
-        attachments: [png.attachment, mislabelled.attachment],
+        attachments: [png.attachment, mislabelled.attachment, fileImage.attachment],
       });
       const prompt = yield* fake.takeRequest("prompt");
       assert.include(String(prompt["message"]), png.filePath);
       assert.include(String(prompt["message"]), mislabelled.filePath);
+      assert.include(String(prompt["message"]), fileImage.filePath);
       assert.deepEqual(prompt["images"], [
         { type: "image", data: "AQID", mimeType: "image/png" },
         { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
@@ -754,7 +770,7 @@ describe("PiAdapter", () => {
         authorizationHeader: "Bearer secret-pi-token",
         browserToolsAvailable: true,
       });
-      const { fake } = yield* openPiSession();
+      const { fake, harness } = yield* openPiSession();
       const { args, env } = fake.lastSpawn();
       const extensions = args.flatMap((arg, i) => (arg === "--extension" ? [args[i + 1]] : []));
       assert.isTrue(extensions.some((file) => file?.endsWith("pi-t3-mcp-extension.ts")));
@@ -767,6 +783,7 @@ describe("PiAdapter", () => {
         T3_MCP_BEARER_TOKEN: "secret-pi-token",
         T3_PI_RUNTIME_MODE: "full-access",
         T3CODE_THREAD_ID: THREAD_ID,
+        T3CODE_LISTENER_OWNER: encodeURIComponent(harness.session.providerSessionId),
       });
     }),
   );
@@ -3736,6 +3753,53 @@ describe("PiAdapter", () => {
 
       yield* Ref.set(enabled, false);
       assert.isUndefined(yield* thresh());
+    }),
+  );
+
+  piEach(
+    [
+      { error: "Model not found: extension/model-x", scope: "instance", attempts: 1 },
+      { error: "Provider temporarily busy", scope: "session", attempts: 2 },
+    ],
+    "tries a model a copy cannot select once per $scope: $error",
+    Effect.fnUntraced(function* ({ error, attempts }) {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      const entries = [
+        { type: "session", version: 3, id: "s", cwd: dir },
+        sessionMessage("u1", null, "user", 1),
+      ];
+      yield* fs.writeFileString(sessionFile, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+      const fake = yield* makeFakePi();
+      const forkFake = yield* makeFakePi({
+        override: (req, res) =>
+          Effect.succeed(req["type"] === "set_model" ? { ...res, success: false, error } : res),
+      });
+      const adapter = yield* makeFakePiAdapter(fake, { forkFake });
+      const model = { provider: "extension", id: "model-x", contextWindow: 32_000 };
+      const prepareInNewSession = Effect.fn("PiTest.prepareInNewSession")(function* (id: string) {
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: sel("default"),
+          runtimePolicy: BASE_POLICY,
+          backgroundCompaction: Effect.succeed(true),
+        });
+        fake.queueState({ sessionFile, model });
+        const thread = yield* harness.ensureThread();
+        for (let run = 0; run < 2; run++) {
+          fake.queueState({ sessionFile, model });
+          yield* harness.session.prepareCompaction!({
+            providerThread: thread.currentProviderThread(),
+            modelSelection: sel("default"),
+          }).pipe(Effect.flip);
+        }
+      }, Effect.scoped);
+
+      yield* prepareInNewSession("provider-session-pi-first");
+      yield* prepareInNewSession("provider-session-pi-respawned");
+      assert.lengthOf(forkFake.requestsOf("set_model"), attempts);
     }),
   );
 
