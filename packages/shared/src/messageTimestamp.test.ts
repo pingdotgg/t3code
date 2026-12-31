@@ -70,4 +70,23 @@ describe("createMessageTimeFormatter", () => {
     const marchFifth = new Date(2026, 2, 5, 15, 7).toISOString();
     expect(formatGerman(marchFifth, new Date(2026, 10, 8, 20, 0).getTime())).toBe("5.3. 15:07");
   });
+
+  it.each([
+    ["d.M.y", "5.3. 3:07 PM", "5.3.2025 3:07 PM"],
+    ["y-MM-dd", "03-05 3:07 PM", "2025-03-05 3:07 PM"],
+    ["dd/MM/yy", "05/03 3:07 PM", "05/03/25 3:07 PM"],
+    ["d MMM y", "3/5 3:07 PM", "3/5/2025 3:07 PM"],
+  ])(
+    "writes the date in the system pattern %s and the time in the locale",
+    (pattern, day, year) => {
+      const format = createMessageTimeFormatter(undefined, "en-US", pattern);
+      const at = (fullYear: number) =>
+        format(
+          new Date(fullYear, 2, 5, 15, 7).toISOString(),
+          new Date(2026, 10, 8, 20, 0).getTime(),
+        ).replace("\u202f", " ");
+      expect(at(2026)).toBe(day);
+      expect(at(2025)).toBe(year);
+    },
+  );
 });

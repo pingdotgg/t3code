@@ -9,16 +9,37 @@ function systemUses24HourClock() {
   return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
 }
 
+function systemNumericDatePattern() {
+  if (Platform.OS !== "ios") return undefined;
+  return (
+    requireNativeModule<{ numericDatePattern(): string | null }>(
+      "T3NativeControls",
+    ).numericDatePattern() ?? undefined
+  );
+}
+
+// Read once, then again only when the app returns to the foreground, so opening a thread reuses it.
+let datePattern: { readonly value: string | undefined } | undefined;
+function readDatePattern(refresh: boolean) {
+  if (!datePattern || refresh) datePattern = { value: systemNumericDatePattern() };
+  return datePattern.value;
+}
+
 export function useMessageTimeFormatter() {
   const locale = useFormattingLocale();
   const [is24Hour, setIs24Hour] = useState(systemUses24HourClock);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock preference when Android returns to the foreground.
+  const [numericDatePattern, setNumericDatePattern] = useState(() => readDatePattern(false));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the native clock and date preferences when the app returns to the foreground.
   useEffect(() => {
-    if (Platform.OS !== "android") return;
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") setIs24Hour(systemUses24HourClock());
+      if (state !== "active") return;
+      setIs24Hour(systemUses24HourClock());
+      setNumericDatePattern(readDatePattern(true));
     });
     return () => subscription.remove();
   }, []);
-  return useMemo(() => createMessageTimeFormatter(is24Hour, locale), [is24Hour, locale]);
+  return useMemo(
+    () => createMessageTimeFormatter(is24Hour, locale, numericDatePattern),
+    [is24Hour, locale, numericDatePattern],
+  );
 }

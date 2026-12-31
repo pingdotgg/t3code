@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveLocaleSelection } from "./locales.ts";
 
-const SUPPORTED = ["en", "pt-BR", "zh"];
+const SUPPORTED = ["en", "es", "pt-BR", "zh"];
 
 describe("resolveLocaleSelection", () => {
   it.each([
@@ -16,8 +16,9 @@ describe("resolveLocaleSelection", () => {
   });
 
   it.each([
-    ["en", ["fi_FI", "en-US"], "en", "en-FI"],
+    ["en", ["fi_FI"], "en", "en-FI"],
     ["system", ["fi-FI"], "en", "en-FI"],
+    ["es", ["en-US", "es-ES"], "es", "es-ES"],
     ["pt-BR", ["en-GB"], "pt-BR", "pt-BR"],
     ["zh", ["zh-TW"], "zh", "zh"],
   ] as const)(

@@ -63,11 +63,16 @@ const REGION_SUBTAG = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2}|\d{3})(?=-|$)/i;
  */
 function withSystemRegion(locale: string, systemLocales: ReadonlyArray<string>): string {
   if (REGION_SUBTAG.test(locale) || locale.toLowerCase().startsWith("zh")) return locale;
+  let firstRegion: string | undefined;
   for (const tag of systemLocales) {
-    const region = REGION_SUBTAG.exec(tag.trim().replaceAll("_", "-"))?.[1];
-    if (region) return `${locale}-${region.toUpperCase()}`;
+    const normalized = tag.trim().replaceAll("_", "-");
+    const region = REGION_SUBTAG.exec(normalized)?.[1]?.toUpperCase();
+    if (!region) continue;
+    // Spanish on a phone set to `en-US, es-ES` is Spain's, not `es-US`.
+    if (normalized.split("-")[0]?.toLowerCase() === locale) return `${locale}-${region}`;
+    firstRegion ??= region;
   }
-  return locale;
+  return firstRegion ? `${locale}-${firstRegion}` : locale;
 }
 
 /** Keep the matching system tag for regional formats while loading a supported catalog. */

@@ -325,6 +325,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     activeUploads.remove(id)?.cancel()
   }
 
+  override fun numericDatePattern(): String? = null
+
   override fun appVersion(): String {
     val context = AndroidHost.context
     val info = context.packageManager.getPackageInfo(context.packageName, 0)

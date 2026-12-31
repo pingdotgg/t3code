@@ -1,4 +1,5 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
@@ -48,6 +49,8 @@ export function ensureGTInitialized(): Promise<void> {
 const listeners = new Set<() => void>();
 let activeLocale = DEFAULT_LOCALE;
 let formattingLocale = DEFAULT_LOCALE;
+let numericDatePattern: string | undefined;
+let messageTimeFormatter = createMessageTimeFormatter(undefined, DEFAULT_LOCALE);
 let requestedGeneration = 0;
 
 // Hermes is slow to re-hash plain `msg("...")` strings during 120fps scrolling. In English a plain
@@ -111,6 +114,19 @@ export function currentFormattingLocale(): string {
   return formattingLocale;
 }
 
+/** Message times in the formatting locale, with the date in the device's numeric pattern if it has one. */
+export function useMessageTimeFormatter(): (iso: string) => string {
+  return useSyncExternalStore(subscribe, () => messageTimeFormatter);
+}
+
+/** Sets the device's numeric date pattern, which is separate from the app language. */
+export function setNumericDatePattern(pattern: string | undefined): void {
+  if (pattern === numericDatePattern) return;
+  numericDatePattern = pattern;
+  messageTimeFormatter = createMessageTimeFormatter(undefined, formattingLocale, pattern);
+  for (const listener of listeners) listener();
+}
+
 /** Activates the saved `language` setting; "system" follows `systemLocales`, the device's order. */
 export async function applyLanguage(
   language: string,
@@ -135,5 +151,10 @@ export async function applyLanguage(
     activeResolver = makeResolver(activeLocale);
   }
   formattingLocale = selection.formattingLocale;
+  messageTimeFormatter = createMessageTimeFormatter(
+    undefined,
+    formattingLocale,
+    numericDatePattern,
+  );
   for (const listener of listeners) listener();
 }

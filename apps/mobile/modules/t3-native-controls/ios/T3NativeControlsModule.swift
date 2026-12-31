@@ -66,6 +66,23 @@ public final class T3NativeControlsModule: Module {
       ViewName("TitleMenuTapArea")
     }
 
+    // The Date Format setting shows only in the short style, as a difference from the plain locale.
+    Function("numericDatePattern") { () -> String? in
+      let format = { (locale: Locale) -> String? in
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        return formatter.dateFormat
+      }
+      let current = Locale.current
+      let chosen = format(.autoupdatingCurrent)
+      if chosen != format(Locale(identifier: current.identifier)) { return chosen }
+      // `current` takes a language this app is localized in. AppleLocale is the one Settings shows.
+      let device = UserDefaults.standard.string(forKey: "AppleLocale").map(Locale.init(identifier:))
+      return DateFormatter.dateFormat(fromTemplate: "yMd", options: 0, locale: device ?? current)
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

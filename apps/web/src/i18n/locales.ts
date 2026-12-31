@@ -18,11 +18,9 @@ export function resolveWebLocaleSelection(
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
-  // Undefined formats with the host locale, whose region can differ from its language tags:
-  // "system" that matched a host language, and English on an English host.
-  const usesHostLocale =
-    language === catalogLocale
-      ? language === DEFAULT_LOCALE && /^en(?:[-_]|$)/i.test(hostLocales[0] ?? "")
-      : hostLocales.some((tag) => tag.trim().replaceAll("_", "-") === formattingLocale);
+  // Undefined formats with the host locale: "system", and English on an English host.
+  const keepEnglishRegion =
+    language === DEFAULT_LOCALE && /^en(?:[-_]|$)/i.test(hostLocales[0] ?? "");
+  const usesHostLocale = language !== catalogLocale || keepEnglishRegion;
   return { catalogLocale, formattingLocale: usesHostLocale ? undefined : formattingLocale };
 }
