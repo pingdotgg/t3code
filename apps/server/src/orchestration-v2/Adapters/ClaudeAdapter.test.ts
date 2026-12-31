@@ -12657,7 +12657,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           how === "stopped" ? "interrupted" : "completed",
         );
         assert.equal(h.lastProviderTurn().turnTokenUsage?.outputTokens, 20);
-        // Only a pending steer is sent again. Claude may still run one it did not withdraw.
+        // Only a pending steer is sent again. Claude may still run one it gave no answer for.
         assert.equal(
           h.harness.eventsOf("steer.updated").at(-1)?.status,
           { dropped: "completed", withdrawn: "pending", stopped: "cancelled" }[how],

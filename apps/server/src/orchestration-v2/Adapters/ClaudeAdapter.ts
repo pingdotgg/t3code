@@ -2629,7 +2629,11 @@ export const makeClaudeQueryRunner = (
                 message_uuid: uuid,
               }),
             catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
-          }).pipe(Effect.map((reply) => Predicate.isObject(reply) && reply.cancelled === true)),
+          }).pipe(
+            Effect.map(
+              (reply) => Predicate.isObject(reply) && typeof reply.cancelled === "boolean",
+            ),
+          ),
         hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
@@ -16183,14 +16187,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   // A steer sent meanwhile gets the full wait too.
                   if ([...context.pendingSteers.keys()].some((uuid) => !waited.has(uuid))) continue;
                   if (!(yield* waiting)) return;
-                  // Claude may still run a steer it does not confirm as withdrawn, so only a
-                  // confirmed one is sent again.
+                  // Without an answer Claude may still run the steer, so it is not sent again.
                   const withdrawn = yield* Effect.filter(waited, (uuid) =>
                     (liveQuery.query.withdrawPrompt?.(uuid) ?? Effect.succeed(false)).pipe(
                       Effect.timeout("10 seconds"),
                       Effect.orElseSucceed(() => false),
                     ),
                   );
+                  // Claude refuses a steer it just started. Its start notice comes first, but
+                  // through the message stream, which can lag behind the reply.
+                  if (withdrawn.length > 0) yield* Effect.sleep("1 second");
                   yield* sdkMessageLock.withPermits(1)(
                     Effect.gen(function* () {
                       if (!(yield* waiting)) return;
