@@ -282,15 +282,30 @@ function ModelPickerProviderNotices({
 function ModelPickerList({
   listRef,
   itemKeys,
+  selection,
   extraData,
   renderItem,
 }: {
   listRef: RefObject<LegendListRef | null>;
   itemKeys: ReadonlyArray<string>;
+  selection: string | readonly string[] | null;
   extraData: unknown;
   renderItem: (props: { item: string; index: number }) => ReactNode;
 }) {
   const gt = useGT();
+  // Base UI highlights the selected option on open, even if it hasn't mounted yet.
+  const [initialSelection] = useState(() => {
+    if (selection === null) return undefined;
+    const selectedKey =
+      typeof selection === "string" ? selection : itemKeys.find((key) => selection.includes(key));
+    if (selectedKey === undefined) return undefined;
+    const index = itemKeys.indexOf(selectedKey);
+    if (index <= 0) return undefined;
+    return {
+      initialScrollIndex: { index, viewPosition: 0.5 },
+      alwaysRender: { keys: [selectedKey] },
+    };
+  });
   const [hasScrolled, setHasScrolled] = useState(false);
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
@@ -313,6 +328,7 @@ function ModelPickerList({
         <LegendList<string>
           ref={scrollRef}
           data={itemKeys}
+          {...initialSelection}
           extraData={extraData}
           keyExtractor={(modelKey) => modelKey}
           renderItem={renderItem}
@@ -438,6 +454,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeySet = new Set(
     selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
   );
+  const comboboxSelection = onToggleModel ? [...selectedModelKeySet] : activeModelKey;
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
     !isProviderInstancePickerReady(activeEntry) &&
@@ -1038,7 +1055,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           open
           virtualized
           multiple={onToggleModel !== undefined}
-          value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
+          value={comboboxSelection}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
@@ -1188,6 +1205,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}
+              selection={comboboxSelection}
               extraData={modelListExtraData}
               renderItem={({ item: modelKey, index }) => {
                 if (legacySection?.key === modelKey) {

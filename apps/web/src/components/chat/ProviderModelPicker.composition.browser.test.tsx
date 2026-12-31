@@ -147,6 +147,8 @@ it("supports keyboard and wheel selection beyond the initially rendered rows", a
 
   await userEvent.keyboard("{Enter}");
   await expect.element(search).toHaveFocus();
+  await expect.element(laterOption).toBeInViewport();
+  await expect.element(search).toHaveAttribute("aria-activedescendant", laterOption.element().id);
   await userEvent.wheel(listbox, { delta: { y: 10_000 } });
   const lastOption = listbox.getByRole("option", { name: /^Catalog model 59 ,/ });
   await expect.element(lastOption).toBeInViewport();
