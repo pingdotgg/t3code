@@ -8,11 +8,13 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -1544,6 +1546,45 @@ export const make = Effect.gen(function* () {
         ),
         Stream.ensuring(Effect.sync(() => markReady(dir))),
       );
+    // `git push` moves only the branch's remote-tracking ref. Reftable repos report it above.
+    const pushes = yield* Queue.sliding<void>(1);
+    const pushWatch = yield* FiberHandle.make();
+    let watchedRef: string | null = null;
+    const watchPushes = Effect.gen(function* () {
+      if (reftableDirs.length > 0) return;
+      let ref = yield* workflow.trackingRefPath(cwd);
+      // A packed ref or a first push has no directory yet, so wait for its first missing parent.
+      while (ref !== null && !(yield* isDir(path.dirname(ref)))) {
+        const parent = path.dirname(ref);
+        ref = parent === ref ? null : parent;
+      }
+      if (ref === watchedRef) return;
+      watchedRef = ref;
+      if (ref === null) return yield* FiberHandle.clear(pushWatch);
+      const directory = path.dirname(ref);
+      const name = path.basename(ref);
+      const registered = yield* Deferred.make<void>();
+      yield* fs
+        .watch(directory, { onReady: () => Deferred.doneUnsafe(registered, Exit.void) })
+        .pipe(
+          Stream.takeUntilEffect((event) =>
+            event._tag === "Remove"
+              ? fs.exists(directory).pipe(Effect.map((exists) => !exists))
+              : Effect.succeed(false),
+          ),
+          Stream.filter((event) => path.basename(event.path) === name && event._tag !== "Remove"),
+          Stream.runForEach(() => Queue.offer(pushes, undefined)),
+          Effect.ignore({ log: "Warn", message: "VCS tracking ref watch failed" }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (watchedRef === ref) watchedRef = null;
+              Deferred.doneUnsafe(registered, Exit.void);
+            }),
+          ),
+          FiberHandle.run(pushWatch),
+        );
+      yield* Deferred.await(registered);
+    });
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
@@ -1570,6 +1611,7 @@ export const make = Effect.gen(function* () {
             (merged, dir) => Stream.merge(merged, watchReftable(dir), { haltStrategy: "left" }),
             headEvents,
           ),
+        Stream.merge(Stream.fromQueue(pushes), { haltStrategy: "left" }),
         // A new repository may have moved HEAD before its watch was ready, so it reads once then.
         (headEvents) =>
           existingHead === null
@@ -1586,9 +1628,12 @@ export const make = Effect.gen(function* () {
         // The watch runs in its own fiber so it closes when its directory goes, not after a refresh.
         (arrivals) =>
           Stream.unwrap(
-            Effect.map(
-              Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }),
-              Stream.fromQueue,
+            Effect.map(Stream.toQueue(arrivals, { capacity: 1, strategy: "sliding" }), (queue) =>
+              // Before the reads, so a push they miss is one the watch reports.
+              Stream.concat(
+                Stream.drain(Stream.fromEffect(watchPushes)),
+                Stream.fromQueue(queue).pipe(Stream.tap(() => watchPushes)),
+              ),
             ),
           ),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
@@ -1599,7 +1644,7 @@ export const make = Effect.gen(function* () {
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd, remoteReads))),
       );
-  });
+  }, Effect.scoped);
 
   const retainHeadWatcher = Effect.fn("VcsStatusBroadcaster.retainHeadWatcher")(function* (
     cwd: string,

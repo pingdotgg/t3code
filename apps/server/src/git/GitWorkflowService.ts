@@ -81,6 +81,8 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
+    /** Where the branch's remote-tracking ref is, or will be after its first push. */
+    readonly trackingRefPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly autoPullDefaultBranch: (
       cwd: string,
@@ -469,6 +471,34 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         })
         .pipe(
           Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() || null : null)),
+          Effect.orElseSucceed(() => null),
+        );
+    }),
+    trackingRefPath: Effect.fn("GitWorkflowService.trackingRefPath")(function* (cwd) {
+      return yield* git
+        .execute({
+          operation: "GitWorkflowService.trackingRefPath",
+          cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "refs/remotes",
+            "--symbolic-full-name",
+            "HEAD",
+            "@{upstream}",
+          ],
+          allowNonZeroExit: true,
+        })
+        .pipe(
+          Effect.map(({ stdout }) => {
+            // Without an upstream Git fails on the last argument, after printing the others.
+            const [remotes, head, upstream] = stdout.split(/\r?\n/);
+            if (!remotes || !head?.startsWith("refs/heads/")) return null;
+            return upstream?.startsWith("refs/remotes/")
+              ? `${remotes}/${upstream.slice("refs/remotes/".length)}`
+              : `${remotes}/origin/${head.slice("refs/heads/".length)}`;
+          }),
           Effect.orElseSucceed(() => null),
         );
     }),
