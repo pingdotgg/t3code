@@ -81,6 +81,7 @@ import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
   composerAttachmentFileReferenceKey,
   isComposerAttachmentFileRetained,
+  resolveOwnedComposerAttachmentFileUri,
 } from "../lib/composerAttachmentFiles";
 import {
   registerComposerAttachmentUnusedHandler,
@@ -1708,11 +1709,13 @@ export async function digestLookalikeFiles(
       files.some((other) => other !== file && looksLikeSameAttachment(other, file)),
   );
   if (lookalikes.length === 0) return;
-  const { File } = await import("expo-file-system");
+  const { File, Paths } = await import("expo-file-system");
   await Promise.all(
     lookalikes.map(async (file) => {
       try {
-        fileDigests.set(file, await new File(file.fileUri).digest("SHA-256"));
+        const uri =
+          resolveOwnedComposerAttachmentFileUri(file.fileUri, Paths.document.uri) ?? file.fileUri;
+        fileDigests.set(file, await new File(uri).digest("SHA-256"));
       } catch (error) {
         console.warn("[composer-attachments] could not compare a file", error);
       }
