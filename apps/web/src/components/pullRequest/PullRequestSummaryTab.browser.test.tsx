@@ -167,6 +167,17 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
 });
 
+it("keeps an unsaved description when the panel unmounts and opens again", async () => {
+  setup();
+  {
+    await using screen = await render();
+    await userEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    await userEvent.fill(screen.getByRole("textbox"), "Unsaved description");
+  }
+  await using screen = await render();
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+});
+
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
   setup();
   let finishSave = (_result: unknown) => {};
