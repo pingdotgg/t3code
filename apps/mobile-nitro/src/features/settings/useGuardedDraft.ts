@@ -24,6 +24,13 @@ export function useGuardedDraft<T>(props: {
   );
   useLayoutEffect(() => void heldDrafts.delete(key), [key]);
   const leaving = useRef(false);
+  const removed = useRef(false);
+  useLayoutEffect(() => {
+    removed.current = false;
+    return () => {
+      removed.current = true;
+    };
+  }, []);
   const changed = props.changed(draft);
   const reopen = useRef(props.reopen);
   useLayoutEffect(() => {
@@ -54,6 +61,12 @@ export function useGuardedDraft<T>(props: {
   return {
     draft,
     setDraft,
+    /** Opens the form again on its draft, if it was closed while a save that failed was running. */
+    restore: () => {
+      if (!removed.current) return;
+      heldDrafts.set(key, draft);
+      reopen.current();
+    },
     /** Closes the form without asking, once it is saved: right away, or on the way back to it. */
     leave: () => {
       leaving.current = true;

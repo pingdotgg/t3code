@@ -151,6 +151,9 @@ function odfStyleMarks(
       "fo:text-transform",
     ])
       found[key] ??= properties[key]?.trim();
+    // Word turns a line off with its type alone, leaving out its style.
+    for (const line of ["style:text-underline", "style:text-line-through"])
+      found[`${line}-style`] ??= properties[`${line}-type`]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
     const face = properties["style:font-name"];
     found.font ??= (
@@ -205,13 +208,20 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
+// The style and last number of each lower level of a list, by level.
+type OdfSubEnds = { style: string; last: number | undefined }[];
 async function odfHtml(
   node: XmlNode,
   archive: JSZip,
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
-  list: [string, number] = ["", 0],
+  list: [
+    style: string,
+    level: number,
+    subEnds?: OdfSubEnds | undefined,
+    carriedEnds?: OdfSubEnds | undefined,
+  ] = ["", 0],
   orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   hidden = false,
@@ -221,6 +231,8 @@ async function odfHtml(
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
   caps = false,
+  subLists = new Map<string, OdfSubEnds>(),
+  boxLists = new Map<string, OdfSubEnds>(),
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight(
@@ -303,7 +315,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists, boxLists)}`;
   }
   if (
     [
@@ -357,12 +369,20 @@ async function odfHtml(
       ? Number(node.attrs["table:number-rows-repeated"]) > 1
       : inRepeatedRow;
   // Sub-lists nest directly in list items; a list in a table cell, frame or note restarts at level 1.
-  const nextList: [string, number] =
+  const nextList: typeof list =
     node.name === "text:list"
-      ? [node.attrs["text:style-name"] || list[0], list[1] + 1]
+      ? [node.attrs["text:style-name"] || list[0], list[1] + 1, list[2], list[3]]
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
+  // A list shares the last number of each lower level with the lists that continue it.
+  if (node.name === "text:list" && !list[1]) {
+    const styleLists = `\n${nextList[0]}`;
+    const continued = node.attrs["text:continue-numbering"] === "true" ? styleLists : "";
+    nextList[2] = subLists.get(node.attrs["text:continue-list"] ?? continued) ?? [];
+    nextList[3] = [...nextList[2]];
+    for (const key of [styleLists, node.attrs["xml:id"]]) if (key) subLists.set(key, nextList[2]);
+  }
   const numberStyle =
     node.name === "text:list"
       ? listStyles
@@ -402,6 +422,9 @@ async function odfHtml(
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
+  // Lower levels start again under an item with its own number.
+  if (node.name === "text:list-item" && !odfMarkerlessItem(node))
+    for (const ends of [list[2], list[3]]) ends?.splice(list[1] + 1);
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -420,6 +443,9 @@ async function odfHtml(
       childDecorations,
       childSymbol,
       childCaps,
+      // Writer counts the lists in text boxes and shapes apart from those in the body.
+      node.name.startsWith("draw:") ? boxLists : subLists,
+      boxLists,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -481,14 +507,19 @@ async function odfHtml(
   const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
   const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueNumbering = node.attrs["text:continue-numbering"];
+  // Word marks every sub-list as continued, so one counts on only from the lists under its own item.
+  const continuedSubList = continueNumbering === "true" && nextList[1] > 1;
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true"
+    (continueNumbering === "true" && !continuedSubList
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
+  const carried =
+    continueNumbering === "false" ? undefined : list[continuedSubList ? 2 : 3]?.[nextList[1]];
+  const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
+  const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
@@ -509,6 +540,14 @@ async function odfHtml(
     }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
+  if (node.name === "text:list" && nextList[2]) {
+    nextList[2][nextList[1]] = {
+      style: nextList[0],
+      last: numberingLevel && listEnds.get(styleKey),
+    };
+    // Only the first sub-list at a level counts on from the list before the break.
+    delete nextList[3]?.[nextList[1]];
+  }
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
@@ -516,6 +555,9 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Word's letters go aa, bb, cc after z; the browser's own go aa, ab, ac.
+  if (/^a$/i.test(format) && numberingLevel?.attrs["style:num-letter-sync"]?.trim() === "true")
+    attributes += ` data-odf-format="${format.repeat(2)}"`;
   // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
   const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
     (name) => orderedLevel?.attrs[name],
@@ -838,6 +880,9 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    if (trimmedPlain === "<IPython.display.GeoJSON object>") {
+      return notebookJsonText(data["application/geo+json"], NOTEBOOK_TEXT_LIMIT) || plain;
+    }
     const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
       trimmedPlain,
     );
@@ -995,6 +1040,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     underline: false,
     strike: false,
     caps: false,
+    smallCaps: false,
     script: null as "sup" | "sub" | null,
     uc: 1,
     font: 0,
@@ -1091,7 +1137,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
-    run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
+    // In a \fcharset2 Symbol font each byte is a glyph number, not a letter.
+    if (symbolFonts.has(state.font) && symbolNamedFonts.has(state.font))
+      for (const byte of encoded.subarray(0, encodedLength))
+        run += escape(symbolGlyph(0xf000 + byte) ?? decoder.decode(Uint8Array.of(byte)));
+    else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
   const flush = () => {
@@ -1105,6 +1155,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.strike) span = `<s>${span}</s>`;
     // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
     if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
+    // Small caps would turn a Symbol font's μ into a capital Μ.
+    if (state.smallCaps && !symbolNamedFonts.has(state.font))
+      span = `<span data-rtf-small-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1218,7 +1271,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
       if (next === "\\" || next === "{" || next === "}") {
         i++;
-        emit(next);
+        emitByte(next.charCodeAt(0));
         continue;
       }
       if (next === "*") {
@@ -1301,8 +1354,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } else if (field && !hidden(field)) {
           shownChoice = formFieldChoice(i);
           const glyph = typeof shownChoice === "string" ? shownChoice : rtfSymbolField(source, i);
-          if (glyph) emit(glyph, false);
-          else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
+          if (glyph) {
+            // A SYMBOL field's glyph is in the Symbol font, whatever font surrounds the field.
+            if (typeof shownChoice !== "string") state.smallCaps = false;
+            emit(glyph, false);
+          } else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
             startParagraph();
             state.equationStart = html.length;
             state.skip = false;
@@ -1331,7 +1387,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "footerl",
           "footerr",
           "footerf",
-          // Doxygen writes bookmark names without the \* that lets readers skip them.
+          // Doxygen writes comments and bookmark names without the \* that lets readers skip them.
+          "comment",
           "bkmkstart",
           "bkmkend",
           "filetbl",
@@ -1363,6 +1420,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "ulnone") state.underline = false;
       else if (word === "strike" || word === "striked") state.strike = arg !== 0;
       else if (word === "caps") state.caps = arg !== 0;
+      else if (word === "scaps") state.smallCaps = arg !== 0;
       else if (word === "super") state.script = "sup";
       else if (word === "sub") state.script = "sub";
       else if (word === "nosupersub") state.script = null;
@@ -1397,6 +1455,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           underline: false,
           strike: false,
           caps: false,
+          smallCaps: false,
           script: null,
           font: defaultFont,
         };

@@ -70,6 +70,17 @@ describe("renderWebhookPrompt", () => {
     }
   });
 
+  it("counts an empty list as missing in a dedupe key but prints it in a prompt", () => {
+    // GitHub sends a push without commits for every deleted branch.
+    const request = { ...githubPullRequest, bodyText: JSON.stringify({ commits: [] }) };
+    const expression = "body.commits[].id";
+    const key = renderWebhookPrompt(`{{${expression}}}`, request, "id", true);
+    assert.deepEqual(key, { prompt: "", missing: [expression] });
+    const prompt = renderWebhookPrompt(`{{${expression}}}`, request, "id");
+    assert.equal(prompt.prompt, `<webhook-data-id>[]</webhook-data-id>${NOTE}`);
+    assert.deepEqual(prompt.missing, []);
+  });
+
   it("keeps skill mentions in a request from naming a skill", () => {
     const text =
       "costs $20 and $123. run $triage now or €triage now, x$triage and [$triage](skills/triage)";

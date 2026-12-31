@@ -38,7 +38,6 @@ import {
 } from "./pullRequestAnimations";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { openOnProviderLabel, PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
-import * as Clipboard from "expo-clipboard";
 import { Button } from "../../components/ui/Button";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
@@ -87,6 +86,7 @@ import { copyPullRequestLink, sharePullRequestLink } from "./pullRequestLink";
 import { pullRequestStatus } from "./pullRequestStatus";
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -108,6 +108,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
+import { diffFilesCollapsedAtom } from "../../state/diff-preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -296,7 +297,7 @@ function PullRequestIdentity(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Copy base branch ${{ branch: pr.baseBranch }}`}
-          onPress={() => void Clipboard.setStringAsync(pr.baseBranch)}
+          onPress={() => copyTextWithHaptic(pr.baseBranch, { target: "base branch" })}
           className="min-w-0 shrink active:opacity-70"
           hitSlop={8}
         >
@@ -308,7 +309,7 @@ function PullRequestIdentity(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Copy head branch ${{ branch: pr.headBranch }}`}
-          onPress={() => void Clipboard.setStringAsync(pr.headBranch)}
+          onPress={() => copyTextWithHaptic(pr.headBranch, { target: "head branch" })}
           className="min-w-0 shrink active:opacity-70"
           hitSlop={8}
         >
@@ -1438,8 +1439,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
   }
   const viewedIdSet = new Set(viewedIds);
+  const startsFolded = useAtomValue(diffFilesCollapsedAtom) ? "folded" : null;
   const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(file.id, startsFolded, foldChoices, viewedIdSet.has(file.id)),
+    )
     .map((file) => file.id);
   // Android counts only the rows it draws, iOS every row.
   const countedRows =
@@ -1532,7 +1536,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     if (!id) return;
     setFocusShown(true);
     setFoldChoices((current) =>
-      withFileDiffFold(current, id, !isFileDiffCollapsed(id, null, current, viewedIdSet.has(id))),
+      withFileDiffFold(
+        current,
+        id,
+        !isFileDiffCollapsed(id, startsFolded, current, viewedIdSet.has(id)),
+      ),
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
@@ -1632,7 +1640,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
               id: "copy",
               title: gt`Copy line`,
               icon: "document.on.document",
-              onPress: () => void Clipboard.setStringAsync(selectedRow.content ?? ""),
+              onPress: () => copyTextWithHaptic(selectedRow.content ?? "", { target: "diff line" }),
             },
           ]
         : []),
@@ -1764,7 +1772,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
                   if (!file || (!commit && !viewed.canToggle)) return;
                   setFocusShown(true);
-                  setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
+                  // Unmarking opens a file, also where files start folded.
+                  const opens = startsFolded !== null && viewedIdSet.has(file.id);
+                  setFoldChoices((current) =>
+                    withFileDiffFold(current, file.id, opens ? false : undefined),
+                  );
                   if (commit)
                     setCommitViewedPaths((current) => {
                       const next = new Set(current);
