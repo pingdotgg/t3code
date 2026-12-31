@@ -53,6 +53,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  createDraftSaveReporter,
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
@@ -744,6 +745,14 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
+const reportDraftSave = createDraftSaveReporter(() => {
+  void Promise.all([getMessages(), import("../components/ui/Dialog")]).then(([m, Dialog]) =>
+    Dialog.alert(
+      m(msg("Draft not saved")),
+      m(msg("Storage may be full. Copy your text before you close T3 Code.")),
+    ),
+  );
+});
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
@@ -1104,8 +1113,10 @@ export async function flushComposerDrafts(): Promise<void> {
             appAtomRegistry.get(stickyComposerModelSelectionAtom),
           ),
         );
+        reportDraftSave(true);
       } catch (error) {
         persistRetryNeeded = true;
+        reportDraftSave(false);
         throw error;
       }
     }
@@ -1337,10 +1348,12 @@ export function schedulePersistComposerState(): void {
           appAtomRegistry.get(stickyComposerModelSelectionAtom),
         );
         persistRetryNeeded = false;
+        reportDraftSave(true);
       } catch (error) {
         // Failed debounces leave no timer; final flush must retry after reading persisted ownership.
         persistRetryNeeded = true;
         console.warn("[composer-drafts] failed to persist drafts", error);
+        reportDraftSave(false);
       }
     });
   }, PERSIST_DEBOUNCE_MS);

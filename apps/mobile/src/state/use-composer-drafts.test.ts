@@ -160,6 +160,8 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
+const showDialog = vi.hoisted(() => vi.fn());
+vi.mock("../components/ui/Dialog", () => ({ alert: showDialog }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
@@ -1863,6 +1865,22 @@ describe("mobile composer drafts", () => {
     expect(JSON.parse(composerDraftFileMocks.getDocument())).toMatchObject({
       drafts: { [draftKey]: { text: "typed right before the restart" } },
     });
+  });
+
+  // regression: #69749 text typed while storage was full was lost without a word
+  it("warns once while drafts cannot be saved", async () => {
+    composerDraftFileMocks.setWriteError(new Error("disk full"));
+    try {
+      setComposerDraftText("environment-1:thread-1", "typed while full");
+      await expect(flushComposerDrafts()).rejects.toThrow();
+      await expect(flushComposerDrafts()).rejects.toThrow();
+      await vi.waitFor(() => expect(showDialog).toHaveBeenCalledOnce());
+    } finally {
+      composerDraftFileMocks.setWriteError(null);
+    }
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("typed while full");
+    expect(showDialog).toHaveBeenCalledOnce();
   });
 
   it("restores the pre-merge snapshot when the draft is untouched since the merge", () => {

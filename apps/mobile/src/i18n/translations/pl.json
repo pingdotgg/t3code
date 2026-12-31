@@ -101,6 +101,8 @@
   "ccebb91c05069165": "Nie udało się zaimportować udostępnionej treści.",
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty lub nie udało się go odczytać."],
   "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
+  "eab743bce3abce63": "Nie zapisano szkicu",
+  "51fb5f1190876502": "Pamięć może być pełna. Skopiuj tekst, zanim zamkniesz T3 Code.",
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
   "f5367df81d216e89": "Żądanie nie powiodło się. Spróbuj ponownie.",

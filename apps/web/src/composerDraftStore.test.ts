@@ -903,6 +903,51 @@ describe("composerDraftStore context persistence", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe("saved");
       expect(notify).toHaveBeenCalled();
+
+      vi.mocked(sharedStorage.setItem).mockRestore();
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(readSavedDrafts(sharedStorage)[scopedThreadKey(threadRef)]?.prompt).toBe(
+        "saved, then edited",
+      );
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("saves the text beside a picture that does not fit", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const { toastManager } = await import("./components/ui/toast");
+      const notify = vi.spyOn(toastManager, "add");
+      const store = (await import("./composerDraftStore")).useComposerDraftStore;
+      const image = makeImage({ id: "img-large", previewUrl: "blob:img-large" });
+      const dataUrl = "data:image/png;base64,AA==";
+      const save = sharedStorage.setItem;
+      vi.spyOn(sharedStorage, "setItem").mockImplementation((name, value) => {
+        if (value === dataUrl) throw new DOMException("Storage is full", "QuotaExceededError");
+        save(name, value);
+      });
+      const { id, name, mimeType, sizeBytes } = image;
+      store.getState().setPrompt(threadRef, "text beside it");
+      store.getState().addImage(threadRef, image);
+      await store
+        .getState()
+        .syncPersistedAttachments(threadRef, [{ id, name, mimeType, sizeBytes, dataUrl }]);
+      await vi.advanceTimersByTimeAsync(300);
+
+      const key = scopedThreadKey(threadRef);
+      expect(readSavedDrafts(sharedStorage)[key]).toMatchObject({
+        prompt: expect.stringContaining("text beside it"),
+        attachments: [],
+      });
+      expect(store.getState().draftsByThreadKey[key]?.nonPersistedImageIds).toEqual([id]);
+      expect(notify).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
