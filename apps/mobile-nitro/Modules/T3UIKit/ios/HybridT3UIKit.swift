@@ -229,14 +229,18 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         if canShare != nil { throw RuntimeError("No presenter for file sharing") }
         return false
       }
-      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      return try await withCheckedThrowingContinuation { continuation in
         let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         share.popoverPresentationController?.sourceView = presenter.view
         share.popoverPresentationController?.sourceRect = CGRect(
           x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
         share.popoverPresentationController?.permittedArrowDirections = []
-        share.completionWithItemsHandler = { _, completed, _, _ in
-          continuation.resume(returning: completed)
+        share.completionWithItemsHandler = { _, completed, _, error in
+          if let error, canShare != nil {
+            continuation.resume(throwing: error)
+          } else {
+            continuation.resume(returning: completed)
+          }
         }
         presenter.present(share, animated: true)
       }
