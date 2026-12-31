@@ -209,15 +209,37 @@ const decodeCitationComments = Schema.decodeUnknownOption(
   ),
 );
 
+export type ExpandedAssistantCitationRange = {
+  readonly start: number;
+  readonly end: number;
+  readonly comments: ReadonlyArray<string>;
+};
+
+/** The source range and user-authored comments for each provider citation block. */
+export function expandedAssistantCitationRanges(
+  prompt: string,
+): ReadonlyArray<ExpandedAssistantCitationRange> {
+  return [...prompt.matchAll(EXPANDED_CITATIONS)].flatMap((match) => {
+    const comments = Option.match(decodeCitationComments(match[1]!), {
+      onNone: () => null,
+      onSome: (citations) => citations.map(({ citation }) => citation.comment ?? ""),
+    });
+    return comments === null
+      ? []
+      : [{ start: match.index, end: match.index + match[0].length, comments }];
+  });
+}
+
 /** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
 export function userTextOfExpandedCitations(prompt: string): string {
-  return prompt.replace(EXPANDED_CITATIONS, (source: string, data: string) =>
-    Option.match(decodeCitationComments(data), {
-      onNone: () => source,
-      onSome: (citations) =>
-        citations.map(({ citation }) => `\n\n${citation.comment ?? ""}`).join(""),
-    }),
-  );
+  let cursor = 0;
+  let text = "";
+  for (const range of expandedAssistantCitationRanges(prompt)) {
+    text += prompt.slice(cursor, range.start);
+    text += range.comments.map((comment) => `\n\n${comment}`).join("");
+    cursor = range.end;
+  }
+  return text + prompt.slice(cursor);
 }
 
 export type AssistantTextSelector = {

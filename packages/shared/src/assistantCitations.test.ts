@@ -4,6 +4,7 @@ import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchem
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
+  expandedAssistantCitationRanges,
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -136,6 +137,15 @@ describe("assistant citation references", () => {
     expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
     expect(expanded).not.toContain("<other>");
     expect(expanded).not.toContain("t3-citation://");
+  });
+
+  it("returns expanded citation ranges with only user-authored comments", () => {
+    const marker = serializeAssistantCitation({ ...citation, comment: "$review this" });
+    const expanded = expandAssistantCitationsForProvider(`Before ${marker}`);
+    const [range] = expandedAssistantCitationRanges(expanded);
+    expect(range).toBeDefined();
+    expect(expanded.slice(range!.start, range!.end)).toContain("<assistant_citations>");
+    expect(range?.comments).toStrictEqual(["$review this"]);
   });
 
   it("replaces each marker once, including adjacent and repeated citations", () => {

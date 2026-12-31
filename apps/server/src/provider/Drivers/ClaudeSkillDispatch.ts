@@ -1,5 +1,8 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import {
+  expandedAssistantCitationRanges,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -9,7 +12,7 @@ import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return matchSkillMentions(text).length > 0;
+  return matchSkillMentions(userTextOfExpandedCitations(text)).length > 0;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -26,10 +29,7 @@ export function steerInvokesClaudeSkill(
   text: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
 ): boolean {
-  return (
-    planClaudeSkillDispatch(text, skills) !== undefined &&
-    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
-  );
+  return planClaudeSkillDispatch(text, skills) !== undefined;
 }
 
 export function planClaudeSkillDispatch(
@@ -38,7 +38,8 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = matchSkillMentions(prompt.slice(mentionsFrom)).flatMap(
+  const userPrompt = userTextOfExpandedCitations(prompt);
+  const mentions = matchSkillMentions(userPrompt.slice(mentionsFrom)).flatMap(
     ({ name, start, end }) => {
       const skill = skills.get(name);
       return skill ? [{ name, skill, start: start + mentionsFrom, end: end + mentionsFrom }] : [];
@@ -55,21 +56,30 @@ export function planClaudeSkillDispatch(
   let promptWithInlineSlashes = "";
   let cursor = 0;
   for (const mention of mentions) {
-    promptWithInlineSlashes += `${prompt.slice(cursor, mention.start)}/${mention.name}`;
+    promptWithInlineSlashes += `${userPrompt.slice(cursor, mention.start)}/${mention.name}`;
     if (mention.skill.userInvocationOnly === true && !annotated.has(mention.name)) {
       promptWithInlineSlashes += ` [The user invoked this skill. Follow the instructions at: ${mention.skill.path}]`;
       annotated.add(mention.name);
     }
     cursor = mention.end;
   }
-  promptWithInlineSlashes = `${promptWithInlineSlashes}${prompt.slice(cursor)}`.trimEnd();
+  promptWithInlineSlashes = `${promptWithInlineSlashes}${userPrompt.slice(cursor)}`.trimEnd();
 
-  const trailing = prompt.slice(last.end);
+  const trailing = userPrompt.slice(last.end);
   // Claude splits slash command names on whitespace, so separate immediate punctuation from `/name`.
   const commandSeparator = trailing.length > 0 && !/^\s/.test(trailing) ? " " : "";
   return {
-    leadingText:
-      prompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : undefined,
+    leadingText: (() => {
+      const citationRange = expandedAssistantCitationRanges(prompt).at(-1);
+      const citationBlock =
+        citationRange === undefined
+          ? undefined
+          : prompt.slice(citationRange.start, citationRange.end);
+      const leading =
+        userPrompt.slice(0, last.start).trim().length > 0 ? promptWithInlineSlashes : "";
+      if (citationBlock === undefined) return leading === "" ? undefined : leading;
+      return `${leading}${citationBlock}`.trim() || undefined;
+    })(),
     commandText: `/${last.name}${commandSeparator}${trailing}`.trimEnd(),
   };
 }

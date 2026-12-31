@@ -7,6 +7,10 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
@@ -1185,6 +1189,37 @@ describe("CopilotAdapter", () => {
           yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
+        }),
+      ),
+    );
+
+    it.effect("does not load a skill named only in an expanded assistant citation", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sent: Array<CopilotMessageOptions> = [];
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => {
+              sent.push(message);
+              session.reply(message, "ok");
+            },
+          });
+          yield* thread.turn("hello");
+          copilot.session.skills = { review: "REVIEW INSTRUCTIONS" };
+          const citation = serializeAssistantCitation({
+            version: 1,
+            environmentId: "environment" as never,
+            threadId: "thread" as never,
+            messageId: "message" as never,
+            text: "You can run $review to check this.",
+            start: 0,
+            end: 34,
+            prefix: "",
+            suffix: "",
+          });
+          const text = expandAssistantCitationsForProvider(`${citation} What does this mean?`);
+          yield* thread.turn(text);
+          assert.notInclude(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
+          assert.include(sent[1]?.prompt, "<assistant_citations>");
         }),
       ),
     );

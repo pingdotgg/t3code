@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
@@ -8,6 +12,23 @@ const skillMap = (names: Iterable<string>) =>
   new Map<string, ClaudeSkillTarget>([...names].map((name) => [name, { path: skillPath(name) }]));
 
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
+
+const citation = {
+  version: 1 as const,
+  environmentId: "environment" as never,
+  threadId: "thread" as never,
+  messageId: "message" as never,
+  text: "You can run $review to check this.",
+  start: 0,
+  end: 34,
+  prefix: "",
+  suffix: "",
+};
+
+const expandedCitation = (comment?: string) =>
+  expandAssistantCitationsForProvider(
+    serializeAssistantCitation(comment === undefined ? citation : { ...citation, comment }),
+  );
 
 describe("planClaudeSkillDispatch", () => {
   // regression: #9128 skills picked from the composer did not run
@@ -70,5 +91,27 @@ describe("planClaudeSkillDispatch", () => {
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
     });
+  });
+
+  it("does not dispatch a skill named only inside an expanded assistant citation", () => {
+    expect(planClaudeSkillDispatch(`What does this mean?\n\n${expandedCitation()}`, SKILLS)).toBe(
+      undefined,
+    );
+  });
+
+  it("keeps citation JSON intact when dispatching a user skill before a citation", () => {
+    const prompt = `$review the quote\n\n${expandedCitation()}`;
+    const result = planClaudeSkillDispatch(prompt, SKILLS);
+    expect(result?.commandText).toBe("/review the quote\n\n[assistant-quote-1]");
+    expect(result?.leadingText).toContain("<assistant_citations>");
+    expect(result?.leadingText).toContain("You can run $review to check this.");
+    expect(result?.leadingText).not.toContain("/review to check this");
+  });
+
+  it("dispatches a skill in a citation comment without passing the JSON as arguments", () => {
+    const result = planClaudeSkillDispatch(expandedCitation("$review check this"), SKILLS);
+    expect(result?.commandText).toBe("/review check this");
+    expect(result?.leadingText).toContain("<assistant_citations>");
+    expect(result?.leadingText).toContain("You can run $review to check this.");
   });
 });
