@@ -210,3 +210,25 @@ export function reconcileAttachmentContextReferences(input: {
     annotationsToRestore,
   };
 }
+
+// Undo puts back an image that went with its deleted chip. If the composer filled up since, the
+// newest images give way so the restored one has a slot and its chip resolves again.
+export function imageIdsToEvictForRestore(input: {
+  images: ReadonlyArray<ComposerImageAttachment>;
+  removedImageIds: ReadonlyArray<string>;
+  fileCount: number;
+  restoreCount: number;
+  limit: number;
+}): string[] {
+  const removed = new Set(input.removedImageIds);
+  const remaining = input.images.filter((image) => !removed.has(image.id));
+  let overflow = input.fileCount + remaining.length + input.restoreCount - input.limit;
+  const evicted: string[] = [];
+  for (let index = remaining.length - 1; index >= 0 && overflow > 0; index -= 1) {
+    const candidate = remaining[index];
+    if (!candidate) break;
+    evicted.push(candidate.id);
+    overflow -= 1;
+  }
+  return evicted;
+}

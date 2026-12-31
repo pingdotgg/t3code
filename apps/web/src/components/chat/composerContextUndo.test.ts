@@ -8,6 +8,7 @@ import {
   previewAnnotationContextId,
 } from "../../lib/composerContextRecords";
 import {
+  imageIdsToEvictForRestore,
   reconcileAttachmentContextReferences,
   seedChippedImageContextIds,
   type RetainedAttachmentContextPayloads,
@@ -168,5 +169,46 @@ describe("reconcileAttachmentContextReferences", () => {
     });
     expect(kept.imageIdsToRemove).toEqual([]);
     expect(retained.images.size).toBe(0);
+  });
+});
+
+describe("imageIdsToEvictForRestore", () => {
+  const limit = 3;
+  const pasted = (id: string) => ({ ...pastedImage, id }) satisfies ComposerImageAttachment;
+
+  it("frees one slot from the newest images when undo restores an image at the limit", () => {
+    expect(
+      imageIdsToEvictForRestore({
+        images: [pasted("a"), pasted("b"), pasted("c")],
+        removedImageIds: [],
+        fileCount: 0,
+        restoreCount: 1,
+        limit,
+      }),
+    ).toEqual(["c"]);
+  });
+
+  it("frees nothing when the composer has room", () => {
+    expect(
+      imageIdsToEvictForRestore({
+        images: [pasted("a"), pasted("b")],
+        removedImageIds: [],
+        fileCount: 0,
+        restoreCount: 1,
+        limit,
+      }),
+    ).toEqual([]);
+  });
+
+  it("counts files against the limit and ignores images that are already leaving", () => {
+    expect(
+      imageIdsToEvictForRestore({
+        images: [pasted("a"), pasted("b"), pasted("c")],
+        removedImageIds: ["c"],
+        fileCount: 1,
+        restoreCount: 1,
+        limit,
+      }),
+    ).toEqual(["b"]);
   });
 });

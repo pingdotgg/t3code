@@ -173,6 +173,7 @@ import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
+  imageIdsToEvictForRestore,
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
   seedChippedImageContextIds,
@@ -2254,6 +2255,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       removeComposerImageFromDraft(imageId);
     }
     if (attachmentChanges.imagesToRestore.length > 0) {
+      // An undo that brings an image back past the attachment limit drops the newest images
+      // first, so the restored one has a slot and its chip does not come back unresolved.
+      for (const imageId of imageIdsToEvictForRestore({
+        images: composerImages,
+        removedImageIds: attachmentChanges.imageIdsToRemove,
+        fileCount: Math.max(0, composerFiles.length - attachmentChanges.filesToRemove.length),
+        restoreCount: attachmentChanges.imagesToRestore.length,
+        limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      })) {
+        removeComposerImageFromDraft(imageId);
+      }
       // Removal revokes the retained image's blob preview URL, so a restore mints a new one.
       // A restored image keeps its identity even when an identical image sits in the draft.
       addComposerDraftImages(
