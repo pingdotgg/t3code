@@ -3114,7 +3114,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   it.effect.each(["Next question.", "/compact"])(
-    "retires a Codex that never starts a stopped compaction when %s waits for it",
+    "fails only the start that waits when Codex never starts a stopped compaction (%s)",
     (text) =>
       Effect.gen(function* () {
         const asked = yield* Deferred.make<void>();
@@ -3138,19 +3138,26 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           Effect.forkChild({ startImmediately: true }),
         );
         yield* TestClock.adjust("5 minutes");
-        yield* controller.emitTurnStarted({ threadId: nativeThreadId(), turnId: "too-late" });
         assert.isEmpty(
           controller
             .requests()
             .slice(sent)
             .filter(({ method }) => method === "turn/start" || method === "thread/compact/start"),
         );
-        assert.isEmpty(harness.eventsOf("provider_turn.updated"));
         assert.isTrue(Exit.isFailure(yield* Fiber.join(next)));
-        const refused = yield* Effect.exit(
-          harness.ensureThread({ threadId: ThreadId.make("thread-after-retire") }),
+        const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-healthy") });
+        assert.equal((yield* other.turn("Still there?")).terminal.status, "completed");
+        // A start after the limit is still the stopped compaction, and the thread works again.
+        const late = { threadId: nativeThreadId(), turnId: "late-compact-turn" };
+        yield* controller.emitTurnStarted(late);
+        yield* controller.completeTurn({ ...late, status: "interrupted" });
+        assert.equal((yield* thread.turn("And now?")).terminal.status, "completed");
+        assert.notInclude(
+          harness
+            .eventsOf("provider_turn.updated")
+            .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+          late.turnId,
         );
-        assert.isTrue(Exit.isFailure(refused));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
