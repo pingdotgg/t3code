@@ -2107,7 +2107,7 @@ describe("buildThreadFeed", () => {
       { runId, expanded: true, agents: { active: 1 } },
       { runId: earlier!.runId, expanded: true },
     ]);
-    expect(activityIds(opened)).toEqual(["loaded", "live", "review"]);
+    expect(activityIds(opened)).toEqual(["loaded", "live"]);
     expect(activityIds(withLiveFold([closedLiveWorkGroupId(runId)]))).toEqual(["loaded"]);
     const present = (
       tail: ReadonlyArray<OrchestrationV2TurnItem>,

@@ -2736,7 +2736,6 @@ export function deriveThreadFeedPresentation(
   if (display.hasSubagents) {
     const foldIds = new Set<RunId>();
     for (const fold of foldsByAnchorId.values()) foldIds.add(fold.runId);
-    if (liveFold) foldIds.add(liveFold.runId);
     const byFold = new Map<RunId, ThreadFeedActivity[]>();
     for (const [runId, group] of groupsByRunId) {
       let fold: ThreadFeedRunFold | undefined;
@@ -2755,10 +2754,8 @@ export function deriveThreadFeedPresentation(
         runId,
         mobileAgentRows(
           agents,
-          !zen &&
-            (runId === liveFold?.runId
-              ? liveFoldOpen
-              : !foldIds.has(runId) || expandedRunIds.has(runId)),
+          // The working row counts its agents instead of listing them.
+          !zen && runId !== liveFold?.runId && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
           `agents:${runId}`,
           expandedWorkGroupIds,
