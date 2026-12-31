@@ -28,10 +28,13 @@ export const IDLE_UPDATE_STATE: DesktopUpdateState = {
 const quiet = () => () => {};
 
 /**
- * The members every desktop window reads as the app starts: its local backend, updater and
- * window shell, none of which report anything until a story drives them.
+ * The members every desktop window reads as the app starts: its local backend, updater,
+ * notifications and window shell, none of which report anything until a story drives them.
  */
 export const DESKTOP_WINDOW = {
+  // Its notifications read the platform and set the dock or taskbar badge.
+  getClientPlatform: () => "linux",
+  setNotificationBadge: () => Promise.resolve(),
   getLocalEnvironmentEnabled: () => true,
   getLocalEnvironmentBootstraps: () => [],
   onSnapShotEvent: quiet,

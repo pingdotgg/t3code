@@ -1323,6 +1323,7 @@ export function AppView(
             excludedEnvironmentIds: model.excludedEnvironmentIds,
             inAppNotifications: model.inAppNotifications,
             notificationMode: model.notificationMode,
+            settingsLoaded: model.settingsLoaded,
             notificationsOnlyWhenNeeded: model.notificationsOnlyWhenNeeded,
           },
           // apps/web: a notification for a thread in its own window raises that window.

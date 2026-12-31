@@ -1,3 +1,4 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopBridge,
@@ -179,7 +180,8 @@ it.effect(
         ["one", "two"],
       );
 
-      // Ones shown before this page loaded count on the badge, and close with their thread.
+      // Ones shown before this page loaded count on the badge once matched to a listed thread,
+      // and close with their thread.
       emit({
         type: "restore",
         notifications: [
@@ -192,7 +194,20 @@ it.effect(
           },
         ],
       });
+      yield* notifications.reconcileNative(
+        [EnvironmentId.make("env-1")],
+        new Map([
+          [
+            threadKey({
+              environmentId: EnvironmentId.make("env-1"),
+              threadId: ThreadId.make("two"),
+            }),
+            -Infinity,
+          ],
+        ]),
+      );
       assert.strictEqual(badges.at(-1), 1);
+      assert.notInclude(closed, "native-old");
       yield* notifications.closeThread(other, { _tag: "opened" });
       assert.include(closed, "native-old");
     }),

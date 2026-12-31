@@ -60,6 +60,8 @@ export interface AppSettings {
   readonly inAppNotifications: boolean;
   /** The `notificationMode` client setting: sounds and browser notifications. */
   readonly notificationMode: ClientSettings["notificationMode"];
+  /** The saved client settings loaded; until then these are defaults. */
+  readonly settingsLoaded: boolean;
   /** The `notificationsOnlyWhenNeeded` client setting: finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded: boolean;
   /** The `screenReaderWindowTitle` client setting: the title leads with the thread's status. */
@@ -80,6 +82,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   projectSortOrder: DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder,
   inAppNotifications: false,
   notificationMode: "off",
+  settingsLoaded: false,
   notificationsOnlyWhenNeeded: false,
   screenReaderWindowTitle: false,
   folderSidebar: false,
@@ -104,6 +107,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     projectSortOrder: settings.sidebarProjectSortOrder,
     inAppNotifications: settings.inAppNotificationsEnabled,
     notificationMode: settings.notificationMode,
+    settingsLoaded: true,
     notificationsOnlyWhenNeeded: settings.notificationsOnlyWhenNeeded,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
