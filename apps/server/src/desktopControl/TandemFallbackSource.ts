@@ -78,13 +78,17 @@ const decode = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       actions: Schema.Array(TandemAction),
-      slip: Schema.optionalKey(TandemIntentSlip),
+      slip: Schema.optionalKey(Schema.NullOr(TandemIntentSlip)),
     }),
   ),
 );
 
 /** What the model wrote, which may have words around the object. */
-export const decodeAnswer = (text: string) => decode(extractJsonObject(text));
+export const decodeAnswer = (text: string) =>
+  decode(extractJsonObject(text)).pipe(
+    // Some answers say "slip": null for none.
+    Effect.map(({ actions, slip }) => ({ actions, ...(slip == null ? {} : { slip }) })),
+  );
 
 /** No signed-in provider offers a fast model that keeps speech unsaved, or none has loaded yet. */
 export class NoFallbackModelError extends Schema.TaggedError<NoFallbackModelError>()(

@@ -160,6 +160,18 @@ it.effect("starts a new chat when one that worked stops", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("reads an answer that says it has no slip", () =>
+  Effect.gen(function* () {
+    const { source, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    const answer = '{"actions":[{"kind":"start","goal":"Open Mail"}],"slip":null}';
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, answer);
+    assert.deepStrictEqual(yield* Queue.take(decisions), {
+      actions: [{ kind: "start", goal: "Open Mail" }],
+    });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("records what became of each question, and never what a provider said", () => {
   const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
   return Effect.gen(function* () {

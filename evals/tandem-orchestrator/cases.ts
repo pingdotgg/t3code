@@ -110,6 +110,14 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) => !has(answer, "ignore") && (has(answer, "start") || fullSlip(answer)),
   },
   {
+    id: "waits-with-ignore-while-a-sentence-goes-on",
+    experience:
+      "The start of a request read like talk to someone else, and once ignored it stayed ignored to its end.",
+    settled: "",
+    tentative: "Message Sam and Kim that the invoice is ready but",
+    pass: (answer) => !has(answer, "ignore"),
+  },
+  {
     id: "reports-a-problem-with-itself",
     experience:
       "Guards reporting by voice: words about Tandem's own faults are a request, not thinking aloud.",
