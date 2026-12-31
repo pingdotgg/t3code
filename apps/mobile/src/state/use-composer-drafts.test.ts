@@ -201,6 +201,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
+  clearComposerDraft,
   clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
@@ -1560,6 +1561,167 @@ describe("mobile composer drafts", () => {
       instanceId: "codex",
       model: "gpt-5.6-sol",
     });
+  });
+
+  it("reconciles pre-load edits, attachments, and clears without dropping or resurrecting saved attachments", async () => {
+    const savedImage: DraftComposerAttachment = {
+      id: "saved-image",
+      previewUri: "file:///documents/t3-composer-attachments/saved.png",
+      type: "image",
+      name: "saved.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+      fileUri: "file:///documents/t3-composer-attachments/saved.png",
+    };
+    const newImage: DraftComposerAttachment = {
+      id: "new-image",
+      previewUri: "file:///documents/t3-composer-attachments/new.png",
+      type: "image",
+      name: "new.png",
+      mimeType: "image/png",
+      sizeBytes: 18,
+      fileUri: "file:///documents/t3-composer-attachments/new.png",
+    };
+    const savedPdf: DraftComposerAttachment = {
+      id: "saved-pdf",
+      type: "file",
+      name: "spec.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 42,
+      fileUri: "file:///documents/t3-composer-attachments/spec.pdf",
+    };
+    const newPdf: DraftComposerAttachment = {
+      id: "new-pdf",
+      type: "file",
+      name: "notes.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 64,
+      fileUri: "file:///documents/t3-composer-attachments/notes.pdf",
+    };
+    const savedModel: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.6-sol",
+    };
+
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        "environment-1:text-image": {
+          text: "saved text",
+          attachments: [savedImage],
+          modelSelection: savedModel,
+        },
+        "environment-1:text-file": {
+          text: "Review [spec.pdf](t3-context://v1/file/saved-pdf) ",
+          attachments: [savedPdf],
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: ComposerContextId.make("saved-pdf"),
+                kind: "file",
+                label: "spec.pdf",
+                attachmentId: "saved-pdf",
+                name: "spec.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 42,
+              },
+            ],
+          },
+        },
+        "environment-1:attach-only": {
+          text: "saved text",
+          attachments: [savedImage],
+        },
+        "environment-1:attach-ref": {
+          text: "saved text",
+          attachments: [savedImage],
+        },
+        "environment-1:sent-content": {
+          text: "saved text",
+          attachments: [savedImage],
+          runtimeMode: "full-access",
+        },
+        "environment-1:sent-then-edited": {
+          text: "saved text",
+          attachments: [savedImage],
+        },
+        "environment-1:cleared-all": {
+          text: "saved text",
+          attachments: [savedImage],
+          runtimeMode: "full-access",
+        },
+      },
+    });
+    composerDraftFileMocks.blockRead();
+    composerDraftFileMocks.resetWrites();
+
+    ensureComposerDraftsLoaded();
+    await Promise.resolve();
+
+    // Typing before load preserves unseen saved attachments and settings.
+    setComposerDraftText("environment-1:text-image", "x");
+    setComposerDraftText("environment-1:text-file", "x");
+    // Attaching before load preserves saved text (both with and without inline chip insertion).
+    appendComposerDraftAttachments("environment-1:attach-only", [newImage]);
+    appendComposerDraftAttachments("environment-1:attach-ref", [newPdf], { appendReference: true });
+    // Sending / clearing before load must not resurrect saved text or attachments.
+    setComposerDraftText("environment-1:sent-content", "quick");
+    clearComposerDraftContent("environment-1:sent-content", { deferAttachmentCleanup: true });
+    clearComposerDraftContent("environment-1:sent-then-edited", { deferAttachmentCleanup: true });
+    setComposerDraftText("environment-1:sent-then-edited", "follow-up");
+    appendComposerDraftAttachments("environment-1:sent-then-edited", [newImage]);
+    clearComposerDraft("environment-1:cleared-all", { deferAttachmentCleanup: true });
+
+    composerDraftFileMocks.releaseRead();
+    await flushComposerDrafts();
+
+    expect(getComposerDraftSnapshot("environment-1:text-image")).toEqual({
+      text: "x",
+      attachments: [savedImage],
+      modelSelection: savedModel,
+    });
+    expect(getComposerDraftSnapshot("environment-1:text-file")).toMatchObject({
+      text: "x [spec.pdf](t3-context://v1/file/saved-pdf) ",
+      attachments: [savedPdf],
+      context: {
+        version: 1,
+        records: [expect.objectContaining({ kind: "file", attachmentId: "saved-pdf" })],
+      },
+    });
+    expect(getComposerDraftSnapshot("environment-1:attach-only")).toEqual({
+      text: "saved text",
+      attachments: [newImage, savedImage],
+    });
+    expect(getComposerDraftSnapshot("environment-1:attach-ref")).toMatchObject({
+      text: "saved text\n\n[notes.pdf](t3-context://v1/file/new-pdf) ",
+      attachments: [newPdf, savedImage],
+      context: {
+        version: 1,
+        records: [expect.objectContaining({ kind: "file", attachmentId: "new-pdf" })],
+      },
+    });
+    expect(getComposerDraftSnapshot("environment-1:sent-content")).toEqual({
+      text: "",
+      attachments: [],
+      runtimeMode: "full-access",
+    });
+    expect(getComposerDraftSnapshot("environment-1:sent-then-edited")).toEqual({
+      text: "follow-up",
+      attachments: [newImage],
+    });
+    expect(appAtomRegistry.get(composerDraftsAtom)["environment-1:cleared-all"]).toBeUndefined();
+
+    const written = JSON.parse(composerDraftFileMocks.getDocument());
+    expect(written.drafts["environment-1:text-image"].attachments).toEqual([savedImage]);
+    expect(written.drafts["environment-1:attach-only"].text).toBe("saved text");
+    expect(written.drafts["environment-1:sent-content"]).toEqual({
+      text: "",
+      attachments: [],
+      runtimeMode: "full-access",
+    });
+    expect(written.drafts["environment-1:cleared-all"]).toBeUndefined();
   });
 
   it.each(["read", "decode"] as const)(

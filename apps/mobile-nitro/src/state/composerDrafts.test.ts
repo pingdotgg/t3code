@@ -137,6 +137,7 @@ const {
   clearComposerDraft,
   composerDraftContext,
   flushComposerDrafts,
+  forgetNewChatTarget,
   keepUnsentMessage,
   readComposerDraft,
   setComposerDraftFiles,
@@ -157,6 +158,17 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     savedNewChat("", "new-file").newChatPicks.attachments[0]!,
   ]);
   clearComposerDraft("env:clear");
+  const preLoadTarget = {
+    threadId: ThreadId.make("forgotten"),
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  setNewChatTarget(preLoadTarget, { attachments: [] });
+  forgetNewChatTarget("env:forgotten");
   const raceDocument = JSON.parse(savedDocument);
   raceDocument.drafts["env:text"] = {
     text: "saved text",
@@ -173,7 +185,14 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
       attachments: [savedNewChat("", "old-file").newChatPicks.attachments[0]],
     },
   };
-  raceDocument.drafts["env:clear"] = { text: "saved text" };
+  raceDocument.drafts["env:clear"] = {
+    text: "saved text",
+    context: { version: 1, records: [threadContextRecord(ref, "Saved")] },
+  };
+  raceDocument.drafts["env:forgotten"] = {
+    ...savedNewChat("saved new chat", "forgotten-old"),
+    newChat: preLoadTarget,
+  };
   resolveRead(JSON.stringify(raceDocument));
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("env:text")).toMatchObject({
@@ -184,7 +203,8 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     text: "saved text",
     files: { attachments: [{ id: "new-file" }, { id: "old-file" }] },
   });
-  expect(readComposerDraft("env:clear").text).toBe("");
+  expect(readComposerDraft("env:clear")).toEqual({ text: "", records: [] });
+  expect(readComposerDraft("env:forgotten")).toEqual({ text: "saved new chat", records: [] });
   // One copy for the readable drafts and one for the draft this build cannot read.
   await new Promise<void>((resolve) => {
     const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();

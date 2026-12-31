@@ -54,9 +54,12 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  createDraftHydrationTracker,
   createDraftSaveReporter,
+  type DraftHydrationFieldChange,
   mergeSavedDraftAttachments,
   readSavedDrafts,
+  reconcileHydratedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
@@ -453,10 +456,16 @@ export function setComposerDraftContext(
   draftKey: string,
   context: OrchestrationMessageContext | undefined,
 ): void {
-  updateComposerDrafts((current) => ({
-    ...current,
-    [draftKey]: { ...normalizeDraft(current[draftKey]), context },
-  }));
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
+    if (existing.context !== context) {
+      recordPreLoadDraftEdits(draftKey, ["context"]);
+    }
+    return {
+      ...current,
+      [draftKey]: { ...existing, context },
+    };
+  });
 }
 
 export function insertComposerDraftContext(
@@ -488,6 +497,11 @@ export function insertComposerDraftContext(
     );
     if (!nextDraft) return current;
     inserted = true;
+    recordPreLoadDraftEdits(draftKey, [
+      ["text", "merge"],
+      ["context", "merge"],
+      ...(attachments.length > 0 ? ([["attachments", "merge"]] as const) : []),
+    ]);
     removed = draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment));
     return { ...current, [draftKey]: nextDraft };
   });
@@ -745,6 +759,8 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
+type ComposerDraftField = keyof ComposerDraft;
+const preLoadDraftEdits = createDraftHydrationTracker<ComposerDraftField>();
 const persistenceQueue = new SerializedAsyncQueue();
 const reportDraftSave = createDraftSaveReporter(() => {
   void Promise.all([getMessages(), import("../components/ui/Dialog")]).then(([m, Dialog]) =>
@@ -755,10 +771,39 @@ const reportDraftSave = createDraftSaveReporter(() => {
   );
 });
 
+function recordPreLoadDraftEdits(
+  draftKey: string,
+  changes: ReadonlyArray<DraftHydrationFieldChange<ComposerDraftField>>,
+): void {
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
+    preLoadDraftEdits.record(draftKey, changes);
+  }
+}
+
+function recordPreLoadClearContent(
+  draftKey: string,
+  options?: {
+    readonly clearModelSelection?: boolean;
+    readonly clearWorkspaceSelection?: boolean;
+  },
+): void {
+  recordPreLoadDraftEdits(draftKey, [
+    "text",
+    "context",
+    "attachments",
+    "importedShareIds",
+    "project",
+    "group",
+    ...(options?.clearModelSelection ? (["modelSelection"] as const) : []),
+    ...(options?.clearWorkspaceSelection ? (["workspaceSelection"] as const) : []),
+  ]);
+}
+
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   appAtomRegistry.set(composerDraftsLoadedAtom, false);
   persistRetryNeeded = false;
+  preLoadDraftEdits.reset();
 }
 
 function isImageDraftAttachment(attachment: DraftComposerAttachment): boolean {
@@ -1370,12 +1415,51 @@ export function ensureComposerDraftsLoaded(): void {
     if (unreadableDrafts.length > 0) {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
+    const edits = preLoadDraftEdits.snapshot();
+    preLoadDraftEdits.reset();
     if (Object.keys(persisted.drafts).length > 0) {
       const current = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, {
-        ...persisted.drafts,
-        ...current,
+      const merged = reconcileHydratedDrafts({
+        saved: persisted.drafts,
+        current,
+        edits,
+        emptyDraft: EMPTY_DRAFT,
+        mergeFields: {
+          text: (savedText, currentText) => mergeComposerDraftText(savedText, currentText),
+          context: (savedContext, currentContext, { saved, current: live }) =>
+            mergeReferencedComposerContext(
+              mergeComposerDraftText(saved.text, live.text),
+              savedContext,
+              currentContext,
+            ),
+          attachments: (savedAttachments, currentAttachments) =>
+            mergeSavedDraftAttachments(currentAttachments, savedAttachments),
+        },
+        finalize: (draft, { saved, current: live, edits: draftEdits }) => {
+          // Document files render only as inline chips; restore chips for saved documents kept
+          // alongside text edited before hydration completed.
+          const next =
+            draftEdits !== undefined &&
+            draftEdits.fields.get("attachments") !== "replace" &&
+            draftEdits.fields.get("text") === "replace" &&
+            saved.attachments.length > 0
+              ? restoreMissingComposerFileReferences(
+                  draft,
+                  saved.attachments.filter(
+                    (savedAttachment) =>
+                      !(live?.attachments ?? []).some(
+                        (liveAttachment) => liveAttachment.id === savedAttachment.id,
+                      ),
+                  ),
+                )
+              : draft;
+          return isEmptyDraft(next) && next.project === undefined ? undefined : next;
+        },
       });
+      appAtomRegistry.set(composerDraftsAtom, merged);
+      if (Object.keys(persisted.drafts).some((key) => edits.has(key))) {
+        schedulePersistComposerState();
+      }
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1642,6 +1726,9 @@ export function setComposerDraftText(draftKey: string, value: string): void {
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
+    if (existing.text !== value) {
+      recordPreLoadDraftEdits(draftKey, ["text", "context"]);
+    }
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
@@ -1673,6 +1760,9 @@ export function insertComposerDraftText(
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {
+  if (value.length > 0) {
+    recordPreLoadDraftEdits(draftKey, [["text", "merge"]]);
+  }
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
     return {
@@ -1804,6 +1894,15 @@ export function appendComposerDraftAttachments(
         (attachment) => !draft.attachments.includes(attachment),
       );
     }
+    recordPreLoadDraftEdits(draftKey, [
+      ["attachments", "merge"],
+      ...(referenced.length > 0
+        ? ([
+            ["text", "merge"],
+            ["context", "merge"],
+          ] as const)
+        : []),
+    ]);
     return {
       ...current,
       [draftKey]: draft,
@@ -1829,10 +1928,20 @@ export function replaceComposerDraftAttachments(
     const text = replaceComposerContextReferences(existing.text, (ref) =>
       droppedContextIds.has(ref.contextId) ? "" : ref.source,
     );
+    const context = referencedComposerContext(text, existing.context);
+    recordPreLoadDraftEdits(draftKey, [
+      ["attachments", "merge"],
+      ...(text !== existing.text || context !== existing.context
+        ? ([
+            ["text", "merge"],
+            ["context", "merge"],
+          ] as const)
+        : []),
+    ]);
     const draft = {
       ...existing,
       text,
-      context: referencedComposerContext(text, existing.context),
+      context,
       attachments,
     };
     return withComposerDraft(current, draftKey, draft);
@@ -1854,10 +1963,20 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     const text = replaceComposerContextReferences(existing.text, (ref) =>
       removedIds.has(ref.contextId) ? "" : ref.source,
     );
+    const context = referencedComposerContext(text, existing.context);
+    recordPreLoadDraftEdits(draftKey, [
+      ["attachments", "merge"],
+      ...(text !== existing.text || context !== existing.context
+        ? ([
+            ["text", "merge"],
+            ["context", "merge"],
+          ] as const)
+        : []),
+    ]);
     const draft = {
       ...existing,
       text,
-      context: referencedComposerContext(text, existing.context),
+      context,
       attachments: existing.attachments.filter((image) => image.id !== imageId),
     };
     return withComposerDraft(current, draftKey, draft);
@@ -1905,6 +2024,10 @@ export function updateComposerDraftSettings(
   draftKey: string,
   settings: Partial<ComposerDraftSettingsUpdate>,
 ): void {
+  recordPreLoadDraftEdits(
+    draftKey,
+    Object.keys(settings) as Array<keyof ComposerDraftSettingsUpdate>,
+  );
   updateComposerDrafts((current) => {
     const draft = {
       ...normalizeDraft(current[draftKey]),
@@ -1923,6 +2046,7 @@ export function releaseComposerDraftModelSelection(
     const existing = current[draftKey];
     // A newer pick, even of the same model, is still waiting for its own reply.
     if (existing?.modelSelection !== modelSelection) return current;
+    recordPreLoadDraftEdits(draftKey, ["modelSelection"]);
     const { modelSelection: _modelSelection, ...draft } = existing;
     return withComposerDraft(current, draftKey, draft);
   });
@@ -1986,6 +2110,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
         let next = current;
         for (const [key, matchedDraft] of matches) {
           if (next[key] !== matchedDraft) continue;
+          recordPreLoadDraftEdits(key, ["modelSelection"]);
           const { modelSelection: _modelSelection, ...draft } = matchedDraft;
           next = withComposerDraft(next, key, draft);
         }
@@ -2029,6 +2154,8 @@ export function moveComposerDraftContent(from: string, to: string): void {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
     if (!source) return current;
+    recordPreLoadDraftEdits(to, ["text", ["attachments", "merge"], "context"]);
+    recordPreLoadClearContent(from);
     const moved = withComposerDraft(current, to, {
       ...destination,
       text: source.text,
@@ -2315,6 +2442,7 @@ export function clearComposerDraftContent(
 ): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   markComposerDraftReset(draftKey);
+  recordPreLoadClearContent(draftKey, options);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
@@ -2327,6 +2455,9 @@ export function clearComposerDraft(
 ): void {
   abortComposerDraftOperations(draftKey);
   markComposerDraftReset(draftKey);
+  if (!appAtomRegistry.get(composerDraftsLoadedAtom)) {
+    preLoadDraftEdits.clearDraft(draftKey);
+  }
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     if (!current[draftKey]) {
@@ -2436,6 +2567,7 @@ export function retargetNewTaskDraft(
         ? stripAttachmentUploadReference(attachment)
         : attachment,
     );
+    recordPreLoadDraftEdits(draftKey, ["project", "workspaceSelection", ["attachments", "merge"]]);
     return {
       ...current,
       [draftKey]: {
