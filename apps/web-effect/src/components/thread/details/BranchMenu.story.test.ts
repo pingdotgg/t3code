@@ -32,3 +32,16 @@ it("the branch picker loads more refs as its list reaches the end, as apps/web (
     .send(BranchMenuMessage.Picked({ value: "fix" }))
     .emitted(BranchMenuEvents.Switched({ ref: ref("fix") }));
 });
+
+it("a failed page says so and the list's end asks for it again, as apps/web (#69574)", () => {
+  const s = Story.start(BranchMenu, props)
+    .send(BranchMenuMessage.RequestedOpen())
+    .loaded("refs", { refs: [ref("main")], totalCount: 3, nextCursor: 1 })
+    .send(BranchMenuMessage.ReachedRefsEnd())
+    .resolve(LoadMoreRefs, null);
+  assert.isTrue(s.current.model.more?.failed);
+  s.send(BranchMenuMessage.ReachedRefsEnd()).expectExact(
+    LoadMoreRefs.make({ cwd: "/repo", query: "", cursor: 1 }),
+  );
+  assert.isFalse(s.current.model.more?.failed);
+});

@@ -98,6 +98,8 @@ const MoreRefs = Schema.Struct({
   refs: Schema.Array(VcsRef),
   nextCursor: Schema.NullOr(Schema.Number),
   loading: Schema.Boolean,
+  /** The last page asked for failed; scrolling back to the end asks again. */
+  failed: Schema.Boolean,
 });
 type MoreRefs = typeof MoreRefs.Type;
 
@@ -108,6 +110,7 @@ const listedRefs = (page: typeof RefsPage.Type | null, more: MoreRefs | null, qu
     refs: [...(page?.refs ?? []), ...(extra?.refs ?? [])],
     nextCursor: extra === null ? (page?.nextCursor ?? null) : extra.nextCursor,
     loadingMore: extra?.loading === true,
+    moreFailed: extra?.failed === true,
   };
 };
 
@@ -170,6 +173,7 @@ export const BranchMenu = Html.component({
             refs: more?.refs ?? [],
             nextCursor: listed.nextCursor,
             loading: true,
+            failed: false,
           },
         }).run(
           LoadMoreRefs.make({ cwd: $.props.cwd, query, cursor: listed.nextCursor }).pipe(
@@ -184,12 +188,13 @@ export const BranchMenu = Html.component({
         return $.evolve({
           more:
             page === null
-              ? { ...more, loading: false }
+              ? { ...more, loading: false, failed: true }
               : {
                   query,
                   refs: [...more.refs, ...page.refs],
                   nextCursor: page.nextCursor,
                   loading: false,
+                  failed: false,
                 },
         });
       },
@@ -217,21 +222,23 @@ export const BranchMenu = Html.component({
       const result = h.queries.refs;
       const page = AsyncResult.isSuccess(result) ? result.value : null;
       const typed = model.query.trim();
-      const { refs, nextCursor, loadingMore } = listedRefs(page, model.more, typed);
+      const { refs, nextCursor, loadingMore, moreFailed } = listedRefs(page, model.more, typed);
       const newRefName = typed.length === 0 ? "" : sanitizeNewRefName(typed);
       const createValue =
         newRefName.length === 0 || refs.some((ref) => ref.name === newRefName)
           ? null
           : `${CREATE_PREFIX}${newRefName}`;
-      const status = AsyncResult.isFailure(result)
-        ? m(msg("Could not load refs."))
-        : loadingMore
-          ? m(msg("Loading more refs..."))
-          : page !== null && nextCursor !== null
-            ? m(
-                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
-              )
-            : null;
+      // apps/web: a failed page names the failure instead of the count.
+      const status =
+        AsyncResult.isFailure(result) || moreFailed
+          ? m(msg("Could not load refs."))
+          : loadingMore
+            ? m(msg("Loading more refs..."))
+            : page !== null && nextCursor !== null
+              ? m(
+                  msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
+                )
+              : null;
       const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web BranchPickerRefItem's badge.
       const badge = (ref: VcsRef) =>

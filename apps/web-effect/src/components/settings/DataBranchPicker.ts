@@ -75,6 +75,8 @@ const MoreBranches = Schema.Struct({
   refs: Schema.Array(Branch),
   nextCursor: Schema.NullOr(Schema.Number),
   loading: Schema.Boolean,
+  /** The last page asked for failed; scrolling back to the end asks again. */
+  failed: Schema.Boolean,
 });
 type MoreBranches = typeof MoreBranches.Type;
 
@@ -85,6 +87,7 @@ const listedBranches = (page: BranchPage | null, more: MoreBranches | null, quer
     branches: [...(page?.refs ?? []), ...(extra?.refs ?? [])],
     nextCursor: extra === null ? (page?.nextCursor ?? null) : extra.nextCursor,
     loadingMore: extra?.loading === true,
+    moreFailed: extra?.failed === true,
   };
 };
 
@@ -154,7 +157,13 @@ export const DataBranchPicker = Html.component({
         if (listed.nextCursor === null || listed.loadingMore) return $;
         const more = $.model.more?.query === query ? $.model.more : null;
         return $.evolve({
-          more: { query, refs: more?.refs ?? [], nextCursor: listed.nextCursor, loading: true },
+          more: {
+            query,
+            refs: more?.refs ?? [],
+            nextCursor: listed.nextCursor,
+            loading: true,
+            failed: false,
+          },
         }).run(
           LoadMoreBranches.make({ cwd, query, cursor: listed.nextCursor }).pipe(
             Command.map((page) => DataBranchPickerMessage.LoadedMoreBranches({ query, page })),
@@ -168,12 +177,13 @@ export const DataBranchPicker = Html.component({
         return $.evolve({
           more:
             page === null
-              ? { ...more, loading: false }
+              ? { ...more, loading: false, failed: true }
               : {
                   query,
                   refs: [...more.refs, ...page.refs],
                   nextCursor: page.nextCursor,
                   loading: false,
+                  failed: false,
                 },
         });
       },
@@ -184,7 +194,7 @@ export const DataBranchPicker = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const result = h.queries.branches;
       const page = AsyncResult.isSuccess(result) ? result.value : null;
-      const { branches, nextCursor, loadingMore } = listedBranches(
+      const { branches, nextCursor, loadingMore, moreFailed } = listedBranches(
         page,
         model.more,
         model.query.trim(),
@@ -199,15 +209,17 @@ export const DataBranchPicker = Html.component({
           : h.props.startFromOrigin && selected?.isRemote === false
             ? m(msg`From ${{ branch: value }} (remote)`)
             : m(msg`From ${{ branch: value }}`);
-      const status = AsyncResult.isFailure(result)
-        ? m(msg("Could not load refs."))
-        : loadingMore
-          ? m(msg("Loading more refs..."))
-          : page !== null && nextCursor !== null
-            ? m(
-                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
-              )
-            : null;
+      // apps/web: a failed page names the failure instead of the count.
+      const status =
+        AsyncResult.isFailure(result) || moreFailed
+          ? m(msg("Could not load refs."))
+          : loadingMore
+            ? m(msg("Loading more refs..."))
+            : page !== null && nextCursor !== null
+              ? m(
+                  msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
+                )
+              : null;
       const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web's BranchPickerRefItem badge.
       const badge = (branch: (typeof branches)[number]) =>
