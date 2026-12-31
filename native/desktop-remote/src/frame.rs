@@ -37,7 +37,8 @@ pub fn downscale(
             )
         })
         .collect();
-    let mut sums = vec![0u32; target_width * 3];
+    // A whole 8K screen under one target pixel sums past what a `u32` holds.
+    let mut sums = vec![0u64; target_width * 3];
     for (y, target_row) in target
         .chunks_exact_mut(target_width * BYTES_PER_PIXEL)
         .enumerate()
@@ -52,13 +53,13 @@ pub fn downscale(
         {
             for (sum, (start, end)) in sums.as_chunks_mut::<3>().0.iter_mut().zip(&spans) {
                 for pixel in row[*start..*end].as_chunks::<BYTES_PER_PIXEL>().0 {
-                    sum[0] += u32::from(pixel[0]);
-                    sum[1] += u32::from(pixel[1]);
-                    sum[2] += u32::from(pixel[2]);
+                    sum[0] += u64::from(pixel[0]);
+                    sum[1] += u64::from(pixel[1]);
+                    sum[2] += u64::from(pixel[2]);
                 }
             }
         }
-        let rows = (last_row - first_row) as u32;
+        let rows = (last_row - first_row) as u64;
         for ((pixel, sum), (start, end)) in target_row
             .as_chunks_mut::<BYTES_PER_PIXEL>()
             .0
@@ -66,7 +67,7 @@ pub fn downscale(
             .zip(sums.as_chunks::<3>().0)
             .zip(&spans)
         {
-            let count = rows * ((end - start) / BYTES_PER_PIXEL) as u32;
+            let count = rows * ((end - start) / BYTES_PER_PIXEL) as u64;
             pixel[0] = ((sum[0] + count / 2) / count) as u8;
             pixel[1] = ((sum[1] + count / 2) / count) as u8;
             pixel[2] = ((sum[2] + count / 2) / count) as u8;
@@ -125,6 +126,10 @@ mod tests {
         let mut target = Vec::new();
         downscale(&source, 7, 5, 3, 2, &mut target);
         assert_eq!(target, vec![0xff; 3 * 2 * BYTES_PER_PIXEL]);
+        // An 8K screen under the smallest cap is one pixel of 33 million.
+        let source = vec![0xff; 7680 * 4320 * BYTES_PER_PIXEL];
+        downscale(&source, 7680, 4320, 1, 1, &mut target);
+        assert_eq!(target, [0xff; BYTES_PER_PIXEL]);
     }
 
     #[test]

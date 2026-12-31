@@ -230,6 +230,31 @@ fn pressed(connection: &RustConnection) -> Vec<u8> {
         .collect()
 }
 
+/// A window that hears the keys typed while the pointer is over it, which is where keys go
+/// without a window manager. It covers the screen's top left.
+fn key_window(connection: &RustConnection) -> xproto::Window {
+    let root = &connection.setup().roots[0];
+    let window = connection.generate_id().unwrap();
+    connection
+        .create_window(
+            x11rb::COPY_FROM_PARENT as u8,
+            window,
+            root.root,
+            0,
+            0,
+            200,
+            150,
+            0,
+            xproto::WindowClass::INPUT_OUTPUT,
+            root.root_visual,
+            &xproto::CreateWindowAux::new().event_mask(xproto::EventMask::KEY_PRESS),
+        )
+        .unwrap();
+    connection.map_window(window).unwrap();
+    connection.sync().unwrap();
+    window
+}
+
 fn pointer(connection: &RustConnection) -> (i16, i16, bool) {
     let root = connection.setup().roots[0].root;
     let reply = connection.query_pointer(root).unwrap().reply().unwrap();
@@ -292,6 +317,74 @@ fn streams_the_screen_and_lets_go_of_input_when_stdin_ends() {
 }
 
 #[test]
+fn lets_go_at_the_end_of_stdin_whatever_is_still_queued() {
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    let keys = Keys::read(&connection);
+    let window = key_window(&connection);
+    let mut helper = xvfb.helper();
+
+    helper.send(&[
+        &mouse("move", 20, 20, "none", 0),
+        &key("down", "Control", "ControlLeft", 2),
+    ]);
+    helper.settle(160);
+    assert_eq!(pressed(&connection), [keys.keycode(CONTROL_LEFT)]);
+
+    // Far more than the helper types before it has read to the end of its input.
+    let (texts, characters) = (1000, 1000);
+    let text = format!(r#"{{"type":"text","text":"{}"}}"#, "a".repeat(characters));
+    helper.send(&vec![text.as_str(); texts]);
+    assert_eq!(helper.end(), Some(0));
+    assert_eq!(pressed(&connection), []);
+
+    connection.sync().unwrap();
+    let mut typed = 0;
+    while let Some(event) = connection.poll_for_event().unwrap() {
+        typed += usize::from(matches!(event, Event::KeyPress(_)));
+    }
+    connection.destroy_window(window).unwrap();
+    assert!(
+        typed < texts * characters / 2,
+        "{typed} typed after the end"
+    );
+}
+
+#[test]
+fn presses_the_buttons_a_left_handed_host_means() {
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    let mut map = connection
+        .get_pointer_mapping()
+        .unwrap()
+        .reply()
+        .unwrap()
+        .map;
+    map.swap(0, 2);
+    let set = connection.set_pointer_mapping(&map).unwrap().reply();
+    assert_eq!(set.unwrap().status, xproto::MappingStatus::SUCCESS);
+    let mut helper = xvfb.helper();
+
+    helper.send(&[&mouse("down", 10, 10, "left", 1)]);
+    helper.settle(160);
+    assert_eq!(pointer(&connection), (10, 10, true));
+
+    // The host goes back to a right-handed mouse in the middle of the session.
+    helper.send(&[&mouse("up", 10, 10, "left", 0)]);
+    helper.settle(80);
+    map.swap(0, 2);
+    connection
+        .set_pointer_mapping(&map)
+        .unwrap()
+        .reply()
+        .unwrap();
+    helper.settle(160);
+    helper.send(&[&mouse("down", 10, 10, "left", 1)]);
+    helper.settle(80);
+    assert_eq!(pointer(&connection), (10, 10, true));
+}
+
+#[test]
 fn drops_input_while_paused_and_releases_what_was_held() {
     let Some(xvfb) = Xvfb::start() else { return };
     let connection = xvfb.connect();
@@ -330,26 +423,7 @@ fn types_what_the_viewer_typed_whatever_the_layout() {
     let connection = xvfb.connect();
     let mut helper = xvfb.helper();
 
-    // Without a window manager, keys go to the window under the pointer.
-    let root = &connection.setup().roots[0];
-    let window = connection.generate_id().unwrap();
-    connection
-        .create_window(
-            x11rb::COPY_FROM_PARENT as u8,
-            window,
-            root.root,
-            0,
-            0,
-            200,
-            150,
-            0,
-            xproto::WindowClass::INPUT_OUTPUT,
-            root.root_visual,
-            &xproto::CreateWindowAux::new().event_mask(xproto::EventMask::KEY_PRESS),
-        )
-        .unwrap();
-    connection.map_window(window).unwrap();
-    connection.sync().unwrap();
+    key_window(&connection);
 
     // Characters a US layout has no key for, few enough that each gets a keycode of its own.
     let unusual: String = ('α'..='μ').collect();
@@ -389,6 +463,68 @@ fn types_what_the_viewer_typed_whatever_the_layout() {
     assert!(borrowed(&Keys::read(&connection)));
     assert_eq!(helper.end(), Some(0));
     assert!(!borrowed(&Keys::read(&connection)));
+}
+
+#[test]
+fn types_small_letters_while_the_host_has_caps_lock_on() {
+    use x11rb::protocol::xkb::{self, ConnectionExt as _};
+
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    connection.xkb_use_extension(1, 0).unwrap().reply().unwrap();
+    let keyboard = u16::from(xkb::ID::USE_CORE_KBD);
+    let lock = xproto::ModMask::LOCK;
+    connection
+        .xkb_latch_lock_state(
+            keyboard,
+            lock,
+            lock,
+            false,
+            xkb::Group::M1,
+            xproto::ModMask::default(),
+            false,
+            0,
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    let locked = || {
+        let state = connection.xkb_get_state(keyboard).unwrap().reply().unwrap();
+        state.mods.contains(lock)
+    };
+    assert!(locked());
+
+    let mut helper = xvfb.helper();
+    key_window(&connection);
+    helper.send(&[
+        &mouse("move", 20, 20, "none", 0),
+        r#"{"type":"text","text":"Hi, é5!"}"#,
+    ]);
+    helper.settle(160);
+    connection.sync().unwrap();
+
+    // Read the way a toolkit does: Shift picks the level and Caps Lock capitalizes the result.
+    let keys = Keys::read(&connection);
+    let mut typed = String::new();
+    while let Some(event) = connection.poll_for_event().unwrap() {
+        let Event::KeyPress(event) = event else {
+            continue;
+        };
+        let level = usize::from(event.state.contains(xproto::KeyButMask::SHIFT));
+        let symbol = match keys.symbol(event.detail, level) {
+            0xffe1 => continue,
+            symbol => char::from_u32(symbol & 0x00ff_ffff).unwrap(),
+        };
+        if event.state.contains(xproto::KeyButMask::LOCK) {
+            typed.extend(symbol.to_uppercase());
+        } else {
+            typed.push(symbol);
+        }
+    }
+    assert_eq!(typed, "Hi, é5!");
+    // The host's own Caps Lock is as its keyboard left it.
+    assert!(locked());
+    assert_eq!(helper.end(), Some(0));
 }
 
 #[test]

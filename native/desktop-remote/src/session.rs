@@ -1,9 +1,10 @@
 //! The helper's one loop, the same on every host: commands in on stdin, frames out on stdout.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,8 +18,9 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(50);
 const WRITER_RETRY: Duration = Duration::from_millis(5);
 /// How often a session with no frames to send still services its display and looks for its end.
 const IDLE_INTERVAL: Duration = Duration::from_millis(100);
-/// Commands waiting to be applied. A full queue holds stdin, and so the server, up.
-const COMMAND_BACKLOG: usize = 256;
+/// Bytes of commands read and not yet applied before the session gives up on a viewer that
+/// sends faster than the host can act: about a thousand of the longest pastes it may send.
+const BACKLOG_BYTES: usize = 16 * 1024 * 1024;
 /// Commands applied before a due frame gets its turn.
 const COMMAND_BATCH: usize = 64;
 
@@ -101,11 +103,11 @@ impl<D: Desktop> Drop for Held<D> {
 
 /// Runs until stdin ends, a termination signal arrives or the display is lost.
 pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure> {
-    let (commands, ended) = read_commands();
+    let inbox = Inbox::start();
     let writer = Writer::start();
     let over = || {
         terminated.load(Ordering::Relaxed)
-            || ended.load(Ordering::Relaxed)
+            || inbox.ended.load(Ordering::Relaxed)
             || writer.failed.load(Ordering::Relaxed)
     };
     let mut held = Held {
@@ -120,62 +122,64 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
     // A frame is owed after a resume and after every cap, changed screen or not.
     let mut owed = true;
     let mut next_frame = Instant::now();
+    // What is left of the text being typed. It goes out a piece per turn of the loop, so a
+    // long paste holds up neither frames nor noticing that the session is over.
+    let mut typing: VecDeque<String> = VecDeque::new();
     loop {
         if over() {
             return Ok(());
+        }
+        if inbox.flooded.load(Ordering::Relaxed) {
+            return Err(Failure::Lost(
+                "The viewer sent input faster than this desktop could take it.".into(),
+            ));
         }
         let wait = if paused || cap.is_none() {
             IDLE_INTERVAL
         } else {
             next_frame.saturating_duration_since(Instant::now())
         };
-        match commands.recv_timeout(wait) {
-            Ok(first) => {
-                let batch = std::iter::once(first).chain(commands.try_iter());
-                for command in batch.take(COMMAND_BATCH) {
-                    // Commands still queued when stdin ends are dropped, not applied: releasing
-                    // what is held must not wait behind them.
-                    if over() {
-                        return Ok(());
+        if let Some(piece) = typing.pop_front() {
+            // Commands keep their order, so the next one waits for the text before it.
+            held.desktop.type_text(&piece);
+        } else if let Some(first) = inbox.next(wait) {
+            let batch = std::iter::once(first).chain(std::iter::from_fn(|| inbox.queued()));
+            for command in batch.take(COMMAND_BATCH) {
+                // Commands still queued when stdin ends are dropped, not applied: releasing
+                // what is held must not wait behind them.
+                if over() {
+                    return Ok(());
+                }
+                match command {
+                    Command::Pause => {
+                        paused = true;
+                        held.input.release_all(&mut held.desktop);
+                        held.desktop.pause();
                     }
-                    match command {
-                        Command::Pause => {
-                            paused = true;
-                            held.input.release_all(&mut held.desktop);
-                            held.desktop.pause();
-                        }
-                        Command::Resume => {
-                            paused = false;
-                            owed = true;
-                        }
-                        Command::ReleaseControl => held.input.release_all(&mut held.desktop),
-                        Command::FrameCap {
-                            max_width,
-                            max_height,
-                        } => {
-                            cap = Some((cap_edge(max_width), cap_edge(max_height)));
-                            owed = true;
-                        }
-                        // A paused viewer is not looking at what its input would do.
-                        _ if paused => {}
-                        Command::Text { text } => {
-                            for piece in input::text_pieces(&text) {
-                                if over() {
-                                    return Ok(());
-                                }
-                                held.desktop.type_text(&piece);
-                                held.desktop.pump()?;
-                            }
-                        }
-                        command => {
-                            let size = held.desktop.size();
-                            held.input.handle(&command, size, &mut held.desktop);
-                        }
+                    Command::Resume => {
+                        paused = false;
+                        owed = true;
+                    }
+                    Command::ReleaseControl => held.input.release_all(&mut held.desktop),
+                    Command::FrameCap {
+                        max_width,
+                        max_height,
+                    } => {
+                        cap = Some((cap_edge(max_width), cap_edge(max_height)));
+                        owed = true;
+                    }
+                    // A paused viewer is not looking at what its input would do.
+                    _ if paused => {}
+                    Command::Text { text } => {
+                        typing.extend(input::text_pieces(&text));
+                        break;
+                    }
+                    command => {
+                        let size = held.desktop.size();
+                        held.input.handle(&command, size, &mut held.desktop);
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
         held.desktop.pump()?;
         let now = Instant::now();
@@ -219,28 +223,71 @@ fn cap_edge(edge: f64) -> u16 {
     edge.clamp(1.0, f64::from(u16::MAX)) as u16
 }
 
-/// Commands as they arrive, and a flag raised the moment stdin ends. The flag is separate
-/// because the channel only reports the end after everything queued before it was taken.
-fn read_commands() -> (Receiver<Command>, Arc<AtomicBool>) {
-    let (sender, receiver) = mpsc::sync_channel(COMMAND_BACKLOG);
-    let ended = Arc::new(AtomicBool::new(false));
-    let reader_ended = ended.clone();
-    thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
-        let mut line = Vec::new();
-        while let Ok(true) = protocol::read_line(&mut stdin, &mut line) {
-            match protocol::parse(&line) {
-                Some(Command::Unknown) | None => {}
-                Some(command) => {
-                    if sender.send(command).is_err() {
-                        break;
-                    }
+/// The viewer's commands, read as fast as stdin has them. The end of stdin is the end of the
+/// session and what is held has to be let go at once, but a pipe only shows its end to a reader
+/// that has taken everything before it. So nothing here waits for the commands to be applied.
+struct Inbox {
+    /// Each command with the bytes it arrived as.
+    commands: Receiver<(Command, usize)>,
+    /// Bytes read and not yet taken.
+    waiting: Arc<AtomicUsize>,
+    /// Stdin ended. The channel says so too, but only after everything queued before the end.
+    ended: Arc<AtomicBool>,
+    /// More was waiting than `BACKLOG_BYTES`, and reading stopped.
+    flooded: Arc<AtomicBool>,
+}
+
+impl Inbox {
+    fn start() -> Self {
+        let (sender, commands) = mpsc::channel();
+        let inbox = Self {
+            commands,
+            waiting: Arc::default(),
+            ended: Arc::default(),
+            flooded: Arc::default(),
+        };
+        let (waiting, ended, flooded) = (
+            inbox.waiting.clone(),
+            inbox.ended.clone(),
+            inbox.flooded.clone(),
+        );
+        thread::spawn(move || {
+            let mut stdin = io::stdin().lock();
+            let mut line = Vec::new();
+            while let Ok(true) = protocol::read_line(&mut stdin, &mut line) {
+                let command = match protocol::parse(&line) {
+                    Some(Command::Unknown) | None => continue,
+                    Some(command) => command,
+                };
+                let bytes = line.len();
+                if waiting.fetch_add(bytes, Ordering::Relaxed) + bytes > BACKLOG_BYTES {
+                    flooded.store(true, Ordering::Relaxed);
+                    return;
+                }
+                if sender.send((command, bytes)).is_err() {
+                    break;
                 }
             }
-        }
-        reader_ended.store(true, Ordering::Relaxed);
-    });
-    (receiver, ended)
+            ended.store(true, Ordering::Relaxed);
+        });
+        inbox
+    }
+
+    /// The next command, waiting up to `wait` for one to arrive.
+    fn next(&self, wait: Duration) -> Option<Command> {
+        self.taken(self.commands.recv_timeout(wait).ok())
+    }
+
+    /// The next command if one has arrived already.
+    fn queued(&self) -> Option<Command> {
+        self.taken(self.commands.try_recv().ok())
+    }
+
+    fn taken(&self, received: Option<(Command, usize)>) -> Option<Command> {
+        let (command, bytes) = received?;
+        self.waiting.fetch_sub(bytes, Ordering::Relaxed);
+        Some(command)
+    }
 }
 
 /// Writes frames off the main thread, one at a time. A frame is larger than a pipe's buffer,

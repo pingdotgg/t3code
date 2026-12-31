@@ -118,8 +118,8 @@ impl WheelNotches {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
-    Meta,
-    Modifier,
+    /// A modifier, with its bit in a `modifiers` mask.
+    Modifier(u32),
     /// Went down while Meta was held, so its release may never be reported.
     MetaChord,
     Plain,
@@ -128,15 +128,28 @@ enum Role {
 struct HeldKey<Key> {
     /// The DOM `code` (or `key`) that pressed it.
     id: String,
+    /// The DOM `key` it was resolved from, which Shift can change while it is held.
+    name: String,
     key: Key,
     role: Role,
 }
+
+/// The key that stands in for each modifier a click or a turn of the wheel was made with.
+const POINTER_MODIFIERS: [(u32, &str, &str); 4] = [
+    (ALT, "Alt", "AltLeft"),
+    (CTRL, "Control", "ControlLeft"),
+    (META, "Meta", "MetaLeft"),
+    (SHIFT, "Shift", "ShiftLeft"),
+];
 
 pub struct Input<Key> {
     /// Held keys in press order.
     keys: Vec<HeldKey<Key>>,
     /// Held buttons with the click count they went down with.
     buttons: Vec<(Button, u32)>,
+    /// Modifiers held for a click or a turn of the wheel, each with its bit in a `modifiers`
+    /// mask. A viewer that held one from before it had the keyboard never sent the key-down.
+    pointer_modifiers: Vec<(u32, Key)>,
     alt_graph: bool,
 }
 
@@ -145,6 +158,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
         Self {
             keys: Vec::new(),
             buttons: Vec::new(),
+            pointer_modifiers: Vec::new(),
             alt_graph: false,
         }
     }
@@ -164,7 +178,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
                 button,
                 buttons,
                 click_count,
-                ..
+                modifiers,
             } => {
                 let Some((x, y)) = point(*x, *y, size) else {
                     return;
@@ -172,6 +186,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
                 backend.pointer(x, y);
                 match (action, Button::of(*button)) {
                     (MouseAction::Down, Some(button)) if !self.holds(button) => {
+                        self.hold_pointer_modifiers(*modifiers, backend);
                         let click_count = (*click_count).max(1);
                         backend.button(button, true, click_count);
                         self.buttons.push((button, click_count));
@@ -188,20 +203,23 @@ impl<Key: Copy + PartialEq> Input<Key> {
                     }
                     _ => {}
                 }
+                self.settle_pointer_modifiers(backend);
             }
             Command::Wheel {
                 x,
                 y,
                 delta_x,
                 delta_y,
-                ..
+                modifiers,
             } => {
                 let Some((x, y)) = point(*x, *y, size) else {
                     return;
                 };
                 backend.pointer(x, y);
                 if delta_x.is_finite() && delta_y.is_finite() {
+                    self.hold_pointer_modifiers(*modifiers, backend);
                     backend.wheel(*delta_x, *delta_y);
+                    self.settle_pointer_modifiers(backend);
                 }
             }
             Command::Key {
@@ -221,17 +239,20 @@ impl<Key: Copy + PartialEq> Input<Key> {
                     return;
                 }
                 let id = key_id(key, code);
-                let last_meta = is_meta(key, code)
+                let modifier = modifier_bit(key, code);
+                let last_meta = modifier == META
                     && !self
                         .keys
                         .iter()
-                        .any(|held| held.role == Role::Meta && held.id != id);
+                        .any(|held| held.role == Role::Modifier(META) && held.id != id);
                 if last_meta {
                     // A Mac viewer is never told about the release of a key that was pressed
                     // with Command held, so the S of Cmd+S would stay down for good.
                     self.release_where(|held| held.role == Role::MetaChord, backend);
                 }
                 self.release_key(id, backend);
+                // The viewer let go of a modifier that only a click of its ever reported.
+                self.release_pointer_modifiers(|held| held == modifier, backend);
             }
             _ => {}
         }
@@ -257,9 +278,14 @@ impl<Key: Copy + PartialEq> Input<Key> {
             _ => {}
         }
         let id = key_id(key, code);
-        if let Some(held) = self.keys.iter().find(|held| held.id == id) {
-            backend.key_repeat(held.key);
-            return;
+        let held = self.keys.iter().position(|held| held.id == id);
+        match held.map(|index| &self.keys[index]) {
+            Some(held) if held.name == key => {
+                backend.key_repeat(held.key);
+                return;
+            }
+            // New, or held and now another character: Shift went down or up under it.
+            _ => {}
         }
         let mut characters = key.chars();
         let resolved = match (characters.next(), characters.next()) {
@@ -275,22 +301,33 @@ impl<Key: Copy + PartialEq> Input<Key> {
             }
             _ => backend.named_key(key, code),
         };
+        if let Some(index) = held {
+            if resolved == Some(self.keys[index].key) {
+                self.keys[index].name = key.to_owned();
+                backend.key_repeat(self.keys[index].key);
+                return;
+            }
+            // The character is on another host key now, or on none and was typed instead.
+            let previous = self.keys.remove(index).key;
+            self.let_go(previous, backend);
+        }
         if let Some(resolved) = resolved {
             backend.key(resolved, true);
-            let role = if is_meta(key, code) {
-                Role::Meta
-            } else if matches!(key, "Shift" | "Control" | "Alt") {
-                Role::Modifier
-            } else if modifiers & META != 0 {
-                Role::MetaChord
-            } else {
-                Role::Plain
+            let role = match modifier_bit(key, code) {
+                0 if modifiers & META != 0 => Role::MetaChord,
+                0 => Role::Plain,
+                modifier => Role::Modifier(modifier),
             };
             self.keys.push(HeldKey {
                 id: id.to_owned(),
+                name: key.to_owned(),
                 key: resolved,
                 role,
             });
+            if let Role::Modifier(modifier) = role {
+                // The viewer's own key holds it from here on.
+                self.release_pointer_modifiers(|held| held == modifier, backend);
+            }
         }
     }
 
@@ -306,7 +343,68 @@ impl<Key: Copy + PartialEq> Input<Key> {
     ) {
         for index in (0..self.keys.len()).rev() {
             if matches(&self.keys[index]) {
-                backend.key(self.keys.remove(index).key, false);
+                let key = self.keys.remove(index).key;
+                self.let_go(key, backend);
+            }
+        }
+    }
+
+    /// Releases a host key once nothing holds it any more. Two viewer keys can be one host
+    /// key, such as the 1 of the digit row and of the keypad, and it stays down for the other.
+    fn let_go(&mut self, key: Key, backend: &mut impl Backend<Key = Key>) {
+        let held = self.keys.iter().any(|held| held.key == key)
+            || self.pointer_modifiers.iter().any(|(_, held)| *held == key);
+        if !held {
+            backend.key(key, false);
+        }
+    }
+
+    /// Presses the modifiers of `mask` that no key holds, for the click or the turn of the
+    /// wheel that comes next, and lets go of those held for an earlier one that it lacks.
+    fn hold_pointer_modifiers(&mut self, mask: u32, backend: &mut impl Backend<Key = Key>) {
+        // AltGr reaches a Windows viewer as Ctrl+Alt, and the host holds neither for it.
+        let mask = if self.alt_graph {
+            mask & !(ALT | CTRL)
+        } else {
+            mask
+        };
+        self.release_pointer_modifiers(|held| mask & held == 0, backend);
+        for (modifier, key, code) in POINTER_MODIFIERS {
+            let held = self
+                .keys
+                .iter()
+                .any(|held| held.role == Role::Modifier(modifier))
+                || self
+                    .pointer_modifiers
+                    .iter()
+                    .any(|(held, _)| *held == modifier);
+            if mask & modifier == 0 || held {
+                continue;
+            }
+            if let Some(key) = backend.named_key(key, code) {
+                backend.key(key, true);
+                self.pointer_modifiers.push((modifier, key));
+            }
+        }
+    }
+
+    /// Modifiers pressed for a click last as long as its buttons, and for the wheel one turn:
+    /// the key-up that would end them goes wherever the viewer's keyboard is.
+    fn settle_pointer_modifiers(&mut self, backend: &mut impl Backend<Key = Key>) {
+        if self.buttons.is_empty() {
+            self.release_pointer_modifiers(|_| true, backend);
+        }
+    }
+
+    fn release_pointer_modifiers(
+        &mut self,
+        matches: impl Fn(u32) -> bool,
+        backend: &mut impl Backend<Key = Key>,
+    ) {
+        for index in (0..self.pointer_modifiers.len()).rev() {
+            if matches(self.pointer_modifiers[index].0) {
+                let (_, key) = self.pointer_modifiers.remove(index);
+                self.let_go(key, backend);
             }
         }
     }
@@ -328,6 +426,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
         while let Some((button, click_count)) = self.buttons.pop() {
             backend.button(button, false, click_count);
         }
+        self.release_pointer_modifiers(|_| true, backend);
         self.alt_graph = false;
     }
 }
@@ -338,8 +437,16 @@ fn key_id<'a>(key: &'a str, code: &'a str) -> &'a str {
     if code.is_empty() { key } else { code }
 }
 
-fn is_meta(key: &str, code: &str) -> bool {
-    matches!(key, "Meta" | "OS" | "Super") || matches!(code, "MetaLeft" | "MetaRight")
+/// A modifier key's bit in a `modifiers` mask, or 0 for any other key.
+fn modifier_bit(key: &str, code: &str) -> u32 {
+    match key {
+        "Alt" => ALT,
+        "Control" => CTRL,
+        "Shift" => SHIFT,
+        "Meta" | "OS" | "Super" => META,
+        _ if matches!(code, "MetaLeft" | "MetaRight") => META,
+        _ => 0,
+    }
 }
 
 fn point(x: f64, y: f64, (width, height): (u16, u16)) -> Option<(i32, i32)> {
@@ -365,7 +472,8 @@ mod tests {
         Text(String),
     }
 
-    /// A host with a US layout: lowercase letters are keys, capitals need Shift.
+    /// A host with a US layout: lowercase letters and digits are keys, capitals need Shift,
+    /// and so does the `"` on the `'` key.
     #[derive(Default)]
     struct Host {
         sent: Vec<Sent>,
@@ -390,8 +498,12 @@ mod tests {
             self.sent.push(Sent::Repeat(key));
         }
         fn char_key(&mut self, ch: char, shift: bool) -> Option<u32> {
-            (ch.is_ascii_alphabetic() && ch.is_ascii_uppercase() == shift)
-                .then(|| u32::from(ch.to_ascii_lowercase()))
+            match ch {
+                '"' if shift => Some(u32::from('\'')),
+                _ if ch.is_ascii_digit() && !shift => Some(u32::from(ch)),
+                _ => (ch.is_ascii_alphabetic() && ch.is_ascii_uppercase() == shift)
+                    .then(|| u32::from(ch.to_ascii_lowercase())),
+            }
         }
         fn shortcut_key(&mut self, ch: char, code: &str) -> Option<u32> {
             ch.is_ascii_alphabetic()
@@ -435,6 +547,14 @@ mod tests {
     fn key(action: &str, key: &str, code: &str, modifiers: u32) -> String {
         format!(
             r#"{{"type":"key","action":"{action}","key":"{key}","code":"{code}","modifiers":{modifiers}}}"#
+        )
+    }
+
+    /// A left click or its release at the corner, with the viewer's modifiers.
+    fn click(action: &str, modifiers: u32) -> String {
+        let buttons = u32::from(action == "down");
+        format!(
+            r#"{{"type":"mouse","action":"{action}","x":0,"y":0,"button":"left","buttons":{buttons},"clickCount":1,"modifiers":{modifiers}}}"#
         )
     }
 
@@ -531,6 +651,121 @@ mod tests {
                 Sent::Key(1, false),
             ],
         );
+    }
+
+    #[test]
+    fn keeps_a_host_key_down_until_every_viewer_key_on_it_is_up() {
+        let (_, host) = run(&[
+            &key("down", "1", "Digit1", 0),
+            &key("down", "1", "Numpad1", 0),
+            &key("up", "1", "Digit1", 0),
+            &key("up", "1", "Numpad1", 0),
+        ]);
+        let one = u32::from('1');
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(one, true),
+                Sent::Key(one, true),
+                Sent::Key(one, false)
+            ],
+        );
+    }
+
+    #[test]
+    fn follows_a_held_key_to_the_character_shift_made_of_it() {
+        let (input, host) = run(&[
+            // A British viewer holds 2 and then Shift, which makes it a double quote.
+            &key("down", "2", "Digit2", 0),
+            &key("down", "Shift", "ShiftLeft", 8),
+            &key("down", "\\\"", "Digit2", 8),
+            &key("down", "\\\"", "Digit2", 8),
+            &key("up", "Shift", "ShiftLeft", 0),
+            // Unshifted again, where this host has no key that types it with Shift up.
+            &key("down", "£", "Digit3", 0),
+            &key("down", "2", "Digit2", 0),
+            &key("up", "2", "Digit2", 0),
+        ]);
+        let (two, quote) = (u32::from('2'), u32::from('\''));
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(two, true),
+                Sent::Key(1, true),
+                Sent::Key(two, false),
+                Sent::Key(quote, true),
+                Sent::Repeat(quote),
+                Sent::Key(1, false),
+                Sent::Text("£".into()),
+                Sent::Key(quote, false),
+                Sent::Key(two, true),
+                Sent::Key(two, false),
+            ],
+        );
+        assert!(input.keys.is_empty());
+    }
+
+    #[test]
+    fn holds_the_modifiers_of_a_click_whose_keys_were_never_reported() {
+        let (input, host) = run(&[
+            // Shift went down with the keyboard here, Control before the viewer had it.
+            &key("down", "Shift", "ShiftLeft", 8),
+            &click("down", 10),
+            &click("up", 10),
+            r#"{"type":"wheel","x":0,"y":0,"deltaX":0,"deltaY":60,"modifiers":10}"#,
+            // Held for a drag, Control lasts until its own key says otherwise.
+            &click("down", 2),
+            &key("up", "Control", "ControlLeft", 0),
+            &click("up", 0),
+        ]);
+        let at = || Sent::Pointer(0, 0);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(1, true),
+                at(),
+                Sent::Key(2, true),
+                Sent::Button(Button::Left, true, 1),
+                at(),
+                Sent::Button(Button::Left, false, 1),
+                Sent::Key(2, false),
+                at(),
+                Sent::Key(2, true),
+                Sent::Wheel(0.0, 60.0),
+                Sent::Key(2, false),
+                at(),
+                Sent::Key(2, true),
+                Sent::Button(Button::Left, true, 1),
+                Sent::Key(2, false),
+                at(),
+                Sent::Button(Button::Left, false, 1),
+            ],
+        );
+        assert!(input.pointer_modifiers.is_empty());
+    }
+
+    #[test]
+    fn leaves_a_click_modifier_to_the_key_that_takes_it_over() {
+        let (mut input, mut host) = run(&[
+            &click("down", 2),
+            // The keyboard's repeat of the Control the viewer was holding all along.
+            &key("down", "Control", "ControlLeft", 2),
+            &click("up", 2),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Pointer(0, 0),
+                Sent::Key(2, true),
+                Sent::Button(Button::Left, true, 1),
+                Sent::Key(2, true),
+                Sent::Pointer(0, 0),
+                Sent::Button(Button::Left, false, 1),
+            ],
+        );
+        host.sent.clear();
+        input.release_all(&mut host);
+        assert_eq!(host.sent, [Sent::Key(2, false)]);
     }
 
     #[test]

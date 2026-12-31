@@ -116,9 +116,21 @@ fn levels(symbols: &[u32], group: u8) -> (u32, u32) {
 
 fn symbol(symbols: &[u32], state: State) -> u32 {
     let (base, shifted) = levels(symbols, state.group);
-    // Caps Lock shifts letters only, and Shift undoes it.
-    let caps = state.caps_lock && case_pair(base) == Some((base, shifted));
-    if state.shift != caps { shifted } else { base }
+    // On a letter's own key Caps Lock is another Shift, and Shift undoes it.
+    if case_pair(base) == Some((base, shifted)) {
+        return if state.shift != state.caps_lock {
+            shifted
+        } else {
+            base
+        };
+    }
+    // On any other key it leaves the level to Shift and capitalizes the letter found there,
+    // such as the `é` a French layout has under its 2.
+    let symbol = if state.shift { shifted } else { base };
+    match case_pair(symbol) {
+        Some((_, upper)) if state.caps_lock => upper,
+        _ => symbol,
+    }
 }
 
 /// The server's keyboard mapping plus the keycodes this helper borrowed from it.
@@ -181,11 +193,16 @@ impl Keyboard {
             .map(|(keycode, _)| keycode)
     }
 
-    /// The key that carries `keysym` at any level, preferring one where it is unshifted.
+    /// The key that carries `keysym` at any level, preferring one where it is unshifted. A
+    /// letter listed alone carries its capital too.
     pub fn key_carrying(&self, keysym: u32) -> Option<u8> {
         self.keys()
             .find(|(_, symbols)| symbols.first() == Some(&keysym))
-            .or_else(|| self.keys().find(|(_, symbols)| symbols.contains(&keysym)))
+            .or_else(|| {
+                self.keys().find(|(_, symbols)| {
+                    symbols.contains(&keysym) || levels(symbols, 0).1 == keysym
+                })
+            })
             .map(|(keycode, _)| keycode)
     }
 
@@ -236,6 +253,7 @@ mod tests {
     const A: u8 = 38;
     const TWO: u8 = 11;
     const SEMICOLON: u8 = 47;
+    const E_ACUTE: u8 = 49;
     const RETURN_KEY: u8 = 36;
     const SHIFT_KEY: u8 = 50;
     const KEYPAD_ENTER: u8 = 104;
@@ -251,6 +269,8 @@ mod tests {
         set(A, &[0x61, 0x41, 0x6c6, 0x6e6]);
         set(TWO, &[0x32, 0x40]);
         set(SEMICOLON, &[0x3b, 0x3a, 0x6d6, 0x6f6]);
+        // A French layout's 2, with a letter where a US one has the digit.
+        set(E_ACUTE, &[0xe9, 0x32]);
         set(RETURN_KEY, &[RETURN]);
         set(SHIFT_KEY, &[SHIFT_LEFT]);
         set(KEYPAD_ENTER, &[0xff8d]);
@@ -317,6 +337,14 @@ mod tests {
             keyboard.key_typing(0x3b, state(false, true, 0)),
             Some(SEMICOLON)
         );
+        // A letter that shares its key with something else is capitalized where it stands.
+        assert_eq!(keyboard.key_typing(0xe9, State::default()), Some(E_ACUTE));
+        assert_eq!(keyboard.key_typing(0xe9, state(false, true, 0)), None);
+        assert_eq!(
+            keyboard.key_typing(0xc9, state(false, true, 0)),
+            Some(E_ACUTE)
+        );
+        assert_eq!(keyboard.key_typing(0xc9, state(true, true, 0)), None);
     }
 
     #[test]
@@ -338,6 +366,7 @@ mod tests {
         assert_eq!(keyboard.key_carrying(0xff8d), Some(KEYPAD_ENTER));
         // Ctrl+Shift+A names the capital; it is still the A key.
         assert_eq!(keyboard.key_carrying(0x41), Some(A));
+        assert_eq!(keyboard.key_carrying(0x51), Some(24));
         assert_eq!(keyboard.key_carrying(0xffe2), None);
     }
 

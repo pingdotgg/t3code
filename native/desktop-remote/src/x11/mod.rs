@@ -7,6 +7,9 @@
 mod keymap;
 mod pixels;
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::damage::{self, ConnectionExt as _};
@@ -27,9 +30,14 @@ use pixels::{Cursor, PixelFormat, Rect, Underlay};
 
 /// X keycodes on Linux servers are evdev codes plus this.
 const EVDEV_OFFSET: u8 = 8;
-/// How long programs get to finish with a borrowed keycode before it types something else.
-/// Only text with more unusual characters than there are spare keycodes ever waits.
-const RECYCLE_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long a borrowed keycode rests after typing a character before it is given another.
+/// Programs look a keycode up when they get to its event, and X tells no client when another
+/// has, so this is how far behind a busy one may be. Only text with more unusual characters
+/// than there are spare keycodes ever waits.
+const RECYCLE_REST: Duration = Duration::from_millis(250);
+/// How often a capture tries to read a screen that refuses, as one does that shrank under
+/// the request.
+const FETCH_TRIES: usize = 3;
 
 pub struct X11 {
     connection: RustConnection,
@@ -53,6 +61,11 @@ pub struct X11 {
     keyboard_stale: bool,
     /// Keycodes that are modifiers, the only keys held down on the server.
     modifiers: Vec<u8>,
+    /// When each borrowed keycode last typed something.
+    spare_typed: HashMap<u8, Instant>,
+    /// The server's pointer mapping: the logical button of each physical one, from the first.
+    buttons: Vec<u8>,
+    buttons_stale: bool,
     wheel: (WheelNotches, WheelNotches),
     /// The first connection error, reported by the next `pump` or `capture`.
     lost: Option<String>,
@@ -181,11 +194,15 @@ pub fn open() -> Result<impl Desktop, Failure> {
         keyboard: Keyboard::new(first_keycode, 1, Vec::new()),
         keyboard_stale: true,
         modifiers: Vec::new(),
+        spare_typed: HashMap::new(),
+        buttons: Vec::new(),
+        buttons_stale: true,
         wheel: Default::default(),
         lost: None,
     };
     x11.resize(width, height);
     x11.load_keyboard(first_keycode, last_keycode)?;
+    x11.load_buttons()?;
     Ok(x11)
 }
 
@@ -226,6 +243,34 @@ impl X11 {
             .keycodes;
         self.keyboard_stale = false;
         Ok(())
+    }
+
+    fn load_buttons(&mut self) -> Result<(), Failure> {
+        self.buttons = self
+            .connection
+            .get_pointer_mapping()
+            .map_err(lost)?
+            .reply()
+            .map_err(lost)?
+            .map;
+        self.buttons_stale = false;
+        Ok(())
+    }
+
+    /// Presses or releases the button the host takes for logical `button`. XTEST works the
+    /// physical buttons, which a left-handed pointer mapping has swapped.
+    fn fake_button(&mut self, button: u8, pressed: bool) {
+        let physical = self
+            .buttons
+            .iter()
+            .position(|logical| *logical == button)
+            .map_or(button, |index| index as u8 + 1);
+        let kind = if pressed {
+            xproto::BUTTON_PRESS_EVENT
+        } else {
+            xproto::BUTTON_RELEASE_EVENT
+        };
+        self.fake_input(kind, physical, 0, 0);
     }
 
     fn fake_key(&mut self, keycode: u8, pressed: bool) {
@@ -315,8 +360,11 @@ impl X11 {
             self.fake_key(shift, false);
         } else if let Some(spare) = self.keyboard.spare(keysym) {
             if spare.recycled {
+                // What it typed before has to be on its way for the rest to count.
                 let _ = self.connection.flush();
-                std::thread::sleep(RECYCLE_PAUSE);
+                if let Some(typed) = self.spare_typed.get(&spare.keycode) {
+                    std::thread::sleep(RECYCLE_REST.saturating_sub(typed.elapsed()));
+                }
             }
             if spare.remap {
                 // Both levels, so the character comes out whatever Shift is doing.
@@ -327,7 +375,31 @@ impl X11 {
                 self.sent(result);
             }
             self.tap(spare.keycode);
+            self.spare_typed.insert(spare.keycode, Instant::now());
         }
+    }
+
+    /// Switches the server's Caps Lock without a key press.
+    fn lock_caps(&mut self, locked: bool) {
+        let lock = xproto::ModMask::LOCK;
+        let result = self
+            .connection
+            .xkb_latch_lock_state(
+                xkb::ID::USE_CORE_KBD.into(),
+                lock,
+                if locked {
+                    lock
+                } else {
+                    xproto::ModMask::default()
+                },
+                false,
+                xkb::Group::M1,
+                xproto::ModMask::default(),
+                false,
+                0,
+            )
+            .map(drop);
+        self.sent(result);
     }
 
     /// Fetches `rect` of the root window into the screen buffer. True if it changed.
@@ -414,12 +486,7 @@ impl Backend for X11 {
             Button::Middle => 2,
             Button::Right => 3,
         };
-        let kind = if pressed {
-            xproto::BUTTON_PRESS_EVENT
-        } else {
-            xproto::BUTTON_RELEASE_EVENT
-        };
-        self.fake_input(kind, detail, 0, 0);
+        self.fake_button(detail, pressed);
     }
 
     fn wheel(&mut self, delta_x: f64, delta_y: f64) {
@@ -431,8 +498,8 @@ impl Backend for X11 {
         for (notches, back, forward) in notches {
             let detail = if notches < 0 { back } else { forward };
             for _ in 0..notches.unsigned_abs() {
-                self.fake_input(xproto::BUTTON_PRESS_EVENT, detail, 0, 0);
-                self.fake_input(xproto::BUTTON_RELEASE_EVENT, detail, 0, 0);
+                self.fake_button(detail, true);
+                self.fake_button(detail, false);
             }
         }
     }
@@ -475,9 +542,19 @@ impl Backend for X11 {
     }
 
     fn type_text(&mut self, text: &str) {
-        let state = self.state();
+        let mut state = self.state();
+        // Caps Lock capitalizes the letter of any key, a borrowed keycode's too, so no key
+        // could type a small one. It is off for as long as the text takes.
+        let caps_lock = self.has_xkb && state.caps_lock;
+        if caps_lock {
+            self.lock_caps(false);
+            state.caps_lock = false;
+        }
         for keysym in text.chars().filter_map(keymap::text_keysym) {
             self.type_keysym(keysym, state);
+        }
+        if caps_lock {
+            self.lock_caps(true);
         }
     }
 }
@@ -510,6 +587,9 @@ impl Desktop for X11 {
                 {
                     self.resize(event.width, event.height);
                 }
+                Event::MappingNotify(event) if event.request == xproto::Mapping::POINTER => {
+                    self.buttons_stale = true;
+                }
                 Event::MappingNotify(_) => self.keyboard_stale = true,
                 // A refused request, such as a keycode the server does not have, changes nothing.
                 _ => {}
@@ -520,33 +600,42 @@ impl Desktop for X11 {
             let (first_keycode, last_keycode) = (setup.min_keycode, setup.max_keycode);
             self.load_keyboard(first_keycode, last_keycode)?;
         }
+        if self.buttons_stale {
+            self.load_buttons()?;
+        }
         Ok(())
     }
 
     fn capture(&mut self) -> Result<bool, Failure> {
-        let width = usize::from(self.width);
         if let Some(underlay) = self.underlay.take() {
-            pixels::restore(&mut self.screen, width, &underlay);
+            pixels::restore(&mut self.screen, usize::from(self.width), &underlay);
         }
         let mut changed = false;
-        let dirty = match (self.dirty.take(), self.damage) {
-            (Some(dirty), Some(damage)) => {
-                // Emptied before the fetch, so a change during it is reported again.
-                let result = self
-                    .connection
-                    .damage_subtract(damage, x11rb::NONE, x11rb::NONE)
-                    .map(drop);
-                self.sent(result);
-                Some(dirty)
+        for tries_left in (0..FETCH_TRIES).rev() {
+            let dirty = match (self.dirty.take(), self.damage) {
+                (Some(dirty), Some(damage)) => {
+                    // Emptied before the fetch, so a change during it is reported again.
+                    let result = self
+                        .connection
+                        .damage_subtract(damage, x11rb::NONE, x11rb::NONE)
+                        .map(drop);
+                    self.sent(result);
+                    Some(dirty)
+                }
+                (None, Some(_)) => None,
+                (_, None) => Some(self.whole()),
+            };
+            let (width, height) = (usize::from(self.width), usize::from(self.height));
+            if let Some(rect) = dirty.and_then(|rect| rect.clip(width, height)) {
+                changed |= self.fetch(rect)?;
             }
-            (None, Some(_)) => None,
-            (_, None) => Some(self.whole()),
-        };
-        if let Some(rect) = dirty.and_then(|rect| rect.clip(width, usize::from(self.height))) {
-            changed |= self.fetch(rect)?;
-            if self.dirty.is_some() {
-                // The screen changed size under the fetch: there is no picture until the next.
-                return Ok(false);
+            // A refused fetch, as when the screen shrank under it, leaves no picture. The
+            // session may send whatever this returns with, so the screen is read again first.
+            if self.dirty.is_none() {
+                break;
+            }
+            if tries_left == 0 {
+                return Err(Failure::Lost("The X11 screen could not be read.".into()));
             }
         }
         changed |= std::mem::take(&mut self.resized);

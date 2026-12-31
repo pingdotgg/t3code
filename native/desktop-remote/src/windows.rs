@@ -8,6 +8,8 @@
 use std::mem::size_of;
 use std::ptr::null_mut;
 use std::slice;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
@@ -29,9 +31,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetForegroundWindow,
-    GetIconInfo, GetSystemMetrics, GetWindowThreadProcessId, ICONINFO, MSG, PM_REMOVE,
-    PeekMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WHEEL_DELTA, WSF_VISIBLE,
+    GetIconInfo, GetSystemMetrics, GetWindowThreadProcessId, ICONINFO, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
+    WSF_VISIBLE,
 };
 
 use crate::frame::BYTES_PER_PIXEL;
@@ -43,6 +45,10 @@ use crate::session::{Desktop, Failure};
 const MAX_WHEEL_UNITS: f64 = 20.0 * WHEEL_DELTA as f64;
 /// Asks `ToUnicodeEx` what a key would type without pressing it into the keyboard's state.
 const KEEP_KEYBOARD_STATE: u32 = 1 << 2;
+/// How long the way out keeps trying a release Windows refused, and how often. The server
+/// ends a helper that is not gone two seconds after its session.
+const RELEASE_PATIENCE: Duration = Duration::from_millis(1500);
+const RELEASE_RETRY: Duration = Duration::from_millis(50);
 
 pub fn open() -> Result<impl Desktop, Failure> {
     // Without this Windows reports a scaled display at its scaled-down size and stretches what
@@ -384,15 +390,13 @@ fn virtual_key(ch: char, layout: HKL) -> Option<u8> {
     (found != -1).then_some(found as u8)
 }
 
-/// Whether the host's Caps Lock is on. A thread's view of the keyboard only moves on as it
-/// reads its messages, and this one has no other reason to read any.
+/// Whether the host's Caps Lock is on. A thread sees the keyboard as of the input it has read,
+/// and this one is sent none, so its view would stay where the session began. A new thread's
+/// starts out as the keyboard is now.
 fn caps_lock() -> bool {
-    let mut message = MSG::default();
-    // SAFETY: `message` is the structure `PeekMessageW` fills.
-    unsafe {
-        while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {}
-        GetKeyState(VK_CAPITAL.into()) & 1 != 0
-    }
+    thread::spawn(|| unsafe { GetKeyState(VK_CAPITAL.into()) } & 1 != 0)
+        .join()
+        .unwrap_or(false)
 }
 
 /// The DOM `code` of the key a named key stands for. `code` only says which of the keys with
@@ -416,9 +420,14 @@ impl Wheel {
     /// Adds a delta in DOM px and takes the whole units it completes.
     fn take(&mut self, delta: f64) -> i32 {
         let units = self.carried + delta * f64::from(WHEEL_DELTA) / WHEEL_NOTCH_PX;
+        if units.abs() > MAX_WHEEL_UNITS {
+            // One absurd delta must not become a long burst of scrolling. It may be past what
+            // a number holds, so nothing of it is carried over either.
+            self.carried = 0.0;
+            return (MAX_WHEEL_UNITS * units.signum()) as i32;
+        }
         self.carried = units.fract();
-        // One absurd delta must not become a long burst of scrolling.
-        units.trunc().clamp(-MAX_WHEEL_UNITS, MAX_WHEEL_UNITS) as i32
+        units.trunc() as i32
     }
 }
 
@@ -621,9 +630,17 @@ impl Desktop for Host {
     }
 
     fn close(&mut self) {
-        // Nothing else on the host was changed. Ending the session over a refused release would
-        // only give up on it sooner, so this is where one that never went through is reported.
-        self.holds.retry(inject);
+        // Nothing else on the host was changed. A release Windows refused is tried for as long
+        // as the helper has left: nothing can let go of the key once it is gone, and whatever
+        // had the input may give it back in time. One that never went through is reported.
+        let deadline = Instant::now() + RELEASE_PATIENCE;
+        loop {
+            self.holds.retry(inject);
+            if !self.holds.stuck() || Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(RELEASE_RETRY);
+        }
         if self.holds.stuck() {
             eprintln!(
                 "t3-desktop-remote: Windows would not let remote desktop release everything it \
@@ -738,6 +755,10 @@ mod tests {
         assert_eq!(wheel.take(0.3), 1);
         assert_eq!(wheel.take(1e12), 2400);
         assert_eq!(wheel.take(-1e12), -2400);
+        // A delta too large to convert scrolls its most and leaves the wheel working.
+        assert_eq!(wheel.take(f64::MAX), 2400);
+        assert_eq!(wheel.take(f64::MIN), -2400);
+        assert_eq!(wheel.take(60.0), 120);
     }
 
     #[test]
