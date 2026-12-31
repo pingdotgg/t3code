@@ -546,8 +546,11 @@ it.effect("a damaged row costs its own thread some detail, not the whole thread 
     );
     assert.sameMembers([...swept.keys()], [healthy, subagent, message]);
     assert.lengthOf(swept.get(subagent)?.pendingBackgroundTasks ?? [], 1);
-    // Storage cleanup reads this one, and must not take the skipped thread's worktree for unused.
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(projections.getShellSnapshot())));
+    // Storage cleanup must not take a thread's hidden work, or a hidden thread, for an unused worktree.
+    for (const threadId of [roster, unreadable]) {
+      const read = projections.getShellSnapshot({ threadIds: [threadId] });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(read)));
+    }
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
 

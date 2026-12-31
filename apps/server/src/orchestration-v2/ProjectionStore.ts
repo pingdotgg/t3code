@@ -13407,7 +13407,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // thread asking or working.
     const openItem = (alias: string, payload = sql.literal(`${alias}.payload_json`)) => {
       const item = sql.literal(alias);
-      return sql`json_array(${payload}, '' || json_object(
+      // '' || keeps a json_set result text; json_array would nest it as an object.
+      return sql`json_array('' || ${payload}, '' || json_object(
         'id', ${item}.turn_item_id, 'threadId', ${item}.thread_id, 'runId', ${item}.run_id,
         'nodeId', ${item}.node_id, 'providerThreadId', NULL, 'providerTurnId', NULL,
         'nativeItemRef', NULL, 'parentItemId', NULL, 'ordinal', ${item}.ordinal, 'title', NULL,
@@ -13689,11 +13690,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         groupId,
         listedOnly = false,
         awarenessOnly = false,
-        skipDamagedThreads = false,
+        forList = false,
       }: ShellSnapshotOptions & {
         readonly listedOnly?: boolean;
         readonly awarenessOnly?: boolean;
-        readonly skipDamagedThreads?: boolean;
+        readonly forList?: boolean;
       } = {},
     ) =>
       sql<ShellThreadRow>`
@@ -13861,7 +13862,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = ${lastExecutedShellRunId}
               AND blocked.status = 'failed'
             WHERE t.deleted_at IS NULL${
-              !skipDamagedThreads
+              !forList
                 ? sql``
                 : location === "active"
                   ? // Every intact thread has a root, and the active index already holds it.
@@ -14790,7 +14791,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const decodeShells = Effect.fn("ProjectionStore.decodeShells")(function* (
       rows: Effect.Success<ReturnType<typeof readShellRows>>,
-      skipDamagedThreads = false,
+      forList = false,
     ) {
       if (rows === null) return [];
       const forkCounts = yield* shellForkCounts(rows.forkRows, rows.runRows);
@@ -14798,6 +14799,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
       );
       const background = yield* pendingBackgroundDataByThreadId(rows);
+      // Only a visible list may skip damage. Reads that ask whether a worktree is still used, such
+      // as storage cleanup, fail instead of taking a thread's hidden work for none.
+      if (!forList && background.damagedProviderThreadIds.size > 0) {
+        return yield* new ProjectionStoreSetupError({});
+      }
       const shells: Array<OrchestrationV2ThreadShell> = [];
       for (const row of rows.threadRows) {
         const state = yield* shellThreadStateFromRow({
@@ -14806,7 +14812,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...background,
         }).pipe(
           Effect.catch((cause) =>
-            skipDamagedThreads ? skipDamagedShellRow("threads", row.thread_id) : Effect.fail(cause),
+            forList ? skipDamagedShellRow("threads", row.thread_id) : Effect.fail(cause),
           ),
         );
         if (state === null) continue;
@@ -14829,14 +14835,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
-      skipDamagedThreads = false,
+      forList = false,
     ) {
       const worktreePath = options?.worktreePath;
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
       const targetThreadRows = (yield* selectShellThreadRows(undefined, {
         ...options,
-        skipDamagedThreads,
+        forList,
       })).filter(
         (row) =>
           worktreePath === undefined ||
@@ -14855,9 +14861,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const decodeShellSnapshot = Effect.fn("ProjectionStore.decodeShellSnapshot")(function* (
       { rows, snapshotSequence }: Effect.Success<ReturnType<typeof readShellSnapshotRows>>,
-      skipDamagedThreads = false,
+      forList = false,
     ) {
-      const shells = yield* decodeShells(rows, skipDamagedThreads);
+      const shells = yield* decodeShells(rows, forList);
       return {
         schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
         snapshotSequence,
@@ -14867,10 +14873,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     }, Effect.mapError(shellSnapshotReadError));
 
     const readShellSnapshot: ProjectionStoreV2Shape["readShellSnapshot"] = (options) =>
-      readShellSnapshotRows(options, true).pipe(
+      readShellSnapshotRows(options, options?.worktreePath === undefined).pipe(
         Effect.mapError(shellSnapshotReadError),
-        // Only lists skip a damaged thread: storage cleanup must not take its worktree for unused.
-        Effect.map((rows) => decodeShellSnapshot(rows, true)),
+        Effect.map((rows) => decodeShellSnapshot(rows, options?.worktreePath === undefined)),
       );
 
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
