@@ -4129,7 +4129,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("[#70076] holds a run that starts while a missed run's history is read", () =>
+  it.effect("[#70076] holds each run that starts while a missed run's history is read", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const { harness, thread } = yield* openResumed(
@@ -4148,6 +4148,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execStart(),
           textEnded("msg_assistant_next", "NEXT"),
           execOk(),
+          execStart(),
+          textEnded("msg_assistant_third", "THIRD"),
+          execOk(),
           reply("message.list", { data: historyAfterWake, cursor: {} }),
         ],
         { processExit: Effect.never },
@@ -4157,7 +4160,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const woken = yield* (yield* startContinuation(thread, offers[0]!)).awaitTerminal();
       assert.equal(woken.status, "completed");
       assert.deepEqual(asstTexts(harness, woken.providerTurnId), ["FINAL CHILD_OK"]);
-      assert.lengthOf(offers, 2);
+      assert.lengthOf(offers, 3);
     }),
   );
 

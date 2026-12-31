@@ -6766,24 +6766,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             (event.type === "unreadable.execution.ended" || executionEnd(event.type));
           const end = missed.events.findIndex(ownEnd);
           yield* replay(missed, missed.events.splice(0, end < 0 ? missed.events.length : end + 1));
-          // What followed this run's end while its history was read is the next run's, held as
-          // any run that starts with no turn to take it.
-          const next = missed.events.findIndex(
-            (event) =>
-              sessionOfEvent(event) === state.sessionId &&
-              (event.type === "session.execution.started" ||
-                event.type === "unreadable.execution.started"),
-          );
-          if (next >= 0 && state.active === undefined) {
+          // What followed this run's end while its history was read belongs to later runs, each
+          // held as any run that starts with no turn to take it.
+          const ownStart = (event: OpenCode2Client.OpenCode2StreamEvent) =>
+            sessionOfEvent(event) === state.sessionId &&
+            (event.type === "session.execution.started" ||
+              event.type === "unreadable.execution.started");
+          while (state.active === undefined) {
+            const next = missed.events.findIndex(ownStart);
+            if (next < 0) break;
             yield* replay(missed, missed.events.splice(0, next));
+            missed.events.shift();
             const before = state.wakes.length;
             yield* onWake(state);
             const wake = state.wakes.length > before ? state.wakes.at(-1) : undefined;
-            if (wake !== undefined) {
-              const rest = missed.events.splice(0);
-              wake.events.push(...rest);
-              wake.running = !rest.some(ownEnd);
-            }
+            const end = missed.events.findIndex(ownEnd);
+            const run = missed.events.splice(0, end < 0 ? missed.events.length : end + 1);
+            if (wake === undefined) continue;
+            wake.events.push(...run);
+            wake.running = end < 0;
           }
           yield* replay(missed, missed.events.splice(0));
           if (state.active === turn) {
