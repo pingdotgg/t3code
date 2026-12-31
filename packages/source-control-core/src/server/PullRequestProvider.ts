@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -45,6 +46,16 @@ import {
   type SourceControlProviderKind,
   SourceControlProviderKind as SourceControlProviderKindSchema,
 } from "@t3tools/contracts/sourceControl";
+
+/**
+ * Set for a write sent from a change request the user has open. A provider may then address the
+ * change request its last detail read named instead of resolving the address again; any other
+ * write is to whatever the address names now.
+ */
+export const OpenedChangeRequestWrite = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/PullRequestProvider/OpenedChangeRequestWrite",
+  { defaultValue: () => false },
+);
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",

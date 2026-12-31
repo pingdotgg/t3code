@@ -18,6 +18,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
+import { OpenedChangeRequestWrite } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -3176,19 +3177,26 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("comments on the pull request its detail named, without asking for it again", () =>
+  it.effect("only a comment from the opened pull request follows the ID its detail named", () =>
     Effect.gen(function* () {
       const input = { ...pullRequestInput, number: 6952 };
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      route(...detailRoutes(coreResponse({ id: "PR_6952", number: 6952 })));
+      route(...detailRoutes(coreResponse({ id: "PR_A", number: 6952 })));
       yield* cli.getPullRequestDetail(input);
 
-      // The repository name has changed hands: the number is no pull request there any more.
-      route([NODE_ID_QUERY, { data: { repository: { pullRequest: null } } }]);
-      yield* cli.commentOnPullRequest({ ...input, body: "Looks good." });
-
+      // The repository name has changed hands: the address names another pull request now.
+      route([NODE_ID_QUERY, nodeIdAnswer("PR_B")]);
+      yield* cli
+        .commentOnPullRequest({ ...input, body: "From the open page." })
+        .pipe(Effect.provideService(OpenedChangeRequestWrite, true));
       expect(variablesOf(NODE_ID_QUERY)).toEqual([]);
-      expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_6952", body: "Looks good." }]);
+
+      yield* cli.commentOnPullRequest({ ...input, body: "By address." });
+
+      expect(variablesOf("addComment(")).toEqual([
+        { subjectId: "PR_A", body: "From the open page." },
+        { subjectId: "PR_B", body: "By address." },
+      ]);
       expect(mockedExecute.mock.calls.every(([call]) => call.kind === "graphql")).toBe(true);
     }),
   );

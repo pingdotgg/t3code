@@ -183,6 +183,7 @@ import {
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
+  OpenedChangeRequestWrite,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class GitHubPullRequestReadError extends Schema.TaggedError<GitHubPullRequestReadError>()(
@@ -1546,9 +1547,11 @@ export const make = Effect.gen(function* () {
     return { pages, truncated: repeated || (last !== undefined && options.hasNextPage(last)) };
   });
 
-  // Immutable PR node IDs can be cached across viewed-file toggles. Only an ID GitHub gave for a
-  // pull request is held, so a write that follows one never lands on an issue of the same number.
+  // Immutable PR node IDs can be cached across viewed-file toggles.
   const nodeIds = new Map<string, string>();
+  // What the last detail read named at each address. Only a write from that opened pull request
+  // follows it: any other write resolves the address, which may name another pull request by now.
+  const openedNodeIds = new Map<string, string>();
   const nodeIdKey = (input: {
     readonly repository: string;
     readonly host: string;
@@ -1557,12 +1560,12 @@ export const make = Effect.gen(function* () {
     const { owner, name } = parseRepositorySelector(input.repository);
     return `${input.host} ${owner}/${name} ${input.number}`;
   };
-  const rememberNodeId = (key: string, nodeId: string) => {
-    if (!nodeIds.delete(key) && nodeIds.size >= NODE_ID_CACHE_CAPACITY) {
-      const oldest = nodeIds.keys().next().value;
-      if (oldest !== undefined) nodeIds.delete(oldest);
+  const rememberNodeId = (held: Map<string, string>, key: string, nodeId: string) => {
+    if (!held.delete(key) && held.size >= NODE_ID_CACHE_CAPACITY) {
+      const oldest = held.keys().next().value;
+      if (oldest !== undefined) held.delete(oldest);
     }
-    nodeIds.set(key, nodeId);
+    held.set(key, nodeId);
   };
 
   const pullRequestNodeId = (input: {
@@ -1584,7 +1587,7 @@ export const make = Effect.gen(function* () {
       graphql({ ...input, allowReserve: true }),
       Effect.map(toPullRequestNodeId),
       Effect.flatMap(found(input)),
-      Effect.tap((nodeId) => Effect.sync(() => rememberNodeId(key, nodeId))),
+      Effect.tap((nodeId) => Effect.sync(() => rememberNodeId(nodeIds, key, nodeId))),
     );
   };
 
@@ -2342,7 +2345,7 @@ export const make = Effect.gen(function* () {
     const { core, repository } = yield* detail.pipe(graphql(target));
     const pr = repository?.pullRequest;
     if (repository == null || pr == null) return core;
-    rememberNodeId(nodeIdKey(input), pr.id);
+    rememberNodeId(openedNodeIds, nodeIdKey(input), pr.id);
     if (!("viewerCanUpdateBranch" in pr)) {
       if (core.state !== "open") return core;
       const behindBy = yield* compareEnterpriseBase(target, pr);
@@ -4111,7 +4114,13 @@ export const make = Effect.gen(function* () {
     }),
 
     commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function (input) {
-      return pullRequestNodeId({ ...input, operation: "commentOnPullRequest" }).pipe(
+      return OpenedChangeRequestWrite.pipe(
+        Effect.flatMap((opened) => {
+          const named = opened ? openedNodeIds.get(nodeIdKey(input)) : undefined;
+          return named === undefined
+            ? pullRequestNodeId({ ...input, operation: "commentOnPullRequest" })
+            : Effect.succeed(named);
+        }),
         Effect.flatMap((subjectId) =>
           client
             .AddComment({ subjectId, body: input.body })
