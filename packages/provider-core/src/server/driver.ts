@@ -56,8 +56,11 @@ export interface ProviderInstance {
   readonly snapshotForCwd?: (
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
-  /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
-  readonly listsWorkspaceModels?: boolean;
+  /**
+   * Whether `snapshotForCwd` can return `workspaceModels` for `cwd`. Model lookups skip the scan
+   * when it is false or absent, so read configuration and never start the provider.
+   */
+  readonly listsWorkspaceModels?: (cwd: string) => Effect.Effect<boolean>;
   /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
    * mode picker opens, so read configuration and never start the provider.

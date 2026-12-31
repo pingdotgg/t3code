@@ -249,7 +249,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
               }),
             )
           : snapshot.getSnapshot,
-      listsWorkspaceModels: true,
+      listsWorkspaceModels: () => Effect.succeed(true),
       orchestrationAdapter,
       textGeneration,
       auth,

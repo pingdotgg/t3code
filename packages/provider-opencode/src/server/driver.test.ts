@@ -817,6 +817,31 @@ const openCode1Runtime = {
 it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode1Runtime)))(
   "OpenCodeDriver on OpenCode 1",
   (it) => {
+    it.effect("scans for workspace models only where a folder adds its own config", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-config-" });
+        const folder = (...parts: ReadonlyArray<string>) => NodePath.join(home, ...parts);
+        yield* Effect.forEach(
+          [".opencode", "plain", "own/.opencode", "parent/repo/.git"],
+          (path) => fs.makeDirectory(folder(path), { recursive: true }),
+          { discard: true },
+        );
+        yield* fs.writeFileString(folder("parent", "opencode.json"), "{}");
+        const instance = yield* create({}, noHttp).pipe(
+          Effect.provide(TestProviderHost.layer({ cwd: home })),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        const listsModels = (path: string) => instance.listsWorkspaceModels!(folder(path));
+
+        yield* instance.snapshot.refresh;
+        assert.isFalse(yield* listsModels("plain"));
+        assert.isTrue(yield* listsModels("own"));
+        assert.isTrue(yield* listsModels("parent/repo"));
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
       Effect.gen(function* () {
         const instance = yield* create({}, noHttp);
