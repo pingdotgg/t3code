@@ -358,11 +358,8 @@ describe("MuseAdapter", () => {
         reports.map((report) => [report.authLabel, report.windows[0]?.usedPercent]),
         [[undefined, 100]],
       );
-      assert.isTrue(
-        harness
-          .turnItems(first.turn)
-          .some((item) => item.type === "error" && item.title === "Usage limit reached"),
-      );
+      // The orchestrator stores the failure row from the terminal event.
+      assert.isFalse(harness.turnItems(first.turn).some((item) => item.type === "error"));
 
       const second = yield* startTurn(thread, fake);
       yield* fake.emit("turn/completed", {
