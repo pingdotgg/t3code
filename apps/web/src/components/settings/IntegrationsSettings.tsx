@@ -1724,7 +1724,9 @@ function BrowserSurfaceHeader() {
             ? gt`Turn on agent browser access below to let agents open and inspect web pages.`
             : pairedCount > 0
               ? gt`Agents can browse in the built-in preview or your connected browsers.`
-              : gt`Built-in browser for web pages and previews. Connect your browser to share signed-in tabs.`
+              : settings.externalBrowsersEnabled
+                ? gt`Built-in browser for web pages and previews. Connect your browser to share signed-in tabs.`
+                : gt`Built-in browser for web pages and previews.`
         }
       />
     </>
