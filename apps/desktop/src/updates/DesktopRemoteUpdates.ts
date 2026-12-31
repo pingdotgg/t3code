@@ -295,7 +295,10 @@ export const listen: Effect.Effect<
             yield* retryLater();
             return false;
           }
-          if (next.action === "install" && behindTarget(state.downloadedVersion)) {
+          if (
+            (next.action === "download" || next.action === "install") &&
+            behindTarget(state.downloadedVersion ?? state.availableVersion)
+          ) {
             next =
               attempts.checks === 0
                 ? { action: "check" }
@@ -315,7 +318,7 @@ export const listen: Effect.Effect<
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
                     return offersNotAppliedVersion(result.state) ||
-                      behindTarget(result.state.downloadedVersion)
+                      behindTarget(result.state.downloadedVersion ?? result.state.availableVersion)
                       ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
                   }

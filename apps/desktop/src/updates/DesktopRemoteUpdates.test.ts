@@ -191,6 +191,27 @@ describe("DesktopRemoteUpdates", () => {
     },
   );
 
+  it.effect("fails a stale available release without downloading it", () => {
+    const cached = "1.2.4";
+    const published = "1.2.5";
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: cached })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: cached })),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.gen(function* () {
+        harness.emit("update-available", { version: cached });
+        yield* settle;
+        yield* Queue.offer(requests, { ...request("newer-available"), targetVersion: published });
+        const prepared = yield* takeTerminalReport;
+        assert.equal(prepared.outcome, "failed");
+        assert.equal(prepared.reason, `The desktop app found no build of ${published}.`);
+        assert.equal(harness.downloadCount(), 0);
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 
