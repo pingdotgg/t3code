@@ -40,8 +40,11 @@ export function linkFormTarget<Machine extends LinkableMachine>(
     selected,
     machine,
     needsAddress,
-    /** Names the target a pasted code is for, so it never goes to another machine or address. */
-    key: `${selected ?? ""}\n${needsAddress ? draft.address.trim() : ""}`,
+    /**
+     * Names the choice a pasted code is for, so picking another machine drops it. The address stays
+     * out: typing or correcting it after the paste must not clear the code.
+     */
+    key: selected ?? "",
   };
 }
 

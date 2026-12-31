@@ -72,7 +72,7 @@ export function LinkEnvironmentScreen() {
     useAtomValue(environmentPresentations.presentationAtom(environmentId))?.entry.target.label ??
     "";
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
-  // Kept with the target it was pasted for, so it never goes to another machine or address.
+  // Kept with the choice it was pasted for, so picking another machine drops it.
   const pairingCode = useRef({ key: "", code: "" });
   const [codedFor, setCodedFor] = useState<string | null>(null);
   // The target the user chose to paste a code for while this app could not create one.

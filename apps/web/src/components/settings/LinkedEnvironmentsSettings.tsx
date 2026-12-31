@@ -355,7 +355,7 @@ export function LinkEnvironmentDialog({
   // Null until the user picks; with no other machines known, only an address is left.
   const [choice, setChoice] = useState<string | null>(prefill?.choice ?? null);
   const [address, setAddress] = useState(prefill?.address ?? "");
-  // Kept with the target it was pasted for, so it never goes to another machine or address.
+  // Kept with the choice it was pasted for, so picking another machine drops it.
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);

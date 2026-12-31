@@ -292,7 +292,7 @@ function LinkRequestSheet(props: {
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
   // A credential: kept out of state, so only whether one is typed re-renders. It stays with
-  // the target it was pasted for, so it never goes to another machine or address.
+  // the choice it was pasted for, so picking another machine drops it.
   const pairingCode = useRef({ key: "", code: "" });
   const [codedFor, setCodedFor] = useState<string | null>(null);
   // The target the user chose to paste a code for while this app could not create one.
@@ -321,7 +321,7 @@ function LinkRequestSheet(props: {
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
-  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const targetKey = targetId ?? target.kind;
   // The code field remounts empty for another target, so a code typed for an earlier one is
   // dropped during render rather than counted again when the user comes back to it.
   if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);

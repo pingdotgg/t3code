@@ -204,7 +204,7 @@ function LinkRequestDialog(props: {
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
-  // Kept with the target it was pasted for, so it never goes to another machine or address.
+  // Kept with the choice it was pasted for, so picking another machine drops it.
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
@@ -239,7 +239,7 @@ function LinkRequestDialog(props: {
   const needsAddress =
     target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
-  const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const targetKey = targetId ?? target.kind;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
