@@ -97,7 +97,7 @@ import {
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
-import { useSidebarLinkedIssueState } from "../state/issues";
+import { useSidebarLinkedIssueState, useSidebarLinkedIssueTitle } from "../state/issues";
 
 export interface PrStatusIndicator {
   label: string;
@@ -783,12 +783,17 @@ export function ThreadLinkedIssueBadgeControl({
   const firstIssue = issues[0];
   const issueCount = issues.length;
   const issueState = useSidebarLinkedIssueState(environmentId, liveStatus ? issues : undefined);
+  const liveTitle = useSidebarLinkedIssueTitle(
+    environmentId,
+    liveStatus && issueCount === 1 ? firstIssue : undefined,
+  );
+  const title = liveTitle ?? firstIssue?.title;
   const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
   const issueLabel =
     issueCount === 1 && firstIssue
       ? issueStatus
-        ? gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: firstIssue.title }}, ${{ state: issueStatus.label }}`
-        : gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title: firstIssue.title }}`
+        ? gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title }}, ${{ state: issueStatus.label }}`
+        : gt`Issue ${{ key: firstIssue.displayKey }}: ${{ title }}`
       : gt`${plural(
           { count: issueCount },
           {

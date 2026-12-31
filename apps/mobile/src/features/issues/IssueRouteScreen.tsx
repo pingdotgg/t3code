@@ -109,7 +109,6 @@ function IssueReactions(props: {
 function IssueStateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
-  readonly busy: boolean;
   readonly onMove: (state: string) => void;
 }) {
   const gt = useGT();
@@ -119,7 +118,7 @@ function IssueStateControl(props: {
     <Pressable
       accessibilityRole={moves.length ? "button" : undefined}
       accessibilityLabel={gt`Issue state, ${{ state: status.label }}`}
-      disabled={!moves.length || props.busy}
+      disabled={!moves.length}
       className="min-h-8 flex-row items-center gap-1.5 active:opacity-70"
     >
       <SymbolView name={status.icon} size={14} tintColorClassName={status.tint} />
@@ -151,7 +150,6 @@ function IssueStateControl(props: {
 function IssueIdentity(props: {
   readonly issue: IssueSummary;
   readonly access: IssueAccess | null;
-  readonly busy: boolean;
   readonly onMove: (state: string) => void;
   readonly onEditLabels: () => void;
   readonly onEditAssignees: () => void;
@@ -162,12 +160,7 @@ function IssueIdentity(props: {
   const canAssign = access?.assignees === true;
   return (
     <View className="gap-3">
-      <IssueStateControl
-        state={issue.state}
-        states={access?.states ?? []}
-        busy={props.busy}
-        onMove={props.onMove}
-      />
+      <IssueStateControl state={issue.state} states={access?.states ?? []} onMove={props.onMove} />
       <Text selectable className="text-xl font-t3-bold leading-7">
         {issue.title}
       </Text>
@@ -535,7 +528,6 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const postComment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
-  const [busy, setBusy] = useState<"comment" | "state" | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
@@ -558,21 +550,17 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     : [];
 
   const run = async (
-    kind: NonNullable<typeof busy>,
+    kind: "comment" | "state",
     command: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
   ) => {
-    if (busy !== null) return false;
-    setBusy(kind);
     setMutationError(null);
     const failure = issueCommandError(await command(), m);
-    setBusy(null);
-    setMutationError(failure);
+    if (failure !== null) setMutationError(failure);
     // The list beside this issue shows its state and comment count, and reads only when asked.
-    if (failure === null) refreshIssueLists(target.environmentId);
+    if (failure === null || kind === "state") refreshIssueLists(target.environmentId);
     return failure === null;
   };
   const loadOlder = async () => {
-    if (busy !== null) return;
     const failure = await pager.loadOlder(registry, (cursor) => {
       setOlderCommentsError(null);
       return loadComments({ ...target, input: { ...target.input, cursor } });
@@ -707,7 +695,6 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                 <IssueIdentity
                   issue={issue}
                   access={access}
-                  busy={busy === "state"}
                   onMove={moveTo}
                   onEditLabels={() => navigation.navigate("IssueLabels", identity)}
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
@@ -766,7 +753,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                       {nextCursor !== null ? (
                         <Button
                           label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
-                          disabled={busy !== null || !canLoadOlder}
+                          disabled={!canLoadOlder}
                           onPress={() => void loadOlder()}
                         />
                       ) : null}

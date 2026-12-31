@@ -1,25 +1,44 @@
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
+  type IssueState,
 } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
+  editIssuePages,
+  issueEditsAtom,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -75,7 +94,7 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-  it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
+  it("drops older pages once a refresh lands or a comment is posted, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
@@ -118,6 +137,13 @@ describe("createIssueCommentPager", () => {
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
+
+      registry.set(
+        detail,
+        AsyncResult.success({ comments: [comment("posted")], commentsCursor: "first-page" }),
+      );
+      expect(ids()).toEqual(["posted"]);
+      expect(registry.get(pager.view).canLoadOlder).toBe(true);
     } finally {
       unmount();
       registry.dispose();
@@ -225,3 +251,290 @@ describe("issueListPersistence", () => {
     );
   });
 });
+
+const issueEnvironment = Effect.fnUntraced(function* (client: Record<string, unknown>) {
+  const environmentId = EnvironmentId.make("issues");
+  const url = "https://issues.example.test";
+  const target = { environmentId, label: "Issues", httpBaseUrl: url };
+  const httpAuthorization = { _tag: "Bearer", token: "token" };
+  const supervisor = {
+    target,
+    state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+    session: yield* SubscriptionRef.make(
+      Option.some({
+        client,
+        closed: Effect.never,
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { gitHubIssueSummaries: true } },
+        }),
+      }),
+    ),
+    prepared: yield* SubscriptionRef.make(Option.some({ ...target, httpAuthorization, target })),
+  } as unknown as EnvironmentSupervisor["Service"];
+  const environments = {
+    run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+      Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+    followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+      Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+  } as unknown as EnvironmentRegistry["Service"];
+  const auth = { policy: "remote-reachable", bootstrapMethods: [], sessionMethods: [] };
+  const session = {
+    authenticated: true,
+    auth: { ...auth, sessionCookieName: "t3_session" },
+    scopes: [AuthSourceControlWriteScope],
+  };
+  const registry = AtomRegistry.make();
+  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  const runtime = Atom.runtime(
+    Layer.mergeAll(
+      layerRemoteHttpClient(async () => Response.json(session)),
+      Layer.succeed(EnvironmentRegistry, environments),
+      Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
+    ),
+  );
+  return { ...createIssueEnvironmentAtoms(runtime), registry, environmentId };
+});
+
+it.effect("shows issue writes until a read has seen them, or they are refused", () =>
+  Effect.gen(function* () {
+    const open = { category: "open", name: "Open" } as const;
+    const closed = { category: "closed", name: "Closed" } as const;
+    const row = entry({ key: "1", state: open });
+    const before = { ...row, body: "", states: [open, closed] } as unknown as IssueDetail;
+    let host = before;
+    const moved = yield* Deferred.make<void, IssueOperationError>();
+    let moves = Deferred.await(moved);
+    const renamed = yield* Deferred.make<void>();
+    const ada = { login: "ada", name: "Ada", avatarUrl: null };
+    const { detail, setState, update, registry, environmentId } = yield* issueEnvironment({
+      [WS_METHODS.issuesDetail]: () => Effect.sync(() => host),
+      [WS_METHODS.issuesSetState]: () => moves,
+      [WS_METHODS.issuesUpdate]: () => Deferred.await(renamed),
+    });
+    const input = { projectId: row.projectId, tracker: row.tracker, scope: "Acme/App", key: "1" };
+    const picked = new Map([["usr_1", { item: { ...ada, id: "usr_1" }, selected: true }]]);
+    const atom = detail({ environmentId, input });
+    registry.mount(atom);
+    const settled = AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
+      Effect.tap(() => Effect.yieldNow),
+    );
+    const pages = new Map([
+      [environmentId, { entries: [row, entry({ key: "2" })] }],
+      [EnvironmentId.make("same repository"), { entries: [row] }],
+    ]);
+    const listed = () =>
+      [...editIssuePages(pages, registry.get(issueEditsAtom), "open").values()].map(({ entries }) =>
+        entries.map(({ title }) => title),
+      );
+    const run = <A, E>(write: Effect.Effect<A, E>) =>
+      Effect.forkChild(Effect.exit(write), { startImmediately: true });
+    yield* settled;
+
+    const move = { environmentId, input: { ...input, state: "Closed" } };
+    const moving = yield* run(setState.run(registry, move));
+    const rename = {
+      environmentId,
+      input: { ...input, title: "Renamed", assignees: ["usr_1"] },
+      picked,
+    };
+    const renaming = yield* run(update.run(registry, rename));
+    expect(yield* settled).toMatchObject({ state: closed, title: "Renamed", assignees: [ada] });
+    expect(listed()).toEqual([["Issue 2"], []]);
+    const others = new Map([[environmentId, { entries: [entry({ key: "2" })] }]]);
+    expect(editIssuePages(others, registry.get(issueEditsAtom), "open")).toBe(others);
+
+    yield* Deferred.fail(moved, new IssueOperationError({ operation: "setState", detail: "No" }));
+    expect((yield* Fiber.join(moving))._tag).toBe("Failure");
+    expect(yield* settled).toMatchObject({ state: open, closedAt: null, title: "Renamed" });
+    expect(listed()).toEqual([["Renamed", "Issue 2"], ["Renamed"]]);
+
+    yield* Deferred.succeed(renamed, undefined);
+    yield* Fiber.join(renaming);
+    // The tracker can answer from before the write, both at first and after it has shown it.
+    const later = { ...before, title: "Renamed later", updatedAt: "2026-10-02T00:00:00.000Z" };
+    for (const [answer, title] of [
+      [before, "Renamed"],
+      [{ ...before, body: "Elsewhere", updatedAt: "2026-10-01T12:00:00.000Z" }, "Renamed"],
+      [{ ...before, title: "Renamed", updatedAt: "2026-10-01T18:00:00.000Z" }, "Renamed"],
+      [{ ...before, updatedAt: "2026-10-01T18:00:00.000Z" }, "Renamed"],
+      [later, "Renamed later"],
+      [before, "Renamed later"],
+    ] as const) {
+      host = answer;
+      registry.refresh(atom);
+      expect((yield* settled).title).toBe(title);
+      expect(listed()).toEqual([[title, "Issue 2"], [title]]);
+    }
+
+    for (const text of [{ body: "First" }, { title: "Second" }])
+      yield* update.run(registry, { environmentId, input: { ...input, ...text } });
+    const first = { ...later, body: "First", updatedAt: "2026-10-03T00:00:00.000Z" };
+    const third = { ...first, title: "Third", updatedAt: "2026-10-04T00:00:00.000Z" };
+    for (const [answer, title] of [
+      [first, "Second"],
+      [third, "Third"],
+    ] as const) {
+      host = answer;
+      registry.refresh(atom);
+      expect(yield* settled).toMatchObject({ body: "First", title });
+    }
+
+    moves = Effect.void;
+    for (const state of ["Closed", "Open"])
+      yield* setState.run(registry, { environmentId, input: { ...input, state } });
+    for (const answer of [
+      third,
+      { ...third, state: closed, updatedAt: "2026-10-05T00:00:00.000Z" },
+      { ...third, updatedAt: "2026-10-06T00:00:00.000Z" },
+    ]) {
+      host = answer;
+      registry.refresh(atom);
+      expect((yield* settled).state).toEqual(open);
+    }
+
+    // A read that has only the first of two label writes, as the tracker describes and orders them.
+    const label = (name: string) => ({ name, color: null });
+    const labelPicks = new Map(
+      ["b", "a", "c"].map((name) => [
+        name,
+        { item: { ...label(name), description: name }, selected: true },
+      ]),
+    );
+    for (const labels of [
+      ["b", "a"],
+      ["b", "a", "c"],
+    ])
+      yield* update.run(registry, {
+        environmentId,
+        input: { ...input, labels },
+        picked: labelPicks,
+      });
+    host = { ...host, labels: ["a", "b"].map(label), updatedAt: "2026-10-07T00:00:00.000Z" };
+    registry.refresh(atom);
+    expect((yield* settled).labels.map(({ name }) => name)).toEqual(["b", "a", "c"]);
+
+    // An accepted close outlives a stale read and the refusal of the reopen queued behind it.
+    const accepted = yield* Deferred.make<void>();
+    const refused = yield* Deferred.make<void, IssueOperationError>();
+    moves = Deferred.await(accepted);
+    const [closing, reopening] = yield* Effect.all(
+      (["Closed", "Open"] as const).map((state) =>
+        run(setState.run(registry, { environmentId, input: { ...input, state } })),
+      ),
+    );
+    moves = Deferred.await(refused);
+    host = { ...host, body: "Elsewhere", updatedAt: "2026-10-11T00:00:00.000Z" };
+    yield* Deferred.succeed(accepted, undefined);
+    yield* Fiber.join(closing!);
+    expect((yield* settled).body).toBe("Elsewhere");
+    yield* Deferred.fail(refused, new IssueOperationError({ operation: "setState", detail: "No" }));
+    yield* Fiber.join(reopening!);
+    expect((yield* settled).state).toEqual(closed);
+  }),
+);
+
+it.effect("reads a mounted badge again when the open issue shows a change", () =>
+  Effect.gen(function* () {
+    let host = entry({ key: "1" });
+    const { detail, linked, registry, environmentId } = yield* issueEnvironment({
+      [WS_METHODS.issuesDetail]: () => Effect.sync(() => ({ ...host, body: "", states: [] })),
+      [WS_METHODS.issuesSummaries]: () => Effect.sync(() => [host]),
+    });
+    const link = { ...host, source: "manual", linkedAt: host.createdAt } as const;
+    const badge = linked(environmentId, link, ["github"], "sidebar");
+    registry.mount(badge);
+    const count = AtomRegistry.getResult(registry, badge, { suspendOnWaiting: true }).pipe(
+      Effect.map((issue) => issue?.commentCount),
+    );
+    yield* Effect.forkChild(TestClock.adjust("10 millis"));
+    expect(yield* count).toBe(0);
+
+    host = { ...host, commentCount: 3 };
+    const { projectId, tracker, scope, key } = host;
+    const issue = detail({
+      environmentId,
+      input: { projectId, tracker, host: host.host, scope, key },
+    });
+    registry.mount(issue);
+    yield* AtomRegistry.getResult(registry, issue, { suspendOnWaiting: true });
+    yield* Effect.yieldNow;
+    yield* Effect.forkChild(TestClock.adjust("10 millis"));
+    expect(yield* count).toBe(3);
+  }),
+);
+
+it.effect("keeps a reopened row while a list answer from before the reopen lacks it", () =>
+  Effect.gen(function* () {
+    const open: IssueState = { category: "open", name: "Open" };
+    const closed: IssueState = { category: "closed", name: "Closed" };
+    const row = entry({ key: "1", state: open });
+    let host = open;
+    let reads = 0;
+    let listing = Effect.void;
+    const writes: Array<Deferred.Deferred<void, IssueOperationError>> = [];
+    const issues = yield* issueEnvironment({
+      [WS_METHODS.issuesDetail]: () =>
+        Effect.sync(() => ({ ...row, state: host, body: "", states: [open, closed] })),
+      [WS_METHODS.issuesList]: () =>
+        Effect.suspend(() => {
+          reads += 1;
+          const entries = host === open ? [row] : [];
+          return Effect.as(listing, { entries, viewers: {}, trackers: [], errors: [] });
+        }),
+      [WS_METHODS.issuesSetState]: ({ state }: { state: string }) =>
+        Effect.gen(function* () {
+          const taken = Deferred.makeUnsafe<void, IssueOperationError>();
+          writes.push(taken);
+          yield* Deferred.await(taken);
+          host = state === "Open" ? open : closed;
+        }),
+    });
+    const { detail, setState, registry, environmentId } = issues;
+    const lists = createMergedIssueListAtoms(issues);
+    const list = lists.atom([{ environmentId, input: { state: "open" } }]);
+    const input = { projectId: row.projectId, tracker: row.tracker, scope: row.scope, key: "1" };
+    registry.mount(list);
+    registry.mount(detail({ environmentId, input }));
+    const idle = Effect.repeat(Effect.yieldNow, { times: 50 });
+    const click = (state: string) =>
+      setState.run(registry, { environmentId, input: { ...input, state } }).pipe(
+        Effect.ignore,
+        Effect.tap(() => Effect.sync(() => lists.refreshEnvironment(registry, environmentId))),
+        Effect.forkChild({ startImmediately: true }),
+        Effect.andThen(idle),
+      );
+    const settle = (answer: Effect.Effect<void, IssueOperationError> = Effect.void) =>
+      Effect.andThen(Deferred.complete(writes.shift()!, answer), idle);
+    const shown = () => {
+      const pages = new Map(registry.get(list).answers);
+      const page = editIssuePages(pages, registry.get(issueEditsAtom), "open").get(environmentId);
+      return { rows: page?.entries.length, reads };
+    };
+    yield* idle;
+    yield* click("Closed");
+    yield* click("Open");
+    yield* settle();
+    expect(shown()).toEqual({ rows: 1, reads: 2 });
+    yield* settle();
+    expect(shown()).toEqual({ rows: 1, reads: 3 });
+
+    const answered = yield* Deferred.make<void>();
+    listing = Deferred.await(answered);
+    yield* click("Closed");
+    yield* settle();
+    yield* click("Open");
+    listing = Effect.void;
+    yield* Deferred.succeed(answered, undefined);
+    yield* idle;
+    expect(shown()).toEqual({ rows: 1, reads: 4 });
+    yield* settle();
+    expect(shown()).toEqual({ rows: 1, reads: 5 });
+
+    yield* click("Closed");
+    yield* click("Open");
+    yield* settle();
+    yield* settle(Effect.fail(new IssueOperationError({ operation: "setState", detail: "No" })));
+    expect(shown()).toEqual({ rows: 0, reads: 7 });
+    expect(registry.get(list).answers[0]?.[1].entries).toEqual([]);
+  }),
+);

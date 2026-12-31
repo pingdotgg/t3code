@@ -7,10 +7,12 @@ import {
   type IssueListTarget,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -52,6 +54,25 @@ export function useSidebarLinkedIssueState(
       ? issueEnvironment.sidebarState(environmentId, links, trackers)
       : emptySidebarIssueState;
   return useAtomValue(aggregate);
+}
+
+const noSidebarIssue = Atom.make(AsyncResult.initial<{ readonly title: string }>());
+
+const titleOf = (result: AsyncResult.AsyncResult<{ readonly title: string } | null, unknown>) =>
+  selectEnvironmentQueryData(result)?.title;
+
+/** The title now, from the reader `useSidebarLinkedIssueState` keeps; a link keeps its first one. */
+export function useSidebarLinkedIssueTitle(
+  environmentId: EnvironmentId,
+  link: ThreadIssueLink | undefined,
+) {
+  const trackers = useLinkedIssueSummaryTrackers(environmentId, link !== undefined);
+  return useAtomValue(
+    link && trackers
+      ? issueEnvironment.linked(environmentId, link, trackers, "sidebar")
+      : noSidebarIssue,
+    titleOf,
+  );
 }
 
 const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);

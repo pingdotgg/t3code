@@ -11,7 +11,11 @@ import {
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
+import {
+  editIssuePages,
+  issueEditsAtom,
+  issueEntryKey,
+} from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -347,13 +351,14 @@ export function IssuesPage() {
 
   // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
   // would be, and each tracker's rows carry on from their own cursors.
+  const written = editIssuePages(held, useAtomValue(issueEditsAtom), search.status);
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
   // A server older than `excludeProjectIds` still answers for hidden projects.
   const shown =
     chosenHost || hiddenProjects.size > 0
       ? new Map(
-          [...held].map(([environmentId, page]) => [
+          [...written].map(([environmentId, page]) => [
             environmentId,
             {
               ...page,
@@ -386,7 +391,7 @@ export function IssuesPage() {
             },
           ]),
         )
-      : held;
+      : written;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
   const filterScopes = issueFilterScopes(
     shown,
