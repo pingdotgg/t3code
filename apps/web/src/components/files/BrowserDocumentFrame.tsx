@@ -429,8 +429,19 @@ export function HtmlRenderDocument(props: {
   const [loaded, setLoaded] = useState(false);
   const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
+  // The full-screen dialog focuses the frame before its page arrives, and keys keep going to the
+  // blank document it replaced. Focusing a focused frame does nothing, so it is blurred first.
+  const giveKeyboardToPage = () => {
+    const frame = frameRef.current;
+    if (props.onUnhandledEscape === undefined || !frame) return;
+    if (frame.ownerDocument.activeElement !== frame) return;
+    frame.blur();
+    frame.focus({ preventScroll: true });
+  };
   const report = (step: "hasHeight" | "hasLoaded") => {
     if (progress.current[step]) return;
+    // The first height comes well before the load event of a page that waits on slow files.
+    if (step === "hasHeight" && !progress.current.hasLoaded) giveKeyboardToPage();
     progress.current[step] = true;
     if (progress.current.hasHeight && progress.current.hasLoaded) props.onComplete?.();
   };
@@ -613,18 +624,12 @@ export function HtmlRenderDocument(props: {
         // Lets a page's video or image viewer take the screen.
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
-        onLoad={(event) => {
+        onLoad={() => {
           setLoaded(true);
           setSelection(null);
+          // The first load after a height already has the keyboard; doing it again would interrupt typing.
+          if (progress.current.hasLoaded || !progress.current.hasHeight) giveKeyboardToPage();
           report("hasLoaded");
-          const frame = event.currentTarget;
-          // A navigation can leave the frame element focused while keys still go to the old document.
-          if (
-            props.onUnhandledEscape !== undefined &&
-            frame.ownerDocument.activeElement === frame
-          ) {
-            frame.contentWindow?.focus();
-          }
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
