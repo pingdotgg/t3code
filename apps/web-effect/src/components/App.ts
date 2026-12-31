@@ -4,6 +4,7 @@ import * as Head from "effect/ui/Head";
 import * as Router from "effect/ui/Router";
 import * as Subscription from "effect/ui/Subscription";
 import { RAW_AUDIO_HINT_TOAST_ID } from "./composer/voiceRawAudio.ts";
+import { VOICE_DESTINATION_DISCONNECTED_TOAST_ID } from "./desktop/speech/dictation.ts";
 import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { pagePanelShortcutId, watchShortcutContext } from "./threadShortcutContext.ts";
@@ -2636,6 +2637,16 @@ export const AppNoDeps = Html.component({
                       onPress: AppMessage.RequestedSettingsSection({
                         section: "voice",
                         targetId: "voice-raw-audio",
+                      }),
+                    };
+                  }
+                  // apps/web's disconnected-destination toast opens Voice settings at "Transcribe with".
+                  if (toast.id === VOICE_DESTINATION_DISCONNECTED_TOAST_ID) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Voice settings")),
+                      onPress: AppMessage.RequestedSettingsSection({
+                        section: "voice",
+                        targetId: "voice-transcription-destination",
                       }),
                     };
                   }

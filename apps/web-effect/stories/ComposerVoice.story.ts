@@ -783,22 +783,34 @@ it.effect("the mics follow a voice choice made while the composer is open, as ap
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("the mic follows the chosen environment's connection, as apps/web", () =>
-  Effect.gen(function* () {
-    yield* chooseEnvironmentVoice;
-    const { host } = (yield* PlayServers).primary;
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    const mic = HtmlLocator.role("button", { name: "Start voice input" });
-    yield* play.expect(mic).toExist();
+it.effect(
+  "the mic stays while the chosen environment is offline and a press says so without recording, as apps/web [#69319]",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const { host } = (yield* PlayServers).primary;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const mic = HtmlLocator.role("button", { name: "Start voice input" });
+      yield* play.expect(mic).toExist();
 
-    // The environment drops while the choice stays: nothing would hear the audio.
-    host.endpointBehavior().failSocketOpen = true;
-    host.dropSockets();
-    yield* play.expect(mic).toBeAbsent();
-    host.endpointBehavior().failSocketOpen = false;
-    yield* TestClock.adjust("1 minute");
-    yield* play.expect(mic).toExist();
-  }).pipe(Effect.provide(playComposer())),
+      // The environment drops while the choice stays: nothing would hear the audio, but a mic
+      // that vanished with its machine left no way to learn why.
+      host.endpointBehavior().failSocketOpen = true;
+      host.dropSockets();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Environment disconnected" }))
+        .toExist();
+      yield* play.click(mic);
+      yield* play
+        .expect(Locator.inside(shownToast, Locator.text("is not connected.", { exact: false })))
+        .toExist();
+      assert.strictEqual(microphone.opened(), 0);
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
+      host.endpointBehavior().failSocketOpen = false;
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(mic).toExist();
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
