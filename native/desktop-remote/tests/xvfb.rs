@@ -537,13 +537,21 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
     );
     assert!(typed < characters, "the key came up behind the text");
 
-    // So does a button, where the viewer let go of it.
-    helper.send(&[&mouse("up", 30, 40, "left", 2)]);
+    // So does a button, where the viewer dragged it to and let go of it.
+    helper.send(&[
+        &mouse("move", 25, 35, "none", 3),
+        &mouse("up", 30, 40, "left", 2),
+    ]);
+    let released = Cell::new(None);
     typed += heard.until("a button let go of mid-text comes up", |event| {
-        matches!(event, Event::ButtonRelease(_))
+        let Event::ButtonRelease(button) = event else {
+            return false;
+        };
+        released.set(Some((button.detail, button.root_x, button.root_y)));
+        true
     });
     assert!(typed < characters, "the button came up behind the text");
-    assert_eq!(pointer(&connection), (30, 40, false));
+    assert_eq!(released.take(), Some((1, 30, 40)));
     assert!(any_button(&connection));
 
     // Giving up control lets go of the rest, and the text keeps coming.
@@ -611,6 +619,11 @@ fn keeps_a_shortcut_queued_behind_text_whole() {
     });
     assert_eq!(before, 1 + characters);
     assert!(with.take().unwrap().contains(xproto::KeyButMask::CONTROL));
+    let control = keys.keycode(CONTROL_LEFT);
+    heard.until(
+        "Control comes up",
+        |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
+    );
 }
 
 #[test]

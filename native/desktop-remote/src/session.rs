@@ -278,15 +278,16 @@ fn minds_keys(command: &Command) -> bool {
 
 /// Lets the commands waiting get as far ahead of their turn as they can.
 fn ease<D: Desktop>(waiting: &mut Waiting, held: &mut Held<D>) {
-    waiting.ease(|command, moved| {
+    waiting.ease(|command| {
         if held.input.repeats(command) {
             // Queued, the repeat would come out after the text, and keep the release of its
             // own key waiting behind it.
             return Eased::Skipped;
         }
-        if is_button_up(command) && !moved {
-            // Nothing in front of it moves the pointer or minds the keys held, so the button
-            // comes up now, where and as the viewer let go of it, and that was its turn.
+        if held.input.dragging() && (is_move(command) || is_button_up(command)) {
+            // A drag goes on ahead of the text, to where the viewer let go of the button, and
+            // that was the command's turn. No pointer move waits in front of it: with a
+            // button down, each had its turn here.
             let size = held.desktop.size();
             held.input.handle(command, size, &mut held.desktop);
             return Eased::Skipped;
@@ -331,11 +332,10 @@ enum Eased {
 }
 
 /// Commands that arrived behind text being typed, each with the bytes it came as. They keep
-/// their order and take their turn once the text is out, with one exception: a key or a
-/// button the viewer let go of comes up ahead of its turn, so that text is not typed with it
-/// down. Behind a command that minds the keys held a key-up waits, or the Ctrl of a queued
-/// Ctrl+S would be up before the S. A button-up waits behind a pointer move as well, or the
-/// button would come up short of where it was dragged to.
+/// their order and take their turn once the text is out, with one exception: a key the
+/// viewer let go of comes up ahead of its turn, and a drag goes on to where its button was
+/// let go of, so that text is not typed with either held. Behind a command that minds the
+/// keys held they wait, or the Ctrl of a queued Ctrl+S would be up before the S.
 #[derive(Default)]
 struct Waiting {
     /// None for a command that was skipped, which only has its bytes left to give back.
@@ -343,8 +343,6 @@ struct Waiting {
     /// How many commands, from the front, `ease` has been over: all of them, or as far as
     /// the first that waits.
     eased: usize,
-    /// How many of those are pointer moves.
-    moves: usize,
     /// The command `ease` got as far as waits, and nothing has had its turn since that
     /// could change that.
     stuck: bool,
@@ -359,34 +357,26 @@ impl Waiting {
 
     fn pop(&mut self) -> Option<(Option<Command>, usize)> {
         let popped = self.commands.pop_front()?;
-        if self.eased > 0 {
-            self.eased -= 1;
-            self.moves -= usize::from(popped.0.as_ref().is_some_and(is_move));
-        }
+        self.eased = self.eased.saturating_sub(1);
         self.kept = self.kept.saturating_sub(1);
         self.stuck = false;
         Some(popped)
     }
 
-    /// Shows `look` each command once, in order, up to the first that waits, and says with it
-    /// whether a pointer move is waiting in front of the command. The one that waits is shown
-    /// again once a command has had its turn. To be called after every push and pop.
-    fn ease(&mut self, mut look: impl FnMut(&Command, bool) -> Eased) {
+    /// Shows `look` each command once, in order, up to the first that waits. That one is
+    /// shown again once a command has had its turn. To be called after every push and pop.
+    fn ease(&mut self, mut look: impl FnMut(&Command) -> Eased) {
         if self.stuck {
             return;
         }
         while let Some((command, _)) = self.commands.get_mut(self.eased) {
-            let moved = self.moves > 0;
-            match command.as_ref().map(|command| look(command, moved)) {
+            match command.as_ref().map(&mut look) {
                 Some(Eased::Waits) => {
                     self.stuck = true;
                     return;
                 }
                 Some(Eased::Skipped) => *command = None,
-                Some(Eased::Passed) => {
-                    self.moves += usize::from(command.as_ref().is_some_and(is_move));
-                }
-                None => {}
+                Some(Eased::Passed) | None => {}
             }
             self.eased += 1;
         }
@@ -437,7 +427,6 @@ impl Waiting {
     fn settle(&mut self) {
         self.eased = self.commands.len();
         self.kept = self.eased;
-        self.moves = 0;
         self.stuck = false;
     }
 }
@@ -625,15 +614,11 @@ mod tests {
             .collect()
     }
 
-    /// Eases as the session does, with the host holding Control. Returns what passed, and
-    /// which buttons came up.
+    /// Eases as the session does, with the host holding Control. Returns what passed.
     fn eased(waiting: &mut Waiting) -> Vec<String> {
         let mut passed = Vec::new();
-        waiting.ease(|command, moved| {
+        waiting.ease(|command| {
             if *command == key("down", "Control") {
-                Eased::Skipped
-            } else if is_button_up(command) && !moved {
-                passed.push(format!("up: {command:?}"));
                 Eased::Skipped
             } else if minds_keys(command) {
                 Eased::Waits
@@ -689,40 +674,6 @@ mod tests {
     }
 
     #[test]
-    fn brings_a_button_up_where_it_was_let_go_of_and_with_the_keys_held_then() {
-        let up = |button: &str| format!("up: {:?}", mouse("up", button));
-        let mut queue = waiting(vec![
-            text("more"),
-            // Let go of before the button was: the drop is a plain one.
-            key("up", "Shift"),
-            mouse("up", "left"),
-            // Let go of after it: only now can it come up.
-            key("up", "Control"),
-            mouse("move", "none"),
-            // Dragged on from where the pointer is, so it comes up when the pointer got there.
-            mouse("up", "right"),
-            key("up", "Alt"),
-        ]);
-        let mut passed = named(vec![
-            text("more"),
-            key("up", "Shift"),
-            key("up", "Control"),
-            mouse("move", "none"),
-        ]);
-        passed.insert(2, up("left"));
-        assert_eq!(eased(&mut queue), passed);
-        queue.push(mouse("move", "none"), 1);
-        assert_eq!(eased(&mut queue), [""; 0]);
-        // The button that came up has had its turn.
-        let turns: Vec<_> = (0..5).filter_map(|_| queue.pop()).collect();
-        assert_eq!(turns[2], (None, 1));
-        let mut passed = named(vec![key("up", "Alt"), mouse("move", "none")]);
-        passed.insert(0, up("right"));
-        assert_eq!(eased(&mut queue), passed);
-        assert_eq!(left(queue), [key("up", "Alt"), mouse("move", "none")]);
-    }
-
-    #[test]
     fn keeps_the_text_in_front_of_the_first_press_when_the_viewer_lets_go() {
         let mut queue = waiting(vec![
             text("for the first window"),
@@ -742,7 +693,7 @@ mod tests {
         assert_eq!(queue.let_go(), 6);
         // Letting go again finds nothing more to drop, and nothing to go over again.
         assert_eq!(queue.let_go(), 0);
-        assert_eq!((queue.kept, queue.eased, queue.moves), (4, 4, 0));
+        assert_eq!((queue.kept, queue.eased), (4, 4));
         queue.push(text("later"), 1);
         assert_eq!(
             left(queue),

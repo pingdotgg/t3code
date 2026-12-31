@@ -287,6 +287,14 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
         let id = key_id(key, code);
         let held = self.keys.iter().position(|held| held.id == id);
+        if let Some(index) = held
+            && modifiers & META != 0
+            && self.keys[index].role == Role::Plain
+        {
+            // Down since before Command was, and pressed again with it: a Mac says no more
+            // about this key's release than about any other's while Command is held.
+            self.keys[index].role = Role::MetaChord;
+        }
         match held.map(|index| &self.keys[index]) {
             Some(held) if held.name == key => {
                 backend.key_repeat(held.key);
@@ -440,6 +448,11 @@ impl<Key: Copy + PartialEq> Input<Key> {
         {
             self.handle(command, (0, 0), backend);
         }
+    }
+
+    /// Whether a button is down, so that the pointer's moves are a drag.
+    pub fn dragging(&self) -> bool {
+        !self.buttons.is_empty()
     }
 
     /// Whether a key-down is the viewer's keyboard repeating a key that is held. Not so with
@@ -960,6 +973,26 @@ mod tests {
         );
         // Shift was not part of the chord's missing releases.
         assert_eq!(input.keys.len(), 1);
+
+        // A key that was down before Command joins the chord when it is pressed with it.
+        let z = u32::from('z');
+        let (input, host) = run(&[
+            &key("down", "z", "KeyZ", 0),
+            &key("down", "Meta", "MetaLeft", 4),
+            &key("down", "z", "KeyZ", 4),
+            &key("up", "Meta", "MetaLeft", 0),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(z, true),
+                Sent::Key(4, true),
+                Sent::Repeat(z),
+                Sent::Key(z, false),
+                Sent::Key(4, false),
+            ],
+        );
+        assert!(input.keys.is_empty());
     }
 
     #[test]
