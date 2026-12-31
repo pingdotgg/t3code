@@ -54,10 +54,12 @@ function setup() {
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
+  useOpenMarkdownEdits.setState({}, true);
 }
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { useOpenMarkdownEdits } from "./openMarkdownEdits";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {

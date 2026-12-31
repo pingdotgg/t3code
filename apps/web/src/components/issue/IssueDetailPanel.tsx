@@ -76,6 +76,7 @@ import {
   PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
+import { useOpenMarkdownEdit } from "../pullRequest/openMarkdownEdits";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -500,7 +501,9 @@ export function IssueDetailPanel({
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
-  const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
+  const [editing, setEditing] = useState<{ readonly field: "title" } | null>(null);
+  const bodyEditKey = `${environmentId}:${detail?.url ?? ""}:issue-description`;
+  const bodyEdit = useOpenMarkdownEdit(bodyEditKey);
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
@@ -623,7 +626,7 @@ export function IssueDetailPanel({
   };
 
   const cancelEditing = (target: "title" | "body") => {
-    flushSync(() => setEditing(null));
+    flushSync(() => (target === "title" ? setEditing(null) : bodyEdit.close()));
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
       return;
@@ -648,6 +651,7 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
+    if (patch.body !== undefined) bodyEdit.closeSaved(patch.body);
     // A title editor reopened during the save started from the title it replaced.
     const savedTitle = patch.title;
     if (savedTitle !== undefined) {
@@ -857,6 +861,7 @@ export function IssueDetailPanel({
                   aria-label={gt`Edit title`}
                   onClick={() => {
                     setTitleDraft(detail.title);
+                    bodyEdit.close();
                     setEditing({ field: "title" });
                   }}
                 />
@@ -894,20 +899,25 @@ export function IssueDetailPanel({
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && editing?.field !== "body" ? (
+            canEdit && bodyEdit.body === null ? (
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
-                onClick={() => setEditing({ field: "body" })}
+                onClick={() => {
+                  setEditing(null);
+                  bodyEdit.open(detail.body);
+                }}
               />
             ) : null
           }
         >
           <div className="flex flex-col gap-2">
             <PullRequestMarkdownContext value={markdownContext}>
-              {editing?.field === "body" ? (
+              {bodyEdit.body !== null ? (
                 <PullRequestMarkdownEditor
                   value={detail.body}
+                  editKey={bodyEditKey}
+                  autoFocus={bodyEdit.autoFocus}
                   cwd={cwd}
                   environmentId={environmentId}
                   threadRef={threadRef}

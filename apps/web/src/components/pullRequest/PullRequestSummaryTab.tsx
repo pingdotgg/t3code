@@ -105,6 +105,7 @@ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
+import { useOpenMarkdownEdit } from "./openMarkdownEdits";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import {
   type PullRequestCompletionScope,
@@ -245,6 +246,8 @@ interface CommentEditing {
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
   readonly editingId: string | null;
+  readonly editKey: string;
+  readonly autoFocus: boolean;
   readonly saving: boolean;
   readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
@@ -263,8 +266,12 @@ function CommentBody({
   if (editing.editingId === comment.id) {
     return (
       <PullRequestMarkdownEditor
+        // Hosts can reuse comment ids across pull requests.
+        key={editing.editKey}
         className={className}
         value={comment.body}
+        editKey={editing.editKey}
+        autoFocus={editing.autoFocus}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -711,23 +718,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
-  const [bodyScope, setBodyScope] = useState<{
-    readonly url: string;
-    readonly body: string;
-  } | null>(null);
+  const descriptionEditKey = `${viewKey}:description`;
+  const descriptionEdit = useOpenMarkdownEdit(descriptionEditKey);
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
-  // Hosts can reuse comment ids across pull requests.
-  const [commentScope, setCommentScope] = useState<{
-    readonly pullRequest: string;
-    readonly commentId: string;
-  } | null>(null);
+  const commentEditKey = `${viewKey}:summary-comment`;
+  const commentEdit = useOpenMarkdownEdit(commentEditKey);
   const [commentSaving, setCommentSaving] = useState(false);
-  const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // An artifacts link only stays on Summary when there is no Artifacts tab.
@@ -793,7 +794,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = bodyScope?.url === detail.url;
+  const editingDescription = descriptionEdit.body !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -831,10 +832,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    const savedPullRequestUrl = detail.url;
-    if (await saveDescription(body)) {
-      setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
-    }
+    if (await saveDescription(body)) descriptionEdit.closeSaved(body);
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);
@@ -849,10 +847,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     completionScope,
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
-    editingId: editingCommentId,
+    editingId: commentEdit.commentId,
+    editKey: commentEditKey,
+    autoFocus: commentEdit.autoFocus,
     saving: commentSaving,
     onEdit: (comment) =>
-      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
+      comment === null ? commentEdit.close() : commentEdit.open(comment.body, comment.id),
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
       setCommentSaving(true);
@@ -865,9 +865,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
-      setCommentScope((current) =>
-        current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
-      );
+      commentEdit.closeSaved(body, comment.id);
       onRefresh();
     },
   };
@@ -1152,10 +1150,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         revealCount={descriptionReveals}
       >
         <div className="group">
-          {editingDescription ? (
+          {descriptionEdit.body !== null ? (
             <PullRequestMarkdownEditor
               allowEmpty
-              value={bodyScope.body}
+              value={descriptionEdit.body}
+              editKey={descriptionEditKey}
+              autoFocus={descriptionEdit.autoFocus}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               completionScope={completionScope}
@@ -1178,7 +1178,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
+              onCancel={descriptionEdit.close}
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>
@@ -1193,7 +1193,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               {canEditDescription ? (
                 <PullRequestEditButton
                   aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
+                  onClick={() => descriptionEdit.open(description)}
                 />
               ) : null}
             </div>
