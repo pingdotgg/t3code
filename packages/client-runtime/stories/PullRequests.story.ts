@@ -1268,7 +1268,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         }),
         PullRequests.openClient(),
         PullRequests.mount(ORIGIN_HOST, [
-          { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+          { kind: "detail", as: "detail", input: { ...ACTION_REFERENCE, allowStale: false } },
           { kind: "activity", as: "activity", input: ACTION_REFERENCE },
           { kind: "reviewerCandidates", as: "candidates", input: ACTION_REFERENCE },
         ]),
