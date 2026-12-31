@@ -223,7 +223,7 @@ export function resolveUserMessageDelivery(input: {
   if (input.status === "failed") return { isSteer, state: "failed" };
   if (!isSteer) return null;
   if (input.status === "cancelled") return { isSteer, state: "cancelled" };
-  if (input.continuesSteer) return null;
+  if (input.continuesSteer && input.status !== "pending") return null;
   return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
 }
 

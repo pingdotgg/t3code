@@ -3,7 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageDelivery,
+  resolveUserMessageFileCards,
+  resolveUserMessageGrouping,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -91,4 +96,28 @@ describe("resolveUserMessagePresentation", () => {
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
+});
+
+const steerMessage = (status: "pending" | "completed") => ({
+  role: "user",
+  text: "steer",
+  inputIntent: "steer" as const,
+  status,
+});
+
+describe("resolveUserMessageDelivery", () => {
+  it.each(["pending", "completed"] as const)(
+    "keeps a grouped pending steer unread when its predecessor is %s",
+    (previousStatus) => {
+      const current = steerMessage("pending");
+      const grouping = resolveUserMessageGrouping(current, steerMessage(previousStatus), undefined);
+      expect(
+        resolveUserMessageDelivery({
+          intent: current.inputIntent,
+          status: current.status,
+          continuesSteer: grouping.continuesSteer,
+        }),
+      ).toEqual({ isSteer: true, state: "unread" });
+    },
+  );
 });
