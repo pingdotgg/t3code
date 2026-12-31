@@ -1,3 +1,4 @@
+import { Discovery } from "@t3tools/client-runtime/relay";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
@@ -469,11 +470,15 @@ export function AddEnvironmentDialog({
       </div>
     </div>
   );
+  const relayRecord =
+    routeTarget === null
+      ? undefined
+      : relayDiscoveryState.environments.get(routeTarget.environmentId)?.environment;
   const relayRouteOffer =
     routeTarget !== null &&
-    !routeTarget.relayManaged &&
-    relayDiscoveryState.environments.has(routeTarget.environmentId)
-      ? relayDiscoveryState.environments.get(routeTarget.environmentId)!.environment
+    relayRecord !== undefined &&
+    Discovery.offersRelayRoute(relayRecord, routeTarget)
+      ? relayRecord
       : null;
   const addRelayRoute = async () => {
     if (relayRouteOffer === null || routeTarget === null) return;
