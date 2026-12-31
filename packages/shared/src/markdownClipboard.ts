@@ -769,7 +769,8 @@ function serializeNodes(
     if (next && out && group.kind === "node" && startsLine(group.node)) {
       if (!out.endsWith("\n")) out += "\n\n";
       // After one line break a paragraph would join the text above, and a rule would underline it.
-      else if (/^(?:HR|P)$/.test(group.node.nodeName) && /[^\n]\n$/.test(out)) out += "\n";
+      else if (/^(?:HR|P)$/.test(group.node.nodeName) && /[^\n]\n$/.test(out.slice(-2)))
+        out += "\n";
     }
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
