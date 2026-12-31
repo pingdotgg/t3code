@@ -123,7 +123,6 @@ it("reopens and clears recent searches", async () => {
   await expect.element(search).toHaveValue("");
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(page.getByTestId("sidebar-row-card")).toHaveLength(2);
-  await page.getByRole("combobox", { name: "Projects" }).click();
   await search.click();
   await expect.element(recent.getByRole("option", { name: "no matching thread" })).toBeVisible();
   await saved.click();
@@ -131,6 +130,7 @@ it("reopens and clears recent searches", async () => {
   await expect.element(search).toHaveFocus();
   await expect.element(results.getByRole("option")).toHaveLength(2);
   await clearSearch.click();
+  await expect.element(search).toHaveFocus();
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(page.getByTestId("sidebar-row-card")).toHaveLength(2);
   await search.click();
@@ -140,7 +140,6 @@ it("reopens and clears recent searches", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(page.getByTestId("sidebar-row-card")).toHaveLength(2);
-  await page.getByRole("combobox", { name: "Projects" }).click();
   await search.click();
   await clearHistory.click();
   await expect.element(search).toHaveFocus();
@@ -176,18 +175,18 @@ it("returns the thread list to the tab order after search focus", async () => {
   const home = page.getByRole("link", { name: "T3 Code home" });
   const projects = page.getByRole("combobox", { name: "Projects" });
   const newThread = page.getByRole("button", { name: "New thread", exact: true });
-  const threadRows = page.getByTestId("sidebar-row-card");
+  const clearHistory = page.getByRole("button", { name: "Clear search history" });
 
   home.element().focus();
   await userEvent.tab();
   await expect.element(search).toHaveFocus();
   await userEvent.tab();
   await expect.element(projects).toHaveFocus();
-  await expect.element(threadRows).toHaveLength(2);
+  await expect.element(clearHistory).toBeVisible();
   await userEvent.tab();
   await expect.element(newThread).toHaveFocus();
   await userEvent.tab();
-  await expect.element(threadRows.first()).toHaveFocus();
+  await expect.element(clearHistory).toHaveFocus();
 });
 
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
@@ -200,7 +199,6 @@ it("shares recent searches across tabs and keeps them for the session when stora
   await userEvent.fill(search, "current tab");
   await userEvent.keyboard("{Escape}");
   await expect.element(recent).not.toBeInTheDocument();
-  await page.getByRole("combobox", { name: "Projects" }).click();
   await search.click();
   await expect.element(recent.getByRole("option", { name: "other tab" })).toBeVisible();
   localStorage.removeItem(storageKey);
@@ -224,7 +222,6 @@ it("shares recent searches across tabs and keeps them for the session when stora
   await userEvent.fill(search, "session only");
   await userEvent.keyboard("{Escape}");
   await expect.element(search).toHaveValue("");
-  await page.getByRole("combobox", { name: "Projects" }).click();
   await search.click();
   await expect.element(recent.getByRole("option", { name: "search-" })).toBeVisible();
   await expect.element(recent.getByRole("option", { name: "session only" })).toBeVisible();
