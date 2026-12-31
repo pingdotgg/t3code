@@ -3211,6 +3211,16 @@ it.layer(
       expect(yield* visit(false)).toEqual([query]);
       expect(yield* visit(true)).toEqual([query]);
       expect(yield* visit(true)).toEqual([]);
+
+      const phones = ["phone-1", "phone-2"];
+      for (const phone of phones) {
+        yield* manager.attachStream(input, () => Effect.void, undefined, phone);
+        yield* manager.resize({ ...target, cols: 100, rows: 30 }, phone);
+      }
+      yield* emitAndWait(`\r\nPS /b> ${query}`);
+      const written = process.writes.length;
+      for (const phone of phones) yield* manager.write({ ...target, data: "\u001b[3;8R" }, phone);
+      expect(process.writes.slice(written)).toEqual(["\u001b[3;8R"]);
     }),
   );
 

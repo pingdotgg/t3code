@@ -363,8 +363,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
-  /** PowerShell's cursor query while it is the last output, and the viewers that owe an answer. */
-  openCursorQuery: { askedOf: Set<TerminalViewer>; answered: boolean } | null;
+  /** PowerShell's cursor query while it is the last output. */
+  openCursorQuery: CursorQuery | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -393,12 +393,18 @@ interface TerminalGrid {
   readonly rows: number;
 }
 
+interface CursorQuery {
+  answered: boolean;
+}
+
 /** One client connection attached to a terminal, possibly through several streams. */
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   /** Reported its size, so its renderer is live and answers queries. */
   live: boolean;
+  /** PowerShell's cursor queries it was sent and has not answered, oldest first. */
+  owedReports: CursorQuery[];
   answersQueries: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
@@ -2839,10 +2845,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
-  const liveViewersOf = (session: TerminalSessionState) =>
-    [
-      ...(terminalViewers.get(toSessionKey(session.threadId, session.terminalId))?.values() ?? []),
-    ].filter((viewer) => viewer.live);
+  const viewersOf = (session: TerminalSessionState) => [
+    ...(terminalViewers.get(toSessionKey(session.threadId, session.terminalId))?.values() ?? []),
+  ];
 
   const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
     let viewers = terminalViewers.get(sessionKey);
@@ -2860,6 +2865,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         streams: 1,
         grid,
         live: false,
+        owedReports: [],
         answersQueries: false,
         behindStreams: 0,
       });
@@ -3491,8 +3497,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             cursorAnsweredProcesses.has(session.process) &&
             platform !== "win32" &&
             /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "")
-              ? { askedOf: new Set(liveViewersOf(session)), answered: false }
+              ? { answered: false }
               : null;
+          if (session.openCursorQuery) {
+            for (const viewer of viewersOf(session)) {
+              if (viewer.live) viewer.owedReports.push(session.openCursorQuery);
+            }
+          }
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
@@ -4925,9 +4936,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const sessionKey = toSessionKey(input.threadId, terminalId);
     const viewer =
       viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
-    const query = reportsCursor ? session.openCursorQuery : null;
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) {
-      if (viewer) query?.askedOf.delete(viewer);
+      if (viewer && reportsCursor) {
+        viewer.owedReports = viewer.owedReports.slice(1).map(() => ({ answered: true }));
+      }
       return;
     }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
@@ -5059,8 +5071,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     // The first answer claims the query, also while it waits for a paste. A second would be typed.
-    if (query?.answered) return;
-    if (query) query.answered = true;
+    if (reportsCursor) {
+      const owed = viewer?.owedReports ?? [];
+      const query = [session.openCursorQuery, ...owed].find((sent) => sent?.answered === false);
+      const asked = owed.shift() ?? session.openCursorQuery;
+      if (query) query.answered = true;
+      else if (asked) return;
+    }
 
     // A write that waits for a paste belongs to the same PTY even if its session restarts.
     while (true) {
@@ -5135,7 +5152,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) {
     const hold: { release?: (written: boolean) => void } = {};
     const reportsCursor =
-      !input.bracketedPaste && !input.plainWrite && CURSOR_REPORT.test(input.data);
+      !canWrite && !input.bracketedPaste && !input.plainWrite && CURSOR_REPORT.test(input.data);
     // A held line lets later input through only once it is written or has failed.
     const written = writeInput(input, viewerId, hold, canWrite, reportsCursor).pipe(
       Effect.onExit((exit) =>
@@ -5162,9 +5179,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const session = Option.getOrUndefined(yield* getSession(input.threadId, input.terminalId));
     const query = session?.openCursorQuery;
     if (!session || !query || query.answered) return;
-    const viewers = liveViewersOf(session);
-    if (viewers.some((viewer) => query.askedOf.has(viewer))) return;
-    query.askedOf = new Set(viewers);
+    const viewers = viewersOf(session);
+    if (viewers.some((viewer) => viewer.owedReports.includes(query))) return;
+    // One that is still loading may miss the query, so it owes an answer but is asked again.
+    for (const viewer of viewers) {
+      viewer.owedReports.push(viewer.live ? query : { answered: true });
+    }
     yield* publishEvent({
       type: "output",
       threadId: session.threadId,
