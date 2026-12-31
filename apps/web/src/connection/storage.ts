@@ -561,6 +561,26 @@ function vcsRefsCacheKey(environmentId: EnvironmentId, cwd: string) {
   return `${environmentId}:${cwd}`;
 }
 
+// Retry only the targets array. All other fields must still pass the normal catalog schema.
+const decodeRecoverableCatalog = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...ConnectionCatalogDocument.fields,
+      targets: Schema.Array(Schema.Unknown),
+    }),
+  ),
+);
+const decodeTarget = Schema.decodeUnknownOption(ConnectionCatalogDocument.fields.targets.value);
+
+function recoverCatalog(raw: string): ConnectionCatalogDocumentType {
+  const document = decodeRecoverableCatalog(raw);
+  if (Option.isNone(document)) return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+  return {
+    ...document.value,
+    targets: document.value.targets.flatMap((target) => Option.toArray(decodeTarget(target))),
+  };
+}
+
 const decodeCatalog = Effect.fn("web.connectionStorage.decodeCatalog")(function* (raw: string) {
   return yield* decodeConnectionCatalogDocument(raw).pipe(
     Effect.mapError((cause) => catalogError("decode", cause)),
@@ -649,7 +669,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
-            yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
+            yield* Effect.logWarning("Recovering a corrupt web connection catalog.", {
               error: error.message,
             });
             if (backend.quarantine !== undefined) {
@@ -661,7 +681,8 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
                 ),
               );
             }
-            const encoded = yield* encodeCatalog(EMPTY_CONNECTION_CATALOG_DOCUMENT);
+            const recovered = recoverCatalog(raw);
+            const encoded = yield* encodeCatalog(recovered);
             yield* backend.write(encoded).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Could not persist the recovered web connection catalog.", {
@@ -669,7 +690,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
                 }),
               ),
             );
-            return EMPTY_CONNECTION_CATALOG_DOCUMENT;
+            return recovered;
           }),
         ),
       );

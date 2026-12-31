@@ -49,6 +49,39 @@ describe("ConnectionStorage.makeCatalogStore", () => {
     }),
   );
 
+  it.effect("keeps valid targets when one saved target cannot be decoded", () =>
+    Effect.gen(function* () {
+      const first = { _tag: "RelayConnectionTarget", environmentId: "one", label: "One" };
+      const second = {
+        _tag: "BearerConnectionTarget",
+        environmentId: "two",
+        label: "Two",
+        connectionId: "local",
+      };
+      const valid = { ...emptyCatalog, targets: [first, second], pinnedEnvironmentIds: ["two"] };
+      const raw = JSON.stringify({
+        ...valid,
+        targets: [first, { ...first, _tag: "UnknownTarget", environmentId: "three" }, second],
+      });
+      let stored = raw;
+      const quarantined: string[] = [];
+      const backend = {
+        read: Effect.sync(() => stored),
+        write: (next: string) =>
+          Effect.sync(() => {
+            stored = next;
+          }),
+        quarantine: (value: string) => Effect.sync(() => quarantined.push(value)),
+      };
+      const store = yield* ConnectionStorage.makeCatalogStore(backend);
+      const expected = decodeCatalog(JSON.stringify(valid));
+      expect(yield* store.read).toEqual(expected);
+      const reopened = yield* ConnectionStorage.makeCatalogStore(backend);
+      expect(yield* reopened.read).toEqual(expected);
+      expect(quarantined).toEqual([raw]);
+    }),
+  );
+
   it.effect("does not hide catalog read failures", () =>
     Effect.gen(function* () {
       const failure = new ConnectionTransientError({
