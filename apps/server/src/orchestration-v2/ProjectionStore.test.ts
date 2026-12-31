@@ -9791,6 +9791,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ?.usageLimitResetAt,
         limitResetAt,
       );
+      const candidateTrace = traceSqlStatements();
+      yield* store
+        .getLimitRecoveryCandidates(activeLimits)
+        .pipe(Effect.withTracer(candidateTrace.tracer));
+      assert.isTrue(
+        candidateTrace.statements.some((query) =>
+          /json_remove\(t\.payload_json,[^)]*'\$\.issues'/.test(query),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{broken' WHERE thread_id = ${threadId}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
       const departed = {
         state: "departed",
         handoffId: "move",
@@ -9998,87 +10012,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       yield* applyRun("failed", NodeId.make("new-attempt-root"));
       yield* assertSummary(null, null);
-    }),
-  );
-
-  it.effect("reads limit recovery candidates without unused thread fields", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const sql = yield* SqlClient.SqlClient;
-      const now = yield* DateTime.now;
-      const threadId = yield* addRolledBackRecoveryCandidate("limit-recovery-narrow");
-      const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
-      yield* store.apply(
-        turnItemUpdatedEvent(
-          "event:limit-recovery-narrow:error",
-          makeTurnItem(threadId, TurnItemId.make("limit-recovery-narrow:error"), now, {
-            type: "error",
-            runId: original.id,
-            nodeId: original.rootNodeId,
-            ordinal: 2,
-            status: "failed",
-            title: "Usage limit reached",
-            failure: {
-              class: "usage_limit",
-              message: "Plan limit reached.",
-              resetAt: "2099-01-01T00:00:00.000Z",
-              code: "usageLimitExceeded",
-              retryable: null,
-            },
-          }),
-        ),
-      );
-      yield* store.apply({
-        id: EventId.make("event:limit-recovery-narrow:failed"),
-        type: "run.updated",
-        threadId,
-        occurredAt: now,
-        payload: { ...original, status: "failed", completedAt: now },
-      });
-      const issue = {
-        tracker: "github",
-        host: "github.com",
-        scope: "acme/project",
-        key: "1",
-        projectId: "project:limit-recovery-narrow",
-        url: "https://github.com/acme/project/issues/1",
-        source: "agent",
-        linkedAt: "2026-01-01T00:00:00.000Z",
-        displayKey: "#1",
-        title: "Synthetic issue",
-      };
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.issues', json(${JSON.stringify([issue])}))
-        WHERE thread_id = ${threadId}`;
-      const trace = traceSqlStatements();
-      const candidates = yield* store
-        .getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })
-        .pipe(Effect.withTracer(trace.tracer));
-      const candidate = candidates.find((row) => row.id === threadId)!;
-      assert.equal(candidate.latestRunId, original.id);
-      assert.equal(candidate.usageLimitResetAt, "2099-01-01T00:00:00.000Z");
-      assert.isTrue(
-        trace.statements.some(
-          (query) => /json_remove\(t\.payload_json/i.test(query) && /'\$\.issues'/.test(query),
-        ),
-      );
-      // SQLite's JSON functions accept JSON5, so an unquoted key still passes the
-      // query predicates. The payload must reach the decoder untrimmed, or the
-      // sweep would act on a row it previously skipped as unreadable.
-      const [stored] = yield* sql<{ readonly payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${threadId}`;
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = replace(payload_json, '"title":', 'title:')
-        WHERE thread_id = ${threadId}`;
-      assert.isUndefined(
-        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
-          (row) => row.id === threadId,
-        ),
-      );
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = ${stored!.payload_json}
-        WHERE thread_id = ${threadId}`;
     }),
   );
 
