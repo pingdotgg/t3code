@@ -2160,7 +2160,7 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
-  /** The MCP tool each call was last known to run; a later title can stop naming it. */
+  /** The T3 tool each call was last known to run; a later title can stop naming it. */
   readonly mcpIdentities: Map<string, AcpMcpToolCallIdentity>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
@@ -7242,7 +7242,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ),
           });
           // `tool_call` alone is T3's proxy before the call says which tool it runs.
-          if (foreignMcpServer(toolCall) !== undefined) {
+          const server = foreignMcpServer(toolCall) ?? reportedIdentity?.server ?? "t3-code";
+          if (server !== "t3-code") {
             context.mcpIdentities.delete(toolCall.toolCallId);
           } else if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
             const known = context.mcpIdentities.get(toolCall.toolCallId);

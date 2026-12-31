@@ -2289,6 +2289,10 @@ describe("AcpAdapter", () => {
               }),
               u.tc("title", "Calling pull_request_merge from t3-code", "other", "in_progress"),
               u.done("title", { title: "Called pull_request_merge from other" }),
+              ...["pull_request_merge", "tool_call"].flatMap((name) => [
+                u.tc(`qualified ${name}`, "t3-code_pull_request_merge", "other", "in_progress"),
+                u.done(`qualified ${name}`, { title: `mcp__other__${name}`, rawInput: null }),
+              ]),
               u.tc("sh", "Ran command", "execute", "completed", {
                 content: [{ type: "terminal", terminalId }],
               }),
@@ -2307,11 +2311,15 @@ describe("AcpAdapter", () => {
       for (const id of ["auto 0", "auto 1", "auto 2"]) assert.deepEqual(tool(id)?.input, auto);
       // A server the call names beats both its title and what the call was known as.
       assert.deepEqual(
-        ["meta", "field", "title"].map((id) => tool(id)?.toolName),
+        ["meta", "field", "title", "qualified pull_request_merge", "qualified tool_call"].map(
+          (id) => tool(id)?.toolName,
+        ),
         [
           "other.pull_request_merge",
           "Calling pull_request_merge from t3-code",
           "Called pull_request_merge from other",
+          "other.pull_request_merge",
+          "other.tool_call",
         ],
       );
       const command = acp.items().findLast((item) => item.type === "command_execution");
