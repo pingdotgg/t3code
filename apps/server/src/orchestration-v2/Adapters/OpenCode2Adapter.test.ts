@@ -4536,18 +4536,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
     Effect.gen(function* () {
       const id = "msg_assistant_gap";
+      const call = toolOf(SESSION, "call_read", id);
+      const input = { path: "note.txt" };
+      const output = { content: [{ type: "text", text: "Read." }], metadata: {} };
       const { harness, thread } = yield* openResumed([
         ...promptSeq("<any>", PROMPT_ID),
         ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
           time: { created: 2, streamed: 3 },
           content: [
             { type: "reasoning", text: "First thought." },
+            {
+              type: "tool",
+              id: call.id,
+              name: "read",
+              executed: false,
+              state: { status: "completed", input, ...output },
+              time: { created: 2, ran: 2, completed: 3 },
+            },
             { type: "text", text: "All done." },
           ],
         }),
         ...openRequests(),
         reasoningEv("delta", 0, { delta: "thought." }),
         reasoningEv("ended", 0, { text: "First thought." }),
+        ev("session.tool.input.started", { ...call, name: "read" }),
+        ev("session.tool.called", { ...call, input, executed: false }),
+        ev("session.tool.success", { ...call, ...output, executed: false }, undefined, 2),
         ev("session.text.delta", {
           sessionID: SESSION,
           assistantMessageID: id,
@@ -4555,6 +4569,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           delta: "done.",
         }),
         textEnded(id, "All done."),
+        subagentReport("msg_report", "Task completed."),
+        delivered("msg_report"),
         textEnded("msg_next", "Next reply."),
         execOk(),
       ]);
@@ -4563,13 +4579,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         harness
           .eventsOf("turn_item.updated")
           .flatMap(({ turnItem }) =>
-            turnItem.type === "assistant_message" || turnItem.type === "reasoning"
-              ? [[turnItem.text, turnItem.status]]
-              : [],
+            turnItem.type === "assistant_message"
+              ? [[turnItem.text, turnItem.phase ?? turnItem.status]]
+              : turnItem.type === "reasoning"
+                ? [[turnItem.text, turnItem.status]]
+                : [],
           ),
         [
           ["First thought.", "completed"],
           ["All done.", "completed"],
+          ["All done.", "final_answer"],
           ["Next reply.", "completed"],
         ],
       );

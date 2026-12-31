@@ -3828,7 +3828,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
         case "session.tool.input.started":
-          turn.closingText = undefined;
+          if (!turn.recoveredStreams?.has(event.data.assistantMessageID)) {
+            turn.closingText = undefined;
+          }
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
           turn.tools.set(event.data.id, { name: event.data.name, input: {} });
