@@ -648,6 +648,10 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\nfunción {a,b}\n");
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "guard.ts"),
+      "!userId\nif (!user) return;\nif ( !user ) return;",
+    );
     const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
     const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
     for (const file of loneFiles) {
@@ -762,6 +766,18 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       expect(result.matches.map(({ path, lineNumber }) => [path, lineNumber]).toSorted()).toEqual(
         expected,
       );
+    }
+    for (const caseSensitive of [false, true]) {
+      const result = yield* searchIndex.searchContents({
+        query: " !user ",
+        limit: 10,
+        caseSensitive,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(
+        result.matches.map(({ lineNumber, matchRanges }) => [lineNumber, matchRanges]),
+      ).toEqual([[3, [{ start: 4, end: 11 }]]]);
     }
     for (const query of loneWords) {
       for (const caseSensitive of [false, true]) {

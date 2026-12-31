@@ -426,6 +426,15 @@ function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
+function encodeLiteralWhitespace(text: string) {
+  return text.replace(/\p{White_Space}/gu, (character) => {
+    const codePoint = character.codePointAt(0)!;
+    return codePoint <= 0x7f
+      ? `\\x${codePoint.toString(16).padStart(2, "0")}`
+      : `\\u{${codePoint.toString(16)}}`;
+  });
+}
+
 function foldCaseForFffLiteralQuery(query: string): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
@@ -435,12 +444,7 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
-      const codePoint = character.codePointAt(0)!;
-      return codePoint <= 0x7f
-        ? `\\x${codePoint.toString(16).padStart(2, "0")}`
-        : `\\u{${codePoint.toString(16)}}`;
-    });
+    const encoded = encodeLiteralWhitespace(foldCaseForLiteralSearch(raw));
     result +=
       isGrepFilterWord(encoded) || /^(?:\\[*!/]|[!*])/.test(encoded)
         ? `\\x00{0}${encoded}`
@@ -499,9 +503,9 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
     // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
     const text = input.caseSensitive
-      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
-      : foldCaseForLiteralSearch(lone);
-    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+      ? escapeRegExp(input.query).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(input.query);
+    return { searchQuery: `\\x00{0}${encodeLiteralWhitespace(text)}`, regexMode: true };
   }
   return {
     searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
