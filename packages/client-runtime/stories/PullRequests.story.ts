@@ -897,53 +897,68 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
-    it.effect(
-      "re-reads a detail it holds when a list row is newer, without waiting to go stale",
-      () =>
-        Story.make({ name: "pr-newer-row-rereads-detail", hosts: [ORIGIN_HOST] })(
-          ...connectOrigin({ detail: makeDetail({ title: "Old title" }) }),
-          PullRequests.openClient({ clearCache: true }),
-          PullRequests.mount(ORIGIN_HOST, [
-            { kind: "detail", as: "detail", input: ACTION_REFERENCE },
-          ]),
-          // A row as old as the detail asks for nothing.
-          PullRequests.mount(ORIGIN_HOST, [
-            { kind: "list", as: "same", input: { state: "open", query: "old" } },
-          ]),
-          PullRequests.unmount("detail"),
-          // Edited on the host. The view is closed and reopened within the detail's stale time.
-          PullRequests.setupHost(ORIGIN_HOST, {
-            detail: makeDetail({ title: "New title", updatedAt: "2026-10-27T09:30:00Z" }),
-            listRow: makeListEntry({ title: "New title", updatedAt: "2026-10-27T09:30:00Z" }),
-          }),
-          PullRequests.mount(ORIGIN_HOST, [
-            { kind: "list", as: "newer", input: { state: "open", query: "new" } },
-          ]),
-          PullRequests.mount(
-            ORIGIN_HOST,
-            [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }],
-            {
-              load: "none",
-            },
-          ),
-          PullRequests.awaitAtom(
-            "detail",
-            (detail) => (detail as { readonly title: string }).title === "New title",
-          ),
-          // The same row again, as a list's own refresh brings it, asks once only.
-          PullRequests.mount(ORIGIN_HOST, [
-            { kind: "list", as: "again", input: { state: "open", query: "again" } },
-          ]),
-          Story.settle(4),
-          PullRequests.expectTrace({
-            invalidations: [
-              { environment: ORIGIN_HOST.environmentId, input: { reference: ACTION_REFERENCE } },
-            ],
-          }),
-          // Counted since the edit: the one re-read.
-          PullRequests.expectHostStats(ORIGIN_HOST, { detailByNumber: { 1: 1 } }),
+    it.effect("re-reads a detail that trails the row it was opened from, without waiting", () => {
+      const editedRow = makeListEntry({ title: "New title", observedAt: 200 });
+      const edited = makeDetail({ title: "New title", observedAt: 300 });
+      const invalidated = [
+        { environment: ORIGIN_HOST.environmentId, input: { reference: ACTION_REFERENCE } },
+      ];
+      return Story.make({ name: "pr-opened-row-rereads-detail", hosts: [ORIGIN_HOST] })(
+        // The server still holds the answer from before the edit. The host dates no edit, so
+        // only the title and the read times say that the row is the later one.
+        ...connectOrigin({
+          detail: makeDetail({ title: "Old title", observedAt: 100 }),
+          detailAfterInvalidate: edited,
+        }),
+        PullRequests.openClient({ clearCache: true }),
+
+        // A client that has only the row: the first detail it gets is the old one.
+        PullRequests.openFromRow(ORIGIN_HOST, ACTION_REFERENCE, editedRow),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+        ]),
+        PullRequests.awaitAtom(
+          "detail",
+          (detail) => (detail as { readonly title: string }).title === "New title",
         ),
-    );
+        PullRequests.expectTrace({ invalidations: invalidated }),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detailByNumber: { 1: 2 } }),
+
+        // A detail that already says what the row says asks for nothing.
+        PullRequests.unmount("detail"),
+        PullRequests.openFromRow(ORIGIN_HOST, ACTION_REFERENCE, editedRow),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }],
+          { load: "none" },
+        ),
+        Story.settle(4),
+        PullRequests.expectTrace({ invalidations: invalidated }),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detailByNumber: { 1: 2 } }),
+
+        // Edited again while the view is closed and the detail is within its stale time.
+        PullRequests.unmount("detail"),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detailAfterInvalidate: makeDetail({ title: "Newest title", observedAt: 500 }),
+        }),
+        PullRequests.openFromRow(
+          ORIGIN_HOST,
+          ACTION_REFERENCE,
+          makeListEntry({ title: "Newest title", observedAt: 400 }),
+        ),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }],
+          { load: "none" },
+        ),
+        PullRequests.awaitAtom(
+          "detail",
+          (detail) => (detail as { readonly title: string }).title === "Newest title",
+        ),
+        PullRequests.expectTrace({ invalidations: [...invalidated, ...invalidated] }),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detailByNumber: { 1: 3 } }),
+      );
+    });
 
     it.effect("keeps action reply state when a pre-mutation detail refresh settles late", () =>
       Story.make({
@@ -1153,13 +1168,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
                       detail: "Title update refused.",
                     })
                   : null,
-              // Dated as the row is: a row newer than the detail asks the host for it again.
-              detail: makeDetail({
-                state: "open",
-                title: "Original",
-                observedAt: 0,
-                updatedAt: ACTION_REPLY.updatedAt,
-              }),
+              detail: makeDetail({ state: "open", title: "Original", observedAt: 0 }),
               preview: makePreview({ state: "open", title: "Original", observedAt: 0 }),
               listRow: makeListEntry({
                 state: "open",

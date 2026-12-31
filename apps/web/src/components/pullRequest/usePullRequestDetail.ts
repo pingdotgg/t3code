@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
@@ -8,7 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
-import { useState } from "react";
+import { use, useEffect, useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
@@ -85,6 +85,21 @@ export function usePullRequestDetail(
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
+  const registry = use(RegistryContext);
+  // The row this panel was opened from: an open panel's own poll follows the host from there.
+  const [opened, setOpened] = useState({ key: scopeKey, row: listEntry });
+  if (opened.key !== scopeKey) setOpened({ key: scopeKey, row: listEntry });
+  const openedRow = opened.key === scopeKey ? opened.row : listEntry;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the query runtime, outside React, which row this panel was opened from, so a detail older than that row is read again
+  useEffect(() => {
+    if (openedRow !== null) {
+      pullRequestEnvironment.openedFromRow(
+        registry,
+        { environmentId, input: reference },
+        openedRow,
+      );
+    }
+  }, [environmentId, openedRow, reference, registry]);
   const activityQuery = useEnvironmentQuery(
     loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );

@@ -332,6 +332,8 @@ const defaultHostConfig = (traceLabel: string) => {
     } | null,
     runActionReply: "null" as "null" | "summary-reply" | "update-state-and-push-refresh",
     actionReply: ACTION_REPLY,
+    /** What the host says once asked to drop its copy, as a server holding an old answer does. */
+    detailAfterInvalidate: null as PullRequestDetail | null,
     gate: null as "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
     gateDetailOnRead: null as number | null,
     hold: null as "detail" | "summary" | "stack" | "checksAfterFirst" | null,
@@ -908,6 +910,7 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     Effect.gen(function* () {
       trace.calls.push(`${cfg.traceLabel}:invalidate`);
       trace.invalidations.push({ environment: cfg.traceLabel, input: request.payload });
+      if (cfg.detailAfterInvalidate !== null) cfg.detail = cfg.detailAfterInvalidate;
       if (cfg.gate === "invalidation") {
         yield* Deferred.succeed(sim.gates.invalidation.started, undefined);
         yield* Deferred.await(interrupted).pipe(Effect.ensuring(Effect.void));
@@ -1309,6 +1312,25 @@ export const PullRequests = {
             }
           }
         }),
+    );
+  },
+
+  /** A view opens the pull request from this row, as a tap on a list does. */
+  openFromRow(
+    hostRef: HostRef,
+    input: PullRequestRef,
+    row: PullRequestListEntry,
+    options: { readonly client?: string } = {},
+  ): StoryStep {
+    return doStep(`open #${input.number} from a row on ${hostRef.environmentId}`, (state) =>
+      Effect.sync(() => {
+        const session = requireClient(state, options.client);
+        session.atoms.openedFromRow(
+          session.registry,
+          { environmentId: hostRef.environmentId, input },
+          row,
+        );
+      }),
     );
   },
 

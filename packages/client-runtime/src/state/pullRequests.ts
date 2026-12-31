@@ -1518,41 +1518,49 @@ export function pullRequestDetailToVcsStatus(
   };
 }
 
-const ANSWERED_DETAIL_CAPACITY = 256;
+const OPENED_ROW_CAPACITY = 64;
 
-/** The date of each detail the host answered this session, for list rows to be checked against. */
-const answeredDetails = new WeakMap<
+type OpenedPullRequestRow = Pick<
+  PullRequestSummary,
+  "title" | "state" | "isDraft" | "updatedAt" | "observedAt"
+>;
+
+/** The row each pull request was last opened from, and whether its detail was asked for again. */
+const openedRows = new WeakMap<
   AtomRegistry.AtomRegistry,
-  Map<
-    string,
-    {
-      readonly updatedAt: string;
-      readonly reference: PullRequestRef;
-      readonly askedFor: number | undefined;
-    }
-  >
+  Map<string, { readonly row: OpenedPullRequestRow; asked: boolean }>
 >();
 
-const answeredDetailKey = (environmentId: EnvironmentId, url: string) => `${environmentId}\n${url}`;
+const openedRowKey = (target: {
+  readonly environmentId: EnvironmentId;
+  readonly input: PullRequestRef;
+}) =>
+  JSON.stringify([
+    target.environmentId,
+    target.input.projectId,
+    target.input.host?.toLowerCase() ?? null,
+    target.input.repository.toLowerCase(),
+    target.input.number,
+  ]);
 
-function noteAnsweredDetail(
-  registry: AtomRegistry.AtomRegistry,
-  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
-  detail: PullRequestDetail,
-) {
-  // Rows carry no account scope, so they say nothing about a detail read through another account.
-  if (target.input.expectedAccountId !== undefined) return;
-  let answered = answeredDetails.get(registry);
-  if (answered === undefined) answeredDetails.set(registry, (answered = new Map()));
-  const key = answeredDetailKey(target.environmentId, detail.url);
-  const askedFor = answered.get(key)?.askedFor;
-  answered.delete(key);
-  if (answered.size >= ANSWERED_DETAIL_CAPACITY) {
-    const oldest = answered.keys().next().value;
-    if (oldest !== undefined) answered.delete(oldest);
+const sameShownRow = (left: OpenedPullRequestRow, right: OpenedPullRequestRow) =>
+  left.title === right.title &&
+  left.state === right.state &&
+  left.isDraft === right.isDraft &&
+  left.updatedAt === right.updatedAt;
+
+/**
+ * Whether the host was read for `row` after `detail` and said something else. Not every host
+ * dates an edit, so the read times decide; servers that send none leave only the dates.
+ */
+function pullRequestDetailTrailsRow(
+  detail: OpenedPullRequestRow,
+  row: OpenedPullRequestRow,
+): boolean {
+  if (detail.observedAt === undefined || row.observedAt === undefined) {
+    return Date.parse(row.updatedAt) > Date.parse(detail.updatedAt);
   }
-  const { allowStale: _allowStale, ...reference } = target.input;
-  answered.set(key, { updatedAt: detail.updatedAt, reference, askedFor });
+  return row.observedAt > detail.observedAt && !sameShownRow(detail, row);
 }
 
 export function createPullRequestEnvironmentAtoms<R, E>(
@@ -1657,7 +1665,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               value,
               version: (previous?.version ?? 0) + 1,
             }));
-            noteAnsweredDetail(registry, target, value);
+            rereadDetailBehindOpenedRow(registry, target, value);
             for (const node of registry.getNodes().keys()) {
               if (typeof node !== "string")
                 detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
@@ -1979,9 +1987,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       ),
     );
   /**
-   * A separate request rather than a flag on a read, so only a person's refresh, or a list row
-   * newer than the detail held here, spends host requests while every silent re-read shares the
-   * cache.
+   * A separate request rather than a flag on a read, so only a person's refresh, or opening a
+   * row newer than the detail held here, spends host requests while every silent re-read shares
+   * the cache.
    */
   const invalidate = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:pull-requests:invalidate",
@@ -1997,32 +2005,61 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     scheduler: commandScheduler,
     concurrency: serialPerEnvironment,
   });
-  // A detail read within its stale time, and the server's own copy, are not asked for again on
-  // open, so a row the host has since changed would open onto the old text. Once per row date:
-  // a host whose list and detail dates never agree must not re-read on every list answer.
-  const rereadDetailsOlderThan = (
+  // A detail read within its stale time, and the server's own cached copy, are not asked for
+  // again on open, so a row the host has since changed would open onto the old text. Once per
+  // row: a host whose list and detail never agree must not re-read without end.
+  const rereadDetailBehindOpenedRow = (
     registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    entries: ReadonlyArray<PullRequestListEntry>,
+    target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+    answer: PullRequestDetail,
   ) => {
-    const answered = answeredDetails.get(registry);
-    if (answered === undefined) return;
-    for (const entry of entries) {
-      const key = answeredDetailKey(environmentId, entry.url);
-      const held = answered.get(key);
-      if (held === undefined) continue;
-      const listed = Date.parse(entry.updatedAt);
-      if (!(listed > Date.parse(held.updatedAt)) || listed <= (held.askedFor ?? 0)) continue;
-      answered.set(key, { ...held, askedFor: listed });
-      const target = { environmentId, input: held.reference };
-      void runAtomCommand(
-        registry,
-        invalidate,
-        { environmentId, input: { reference: held.reference } },
-        { reportFailure: false },
-      ).then(() => {
-        for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
-      });
+    const opened = openedRows.get(registry)?.get(openedRowKey(target));
+    if (opened === undefined || opened.asked || !pullRequestDetailTrailsRow(answer, opened.row))
+      return;
+    opened.asked = true;
+    const { allowStale: _allowStale, ...reference } = target.input;
+    void runAtomCommand(
+      registry,
+      invalidate,
+      { environmentId: target.environmentId, input: { reference } },
+      { reportFailure: false },
+    ).then(() => {
+      for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
+    });
+  };
+  /**
+   * Call when a view opens a pull request from a list row or a summary: a detail older than
+   * what the view was opened from is asked for again, now or when its answer arrives.
+   */
+  const openedFromRow = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+    row: OpenedPullRequestRow,
+  ) => {
+    // Rows carry no account scope, so they say nothing about a detail read through another account.
+    if (target.input.expectedAccountId !== undefined) return;
+    let rows = openedRows.get(registry);
+    if (rows === undefined) openedRows.set(registry, (rows = new Map()));
+    const key = openedRowKey(target);
+    const previous = rows.get(key);
+    if (
+      previous === undefined ||
+      previous.row.observedAt !== row.observedAt ||
+      !sameShownRow(previous.row, row)
+    ) {
+      rows.delete(key);
+      if (rows.size >= OPENED_ROW_CAPACITY) {
+        const oldest = rows.keys().next().value;
+        if (oldest !== undefined) rows.delete(oldest);
+      }
+      rows.set(key, { row, asked: false });
+    }
+    // A read in flight is checked when it is answered.
+    for (const atom of loadedDetails(registry, target)) {
+      const held = registry.get(atom);
+      if (held._tag === "Success" && !held.waiting) {
+        rereadDetailBehindOpenedRow(registry, target, held.value);
+      }
     }
   };
   const listLabel = "environment-data:pull-requests:list";
@@ -2055,10 +2092,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         staleTimeMs: 30_000,
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? listRefreshTrigger({ environmentId, input }) : undefined,
-        onAnswer: (target, value, registry) =>
-          Effect.sync(() =>
-            rereadDetailsOlderThan(registry, target.environmentId, value.entries),
-          ).pipe(Effect.andThen(() => onAnswer.list?.(target, value, registry) ?? Effect.void)),
+        ...(onAnswer.list === undefined ? {} : { onAnswer: onAnswer.list }),
       }),
       {
         label: listLabel,
@@ -2103,6 +2137,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 5 * 60_000,
     }),
     detail,
+    openedFromRow,
     detailReadVersion,
     preview,
     previewCard,

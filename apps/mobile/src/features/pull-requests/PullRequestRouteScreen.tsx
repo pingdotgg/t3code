@@ -607,6 +607,14 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const target = useMemo(() => requestTarget(params), [params]);
   const detailAtom = composerPullRequests.detail(target);
   const result = useEnvironmentQuery(detailAtom);
+  const atomRegistry = use(RegistryContext);
+  const openedFrom = params.initialSummary;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the query runtime, outside React, which row this screen was opened from, so a detail older than that row is read again
+  useEffect(() => {
+    if (openedFrom !== undefined) {
+      composerPullRequests.openedFromRow(atomRegistry, target, openedFrom);
+    }
+  }, [atomRegistry, openedFrom, target]);
   const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;

@@ -4354,12 +4354,25 @@ const make = Effect.gen(function* () {
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
       : lastGoodDetail.serveHeld(key, read, (held, fresh) =>
           // The reader was answered with the held copy and asks again only on its next poll.
-          // "turn" because the listings are untouched: lists skip it, this pull request re-reads.
+          // Not every host dates an edit, so what is shown decides. "turn" because the listings
+          // are untouched: lists skip it, this pull request re-reads.
+          held.title === fresh.title &&
+          held.body === fresh.body &&
+          held.state === fresh.state &&
+          held.isDraft === fresh.isDraft &&
+          held.headSha === fresh.headSha &&
           held.updatedAt === fresh.updatedAt
             ? Effect.void
-            : emitRefresh(
-                { projectId: input.projectId, reference: refreshReference(input) },
-                "turn",
+            : requireProject(input).pipe(
+                Effect.flatMap((project) => refreshScopeFor(input, { project })),
+                Effect.flatMap(({ scope }) => emitRefresh(scope, "turn")),
+                // Without the project, the reference alone still reaches readers that named it so.
+                Effect.catch(() =>
+                  emitRefresh(
+                    { projectId: input.projectId, reference: refreshReference(input) },
+                    "turn",
+                  ),
+                ),
               ),
         );
   };
@@ -4751,15 +4764,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const invalidateRefAndEmit = Effect.fn("PullRequestService.invalidateRefAndEmit")(function* (
+  const refreshScopeFor = Effect.fn("PullRequestService.refreshScopeFor")(function* (
     ref: PullRequestRef,
-    reason: PullRequestRefreshReason,
-    options?: {
-      readonly bumpListings?: boolean;
-      readonly emit?: boolean;
-      readonly project?: SupportedProject;
-      readonly inputRef?: PullRequestRef;
-    },
+    options?: { readonly project?: SupportedProject; readonly inputRef?: PullRequestRef },
   ) {
     const project = options?.project;
     const repositoryKey = project?.repositoryKey ?? null;
@@ -4805,6 +4812,42 @@ const make = Effect.gen(function* () {
     } else if (ref.host !== undefined) {
       addRepository(ref.host, ref.repository);
     }
+    // Azure reduces `org/project/_git/web` to `web` for provider calls; emit the full key so
+    // URL-based panels match while `repositories` keeps selector-addressed panels covered.
+    const notificationRef =
+      repositoryKey === null
+        ? refreshReference(ref)
+        : canonicalRepo === null
+          ? undefined
+          : refreshReference({
+              projectId: ref.projectId,
+              host: canonicalRepo.host,
+              repository: canonicalRepo.repository,
+              number: ref.number,
+            });
+    const scope: PullRequestRefreshScope | undefined =
+      notificationRef === undefined && siblingMatch === undefined
+        ? undefined
+        : {
+            projectId: ref.projectId,
+            ...(siblingMatch === undefined ? {} : { projectIds: siblingMatch.projectIds }),
+            ...(repositories.length === 0 ? {} : { repositories }),
+            ...(notificationRef === undefined ? {} : { reference: notificationRef }),
+          };
+    return { repositories, siblingMatch, scope };
+  });
+
+  const invalidateRefAndEmit = Effect.fn("PullRequestService.invalidateRefAndEmit")(function* (
+    ref: PullRequestRef,
+    reason: PullRequestRefreshReason,
+    options?: {
+      readonly bumpListings?: boolean;
+      readonly emit?: boolean;
+      readonly project?: SupportedProject;
+      readonly inputRef?: PullRequestRef;
+    },
+  ) {
+    const { repositories, siblingMatch, scope } = yield* refreshScopeFor(ref, options);
     yield* invalidateRefCache(ref);
     const epoch = bumpRefEpoch(ref);
     const invalidatedRepoRefScopes = new Set<string>();
@@ -4837,28 +4880,6 @@ const make = Effect.gen(function* () {
       listingsEpoch = ++epochCounter;
     }
     if (options?.emit !== false) {
-      // Azure reduces `org/project/_git/web` to `web` for provider calls; emit the full key so
-      // URL-based panels match while `repositories` keeps selector-addressed panels covered.
-      const notificationRef =
-        repositoryKey === null
-          ? refreshReference(ref)
-          : canonicalRepo === null
-            ? undefined
-            : refreshReference({
-                projectId: ref.projectId,
-                host: canonicalRepo.host,
-                repository: canonicalRepo.repository,
-                number: ref.number,
-              });
-      const scope: PullRequestRefreshScope | undefined =
-        notificationRef === undefined && siblingMatch === undefined
-          ? undefined
-          : {
-              projectId: ref.projectId,
-              ...(siblingMatch === undefined ? {} : { projectIds: siblingMatch.projectIds }),
-              ...(repositories.length === 0 ? {} : { repositories }),
-              ...(notificationRef === undefined ? {} : { reference: notificationRef }),
-            };
       yield* emitRefresh(scope, reason);
     }
   });

@@ -210,7 +210,7 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
-it.effect("tells readers of a held detail when the host's answer is newer", () =>
+it.effect("tells readers of a held detail when the host's answer says something else", () =>
   Effect.gen(function* () {
     let edited = false;
     const service = yield* makeService({
@@ -220,11 +220,8 @@ it.effect("tells readers of a held detail when the host's answer is newer", () =
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getChangeRequest: () =>
-            Effect.sync(() =>
-              edited
-                ? { ...hostedChangeRequest("New description"), updatedAt: "2026-07-03T00:00:00Z" }
-                : hostedChangeRequest("Old description"),
-            ),
+            // The date stays as it was: some hosts report no update time.
+            Effect.sync(() => hostedChangeRequest(edited ? "New description" : "Old description")),
         }),
       ],
     });
@@ -242,7 +239,16 @@ it.effect("tells readers of a held detail when the host's answer is newer", () =
     assert.strictEqual((yield* service.detail(ref)).body, "Old description");
     assert.deepStrictEqual(
       Array.from(yield* Fiber.join(events), (event) => [event?.reason, event?.scope]),
-      [["turn", { projectId: ref.projectId, reference: { ...ref, host: "github.com" } }]],
+      [
+        [
+          "turn",
+          {
+            projectId: ref.projectId,
+            repositories: [{ host: "github.com", repository: "acme/web" }],
+            reference: { ...ref, host: "github.com" },
+          },
+        ],
+      ],
     );
     assert.strictEqual((yield* service.detail(ref)).body, "New description");
   }),
