@@ -1358,6 +1358,67 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
+  it("resumes follow after a details toggle using the corrected end check", async () => {
+    setup();
+    const props = baseProps();
+    const onResumeFollow = vi.fn();
+    const earlier = Array.from({ length: 10 }, (_, index) =>
+      message(
+        `Earlier message ${index}\n\n${"Paragraph. ".repeat(30)}`,
+        { role: "assistant" },
+        `m-${index}`,
+      ),
+    );
+    const detailsEntry = message(
+      `<details><summary>Toggle details</summary>${"Details line.\n\n".repeat(20)}</details>`,
+      { role: "assistant" },
+      "details-end",
+    );
+    await using screen = await renderElement(
+      <div style={{ height: 480, width: 900, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline
+          {...props}
+          liveFollowEnabled
+          contentInsetEndAdjustment={200}
+          onResumeFollow={onResumeFollow}
+          timelineEntries={[...earlier, detailsEntry]}
+        />
+      </div>,
+    );
+    await vi.waitFor(() => expect(props.listRef.current?.getScrollableNode()).toBeTruthy());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      expect(viewport.clientHeight).toBe(480);
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(resolveTimelineIsAtEnd(props.listRef.current?.getState())).toBe(true);
+    });
+
+    // Opening a tall block moves the bottom well past the end band, so follow stays paused.
+    await click(screen.button("Toggle details"));
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current?.getState())).toBe(false),
+    );
+    expect(onResumeFollow).not.toHaveBeenCalled();
+
+    // Closing the block returns to the end; a slight offset inside the 40 px re-arm band leaves
+    // LegendList's raw isAtEnd false while resolveTimelineIsAtEnd still sees the logical end.
+    await click(screen.button("Toggle details"));
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current?.getState())).toBe(true),
+    );
+    await act(() => {
+      viewport.scrollTop = Math.max(0, viewport.scrollTop - 15);
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => {
+      const state = props.listRef.current!.getState();
+      expect(state.isAtEnd).toBe(false);
+      expect(resolveTimelineIsAtEnd(state)).toBe(true);
+    });
+
+    await vi.waitFor(() => expect(onResumeFollow).toHaveBeenCalledTimes(1));
+  });
+
   const disclosureModes = ["inline", "delayed"];
   it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
     const inline = mode === "inline" || mode === "at-end";

@@ -1497,7 +1497,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pausedFollowTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const resumePausedFollow = useStableCallback(() => {
     if (pausedFollowRef.current !== listIdentityKey) return;
-    if (!listRef.current?.getState().isAtEnd) return;
+    if (!resolveTimelineIsAtEnd(listRef.current?.getState())) return;
     pausedFollowRef.current = null;
     onResumeFollow?.();
   });
