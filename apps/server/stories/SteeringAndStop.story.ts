@@ -237,11 +237,13 @@ describe("Spec: Steering & Completion Races", () => {
     { stopFirst: true, dropped: false },
     { stopFirst: true, dropped: true },
     { stopFirst: false, dropped: true },
+    // Like /goal or a queued skill: ends the turn without holding the queue.
+    { stopFirst: false, dropped: true, holdQueue: false },
   ])(
     "[PR #69119] sends a steer that joined a stopped prompt again only if it was dropped (%o)",
-    ({ stopFirst, dropped }) => {
+    ({ stopFirst, dropped, holdQueue = true }) => {
       const t = Thread.ref("joined-steer-stop");
-      const stop = Story.when(Thread.stop(t));
+      const stop = Story.when(holdQueue ? Thread.stop(t) : Thread.interrupt(t));
       return story(
         Story.when(Thread.create(t), Thread.send(t, "first"), Thread.steer(t, "second")),
         Story.call(Provider.startTurn, { text: "first\n\nsecond" }),
@@ -252,11 +254,16 @@ describe("Spec: Steering & Completion Races", () => {
         Story.call(Provider.interruptTurn),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(t, dropped ? { promptDropped: true } : {})),
-        Story.runs(t, [
-          "interrupted",
-          dropped ? "queued:held" : stopFirst ? "cancelled:held" : "cancelled",
-        ]),
-        ...(dropped ? [Story.when(Thread.resumeQueue(t)), ...Story.turnStarts(t, /second$/)] : []),
+        ...(holdQueue
+          ? [
+              Story.runs(t, [
+                "interrupted",
+                dropped ? "queued:held" : stopFirst ? "cancelled:held" : "cancelled",
+              ]),
+              ...(dropped ? [Story.when(Thread.resumeQueue(t))] : []),
+            ]
+          : []),
+        ...(dropped ? Story.turnStarts(t, /second$/) : []),
       );
     },
   );

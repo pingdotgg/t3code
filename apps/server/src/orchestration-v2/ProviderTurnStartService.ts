@@ -1013,8 +1013,9 @@ export const layer: Layer.Layer<
           messageId: message.id,
           inputIntent: "promoted_queued_to_steer",
         };
+        // Keeps `steerWhenReadyRunId`: a Stop holds it by that, in case the prompt is dropped.
         const cancelled = {
-          ...Struct.omit(queued, ["steerWhenReadyRunId"]),
+          ...queued,
           ...settled,
           queuePosition: null,
         };
@@ -1043,51 +1044,38 @@ export const layer: Layer.Layer<
         { id: runId, threadId, providerInstanceId }: OrchestrationV2Run,
         steers: Effect.Success<ReturnType<typeof settleJoinedSteers>>,
       ) {
-        const { runs, turnItems: stops } = yield* projectionStore.getThreadRecords(
-          threadId,
-          ["runs", "turnItems"],
-          {
-            runIds: [runId, ...steers.map(({ queued }) => queued.id)],
-            turnItemTypes: ["run_interrupt_request"],
-            turnItemStatuses: ["completed"],
-          },
-        );
+        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+          runIds: [runId, ...steers.map(({ queued }) => queued.id)],
+        });
         const now = yield* DateTime.now;
-        const updates = steers
+        const updates = steers.flatMap(({ queued, attempt, node, message, item }) => {
+          const settled = runs.find(({ id }) => id === queued.id);
           // A rewind can discard them before the late report.
-          .filter(({ queued }) =>
-            runs.some(({ id, status }) => id === queued.id && status === "cancelled"),
-          )
-          .flatMap(({ queued, attempt, node, message, item }) => {
-            const waiting = {
-              ...item,
+          if (settled?.status !== "cancelled") return [];
+          const waiting = {
+            ...item,
+            runId: queued.id,
+            nodeId: queued.rootNodeId,
+            providerThreadId: queued.providerThreadId,
+            status: "pending" as const,
+            startedAt: null,
+            completedAt: null,
+            updatedAt: now,
+            inputIntent: "queued_turn" as const,
+          };
+          const restored = { ...queued, queueHeld: settled.queueHeld };
+          return [
+            { type: "run.updated", runId: queued.id, payload: restored },
+            { type: "run-attempt.updated", runId: queued.id, payload: attempt },
+            { type: "node.updated", runId: queued.id, payload: node },
+            {
+              type: "message.updated",
               runId: queued.id,
-              nodeId: queued.rootNodeId,
-              providerThreadId: queued.providerThreadId,
-              status: "pending" as const,
-              startedAt: null,
-              completedAt: null,
-              updatedAt: now,
-              inputIntent: "queued_turn" as const,
-            };
-            // The saved hold is as old as the item, so any Stop since then holds the message again.
-            const stopped = stops.some(
-              ({ startedAt }) =>
-                startedAt !== null && DateTime.isGreaterThanOrEqualTo(startedAt, item.updatedAt),
-            );
-            const restored = { ...queued, queueHeld: queued.queueHeld || stopped };
-            return [
-              { type: "run.updated", runId: queued.id, payload: restored },
-              { type: "run-attempt.updated", runId: queued.id, payload: attempt },
-              { type: "node.updated", runId: queued.id, payload: node },
-              {
-                type: "message.updated",
-                runId: queued.id,
-                payload: { ...message, updatedAt: now },
-              },
-              { type: "turn-item.updated", runId: queued.id, payload: waiting },
-            ] as const;
-          });
+              payload: { ...message, updatedAt: now },
+            },
+            { type: "turn-item.updated", runId: queued.id, payload: waiting },
+          ] as const;
+        });
         if (updates.length === 0) return;
         // Stop already ended the run, so repeat its end to start what Resume released.
         const ended = runs.filter(({ id, completedAt }) => id === runId && completedAt !== null);

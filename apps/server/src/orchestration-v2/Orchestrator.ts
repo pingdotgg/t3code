@@ -17087,6 +17087,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, queueHeld: true },
       });
     }
+    // A steer that joined a prompt comes back to the queue if the agent drops the prompt unread.
+    const { runs: settledRuns } = yield* loadProjectionForCommand(input.command, ["runs"], {
+      runStatuses: ["cancelled"],
+    });
+    for (const run of settledRuns) {
+      if (run.steerWhenReadyRunId === undefined || run.queueHeld === true) continue;
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: thread.id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: input.now,
+        payload: { ...run, queueHeld: true },
+      });
+    }
     const pullRequests = thread.pullRequests ?? [];
     if (pullRequests.some((link) => link.watch !== undefined)) {
       const stoppedAt = DateTime.formatIso(input.now);
