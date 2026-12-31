@@ -1186,8 +1186,10 @@ export function summarizeToolGroup(
   const isGerman = /^de(?:-|$)/i.test(locale ?? "");
   const lowercaseGermanLead =
     /^(?:An|Auf|Nach|Beobachtet|Eingereihte|Geplante|Offene|Verknüpft(?:e)?|Versucht|Set up)\b/u;
+  // Turkish puts the object first, so a clause can open with a name such as T3, MCP or CI.
+  const startsWithAcronym = /^\p{Lu}[\p{Lu}\p{N}]/u;
   const sentenceLabels = labels.map((label, index) =>
-    index === 0 || (isGerman && !lowercaseGermanLead.test(label))
+    index === 0 || startsWithAcronym.test(label) || (isGerman && !lowercaseGermanLead.test(label))
       ? label
       : // "İ" lowercases to "i" plus a combining dot, which Turkish does not write.
         label.charAt(0).toLowerCase().replace("\u0307", "") + label.slice(1),
