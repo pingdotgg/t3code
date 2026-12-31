@@ -233,7 +233,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
-it("blocks edits while a confirmed skill send is in flight", async () => {
+it("keeps a blocked skill confirmation available and blocks edits during the send", async () => {
   setup();
   state.workflow = {
     activeRun: { id: "run:active", activeAttemptId: "attempt:active" },
@@ -244,8 +244,14 @@ it("blocks edits while a confirmed skill send is in flight", async () => {
         text: "$review",
         attachments: [],
       },
+      {
+        run: { id: "run:later", userMessageId: "message:later" },
+        text: "Later",
+        attachments: [],
+      },
     ],
   };
+  const removal = Promise.withResolvers<unknown>();
   const retry = Promise.withResolvers<unknown>();
   state.command
     .mockResolvedValueOnce(
@@ -260,19 +266,28 @@ it("blocks edits while a confirmed skill send is in flight", async () => {
         ),
       ),
     )
+    .mockReturnValueOnce(removal.promise)
     .mockReturnValueOnce(retry.promise);
   const ref = createRef<QueuedRunsControlHandle>();
   await using _screen = await renderUi(
-    <ToastProvider>
+    <ToastProvider position="bottom-left">
       <QueuedRunsControl {...baseProps} ref={ref} />
     </ToastProvider>,
   );
   await act(async () => {
     ref.current?.steerNext(false);
   });
-  await page.getByRole("button", { name: "Stop turn and send" }).click();
-  const edit = page.getByRole("button", { name: "Edit queued message" });
+  const confirm = page.getByRole("button", { name: "Stop turn and send" });
+  await page.getByRole("button", { name: "Remove queued message" }).nth(1).click();
+  await confirm.click();
   expect(state.command).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    removal.resolve(AsyncResult.success(undefined));
+  });
+  const edit = page.getByRole("button", { name: "Edit queued message" }).first();
+  await expect.element(edit).toBeEnabled();
+  await confirm.click();
+  expect(state.command).toHaveBeenCalledTimes(3);
   expect(ref.current?.editLatest(false)).toBe(false);
   await expect.element(edit).toBeDisabled();
   await act(async () => {

@@ -69,9 +69,9 @@ export function useSendQueuedRun() {
         actionProps: {
           children: restart.confirmText,
           onClick: async () => {
-            toastManager.close(id);
             if (registry.get(busy) !== null || queuedRunEdits.get(key)?.runId === queuedRunId)
               return;
+            toastManager.close(id);
             registry.set(busy, queuedRunId);
             const retry = await promote({
               environmentId,
