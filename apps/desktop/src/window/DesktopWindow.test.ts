@@ -673,11 +673,11 @@ describe("DesktopWindow", () => {
         // A reload keeps its page and gets the message; a new window opens at Settings.
         yield* openSettingsWhileLoading;
         assert.equal(fakeWindow.send.mock.calls.length, 2);
-        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "base-layer-dev://app/");
         yield* Ref.set(mainWindow, Option.none());
         yield* openSettingsWhileLoading;
         assert.equal(fakeWindow.send.mock.calls.length, 2);
-        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/#/settings");
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "base-layer-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1043,9 +1043,9 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["t3code-dev://app/threads?id=1#latest", false],
-          ["t3code-dev://other/", true],
-          ["t3code://app/", true],
+          ["base-layer-dev://app/threads?id=1#latest", false],
+          ["base-layer-dev://other/", true],
+          ["base-layer://app/", true],
         ] as const) {
           const preventDefault = vi.fn();
           willNavigate({ preventDefault }, url);
