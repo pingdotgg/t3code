@@ -173,7 +173,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       ? resolvePullRequestReviewAnchor(location.anchor, [], [{ comments }])
       : null;
   const canReply = permissions.canReply && Boolean(thread);
-  const draftError = canReply ? store.error : null;
   const resolveLabel = thread?.isResolved
     ? gt({ context: "review thread" })`Unresolve`
     : gt({ context: "review thread" })`Resolve`;
@@ -305,9 +304,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 onPress={() => void more()}
               />
             ) : null}
-            {error || activity.error || draftError ? (
+            {error || activity.error ? (
               <Text selectable className="py-4 text-sm text-danger-foreground">
-                {error ?? activity.error ?? draftError}
+                {error ?? activity.error}
               </Text>
             ) : null}
             {notice ? <Text className="py-4 text-sm text-foreground-muted">{notice}</Text> : null}
@@ -322,29 +321,36 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             <GlassSurface
               chrome="none"
               onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
-              className="flex-row items-end gap-1 p-1"
+              className="p-1"
             >
-              <TextInput
-                accessibilityLabel={gt`Discussion reply`}
-                selection={completions.selection}
-                onSelectionChange={completions.onSelectionChange}
-                onBlur={completions.onBlur}
-                multiline
-                maxLength={65536}
-                placeholder={gt`Reply…`}
-                placeholderTextColorClassName="accent-foreground-muted"
-                value={body}
-                onChangeText={setBody}
-                editable={!busy}
-                className="max-h-36 min-h-12 min-w-0 flex-1 rounded-[24px] border-0 bg-transparent px-4 py-3 text-base text-foreground"
-              />
-              <View>
-                <Button
-                  label={busy ? gt`Posting…` : gt({ context: "verb, button" })`Reply`}
-                  tone="contrast"
-                  disabled={busy || !body.trim()}
-                  onPress={() => void post()}
+              {store.error ? (
+                <Text selectable className="px-4 py-2 text-sm text-danger-foreground">
+                  {store.error}
+                </Text>
+              ) : null}
+              <View className="flex-row items-end gap-1">
+                <TextInput
+                  accessibilityLabel={gt`Discussion reply`}
+                  selection={completions.selection}
+                  onSelectionChange={completions.onSelectionChange}
+                  onBlur={completions.onBlur}
+                  multiline
+                  maxLength={65536}
+                  placeholder={gt`Reply…`}
+                  placeholderTextColorClassName="accent-foreground-muted"
+                  value={body}
+                  onChangeText={setBody}
+                  editable={store.ready && !busy}
+                  className="max-h-36 min-h-12 min-w-0 flex-1 rounded-[24px] border-0 bg-transparent px-4 py-3 text-base text-foreground"
                 />
+                <View>
+                  <Button
+                    label={busy ? gt`Posting…` : gt({ context: "verb, button" })`Reply`}
+                    tone="contrast"
+                    disabled={busy || !body.trim()}
+                    onPress={() => void post()}
+                  />
+                </View>
               </View>
             </GlassSurface>
           </View>

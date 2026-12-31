@@ -26,6 +26,7 @@ const harness = vi.hoisted(() => ({
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
+  savedMessages: [] as QueuedThreadMessage[],
   removePersistedFile: vi.fn(async () => undefined),
   removeOutboxMessage: vi.fn(async (_message: QueuedThreadMessage) => undefined),
   prepareTurnAttachments: vi.fn<typeof import("../lib/attachmentUpload").prepareTurnAttachments>(),
@@ -141,7 +142,7 @@ vi.mock("./thread-outbox", async () => {
   harness.manager = createThreadOutboxManager({
     registry: appAtomRegistry,
     storage: {
-      load: async () => ({ messages: [], errors: [] }),
+      load: async () => ({ messages: harness.savedMessages, errors: [] }),
       write: async () => undefined,
       remove: (message) => harness.removeOutboxMessage(message),
     },
@@ -283,24 +284,29 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
-  it("drops the draft a queued task was sent from when a kill left both on disk", async () => {
-    const draft = { text: "Fix the build", attachments: [] };
-    const other = { text: "Not sent yet", attachments: [] };
-    appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
-      "new-task:sent": draft,
-      "new-task:other": other,
+  it("drops only an unedited draft whose queued task was read from disk", async () => {
+    const sent = { text: "Fix the build", attachments: [] };
+    const drafts = {
+      "new-task:edited": { text: "Fix the build and the tests", attachments: [] },
+      "new-task:saving": sent,
+      "new-task:other": { text: "Not sent yet", attachments: [] },
+    };
+    appAtomRegistry.set(composerDrafts.composerDraftsAtom, { ...drafts, "new-task:sent": sent });
+    const task = (id: string) => ({
+      ...queuedMessage({ messageId: id, text: sent.text }),
+      sourceDraftKey: `new-task:${id}`,
     });
-    await harness.manager.enqueue({
-      ...queuedMessage({ messageId: "message-sent", text: draft.text }),
-      sourceDraftKey: "new-task:sent",
-    });
+    harness.savedMessages = [task("sent"), task("edited")];
+    const loading = harness.manager.load();
+    // Published while the outbox loads, before its write can succeed or fail.
+    const saving = harness.manager.enqueue(task("saving"));
+    await loading;
 
     await discardSentNewTaskDrafts();
 
-    expect(appAtomRegistry.get(composerDrafts.composerDraftsAtom)).toEqual({
-      "new-task:other": other,
-    });
-    expect(remainingMessages()).toHaveLength(1);
+    expect(appAtomRegistry.get(composerDrafts.composerDraftsAtom)).toEqual(drafts);
+    expect(remainingMessages()).toHaveLength(3);
+    await saving;
   });
 
   it.effect(

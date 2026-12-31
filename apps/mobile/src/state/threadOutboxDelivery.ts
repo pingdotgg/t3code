@@ -96,6 +96,7 @@ import {
   mergeComposerDraftContent,
   replaceComposerDraftAttachments,
   removeDeliveredCloudQueuedMessage,
+  sameDraftAttachmentIds,
   undoComposerDraftMerge,
   updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
@@ -1761,19 +1762,34 @@ export function createThreadOutboxDelivery(): {
 
 /** The outbox and drafts are separate files, so a kill during a send can leave the task in both. */
 export async function discardSentNewTaskDrafts(): Promise<void> {
-  const sentDraftKeys = Object.values(
+  // Revision 0 was read from disk. A task queued since launch may still fail to save, and the
+  // screen that sent it clears its draft.
+  const saved = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   )
     .flat()
-    .flatMap((message) => message.sourceDraftKey ?? []);
-  if (sentDraftKeys.length === 0) return;
+    .filter((message) => threadOutboxManager.revisionOf(message.messageId) === 0);
+  if (saved.every((message) => message.sourceDraftKey === undefined)) return;
   await waitForComposerDraftsLoaded();
   const drafts = appAtomRegistry.get(composerDraftsAtom);
-  const leftover = sentDraftKeys.filter((draftKey) => drafts[draftKey] !== undefined);
+  const leftover = saved.flatMap((message) => {
+    const draftKey = message.sourceDraftKey;
+    const draft = draftKey === undefined ? undefined : drafts[draftKey];
+    // An edited copy holds text the queued message does not.
+    return draftKey !== undefined && draft && isUneditedSince(draft, message) ? [draftKey] : [];
+  });
   if (leftover.length === 0) return;
   // The queued message owns the attachments.
   for (const draftKey of leftover) clearComposerDraft(draftKey, { deferAttachmentCleanup: true });
   await flushComposerDrafts();
+}
+
+function isUneditedSince(draft: ComposerDraft, sent: QueuedThreadMessage): boolean {
+  return (
+    trimMessageText(draft.text) === sent.text &&
+    sameDraftAttachmentIds(draft.attachments, sent.attachments) &&
+    JSON.stringify(draft.context) === JSON.stringify(sent.context)
+  );
 }
 
 function loadThreadOutbox(isActive: () => boolean): void {

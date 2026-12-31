@@ -65,7 +65,7 @@ describe("home empty state", () => {
         networkStatus: "offline",
       }),
       1,
-      { title: "No threads yet", loading: false, showsAddEnvironment: true },
+      { title: "No threads yet", loading: false, showsAddEnvironment: false },
     ],
   ] as const)("%s", (_name, state, projectCount, expected) => {
     const { title, loading, showsAddEnvironment } = deriveHomeEmptyState(state, projectCount);

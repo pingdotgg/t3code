@@ -76,6 +76,7 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
+import { deriveHomeEmptyState } from "../home/home-empty-state";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
@@ -838,10 +839,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
-  const showAddEnvironment =
-    !catalogState.isLoadingConnections &&
+  const emptyState = deriveHomeEmptyState(catalogState, projects.length, messages);
+  const environmentUnavailable =
+    !emptyState.loading &&
     !catalogState.hasReadyEnvironment &&
-    !catalogState.hasConnectingEnvironment;
+    !catalogState.hasLoadedShellSnapshot;
   const listEmpty = (
     <View>
       <Text
@@ -853,8 +855,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       >
         {catalogState.isLoadingConnections
           ? gt`Loading threads…`
-          : showAddEnvironment
-            ? gt`No environments connected`
+          : environmentUnavailable
+            ? emptyState.title
             : props.searchQuery.trim().length > 0
               ? threadSearch.isPending
                 ? gt`Searching thread messages…`
@@ -865,7 +867,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ? gt`No threads in ${{ project: selectedProjectScope.title }}`
                 : gt`No threads yet`}
       </Text>
-      {showAddEnvironment ? (
+      {emptyState.showsAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button
             tone="primary"
