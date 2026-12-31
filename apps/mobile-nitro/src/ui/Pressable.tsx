@@ -15,6 +15,28 @@ const LONG_PRESS_SECONDS = 0.5;
 const FILL_LAYOUT = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
 /**
+ * Recognizers for a view that call `onTouchStart` when a finger lands anywhere in it. They always
+ * fail, so the rows and lists inside still get the touch.
+ */
+export function useTouchStart(onTouchStart: (() => void) | undefined) {
+  const latest = useRef(onTouchStart);
+  useLayoutEffect(() => {
+    latest.current = onTouchStart;
+  });
+  const enabled = onTouchStart !== undefined;
+  return useMemo(() => {
+    if (!enabled) return [];
+    const touch = new LongPressGestureRecognizer();
+    touch.minimumPressDuration = 0;
+    touch.gestureRecognizerShouldBegin = () => {
+      latest.current?.();
+      return false;
+    };
+    return [touch];
+  }, [enabled]);
+}
+
+/**
  * Calls `onPress` on tap. `onPressStart` fires once a finger rests 50 ms and lifting presses; only
  * one recognizer wins, so a press never fires twice. `onPressCancel` follows a start that did not
  * press, `onLongPress` replaces the press after half a second. `disabled` fires nothing.
