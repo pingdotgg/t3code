@@ -5704,16 +5704,20 @@ const ClaudeToolResultMetadata = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       non_execution_kind: Schema.optional(Schema.NullOr(Schema.String)),
+      call_ended: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 });
 const isClaudeToolResultMetadata = Schema.is(ClaudeToolResultMetadata);
 
-function claudeToolNonExecutionKind(message: SDKMessage, toolUseId: string) {
+function claudeToolResultMetadata(message: SDKMessage, toolUseId: string) {
   return isClaudeToolResultMetadata(message)
-    ? (message.tool_result_meta.find((meta) => meta.id === toolUseId)?.non_execution_kind ??
-        undefined)
+    ? message.tool_result_meta.find((meta) => meta.id === toolUseId)
     : undefined;
+}
+
+function claudeToolNonExecutionKind(message: SDKMessage, toolUseId: string) {
+  return claudeToolResultMetadata(message, toolUseId)?.non_execution_kind ?? undefined;
 }
 
 function parentToolUseIdFromSdkMessage(message: SDKMessage): string | null {
@@ -6800,6 +6804,7 @@ interface ActiveClaudeToolCall {
   readonly presentation?: ClaudeToolPresentation;
   readonly streamed?: boolean;
   backgrounded?: boolean;
+  unapproved?: boolean;
 }
 
 interface ClaudeSubagentProjectionTarget {
@@ -11592,6 +11597,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
+          // Claude also says "user-rejected" for a tool stopped mid-run. Only `call_ended` tells them
+          // apart, and older CLIs omit it.
+          const callEnded = claudeToolResultMetadata(
+            input.message,
+            input.toolResult.tool_use_id,
+          )?.call_ended;
+          const ranBeforeStop =
+            callEnded == null
+              ? stopped && toolNonExecutionKind === "user-rejected" && toolCall.unapproved !== true
+              : callEnded === "stopped_during_run";
           yield* stopTaskOutputTail(toolCall.nativeItemId);
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
@@ -11614,7 +11629,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ? "interrupted"
                       : "failed"
                     : "completed",
-              ...(toolNonExecutionKind === undefined ? {} : { toolNonExecutionKind }),
+              ...(toolNonExecutionKind === undefined || ranBeforeStop
+                ? {}
+                : { toolNonExecutionKind }),
               startedAt: toolCall.startedAt,
               updatedAt: input.completedAt,
               presentation: toolCall.presentation,
@@ -12247,6 +12264,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ordinal: toolCall.ordinal,
                 output: NO_CLAUDE_NATIVE_TOOL_OUTPUT,
                 status: input.status,
+                ...(toolCall.unapproved === true ? { toolNonExecutionKind: input.status } : {}),
                 startedAt: toolCall.startedAt,
                 updatedAt: input.completedAt,
                 presentation: toolCall.presentation,
@@ -16761,6 +16779,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               callbackOptions,
             }),
           });
+          const setUnapproved = (unapproved: boolean) => {
+            const toolCall = findToolCall(context, nativeRequestId);
+            if (toolCall !== undefined) toolCall.unapproved = unapproved;
+          };
+          setUnapproved(true);
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -16801,6 +16824,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          setUnapproved(
+            resolvedDecision.decision === "decline" || resolvedDecision.decision === "cancel",
+          );
 
           return permissionResultFromDecision({
             toolName,

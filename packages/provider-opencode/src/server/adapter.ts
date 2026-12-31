@@ -463,6 +463,7 @@ interface ActiveOpenCodeTurn {
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
+  readonly unapprovedCallIds: Set<string>;
   mcpServerNames?: ReadonlyArray<string>;
   providerTurn: OrchestrationV2ProviderTurn;
   // The last running text or reasoning node sent; deltas repeat it until the part completes.
@@ -2285,8 +2286,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             startedAt,
             completedAt,
             updatedAt: now,
+            ...(status.item === "interrupted" && turn.unapprovedCallIds.has(part.callID)
+              ? { toolNonExecutionKind: "interrupted" }
+              : {}),
           } satisfies Pick<
             OrchestrationV2TurnItem,
+            | "toolNonExecutionKind"
             | "id"
             | "threadId"
             | "runId"
@@ -2557,12 +2562,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           });
           const nodeId = idAllocator.derive.approvalNode({ requestId });
           const turnItemId = idAllocator.derive.approvalTurnItem({ requestId });
+          const callId = request.type === "permission" ? request.value.tool?.callID : undefined;
+          const toolTurn =
+            callId === undefined ? undefined : threads.get(request.value.sessionID)?.activeTurn;
           const permissionToolName =
-            request.type === "permission" && request.value.tool !== undefined
-              ? threads
-                  .get(request.value.sessionID)
-                  ?.activeTurn?.toolNamesByCallId.get(request.value.tool.callID)
-              : undefined;
+            callId === undefined ? undefined : toolTurn?.toolNamesByCallId.get(callId);
+          if (callId !== undefined) toolTurn?.unapprovedCallIds.add(callId);
           const permissionRequestKind =
             request.type === "permission"
               ? openCodePermissionRequestKind(request.value.permission, permissionToolName)
@@ -3040,6 +3045,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             parts: new Map(),
             partIdsByMessage: new Map(),
             toolNamesByCallId: new Map(),
+            unapprovedCallIds: new Set(),
             providerTurn,
             lastRunningTextNode: null,
             nextItemOrdinal: 1,
@@ -3628,7 +3634,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 value: event.properties,
               });
               return;
-            case "permission.replied":
+            case "permission.replied": {
+              const { requestID, sessionID, reply } = event.properties;
+              const callId = pendingRequestsByNativeId.get(requestID)?.permission?.tool?.callID;
+              if (reply !== "reject" && callId !== undefined)
+                threads.get(sessionID)?.activeTurn?.unapprovedCallIds.delete(callId);
+              rememberSettledRequest(requestID);
+              yield* resolveRuntimeRequest(requestID, "resolved");
+              return;
+            }
             case "question.replied":
               rememberSettledRequest(event.properties.requestID);
               yield* resolveRuntimeRequest(event.properties.requestID, "resolved");
@@ -5064,6 +5078,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),
+                unapprovedCallIds: new Set(),
                 providerTurn,
                 lastRunningTextNode: null,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,

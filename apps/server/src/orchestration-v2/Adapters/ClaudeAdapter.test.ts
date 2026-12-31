@@ -11748,6 +11748,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       content: "The user doesn't want to proceed with this tool use.",
                     },
                     {
+                      toolUseId: "tool-waiting-bash",
+                      isError: true,
+                      content: "The user doesn't want to proceed with this tool use.",
+                    },
+                    {
                       toolUseId: "tool-failed-bash",
                       isError: true,
                       content: "Process exited with code 1",
@@ -11755,7 +11760,16 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                   ],
                   {
                     toolResultMeta: [
-                      { id: "tool-running-bash", non_execution_kind: "user-rejected" },
+                      {
+                        id: "tool-running-bash",
+                        non_execution_kind: "user-rejected",
+                        call_ended: "stopped_during_run",
+                      },
+                      {
+                        id: "tool-waiting-bash",
+                        non_execution_kind: "user-rejected",
+                        call_ended: "stopped_before_run",
+                      },
                     ],
                   },
                 ),
@@ -11794,6 +11808,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       name: "Bash",
                       input: { command: "exit 1" },
                     },
+                    {
+                      type: "tool_use",
+                      id: "tool-waiting-bash",
+                      name: "Bash",
+                      input: { command: "sleep 61" },
+                    },
                   ],
                   stop_reason: "tool_use",
                   stop_sequence: null,
@@ -11809,12 +11829,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
             assert.equal(h.claude.closeCount(), 1);
             assert.lengthOf(h.harness.terminals(), 1);
-            const itemStatus = (nativeId: string) =>
+            const item = (nativeId: string) =>
               h.harness
                 .eventsOf("turn_item.updated")
-                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem.status;
-            assert.equal(itemStatus("tool-failed-bash"), "failed");
-            assert.equal(itemStatus("tool-running-bash"), "interrupted");
+                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem;
+            assert.equal(item("tool-failed-bash")?.status, "failed");
+            assert.equal(item("tool-running-bash")?.status, "interrupted");
+            assert.isUndefined(item("tool-running-bash")?.toolNonExecutionKind);
+            assert.equal(item("tool-waiting-bash")?.status, "interrupted");
+            assert.equal(item("tool-waiting-bash")?.toolNonExecutionKind, "user-rejected");
           }),
         );
 

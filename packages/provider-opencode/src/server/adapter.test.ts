@@ -1549,6 +1549,29 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "part-read",
           ),
           ev.perm("read-permission", "root", { messageID: "late-asst", callID: "call-read" }),
+          ...["unapproved", "approved"].flatMap((id) => {
+            const callID = `call-${id}`;
+            const input = { filePath: `/repo/${id}.ts`, oldString: "a", newString: "b" };
+            const edit = (state: Record<string, unknown>) =>
+              ev.tool(callID, "edit", { input, ...state }, "root", "late-asst");
+            return [
+              edit({ status: "running", time: { start: 5 } }),
+              ev.perm(`perm-${id}`, "root", { messageID: "late-asst", callID }),
+              ...(id === "approved"
+                ? [
+                    {
+                      type: "permission.replied",
+                      properties: { sessionID: "root", requestID: `perm-${id}`, reply: "once" },
+                    },
+                  ]
+                : []),
+              edit({
+                status: "error",
+                error: "Tool execution aborted",
+                time: { start: 5, end: 6 },
+              }),
+            ];
+          }),
           ev.text("part-text", "late-asst", "Tool results received", "root", {
             time: { start: 4 },
           }),
@@ -1565,6 +1588,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.deepEqual(
           cmds.map((i) => i.input),
           ["pwd", "pwd", "pwd", "pwd", "sleep 60", "sleep 90", "vp test"],
+        );
+        assert.deepEqual(
+          items
+            .filter((i) => i.type === "file_change" && i.status === "interrupted")
+            .map((i) => i.toolNonExecutionKind),
+          ["interrupted", undefined],
         );
         assert.equal(cmds[2]?.output, "/repo\n");
         assert.equal(cmds[3]?.output, "Command failed");

@@ -441,7 +441,6 @@ interface PendingRequest {
   readonly turn: ActiveTurn;
   readonly sessionId: string;
   answering: boolean;
-  approved?: boolean;
   readonly native:
     | {
         readonly type: "permission";
@@ -3326,18 +3325,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const clearApprovedTool = (entry: PendingRequest) => {
       if (entry.native.type !== "permission" || entry.native.toolId === undefined) return;
-      entry.approved = true;
-      const { toolId } = entry.native;
-      const ownerTurn = entry.native.toolTurn ?? entry.turn;
-      const stillWaiting = [...pending.values()].some(
-        (other) =>
-          other !== entry &&
-          !other.approved &&
-          other.native.type === "permission" &&
-          (other.native.toolTurn ?? other.turn) === ownerTurn &&
-          other.native.toolId === toolId,
-      );
-      if (!stillWaiting) ownerTurn.unapprovedTools.delete(toolId);
+      (entry.native.toolTurn ?? entry.turn).unapprovedTools.delete(entry.native.toolId);
     };
 
     // The orchestrator already recorded T3-owned answers; only forget them here.

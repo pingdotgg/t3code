@@ -2168,6 +2168,8 @@ interface ActiveAcpTurn {
   readonly closedInputRecoveryKeys: Set<string>;
   /** Tools the agent failed after Stop; later updates keep them interrupted. */
   readonly stoppedToolCallIds: Set<string>;
+  /** Tools whose permission request was never granted, so they did not run. */
+  readonly unapprovedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
@@ -7215,6 +7217,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             startedAt,
             completedAt,
             updatedAt: now,
+            ...(status === "interrupted" && context.unapprovedToolCallIds.has(toolCall.toolCallId)
+              ? { toolNonExecutionKind: "interrupted" }
+              : {}),
           } as const;
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
@@ -8872,10 +8877,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const tracked =
-            params.sessionId === (yield* Ref.get(activeSessionId))
-              ? context.tools.get(params.toolCall.toolCallId)
-              : undefined;
+          const isRootSession = params.sessionId === (yield* Ref.get(activeSessionId));
+          const tracked = isRootSession ? context.tools.get(params.toolCall.toolCallId) : undefined;
+          // A tool with output already ran and is asking again, for example to retry.
+          if (isRootSession && tracked?.data.rawOutput === undefined)
+            context.unapprovedToolCallIds.add(params.toolCall.toolCallId);
           const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
           const approvalOptions = flavor.approvalOptions?.(params);
           const nativeRequestId = params.toolCall.toolCallId;
@@ -9992,6 +9998,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? "accept"
                   : answered;
               if (decision === "accept" || decision === "acceptForSession") {
+                if (params.sessionId === (yield* Ref.get(activeSessionId)))
+                  context.unapprovedToolCallIds.delete(params.toolCall.toolCallId);
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",
@@ -13134,6 +13142,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               drainedToolResultKeys: new Set(),
               closedInputRecoveryKeys: new Set(),
               stoppedToolCallIds: new Set(),
+              unapprovedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
               liveCommandRows: new Map(),
