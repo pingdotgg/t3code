@@ -50,7 +50,17 @@ rl.on("line", (line) => {
       return;
     }
     rawWrite("non-json noise that must be ignored\\n");
-    send({ type: "response", id: req.id, ok: true, result: { agentId: "agent-worker-1" } });
+    send({
+      type: "response",
+      id: req.id,
+      ok: true,
+      result: {
+        agentId:
+          mode === "echo-sandbox-policy-dir"
+            ? (process.env.CURSOR_SANDBOX_POLICY_DIR ?? "")
+            : "agent-worker-1",
+      },
+    });
     return;
   }
   if (req.type === "send") {
@@ -606,6 +616,61 @@ describe("CursorAgentSdkProcessRunner", () => {
             },
           ]);
           yield* session.close;
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "[#70243] defaults CURSOR_SANDBOX_POLICY_DIR under CURSOR_DATA_DIR without overriding explicit values",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scriptPath = yield* writeFakeWorker;
+          const executable = yield* HostProcess.ExecutablePath;
+          const path = yield* Path.Path;
+          const {
+            CURSOR_DATA_DIR: _dataDir,
+            CURSOR_SANDBOX_POLICY_DIR: _policyDir,
+            ...baseHostEnv
+          } = yield* HostProcess.Environment;
+
+          const probePolicyDir = (envOverrides: NodeJS.ProcessEnv) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+                  resolveLaunch: Effect.succeed({
+                    command: executable,
+                    args: [scriptPath],
+                    env: { FAKE_WORKER_MODE: "echo-sandbox-policy-dir" },
+                  }),
+                  protocolLoggerFor: () => undefined,
+                }).pipe(
+                  Effect.provideService(HostProcess.Environment, {
+                    ...baseHostEnv,
+                    ...envOverrides,
+                  }),
+                );
+                const session = yield* runner.open(openInput);
+                yield* session.close;
+                return session.agentId;
+              }),
+            );
+
+          const dataDir = path.join(path.sep, "var", "lib", "cursor-data");
+          const explicitDir = path.join(path.sep, "var", "lib", "custom-policies");
+
+          assert.equal(
+            yield* probePolicyDir({ CURSOR_DATA_DIR: dataDir }),
+            path.join(dataDir, "sandbox-policies"),
+          );
+          assert.equal(
+            yield* probePolicyDir({
+              CURSOR_DATA_DIR: dataDir,
+              CURSOR_SANDBOX_POLICY_DIR: explicitDir,
+            }),
+            explicitDir,
+          );
+          assert.equal(yield* probePolicyDir({ CURSOR_DATA_DIR: "   " }), "");
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

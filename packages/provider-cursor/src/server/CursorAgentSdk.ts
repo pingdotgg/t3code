@@ -800,7 +800,9 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         return yield* tryLegacyLease();
       }).pipe(Effect.onInterrupt(() => releaseWorkspaceStore(redirectedLease)));
       if (fallbackLease !== undefined) {
-        yield* Effect.uninterruptible(releaseWorkspaceStore(redirectedLease));
+        yield* Effect.uninterruptible(releaseWorkspaceStore(redirectedLease)).pipe(
+          Effect.onInterrupt(() => releaseWorkspaceStore(fallbackLease)),
+        );
         return { lease: fallbackLease, stateRoot: undefined as string | undefined };
       }
     }
