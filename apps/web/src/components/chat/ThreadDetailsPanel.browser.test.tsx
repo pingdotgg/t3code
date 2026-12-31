@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
@@ -219,6 +219,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { vcsEnvironment } from "../../state/vcs";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
@@ -249,6 +250,8 @@ function setup(input: {
   workingTree?: { insertions: number; deletions: number; files?: readonly string[] };
   draftId?: DraftId;
 }) {
+  const previousSettings = getClientSettings();
+  __setClientSettingsForTests({ ...previousSettings, threadDetailsCollapsedGroups: {} });
   state.configLoaded = input.configLoaded ?? true;
   if (state.configAtom === null) {
     state.configAtom = Atom.make<unknown>(undefined);
@@ -315,6 +318,7 @@ function setup(input: {
     handle: PopoverCreateHandle(),
     openChanges: vi.fn(),
     [Symbol.dispose]: () => {
+      __setClientSettingsForTests(previousSettings);
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
     },
@@ -416,6 +420,35 @@ function Panel({
   );
 }
 
+it("keeps the editor open across switches and exposes groups with no enabled items", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: { currentBranch: "feature", refs: [] },
+    workingTree: { insertions: 24, deletions: 3, files: ["app.ts"] },
+  });
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo onMachines />);
+  const version = page.getByRole("button", { name: /^Version control/ });
+  await expect.element(version).toHaveAttribute("aria-expanded", "false");
+  await expect.element(version.getByText("+24")).toBeVisible();
+  await page.getByRole("button", { name: "Choose what to show" }).click();
+  const editor = page.getByRole("dialog", { name: "Customize details" });
+  await editor.getByRole("button", { name: "Usage" }).click();
+  await expect.element(editor.getByText("0 of 3 on")).toBeVisible();
+  const context = editor.getByRole("switch", { name: "Context window" });
+  await context.click();
+  await expect.element(editor.getByText("1 of 3 on")).toBeVisible();
+  await editor.getByRole("button", { name: "Done" }).click();
+  await expect.element(editor).not.toBeInTheDocument();
+  await version.click({ button: "right" });
+  await editor.getByRole("button", { name: "Version control" }).click();
+  await editor.getByText("Changes", { exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(version.getByText("+24")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /^Usage/ })).toBeVisible();
+});
+
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {
   const worktreePath = "/work/repo/.t3/worktrees/prev";
   const draftId = DraftId.make("multi-model-draft");
@@ -456,6 +489,7 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     />,
   );
 
+  await page.getByRole("button", { name: /^Version control/ }).click();
   const branchTrigger = page.getByRole("combobox", { name: /^Branch:/ });
   await expect.element(branchTrigger).toHaveAccessibleName("Branch: From t3/previous");
   await branchTrigger.click();
@@ -483,6 +517,7 @@ it("opens uncommitted changes from a pinned checkout under a plain folder", asyn
   pins.pin(threadRef, { repositoryPath, name: "tracks" });
   try {
     await using _screen = await render(<Panel fixture={fixture} worktreePath={null} />);
+    await page.getByRole("button", { name: /^Version control/ }).click();
     const row = page.getByRole("group", { name: "Repository tracks" });
     await row.getByRole("button", { name: "tracks five-circuits", exact: true }).click();
     const changes = row.getByRole("button", { name: /^Changes/ });
@@ -512,6 +547,7 @@ it("names the Changes row's line counts in words for screen readers", async () =
 
   await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
 
+  await page.getByRole("button", { name: /^Version control/ }).click();
   const changes = page.getByRole("button", { name: /^Changes/ });
   await expect.element(changes.getByText("+9,999")).toBeVisible();
   await expect.element(changes.getByText("-10k")).toBeVisible();
@@ -590,6 +626,7 @@ it("lists a linked issue when the project root is not a repository", async () =>
 
   await using _screen = await render(<Panel fixture={fixture} />);
 
+  await page.getByRole("button", { name: /^Version control/ }).click();
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();

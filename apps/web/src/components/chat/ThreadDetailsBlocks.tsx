@@ -34,6 +34,7 @@ import {
   THREAD_DETAILS_BLOCKS,
   THREAD_DETAILS_GROUPS,
   type ThreadDetailsBlockId,
+  type ThreadDetailsGroupId,
 } from "./threadDetailsItems";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
@@ -55,6 +56,7 @@ function sameIdsAsBefore(ids: string[]) {
 
 /** Renders the card's blocks in the saved order; each one drags by the grip in its left gutter. */
 export function ThreadDetailsBlocks(props: {
+  readonly summaries: Record<ThreadDetailsGroupId, ReactNode>;
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
 }) {
@@ -164,7 +166,7 @@ export function ThreadDetailsBlocks(props: {
         // shifting blocks across sections cannot show. A line marks where the block lands.
         strategy={() => null}
       >
-        <div ref={listRef} className="contents">
+        <div ref={listRef} className="block pb-1.5">
           {runs.map((entry, index) => {
             const { group, blocks } = entry;
             // A group split by a cross-group drag renders one header per run; later runs suffix theirs.
@@ -208,8 +210,17 @@ export function ThreadDetailsBlocks(props: {
                       ),
                     })
                   }
-                  className="flex w-full items-center gap-1.5 px-4 pt-2.5 pb-1 text-left"
+                  className="flex min-h-14.5 w-full items-center gap-3 px-4 py-2 text-left hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.065] text-foreground/85">
+                    <group.Icon className="size-4" aria-hidden />
+                  </span>
+                  <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 text-xs text-muted-foreground">
+                    <span className="truncate text-sm font-semibold leading-5 text-foreground">
+                      {m(group.label)}
+                    </span>
+                    {collapsed && props.summaries[group.id]}
+                  </span>
                   {collapsed ? (
                     <ChevronRightIcon
                       className="size-3.5 shrink-0 text-muted-foreground"
@@ -221,12 +232,6 @@ export function ThreadDetailsBlocks(props: {
                       aria-hidden
                     />
                   )}
-                  <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-                    {m(group.label)}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {groupCounts[group.id].on}/{groupCounts[group.id].total}
-                  </span>
                 </button>
                 <div hidden={collapsed}>
                   <ThreadDetailsSection
@@ -239,7 +244,12 @@ export function ThreadDetailsBlocks(props: {
                     showHeading={false}
                     separated={false}
                   >
-                    <div className="flex flex-col">{rows}</div>
+                    <div className="group/details-items flex flex-col">
+                      {rows}
+                      <span className="ps-3 pb-1 text-xs text-muted-foreground group-has-[[data-thread-details-block]>*]/details-items:hidden">
+                        {gt`Unavailable`}
+                      </span>
+                    </div>
                   </ThreadDetailsSection>
                 </div>
               </div>

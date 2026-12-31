@@ -86,22 +86,12 @@ export function resolveThreadDetailsCardRuns(
   return runs;
 }
 
-/** Groups that start collapsed on the card; the glanceable Workspace and Version control stay open. */
-const DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS: ReadonlyArray<ThreadDetailsGroupId> = [
-  "activity",
-  "relationships",
-  "usage",
-];
-
+/** Start with the compact overview. Expanded groups persist across threads. */
 export function resolveThreadDetailsCollapsedGroups(
   settings: Pick<ClientSettings, "threadDetailsCollapsedGroups">,
 ): Record<ThreadDetailsGroupId, boolean> {
   return Object.fromEntries(
-    THREAD_DETAILS_GROUPS.map((group) => [
-      group.id,
-      settings.threadDetailsCollapsedGroups[group.id] ??
-        DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS.includes(group.id),
-    ]),
+    THREAD_DETAILS_GROUPS.map(({ id }) => [id, settings.threadDetailsCollapsedGroups[id] ?? true]),
   ) as Record<ThreadDetailsGroupId, boolean>;
 }
 
@@ -112,9 +102,7 @@ export function setThreadDetailsCollapsedGroup(
   collapsed: boolean,
 ): ClientSettings["threadDetailsCollapsedGroups"] {
   const { [groupId]: _previous, ...rest } = settings.threadDetailsCollapsedGroups;
-  return collapsed === DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS.includes(groupId)
-    ? rest
-    : { ...rest, [groupId]: collapsed };
+  return collapsed ? rest : { ...rest, [groupId]: false };
 }
 
 export function resolveThreadDetailsGroupCounts(
@@ -189,8 +177,8 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "repositories", group: "versionControl" },
   { id: "servers", group: null },
   { id: "automations", group: null },
-  { id: "relationships", group: null },
   { id: "tasks", group: null },
+  { id: "relationships", group: null },
   { id: "usage", group: null },
   { id: "context", group: null },
   { id: "machineLoad", group: null },
@@ -234,9 +222,7 @@ export function moveThreadDetailsBlock(
 export function isDefaultThreadDetailsCollapsedGroups(
   collapsed: Record<ThreadDetailsGroupId, boolean>,
 ) {
-  return THREAD_DETAILS_GROUPS.every(
-    (group) => collapsed[group.id] === DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS.includes(group.id),
-  );
+  return THREAD_DETAILS_GROUPS.every(({ id }) => collapsed[id]);
 }
 
 export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBlockId>) {

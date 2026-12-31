@@ -7,6 +7,26 @@ import {
   type ThreadDetailsItemId,
 } from "@t3tools/client-runtime/state/threadDetailsItems";
 import { msg } from "gt-react";
+import {
+  ActivityIcon,
+  ChartNoAxesColumnIcon,
+  CodeXmlIcon,
+  CpuIcon,
+  FolderIcon,
+  FolderGit2Icon,
+  GaugeIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  ListChecksIcon,
+  MessagesSquareIcon,
+  MonitorIcon,
+  ServerIcon,
+  DiffIcon,
+  TerminalIcon,
+  UsersIcon,
+  WorkflowIcon,
+} from "lucide-react";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 
 // Non-rendering settings logic and id tables live in client-runtime; this module adds the
 // localized labels for web rendering and re-exports the shared helpers for existing callers.
@@ -54,6 +74,24 @@ const ITEM_LABELS = {
 export const THREAD_DETAILS_ITEMS = CORE_ITEMS.map((item) => ({
   ...item,
   label: ITEM_LABELS[item.id],
+  Icon: {
+    environment: MonitorIcon,
+    workspace: FolderIcon,
+    openIn: CodeXmlIcon,
+    scripts: TerminalIcon,
+    branch: PullRequestGlyph.pullRequest,
+    gitActions: TerminalIcon,
+    repositories: FolderGit2Icon,
+    changes: DiffIcon,
+    servers: ServerIcon,
+    automations: WorkflowIcon,
+    tasks: ListChecksIcon,
+    lineage: GitForkIcon,
+    sideChats: MessagesSquareIcon,
+    usage: GaugeIcon,
+    context: ChartNoAxesColumnIcon,
+    machineLoad: CpuIcon,
+  }[item.id],
 }));
 
 const GROUP_LABELS = {
@@ -67,6 +105,13 @@ const GROUP_LABELS = {
 export const THREAD_DETAILS_GROUPS = CORE_GROUPS.map((group) => ({
   ...group,
   label: GROUP_LABELS[group.id],
+  Icon: {
+    workspace: FolderIcon,
+    versionControl: GitBranchIcon,
+    activity: ActivityIcon,
+    relationships: UsersIcon,
+    usage: GaugeIcon,
+  }[group.id],
 }));
 
 const BLOCK_LABELS = {

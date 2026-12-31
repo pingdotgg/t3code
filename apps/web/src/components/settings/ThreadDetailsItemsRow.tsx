@@ -2,7 +2,7 @@ import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
+import { ThreadDetailsItemsPopup } from "../chat/ThreadDetailsItemsMenu";
 import {
   isDefaultThreadDetailsCollapsedGroups,
   isDefaultThreadDetailsOrder,
@@ -14,7 +14,7 @@ import {
   THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
 import { Button } from "../ui/button";
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Popover, PopoverTrigger } from "../ui/popover";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -40,8 +40,8 @@ export function ThreadDetailsItemsRow() {
         )
       }
       control={
-        <Menu>
-          <MenuTrigger
+        <Popover>
+          <PopoverTrigger
             render={
               <Button
                 variant="outline"
@@ -53,11 +53,9 @@ export function ThreadDetailsItemsRow() {
           >
             {gt`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`}
             <ChevronDownIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <ThreadDetailsItemsMenuItems />
-          </MenuPopup>
-        </Menu>
+          </PopoverTrigger>
+          <ThreadDetailsItemsPopup />
+        </Popover>
       }
     />
   );

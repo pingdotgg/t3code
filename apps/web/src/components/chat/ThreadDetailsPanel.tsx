@@ -12,7 +12,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
@@ -28,7 +28,7 @@ import {
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
-import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
+import { ThreadDetailsItemsPopup } from "./ThreadDetailsItemsMenu";
 import {
   resolveThreadDetailsCollapsedGroups,
   resolveThreadDetailsOrder,
@@ -48,14 +48,15 @@ import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
-import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { Popover, PopoverTrigger } from "../ui/popover";
+import { Button } from "../ui/button";
 import {
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_LABEL_CLASS,
-} from "./threadDetailsPanelStyles";
-import { Menu, MenuPopup } from "../ui/menu";
+  VersionSummary,
+  ActivitySummary,
+  RelationshipsSummary,
+  ContextSummary,
+} from "./ThreadDetailsSummary";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -115,7 +116,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const collapsedGroups = useClientSettings(resolveThreadDetailsCollapsedGroups);
-  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const gt = useGT();
+  const [editorOpen, setEditorOpen] = useState(false);
   const t3File = useT3ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
@@ -203,7 +205,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         )
           return;
         event.preventDefault();
-        setMenuPosition({ x: event.clientX, y: event.clientY });
+        setEditorOpen(true);
       }}
     >
       {(density) => {
@@ -367,49 +369,59 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
-            <div className="group/details-items">
-              <ThreadDetailsBlocks order={order} blocks={blocks} />
-
-              {/* Shown only when no section above has content, so an emptied card can be refilled.
-                  `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon. */}
-              <div className="p-2 group-has-[[data-thread-details-block]>*]/details-items:hidden">
-                <ThreadDetailsControl
-                  size="xs"
-                  variant="ghost"
-                  part="row"
-                  panel
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setMenuPosition({ x: rect.left, y: rect.bottom });
-                  }}
+            <Popover open={editorOpen} onOpenChange={setEditorOpen}>
+              <div className="flex min-h-13 items-center justify-between gap-2 border-b border-border/65 px-4">
+                <span className="text-sm font-semibold">
+                  <T>Thread details</T>
+                </span>
+                <PopoverTrigger
+                  aria-label={gt`Choose what to show`}
+                  title={gt`Choose what to show`}
+                  render={<Button variant="secondary" size="icon-sm" />}
                 >
-                  <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                  <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Choose what to show</T>
-                  </span>
-                </ThreadDetailsControl>
+                  <SlidersHorizontalIcon className="size-4" aria-hidden />
+                </PopoverTrigger>
               </div>
-            </div>
-
-            <Menu
-              open={menuPosition !== null}
-              onOpenChange={(open) => !open && setMenuPosition(null)}
-            >
-              <MenuPopup
-                anchor={
-                  menuPosition
-                    ? {
-                        getBoundingClientRect: () =>
-                          new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
-                      }
-                    : undefined
-                }
-                align="start"
-                side="bottom"
-              >
-                <ThreadDetailsItemsMenuItems />
-              </MenuPopup>
-            </Menu>
+              <ThreadDetailsItemsPopup />
+            </Popover>
+            <ThreadDetailsBlocks
+              order={order}
+              blocks={blocks}
+              summaries={{
+                workspace: (
+                  <span className="col-start-1 truncate">
+                    {[
+                      visible.workspace && props.activeProjectName,
+                      visible.environment &&
+                        (props.autoEnvironmentLabel ??
+                          props.availableEnvironments.find(
+                            (option) => option.environmentId === props.environmentId,
+                          )?.label),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                ),
+                versionControl: (
+                  <VersionSummary
+                    threadRef={activeThreadRef}
+                    gitCwd={show.git ? props.gitCwd : null}
+                    showActions={visible.gitActions}
+                    showChanges={showChanges}
+                    showBranch={show.branch || show.pullRequests}
+                  />
+                ),
+                activity: blocks.servers !== null && (
+                  <ActivitySummary threadRef={activeThreadRef} />
+                ),
+                relationships: blocks.relationships !== null && visible.sideChats && (
+                  <RelationshipsSummary threadRef={activeThreadRef} />
+                ),
+                usage: visible.context && props.usage.contextWindow && (
+                  <ContextSummary usage={props.usage.contextWindow} />
+                ),
+              }}
+            />
           </>
         );
       }}
