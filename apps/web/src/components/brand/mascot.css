@@ -64,7 +64,7 @@ html:not(.dark) [data-slot="mascot"][data-tile="none"] {
 
 [data-slot="mascot"]:is([data-pose="working"], [data-pose="needs-you"]) {
   [data-mascot-part="shift"] {
-    transform: translateX(-13px);
+    transform: translate(-13px, -20px);
   }
 
   [data-mascot-part="eye"] {
