@@ -2943,11 +2943,21 @@ export const layer: Layer.Layer<
         const recovery = yield* recoveryHandoff;
         if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
         const { handoff, transferId, createdAt } = recovery;
-        // A session no prompt reached has nothing to recover; its stopped messages still go along.
+        // A session with no prompts, or only rewound ones, has nothing to recover; its stopped
+        // messages still go along.
+        const records = yield* fullTurnRecords;
+        const rewoundRunIds = new Set(
+          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+        );
+        const rewoundAttemptIds = new Set<RunAttemptId | null>(
+          records.attempts.filter(({ runId }) => rewoundRunIds.has(runId)).map(({ id }) => id),
+        );
         const hadConversation =
           providerThread.forkedFrom !== null ||
           projection.thread.historyOrigin === "v1_import" ||
-          (yield* fullTurnRecords).providerTurns.some(deliveredHere);
+          records.providerTurns.some(
+            (turn) => deliveredHere(turn) && !rewoundAttemptIds.has(turn.runAttemptId),
+          );
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
