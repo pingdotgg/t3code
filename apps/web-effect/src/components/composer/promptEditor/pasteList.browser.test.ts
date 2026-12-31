@@ -2,7 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
 import { assert, it } from "@effect/vitest";
-import { userEvent } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 
 import * as Redacted from "effect/Redacted";
 import {
@@ -380,3 +380,37 @@ it("leaves the list with Shift+Enter from an empty bullet under a checkbox, as a
     host.remove();
   }
 });
+
+it.each([
+  ["", false, false, "First.\n\nSecond.X"],
+  ["", false, true, "First.\n\nSecond.X"],
+  // A selected draft that starts with a rule is replaced.
+  ["---\n\nOld", true, true, "First.\n\nSecond.X"],
+  // A blank line ends a list.
+  ["- one", false, true, "- oneFirst.\n\nSecond.X"],
+])(
+  "keeps the caret after multiline text a dictation tool inserts into %j (select all: %s, rich text: %s), as apps/web (#69476)",
+  async (value, selectAll, richText, expected) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const controller = createPromptEditor(
+      host,
+      { ...stateFor(value), richText, draftKey: "dictated-lines" },
+      () => undefined,
+    );
+    try {
+      controller.focusAt(null);
+      if (selectAll) {
+        await userEvent.keyboard(
+          navigator.platform.includes("Mac") ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+        );
+      }
+      await cdp().send("Input.insertText", { text: "First.\n\nSecond." });
+      await userEvent.keyboard("X");
+      assert.strictEqual(controller.current().value, expected);
+    } finally {
+      controller.destroy();
+      host.remove();
+    }
+  },
+);
