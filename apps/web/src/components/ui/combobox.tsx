@@ -6,7 +6,12 @@ import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
-import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import {
+  OpenPopupRegistration,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 const ComboboxContext = React.createContext<{
@@ -32,8 +37,24 @@ function Combobox<Value, Multiple extends boolean | undefined = false>(
   );
 }
 
+// Base UI's list navigation otherwise intercepts modified Arrow/Home/End keys.
+const MODIFIED_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
+export function preventBaseUIModifiedNavKey(
+  event: React.KeyboardEvent<HTMLInputElement> & { preventBaseUIHandler: () => void },
+) {
+  const otherMod = event.ctrlKey || event.shiftKey || event.metaKey;
+  if ((!otherMod && !event.altKey) || !MODIFIED_NAV_KEYS.has(event.key)) return;
+  const opensClosedList =
+    event.altKey &&
+    !otherMod &&
+    event.key === "ArrowDown" &&
+    event.currentTarget.getAttribute("aria-expanded") !== "true";
+  if (!opensClosedList) event.preventBaseUIHandler();
+}
+
 function ComboboxInput({
   className,
+  onKeyDown,
   showTrigger = true,
   showClear = false,
   startAddon,
@@ -71,6 +92,10 @@ function ComboboxInput({
           className,
         )}
         data-slot="combobox-input"
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          preventBaseUIModifiedNavKey(event);
+        }}
         render={
           <Input
             className={cn(
@@ -184,6 +209,7 @@ function ComboboxPopup({
         collisionAvoidance={collisionAvoidance}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="combobox-positioner"
+        render={renderWithCloseOnBack}
         side={side}
         sideOffset={sideOffset}
       >
@@ -202,6 +228,15 @@ function ComboboxPopup({
                 : "max-h-[min(var(--available-height),23rem)]",
             )}
             data-slot="combobox-popup"
+            // Base UI focuses the popup, not its search input, on every touch open to keep the
+            // on-screen keyboard down. Only touch-first devices need that, not touchscreen laptops.
+            onFocus={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (window.matchMedia("(pointer: coarse)").matches) return;
+              event.currentTarget
+                .querySelector<HTMLInputElement>('input[role="combobox"]')
+                ?.focus();
+            }}
             {...props}
           >
             {children}

@@ -13,6 +13,7 @@ import {
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  makeBackgroundWorkTurnItemsSelector,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
@@ -80,7 +81,6 @@ const REVIEW_LABELS = {
 } as const;
 
 const NO_TASKS: ReadonlyArray<PendingBackgroundWorkTask> = [];
-const NO_TURN_ITEMS: ReadonlyArray<ThreadStructureTurnItem> = [];
 const COLLAPSED_WATCHES = 3;
 const COMMAND_LINES = 4;
 const COMMAND_CHARS = 160;
@@ -156,16 +156,19 @@ function commandOutputTail(text: string, lines: number) {
   for (let line = 0; line < lines && cut >= 0; line += 1) {
     cut = cut === 0 ? -1 : text.lastIndexOf("\n", cut - 1);
   }
-  const plain = terminalOutputPlainText(text.slice(cut + 1, end));
+  const plain = terminalOutputPlainText(text.slice(cut + 1, end)).replaceAll("\t", "    ");
   return { text: plain.slice(-OUTPUT_CHARS), clipped: cut >= 0 || plain.length > OUTPUT_CHARS };
 }
 
 /** Ticks alone, so a running row's clock re-renders nothing around it. */
-function LiveElapsed(props: { readonly startedAtMs: number }) {
+function LiveElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAtMs: number;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const nowMs = useElapsedClock(props.startedAtMs);
+  const nowMs = useElapsedClock(props.environmentId, props.startedAtMs);
   return (
     <Text fontSize={12} color={theme.muted}>
       {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m, locale)}
@@ -174,6 +177,7 @@ function LiveElapsed(props: { readonly startedAtMs: number }) {
 }
 
 function Elapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly timing: Pick<ThreadStructureTurnItem, "status" | "startedAt" | "completedAt">;
 }) {
   const theme = useTheme();
@@ -181,7 +185,8 @@ function Elapsed(props: {
   const { status, startedAt, completedAt } = props.timing;
   if (startedAt === null) return null;
   const startedAtMs = DateTime.toEpochMillis(startedAt);
-  if (isOrchestrationV2WorkActive(status)) return <LiveElapsed startedAtMs={startedAtMs} />;
+  if (isOrchestrationV2WorkActive(status))
+    return <LiveElapsed environmentId={props.environmentId} startedAtMs={startedAtMs} />;
   const durationMs = completedAt === null ? 0 : DateTime.toEpochMillis(completedAt) - startedAtMs;
   return durationMs <= 0 ? null : (
     <Text fontSize={12} color={theme.muted}>
@@ -207,6 +212,7 @@ function SectionTitle(props: { readonly text: string }) {
 
 function AgentRow(props: {
   readonly row: Sections["agents"][number];
+  readonly environmentId: EnvironmentId;
   readonly target: SubagentThreadTarget | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
 }) {
@@ -242,7 +248,7 @@ function AgentRow(props: {
             {status}
           </Text>
         ) : null}
-        {agent ? <Elapsed timing={agent} /> : null}
+        {agent ? <Elapsed environmentId={props.environmentId} timing={agent} /> : null}
       </View>
       {progress && progress !== title ? (
         <Text fontSize={12} color={theme.muted} numberOfLines={1}>
@@ -321,7 +327,9 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? <Elapsed timing={execution} /> : null;
+  const elapsed = execution ? (
+    <Elapsed environmentId={props.environmentId} timing={execution} />
+  ) : null;
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
   const mono = monoFont === undefined ? {} : { font: monoFont };
@@ -555,12 +563,10 @@ export function ThreadBackgroundWorkScreen() {
     environmentId,
     useAtomValue(shellAtom, (shell) => shell?.pullRequests),
   );
-  // The quiet thread holds through streamed text, so a reply in progress re-renders nothing here.
-  const turnItems =
-    useAtomValue(
-      environmentThreadDetails.quietThreadAtom(threadRef),
-      (thread) => thread?.projection.turnItems,
-    ) ?? NO_TURN_ITEMS;
+  const selectTurnItems = useMemo(() => makeBackgroundWorkTurnItemsSelector(tasks), [tasks]);
+  const turnItems = useAtomValue(
+    environmentThreadDetails.structureValueAtom(threadRef, selectTurnItems),
+  );
   const requests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
   const streams = useAtomValue(
     environmentServerConfigsAtom,
@@ -646,6 +652,7 @@ export function ThreadBackgroundWorkScreen() {
               <AgentRow
                 key={row.item.taskId}
                 row={row}
+                environmentId={environmentId}
                 target={subagentThreadTarget(
                   row,
                   environmentId,

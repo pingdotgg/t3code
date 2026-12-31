@@ -1,23 +1,22 @@
 # GitHub Copilot
 
-Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) on your T3 Code server with your Copilot plan. GitHub Copilot is disabled by default.
-
 ## Set up GitHub Copilot
 
 1. Install the CLI on the server machine: `npm install -g @github/copilot`.
-2. Run `copilot login` as the user running T3 Code. If you already use the GitHub CLI (`gh`), Copilot can use that login instead.
-3. Open **Settings → Providers**, select the environment, enable **GitHub Copilot** (set **Binary path** if `copilot` is not on `PATH`), and refresh provider status.
+2. Open **Settings → Providers**, select the environment, and enable **GitHub Copilot** (set **Command** if `copilot` is not on `PATH`).
+3. Click **Sign in**. If you already use the GitHub CLI (`gh`), Copilot can use that login and you can skip this step.
 
-- **Token**: To use another account for one instance, add `COPILOT_GITHUB_TOKEN` in that instance's **Environment** settings. It overrides the saved login. T3 Code ignores GitHub tokens inherited from the server process.
-- **Repository accounts**: The [GitHub account you choose for a repository](./source-control.md) never changes the account Copilot runs on. An instance with its own `COPILOT_GITHUB_TOKEN` also gives the repository's account to `gh`; other instances leave `gh` on its own login.
+For Enterprise Cloud choose that sign-in method and enter your `ghe.com` address. On another device open the sign-in link and enter the displayed code.
+
+## Switch accounts safely
+
+- Without a system keychain, approving file storage saves an **unencrypted** login in `~/.copilot/config.json` (or under `COPILOT_HOME`). Remove it there manually to sign out.
+- **Sign out** affects the terminal and other providers sharing that login, stops running threads and can fall back to another account. For a `gh` login use **Switch account** to give Copilot its own login.
+- **Use GitHub token** overrides the login for one instance. Selecting a [repository account](./source-control.md#several-github-accounts) doesn't switch Copilot itself.
 
 ## Models and context window
 
-- **Models**: Listed from your Copilot account. **Auto** lets Copilot choose, and offers a **Tier** when your plan has more than one. Models your organization has turned off are hidden.
-- **Context window**: Models with a larger window start on the standard one. The larger window costs more, so T3 Code uses it only when you pick it.
-- **Custom agents**: Your own Copilot agents and those in the project's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
-- **Usage** shows your allowances under **Limits**. Allow **Usage access** for GitHub Copilot to see **Tokens** and **Cost** from local Copilot sessions, including CLI sessions and subagents. Forked conversations count shared calls once. Cost estimates use API prices and can differ from the credits or premium requests charged to your plan.
-- T3 Code reads individual model calls from `~/.copilot/session-state` on the server, or from `session-state` under `COPILOT_HOME`. Sessions without those records and deleted sessions that were never scanned cannot be counted.
+Select a larger context explicitly if it costs more. For custom models edit `providers.json` on the host and refresh status. `COPILOT_PROVIDER_*` variables override that file. Pick a custom agent from `.github/agents` using **Agent**. The thread's model wins.
 
 ## Permission modes
 
@@ -26,27 +25,11 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
 - **Full access**: Runs without approval prompts, except for the few actions Copilot still asks about.
 
-### Your Copilot settings
+Declining an action does not end the turn. Copilot is told you declined and carries on without it. Use **Stop** to end the turn.
 
-T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
+Company policies and sandbox escapes can still require approval in Full access. Project hooks, language servers and project MCP servers can run in Full access or after trusting the repository in Copilot CLI. Review them before granting trust.
 
-- **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
-- **A project's own commands**: Hooks in `.github/hooks`, language servers in `.github/lsp.json`, and MCP servers in the project's agent files run in **Full access**, or in any mode if you have trusted the repository's root folder in the Copilot CLI. Otherwise the project's agents still work, without those servers.
-
-### Company policies
-
-If your company manages Copilot, its [managed settings](https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-enterprise/use-managed-settings/deploy-managed-settings) apply in every permission mode, as they do in the Copilot CLI. Commands your company blocks do not run. When it sets command rules or turns off automatic approval, **Full access** can still ask before running commands.
-
-## Work with threads
-
-- **Steering**: A follow-up joins the running turn. If a command is running, Copilot moves it to the background and keeps it going.
-- **Background agents**: When an agent Copilot left running finishes, its result arrives as a new turn. **Stop** also ends those agents.
-- **Fork, rewind, and `/compact`** are supported.
-- **Stop and resume**: **Resume** continues a stopped turn where it left off. Interrupting with a new message leaves background commands and agents running.
-- **Skills and commands**: Copilot's own skills appear in the composer's `$` menu. `/review`, `/security-review`, `/research`, `/rubber-duck`, and `/init` work as they do in the Copilot CLI.
-- **MCP servers**: Copilot loads the servers from its own config. If one needs you to sign in, T3 Code shows a sign-in link.
-- **Images**: Images Copilot generates appear in its reply.
-- **Text generation**: Copilot can write thread titles, commit messages, and PR descriptions. Each one counts against your Copilot plan.
+**Stop** ends background agents. Close a conversation in the Copilot CLI before resuming it here.
 
 ## Coming from the ACP Registry
 

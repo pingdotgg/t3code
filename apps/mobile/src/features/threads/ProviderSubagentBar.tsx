@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
@@ -19,6 +20,7 @@ export function ProviderSubagentBar(props: {
   readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
+  readonly environmentId: EnvironmentId;
   readonly detailLive: boolean;
   readonly status: ProviderSubagentStatus | null;
   readonly onOpenParent: (() => void) | null;
@@ -31,7 +33,7 @@ export function ProviderSubagentBar(props: {
   const { status } = props;
   const active = status !== null && isOrchestrationV2WorkActive(status.status);
   const live = props.detailLive && active;
-  const nowMs = useVisibleSecondClock(live);
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(live));
   const visibleStatus =
     !props.detailLive && (active || status === null)
       ? gt`Syncing messages…`

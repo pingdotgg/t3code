@@ -95,7 +95,9 @@ export function ThreadWorkflowGroup(props: {
             <MetaText medium color={toneColor(theme, tone)}>
               {stale ? m(msg("Syncing messages…")) : statusLabel}
             </MetaText>
-            {stale ? null : <MetaElapsed timing={group.workflow} />}
+            {stale ? null : (
+              <MetaElapsed environmentId={props.environmentId} timing={group.workflow} />
+            )}
           </>
         }
         onPress={
@@ -262,7 +264,7 @@ function WorkflowMemberRow(props: {
               <MetaText>{workflowMemberCachedLabel(m)}</MetaText>
             </>
           ) : (
-            <MetaElapsed timing={member} />
+            <MetaElapsed environmentId={props.environmentId} timing={member} />
           )}
           {providerName !== null || labels.length > 0 ? (
             <>
