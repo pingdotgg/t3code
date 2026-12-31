@@ -1135,7 +1135,7 @@ const SettingsNav = NavDef.make({
                         : undefined,
                     )
                     .class(
-                      "min-w-0 flex-1 bg-transparent text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
+                      "min-w-0 flex-1 bg-transparent text-base sm:text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
                     )
                     .attr("data-settings-search", "")
                     .ref(SettingsSearchInput)

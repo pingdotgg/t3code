@@ -2519,7 +2519,7 @@ export const SidebarNoDeps = SidebarDef.make({
                           : threadPreviewTriggerId(highlighted),
                     )
                     .class(
-                      "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+                      "h-auto min-w-0 flex-1 bg-transparent p-0 text-base sm:text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
                     )
                     .value(model.search)
                     .on("input", ({ value }) => SidebarMessage.UpdatedSearch({ value }))
