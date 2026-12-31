@@ -61,6 +61,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -575,44 +576,67 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       : setHostStatus(host.id, status);
   };
 
+  const probeLocks = new WeakMap<DeviceHost.DeviceHost["Service"], Semaphore.Semaphore>();
+  const probeLockFor = (host: DeviceHost.DeviceHost["Service"]) => {
+    const lock = probeLocks.get(host) ?? Semaphore.makeUnsafe(1);
+    probeLocks.set(host, lock);
+    return lock;
+  };
+
   // Every host shares `lifecycleLock`, so a remote host is probed before its start takes the lock.
   // One that does not answer then holds up only its own callers until the connection times out.
+  // Those callers queue through the start, so the next one finds the host connected.
   const lockOnceReached =
     (agent: boolean) =>
     <A, E>(start: Effect.Effect<A, E>, hostId: DeviceHostId | undefined) =>
       Effect.gen(function* () {
         const host = yield* resolveHost(hostId);
+        const inspect = host.inspect;
         const wanted = (value: typeof initialSettings) =>
           value.enabled && (!agent || value.agentAccessEnabled);
-        const probe =
-          host.inspect && wanted(yield* readDeviceSettings) && !(yield* host.current)
-            ? yield* Effect.result(host.inspect)
-            : undefined;
-        return yield* lifecycleLock.withPermit(
+        const needsProbe = Effect.gen(function* () {
+          return (
+            hosts.get(host.id) === host &&
+            wanted(yield* readDeviceSettings) &&
+            !(yield* host.current)
+          );
+        });
+        const startAfter = (
+          probe: Result.Result<unknown, DeviceHost.DeviceHostError> | undefined,
+        ) =>
+          lifecycleLock.withPermit(
+            Effect.gen(function* () {
+              if (hosts.get(host.id) !== host)
+                return yield* new DeviceHostUnavailableError({
+                  hostId: host.id,
+                  hostLabel: host.label,
+                  reason: "Host configuration changed. Retry the operation.",
+                });
+              // The start itself answers for support turned off or a host that connected meanwhile.
+              if (
+                probe?._tag === "Failure" &&
+                wanted(yield* applySettings) &&
+                !(yield* host.current)
+              ) {
+                yield* reportHostFailure(host, probe.failure);
+                return yield* new DeviceHostUnavailableError({
+                  hostId: host.id,
+                  hostLabel: host.label,
+                  reason:
+                    actionableHostFailure(probe.failure) ??
+                    `Device support failed during ${probe.failure.step}.`,
+                  cause: probe.failure,
+                });
+              }
+              return yield* start;
+            }),
+          );
+        if (!inspect || !(yield* needsProbe)) return yield* startAfter(undefined);
+        return yield* probeLockFor(host).withPermit(
           Effect.gen(function* () {
-            if (hosts.get(host.id) !== host)
-              return yield* new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason: "Host configuration changed. Retry the operation.",
-              });
-            // The start itself answers for support turned off or a host that connected meanwhile.
-            if (
-              probe?._tag === "Failure" &&
-              wanted(yield* applySettings) &&
-              !(yield* host.current)
-            ) {
-              yield* reportHostFailure(host, probe.failure);
-              return yield* new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  actionableHostFailure(probe.failure) ??
-                  `Device support failed during ${probe.failure.step}.`,
-                cause: probe.failure,
-              });
-            }
-            return yield* start;
+            return yield* startAfter(
+              (yield* needsProbe) ? yield* Effect.result(inspect) : undefined,
+            );
           }),
         );
       });

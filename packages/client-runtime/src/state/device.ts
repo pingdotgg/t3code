@@ -19,6 +19,12 @@ export function createDeviceEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { environmentId: string }) => environmentId,
   };
+  // A listing waits for every host, and an unreachable one takes until its connection times out.
+  // Neither that nor a slow device command may hold up turning device support off.
+  const laneConcurrency = (lane: "list" | "configure") => ({
+    mode: "serial" as const,
+    key: ({ environmentId }: { environmentId: string }) => JSON.stringify([environmentId, lane]),
+  });
   // Starting an Expo Simulator can take minutes; it must not hold up powering off
   // another device or turning device support off, so each device opens in its
   // own lane. Every Expo start opens the same catalog device, so the thread is
@@ -48,7 +54,7 @@ export function createDeviceEnvironmentAtoms<R, E>(
       label: "environment-data:device:configure",
       tag: WS_METHODS.deviceConfigure,
       scheduler,
-      concurrency,
+      concurrency: laneConcurrency("configure"),
     }),
     testHost: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:test-host",
@@ -62,7 +68,7 @@ export function createDeviceEnvironmentAtoms<R, E>(
       label: "environment-data:device:list",
       tag: WS_METHODS.deviceList,
       scheduler,
-      concurrency,
+      concurrency: laneConcurrency("list"),
     }),
     open: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:open",

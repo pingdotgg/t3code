@@ -1748,7 +1748,6 @@ describe("locating a device id across hosts", () => {
           const listing = yield* service.list.pipe(Effect.forkChild);
           const starting = yield* service.readiness(host.id).pipe(Effect.flip, Effect.forkChild);
           yield* reaching;
-          yield* reaching;
           expect(yield* finishesWithinASecond(service.configure({ enabled: false }))).toBe(true);
           yield* giveUp;
           expect((yield* Fiber.join(starting)).message).toContain("Device support is off");
