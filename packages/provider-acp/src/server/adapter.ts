@@ -8150,9 +8150,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // The terminal never replaces a failed command's own text. After exit 0 it can still
           // print, like a server the command started.
           const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState => {
-            const own = tool.data.rawOutput;
+            const { rawOutput, content } = tool.data;
+            const own = textFromUnknown(rawOutput) || textFromUnknown(content);
             const failed = tool.status === "failed" || (endedToolExitCode(tool) ?? 0) !== 0;
-            if (failed && textFromUnknown(own) && !terminalResults.has(own as object)) return tool;
+            if (failed && own && !terminalResults.has(rawOutput as object)) return tool;
             const text = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
             const written = setToolOutputText(tool, text);
             terminalResults.add(written.data.rawOutput as object);
