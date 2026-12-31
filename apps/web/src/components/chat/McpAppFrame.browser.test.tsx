@@ -338,6 +338,37 @@ describe("McpApp document link", () => {
     }
   });
 
+  it("connects a frame drawn in a thread pop-out", async () => {
+    // Another same-origin window stands in for the pop-out.
+    const popout = document.createElement("iframe");
+    document.body.append(popout);
+    const view = popout.contentWindow!;
+    view.document.body.innerHTML = '<iframe sandbox="allow-scripts allow-forms"></iframe>';
+    const frame = view.document.querySelector("iframe")!;
+    const channel = new MessageChannel();
+    const stop = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop);
+    try {
+      const received = new Promise((resolve) => {
+        channel.port2.onmessage = (event) => resolve(event.data.message);
+      });
+      view.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          data: { t3: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF },
+          ports: [channel.port1],
+        }),
+      );
+      link.post("hello");
+      expect(await received).toBe("hello");
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      link.dispose();
+      channel.port2.close();
+      popout.remove();
+    }
+  });
+
   it("stops a loaded frame with no bootstrap", () => {
     using _timers = fakeTimers();
     const frame = document.createElement("iframe");
