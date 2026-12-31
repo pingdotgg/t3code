@@ -17,6 +17,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   accessSettingTarget,
+  connectDeviceApprovalDenial,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
@@ -279,5 +280,34 @@ describe("the managed tunnel", () => {
       accessSettingTarget("tunnel", settings(use(relay), publish, admin))?.blocked.off;
     expect(off(true)).toBe("Turn off Agent activity first");
     expect(off(false)).toBeNull();
+  });
+});
+
+describe("connectDeviceApprovalDenial", () => {
+  const policy = { organization: "Example Corp", lockedSettings: [] as string[] };
+
+  it("locks the switch when policy locks just this setting", () => {
+    expect(
+      connectDeviceApprovalDenial(
+        { ...policy, lockedSettings: ["requireConnectDeviceApproval"] },
+        undefined,
+        mSource,
+      ),
+    ).toBe("Managed by Example Corp.");
+  });
+
+  it("leaves the switch editable when the setting is not locked", () => {
+    expect(connectDeviceApprovalDenial(policy, undefined, mSource)).toBeUndefined();
+    expect(connectDeviceApprovalDenial(undefined, undefined, mSource)).toBeUndefined();
+  });
+
+  it("keeps the whole-connect denial when policy blocks T3 Connect", () => {
+    expect(
+      connectDeviceApprovalDenial(
+        { ...policy, lockedSettings: ["requireConnectDeviceApproval"] },
+        "Example Corp's policy does not allow T3 Connect.",
+        mSource,
+      ),
+    ).toBe("Example Corp's policy does not allow T3 Connect.");
   });
 });

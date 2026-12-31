@@ -60,7 +60,11 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
-import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import {
+  accessSettingTarget,
+  connectDeviceApprovalDenial,
+  tunnelOffQuestion,
+} from "@t3tools/client-runtime/access-settings";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -705,11 +709,9 @@ function ConfiguredCloudLinkRow({
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
-  const connectDenial = managedCapabilityDenial(
-    useManagedPolicy(environmentId),
-    "connect",
-    messages,
-  );
+  const managedPolicy = useManagedPolicy(environmentId);
+  const connectDenial = managedCapabilityDenial(managedPolicy, "connect", messages);
+  const deviceApprovalDenial = connectDeviceApprovalDenial(managedPolicy, connectDenial, messages);
   const turnOn = useT3ConnectTurnOn(environmentId);
   const accessSettings = useAccessSettingsEnvironment(environmentId);
   const tunnelOffBlocked =
@@ -960,7 +962,7 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
-          managed={connectDenial}
+          managed={deviceApprovalDenial}
           control={
             <CloudLinkSwitch
               ariaLabel={gt`Require approval for new T3 Connect devices`}

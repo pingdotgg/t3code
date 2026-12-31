@@ -217,16 +217,40 @@ export function createAccessSettingsAtom(input: {
   }).pipe(Atom.withLabel("access-settings"));
 }
 
+/** Why a single setting is locked by managed policy, or null when it is not. */
+function managedSettingLock(
+  policy: ManagedPolicySummary | undefined,
+  setting: keyof ServerSettingsPatch,
+): string | Msg | null {
+  return policy !== undefined && isManagedSettingPath(policy, setting)
+    ? msg`Managed by ${{ organization: policy.organization }}.`
+    : null;
+}
+
 const policyLock = (
   policy: ManagedPolicySummary | undefined,
   capability: Parameters<typeof managedCapabilityDenial>[1],
   setting?: keyof ServerSettingsPatch,
 ): string | Msg | null =>
-  policy !== undefined &&
-  (managedCapabilityDenial(policy, capability) !== undefined ||
-    (setting !== undefined && isManagedSettingPath(policy, setting)))
+  policy !== undefined && managedCapabilityDenial(policy, capability) !== undefined
     ? msg`Managed by ${{ organization: policy.organization }}.`
-    : null;
+    : setting !== undefined
+      ? managedSettingLock(policy, setting)
+      : null;
+
+/**
+ * Why one environment's device-approval switch is locked: the whole-connect denial when policy
+ * blocks T3 Connect, otherwise a lock on just this setting.
+ */
+export function connectDeviceApprovalDenial(
+  policy: ManagedPolicySummary | undefined,
+  connectDenial: string | undefined,
+  resolve: M,
+): string | undefined {
+  if (connectDenial !== undefined) return connectDenial;
+  const lock = managedSettingLock(policy, "requireConnectDeviceApproval");
+  return lock === null ? undefined : typeof lock === "string" ? lock : resolve(lock);
+}
 
 const NOT_YOURS = msg("You don't have permission");
 const HOST_ONLY = msg("Turn it on at the computer");
