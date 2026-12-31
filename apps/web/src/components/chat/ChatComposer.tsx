@@ -171,6 +171,7 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { onDragEndInAnyWindow } from "../../threadPopoutStore";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -4645,11 +4646,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window dragend listener clears the drop highlight when a drag is cancelled without dragleave
   useEffect(() => {
     if (!isDragOverComposer) return;
-    const onWindowDragEnd = () => {
-      setIsDragOverComposer(false);
-    };
-    window.addEventListener("dragend", onWindowDragEnd);
-    return () => window.removeEventListener("dragend", onWindowDragEnd);
+    return onDragEndInAnyWindow(() => setIsDragOverComposer(false));
   }, [isDragOverComposer]);
   const handleInterruptPrimaryAction = () => {
     void onInterrupt();
@@ -5469,6 +5466,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
 
               <div
+                // Safari types at the text cursor, not at the focus, so the editor cannot wait
+                // for the thread's deferred inert when Settings or Usage opens.
+                inert={hiddenThread}
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
@@ -5542,6 +5542,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           aria-label={gt`Use suggested prompt`}
                           className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
                           onPointerDown={(event) => event.preventDefault()}
+                          // Screen readers can focus this from browse mode. Focus moves before the browser
+                          // inserts the key, so the letter starts the draft. Space still presses the button.
+                          onKeyDown={(event) => {
+                            if (
+                              event.defaultPrevented ||
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.altKey
+                            )
+                              return;
+                            if (event.key !== " " && /^.$/u.test(event.key))
+                              composerEditorRef.current?.focusAtEnd();
+                          }}
                           onClick={() => {
                             const accepted = promptSuggestionToAccept(
                               offeredPromptSuggestion,

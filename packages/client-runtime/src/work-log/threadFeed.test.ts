@@ -3340,6 +3340,21 @@ describe("streamed feed updates", () => {
     expect(after!.find(isSecondRun)).toBe(before!.find(isSecondRun));
   });
 
+  it("recounts an earlier run when its workflow gains agents", () => {
+    const cache = createThreadFeedCache();
+    const items = [user("u1", 1, runs[0]), lateChild, user("u3", 20, runs[2])];
+    const feed = buildThreadFeed(items.map(row), { cache });
+    const folds = [2, 5].map((total) =>
+      deriveThreadFeedPresentation(feed, running, new Set(), new Set(), at(20), false, cache, {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        hasSubagents: true,
+        workflowAgents: new Map([["child", { live: 1, total }]]),
+      }).find((entry) => entry.type === "run-fold"),
+    );
+    expect(folds).toMatchObject([{ agents: { total: 2 } }, { agents: { total: 5 } }]);
+  });
+
   it("regroups earlier work when its attempt or node arrives after it", () => {
     const [first, second] = [NodeId.make("root-a"), NodeId.make("root-b")];
     const step = NodeId.make("step-b");

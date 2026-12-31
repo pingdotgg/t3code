@@ -177,6 +177,8 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
+  /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
+  pressedLocally: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -257,6 +259,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
+    readonly pressedLocally: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -953,8 +957,11 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      pressedLocally: false,
       onLocalInput: (_event, input) => {
-        if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
+        if (!LOCAL_PRESS.has(input.type)) return;
+        tab.pressedLocally = tab.relayedPresses === 0;
+        if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
       focusChange: null,
@@ -1170,6 +1177,11 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  const pressedLocally = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    return tab === undefined || tab.pressedLocally;
+  };
+
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1217,6 +1229,7 @@ export const make = Effect.gen(function* () {
     humanStartedDownload,
     personTookPage,
     agentLedPage,
+    pressedLocally,
   });
 });
 

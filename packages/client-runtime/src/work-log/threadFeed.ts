@@ -1,3 +1,4 @@
+import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { CutOffRun, ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -16,6 +17,7 @@ import {
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
 import {
   isLiveSubagentTurnItem,
+  changedWorkflowAgents,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
@@ -2193,7 +2195,7 @@ function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {
   return entry?.type === "message" && entry.message.role === "user";
 }
 
-/** Leaves out `cutOffRun`, which only its own segment depends on. */
+/** Leaves out `cutOffRun` and `workflowAgents`, which only some segments depend on. */
 function displaysEqual(left: ThreadFeedDisplay, right: ThreadFeedDisplay): boolean {
   return (
     left.toolCallVisibility === right.toolCallVisibility &&
@@ -2295,6 +2297,20 @@ function segmentFeed(
     hasRunlessActivity = false;
   }
   return { segments, segmentByKey };
+}
+
+function launchesAny(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  subagentIds: ReadonlySet<string>,
+): boolean {
+  return feed.some(
+    (entry) =>
+      entry.type === "activity-group" &&
+      entry.activities.some(
+        ({ projectedItem: { item } }) =>
+          item.type === "subagent" && subagentIds.has(item.subagentId),
+      ),
+  );
 }
 
 function disclosuresMatch(
@@ -2552,6 +2568,7 @@ export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
   /** Every agent running in the thread; without it the latest fold counts only its own turn's. */
   readonly activeAgentCount?: number | undefined;
+  readonly workflowAgents?: WorkflowAgentCounts | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2598,10 +2615,15 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  const active = countLiveSubagentTurnItems(agents.map(({ projectedItem }) => projectedItem.item));
+  let total = 0;
+  const active = countLiveSubagentTurnItems(
+    agents.map(({ projectedItem }) => projectedItem.item),
+    display.workflowAgents,
+  );
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
+    total += display.workflowAgents?.get(item.subagentId)?.total ?? 1;
     const live = isLiveSubagentTurnItem(item);
     if (
       item.status === "failed" ||
@@ -2634,7 +2656,7 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  return { counts: { active, total }, visible, toggle, last };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2660,6 +2682,14 @@ export function deriveThreadFeedPresentation(
       ? cached
       : null;
   const { segments, segmentByKey } = segmentFeed(previous, feed);
+  const recounted = changedWorkflowAgents(previous?.display.workflowAgents, display.workflowAgents);
+  if (recounted.size > 0) {
+    for (const segment of segments) {
+      if (segment.presented && launchesAny(feed.slice(segment.start, segment.end), recounted)) {
+        segment.presented = null;
+      }
+    }
+  }
   const failedRunIds = new Set(segments.flatMap((segment) => segment.failedRunIds));
   if (latestRun?.status === "failed") failedRunIds.add(latestRun.runId);
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
@@ -3123,7 +3153,8 @@ function presentFeedSegment(
           row.activities[0]?.projectedItem.item.status === "running"),
     )
   ) {
-    const waitingOn = activeRunId === null ? 0 : runningSubagentsAtRunTail(feed, activeRunId);
+    const waitingItems = activeRunId === null ? [] : subagentsAtRunTail(feed, activeRunId);
+    const waitingOn = countLiveSubagentTurnItems(waitingItems);
     const providerStartingLabel =
       latestRun?.providerStartingLabelMsg === undefined
         ? latestRun?.providerStartingLabel
@@ -3141,7 +3172,14 @@ function presentFeedSegment(
         thinkingRow(
           activeWorkStartedAt,
           activeRunId,
-          waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
+          waitingOn > 0
+            ? waitingOnSubagentsLabel(
+                display.workflowAgents?.size
+                  ? countLiveSubagentTurnItems(waitingItems, display.workflowAgents)
+                  : waitingOn,
+                resolve,
+              )
+            : (zenPreview?.line ?? null),
           waitingOn > 0,
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
@@ -3254,7 +3292,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
 export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 /** Reads the feed before tool visibility filters it, so hidden newer parent work still counts. */
-function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId): number {
+function subagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId) {
   const subagents: OrchestrationV2TurnItem[] = [];
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
@@ -3272,7 +3310,7 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
     if (items.some((item) => item.type !== "subagent")) break;
     subagents.push(...items);
   }
-  return countLiveSubagentTurnItems(subagents);
+  return subagents;
 }
 
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;

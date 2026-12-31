@@ -21,6 +21,13 @@ export function SheetCloseButton(props: SheetCloseButtonProps) {
 }
 
 export function SheetHeader(props: SheetHeaderProps) {
+  const close = (
+    <SheetCloseButton
+      {...(props.onCancel ? { onCancel: props.onCancel } : { onClose: props.onClose })}
+      accessibilityLabel={props.accessibilityLabel}
+      disabled={props.dismissDisabled}
+    />
+  );
   const confirmation = props.confirm;
   const trailing =
     props.trailing || confirmation ? (
@@ -51,14 +58,8 @@ export function SheetHeader(props: SheetHeaderProps) {
         subtitle={props.subtitle}
         actions={props.actions}
         menus={props.menus}
-        leading={
-          <SheetCloseButton
-            {...(props.onCancel ? { onCancel: props.onCancel } : { onClose: props.onClose })}
-            accessibilityLabel={props.accessibilityLabel}
-            disabled={props.dismissDisabled}
-          />
-        }
-        trailing={trailing}
+        leading={props.closeOnRight ? undefined : close}
+        trailing={props.closeOnRight ? close : trailing}
         hideBottomBorder
       />
     </>
