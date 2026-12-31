@@ -939,6 +939,110 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  // regression: a refused disable must not restore recording state that a
+  // later transition has already replaced.
+  it.effect("ignores a refused disable that a later transition replaced", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      let disables = 0;
+      const debuggee = makeDebuggee({
+        refuse: (method) => method === "Network.disable" && (disables += 1) === 1,
+      });
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+
+      yield* command(host, 1, "Network.enable");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+      expect(debuggee.methods).toEqual(["Network.enable"]);
+
+      // All three transitions go out before the refusal lands.
+      host.setShown(key, false);
+      host.setShown(key, true);
+      host.setShown(key, false);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.enable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+
+      host.setShown(key, true);
+      yield* settle;
+      expect(debuggee.methods).toEqual([
+        "Network.enable",
+        "Network.enable",
+        "Network.disable",
+        "Network.enable",
+      ]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: a child session records on its own, so the root disable never
+  // reached a worker or frame the page started while the guest sat idle.
+  it.effect("holds a child session's recording with the guest's holds", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* send(1, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      expect(debuggee.methods).toEqual([]);
+      expect(yield* Queue.take(replies)).toBe(1);
+
+      yield* turn(true);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+
+      yield* turn(false);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+
+      // Detaching clears the saved state, so a later turn does not restart it.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 2,
+            method: "Target.detachFromTarget",
+            params: { sessionId: "WORKER-SESSION" },
+          }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(2);
+      yield* turn(true);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps a streamed guest focused until its screencast ends", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

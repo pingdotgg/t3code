@@ -152,6 +152,14 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
+/** One child session's Network recording, saved so it can restart with the same params. */
+interface NetworkChildRecording {
+  params: Record<string, unknown>;
+  recording: boolean;
+  suspended: boolean;
+  generation: number;
+}
+
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -217,6 +225,10 @@ interface AttachedTab {
   /** Recording the client asked for that this host is holding off while nobody needs it. */
   networkSuspended: boolean;
   networkEnableParams: Record<string, unknown>;
+  /** Bumped by each recording transition, so a refusal landing late cannot restore older state. */
+  networkGeneration: number;
+  /** Each child session's recording state, as a root disable does not reach it. */
+  readonly networkChildren: Map<string, NetworkChildRecording>;
   /** Requests started while recording, keyed by id, so suspending can retire them. */
   readonly networkRequests: Map<
     string,
@@ -610,6 +622,7 @@ export const make = Effect.gen(function* () {
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
+    tab.networkChildren.clear();
     // The screencast hold is gone with the relay, so recording follows it out rather
     // than staying on for a hidden guest the new backend has not asked about yet.
     syncNetworkRecording(tab);
@@ -634,6 +647,7 @@ export const make = Effect.gen(function* () {
 
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
   const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
+    tab.networkChildren.delete(sessionId);
     for (const [pending, holder] of tab.focusPending) {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
@@ -657,9 +671,11 @@ export const make = Effect.gen(function* () {
    * that says recording stopped. Long-lived streams are never tracked, as they resume
    * on the next enable.
    */
-  const retireNetworkRequests = (tab: AttachedTab, notify: boolean) => {
-    const requests = [...tab.networkRequests];
-    tab.networkRequests.clear();
+  const retireNetworkRequests = (tab: AttachedTab, notify: boolean, sessionId?: string) => {
+    const requests = [...tab.networkRequests].filter(
+      ([, request]) => sessionId === undefined || request.sessionId === sessionId,
+    );
+    for (const [requestId] of requests) tab.networkRequests.delete(requestId);
     if (!notify || requests.length === 0) return;
     const relay = tab.relay;
     if (!relay) return;
@@ -682,27 +698,70 @@ export const make = Effect.gen(function* () {
     tab.networkSuspended = true;
     tab.networkRecording = false;
     retireNetworkRequests(tab, notify);
+    const generation = ++tab.networkGeneration;
     void tab.debuggee.debugger.sendCommand("Network.disable").catch(() => {
-      tab.networkSuspended = false;
-      tab.networkRecording = true;
+      if (tab.networkGeneration === generation) {
+        tab.networkSuspended = false;
+        tab.networkRecording = true;
+      }
+    });
+  };
+
+  /** A child session's recording follows the same holds, with its own saved params. */
+  const syncChildNetworkRecording = (
+    tab: AttachedTab,
+    sessionId: string,
+    child: NetworkChildRecording,
+  ) => {
+    if (wantsNetworkRecording(tab)) {
+      if (!child.suspended) return;
+      child.suspended = false;
+      child.recording = true;
+      const generation = ++child.generation;
+      void tab.debuggee.debugger
+        .sendCommand("Network.enable", child.params, sessionId)
+        .catch(() => {
+          if (child.generation === generation) {
+            child.recording = false;
+            child.suspended = true;
+          }
+        });
+      return;
+    }
+    if (child.suspended || !child.recording) return;
+    child.suspended = true;
+    child.recording = false;
+    retireNetworkRequests(tab, true, sessionId);
+    const generation = ++child.generation;
+    void tab.debuggee.debugger.sendCommand("Network.disable", {}, sessionId).catch(() => {
+      if (child.generation === generation) {
+        child.suspended = false;
+        child.recording = true;
+      }
     });
   };
 
   const syncNetworkRecording = (tab: AttachedTab) => {
     if (wantsNetworkRecording(tab)) {
-      if (!tab.networkSuspended) return;
-      tab.networkSuspended = false;
-      tab.networkRecording = true;
-      void tab.debuggee.debugger
-        .sendCommand("Network.enable", tab.networkEnableParams)
-        .catch(() => {
-          tab.networkRecording = false;
-          tab.networkSuspended = true;
-        });
-      return;
+      if (tab.networkSuspended) {
+        tab.networkSuspended = false;
+        tab.networkRecording = true;
+        const generation = ++tab.networkGeneration;
+        void tab.debuggee.debugger
+          .sendCommand("Network.enable", tab.networkEnableParams)
+          .catch(() => {
+            if (tab.networkGeneration === generation) {
+              tab.networkRecording = false;
+              tab.networkSuspended = true;
+            }
+          });
+      }
+    } else if (!tab.networkSuspended && tab.networkRecording) {
+      sendNetworkDisable(tab, true);
     }
-    if (tab.networkSuspended || !tab.networkRecording) return;
-    sendNetworkDisable(tab, true);
+    for (const [sessionId, child] of tab.networkChildren) {
+      syncChildNetworkRecording(tab, sessionId, child);
+    }
   };
 
   /**
@@ -828,25 +887,82 @@ export const make = Effect.gen(function* () {
           // The client's one Network.enable at attach must not start recording a guest
           // nobody needs events from; hold it until a turn, showing, recording or viewer
           // asks, then send the same enable straight to the shared debugger.
-          if (sessionId === undefined && method === "Network.enable") {
-            tab.networkEnableParams = params;
-            if (!wantsNetworkRecording(tab)) {
-              // A previous relay may have left recording on; holding this enable off
-              // does not turn that off, so take it down now and just clear the old
-              // client's requests, which are no longer anyone's to retire.
-              if (tab.networkRecording && !tab.networkSuspended) {
-                sendNetworkDisable(tab, false);
-              } else {
-                tab.networkSuspended = true;
-                tab.networkRecording = false;
+          let networkGenerationForDispatch = -1;
+          let networkChild:
+            | {
+                readonly sessionId: string;
+                readonly child: NetworkChildRecording;
+                readonly generation: number;
               }
-              return Promise.resolve({});
+            | undefined;
+          if (method === "Network.enable") {
+            if (sessionId === undefined) {
+              tab.networkEnableParams = params;
+              if (!wantsNetworkRecording(tab)) {
+                // A previous relay may have left recording on; holding this enable off
+                // does not turn that off, so take it down now and just clear the old
+                // client's requests, which are no longer anyone's to retire.
+                if (tab.networkRecording && !tab.networkSuspended) {
+                  sendNetworkDisable(tab, false);
+                } else {
+                  tab.networkSuspended = true;
+                  tab.networkRecording = false;
+                  tab.networkGeneration += 1;
+                }
+                return Promise.resolve({});
+              }
+              tab.networkRecording = true;
+              tab.networkSuspended = false;
+              networkGenerationForDispatch = ++tab.networkGeneration;
+            } else {
+              // A child session records on its own, so the root hold has to cover it too:
+              // save its enable and restart it with the same params when a hold returns.
+              const child = tab.networkChildren.get(sessionId) ?? {
+                params,
+                recording: false,
+                suspended: false,
+                generation: 0,
+              };
+              child.params = params;
+              tab.networkChildren.set(sessionId, child);
+              if (!wantsNetworkRecording(tab)) {
+                if (child.recording && !child.suspended) {
+                  child.suspended = true;
+                  child.recording = false;
+                  const generation = ++child.generation;
+                  retireNetworkRequests(tab, false, sessionId);
+                  void tab.debuggee.debugger
+                    .sendCommand("Network.disable", {}, sessionId)
+                    .catch(() => {
+                      if (child.generation === generation) {
+                        child.suspended = false;
+                        child.recording = true;
+                      }
+                    });
+                } else {
+                  child.suspended = true;
+                  child.recording = false;
+                  child.generation += 1;
+                }
+                return Promise.resolve({});
+              }
+              child.recording = true;
+              child.suspended = false;
+              networkChild = { sessionId, child, generation: ++child.generation };
             }
-            tab.networkRecording = true;
-            tab.networkSuspended = false;
-          } else if (sessionId === undefined && method === "Network.disable") {
-            tab.networkRecording = false;
-            tab.networkSuspended = false;
+          } else if (method === "Network.disable") {
+            if (sessionId === undefined) {
+              tab.networkRecording = false;
+              tab.networkSuspended = false;
+              networkGenerationForDispatch = ++tab.networkGeneration;
+            } else {
+              const child = tab.networkChildren.get(sessionId);
+              if (child) {
+                child.recording = false;
+                child.suspended = false;
+                networkChild = { sessionId, child, generation: ++child.generation };
+              }
+            }
           }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
@@ -936,16 +1052,52 @@ export const make = Effect.gen(function* () {
                   : forward();
           // A queued enable can land after a disable sent while it waited on focus, so
           // reconcile once it settles and the last command is the state the holds want.
-          if (
-            sessionId !== undefined ||
-            (method !== "Network.enable" && method !== "Network.disable")
-          ) {
-            return dispatched;
+          if (method !== "Network.enable" && method !== "Network.disable") return dispatched;
+          if (sessionId !== undefined) {
+            if (!networkChild) return dispatched;
+            const { child, generation } = networkChild;
+            if (method === "Network.enable") {
+              return dispatched.then(
+                (result) => {
+                  child.generation += 1;
+                  child.recording = true;
+                  child.suspended = false;
+                  syncChildNetworkRecording(tab, sessionId, child);
+                  return result;
+                },
+                (cause: unknown) => {
+                  if (child.generation === generation) {
+                    child.recording = false;
+                    child.suspended = true;
+                  }
+                  syncChildNetworkRecording(tab, sessionId, child);
+                  throw cause;
+                },
+              );
+            }
+            return dispatched.then(
+              (result) => {
+                child.generation += 1;
+                child.recording = false;
+                child.suspended = false;
+                retireNetworkRequests(tab, false, sessionId);
+                return result;
+              },
+              (cause: unknown) => {
+                if (child.generation === generation) {
+                  child.recording = true;
+                  child.suspended = false;
+                }
+                syncChildNetworkRecording(tab, sessionId, child);
+                throw cause;
+              },
+            );
           }
           if (method === "Network.enable") {
             return dispatched.then(
               (result) => {
                 if (tabs.get(keyOf(tab.key)) === tab) {
+                  tab.networkGeneration += 1;
                   tab.networkRecording = true;
                   tab.networkSuspended = false;
                   syncNetworkRecording(tab);
@@ -954,8 +1106,10 @@ export const make = Effect.gen(function* () {
               },
               (cause: unknown) => {
                 if (tab.relay === relay) {
-                  tab.networkRecording = false;
-                  tab.networkSuspended = true;
+                  if (tab.networkGeneration === networkGenerationForDispatch) {
+                    tab.networkRecording = false;
+                    tab.networkSuspended = true;
+                  }
                   syncNetworkRecording(tab);
                 }
                 throw cause;
@@ -964,6 +1118,7 @@ export const make = Effect.gen(function* () {
           }
           return dispatched.then(
             (result) => {
+              tab.networkGeneration += 1;
               tab.networkRecording = false;
               tab.networkSuspended = false;
               tab.networkRequests.clear();
@@ -971,8 +1126,10 @@ export const make = Effect.gen(function* () {
             },
             (cause: unknown) => {
               if (tab.relay === relay) {
-                tab.networkRecording = true;
-                tab.networkSuspended = false;
+                if (tab.networkGeneration === networkGenerationForDispatch) {
+                  tab.networkRecording = true;
+                  tab.networkSuspended = false;
+                }
                 syncNetworkRecording(tab);
               }
               throw cause;
@@ -981,6 +1138,7 @@ export const make = Effect.gen(function* () {
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
+          if (tab.relay === relay) tab.networkChildren.delete(owner);
           dropSessionHolds(tab, owner);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),
@@ -1129,6 +1287,8 @@ export const make = Effect.gen(function* () {
       networkRecording: false,
       networkSuspended: false,
       networkEnableParams: {},
+      networkGeneration: 0,
+      networkChildren: new Map(),
       networkRequests: new Map(),
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
