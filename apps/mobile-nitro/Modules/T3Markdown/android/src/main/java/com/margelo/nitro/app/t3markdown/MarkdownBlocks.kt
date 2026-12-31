@@ -362,6 +362,8 @@ private fun offsetAt(layout: Layout, x: Int, y: Int): Int {
  */
 internal fun imageAt(layout: Layout, offset: Int, x: Int): String? {
   val spanned = layout.text as? Spanned ?: return null
+  // Every image stands on this character. Checking it first keeps a touch off the span search.
+  if (spanned.getOrNull(offset) != '\uFFFC' && spanned.getOrNull(offset - 1) != '\uFFFC') return null
   return spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull { image ->
     val start = spanned.getSpanStart(image)
     if (layout.getLineForOffset(start) != layout.getLineForOffset(offset)) return@firstOrNull false
