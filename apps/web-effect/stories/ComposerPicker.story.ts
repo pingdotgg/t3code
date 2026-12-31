@@ -958,3 +958,40 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "the model search leaves composing, held and modified Enter and Escape alone, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      const search = HtmlLocator.label("Search models");
+      yield* play.type(search, "show");
+      for (const details of [
+        { composing: true },
+        { repeat: true },
+        { ctrl: true },
+        { meta: true },
+        { alt: true },
+      ]) {
+        for (const key of ["Enter", "Escape"]) {
+          yield* play.keydown(search, key, details);
+          yield* play.expectIgnored();
+        }
+      }
+      yield* play.keydown(search, "Escape", { shift: true });
+      yield* play.expectIgnored();
+      yield* play.expect(search).toExist();
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "SelectedModel"),
+        [],
+      );
+      yield* play.keydown(search, "Enter");
+      assert.deepStrictEqual(
+        play.root.emitted
+          .filter((event) => event._tag === "SelectedModel")
+          .map((event) => event.model),
+        ["showcase"],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);

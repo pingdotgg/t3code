@@ -1660,41 +1660,51 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                           .attr("autofocus", "")
                           .on(
                             "keydown",
-                            ({ key, shift, alt, ctrl, meta, selectionStart }) =>
-                              // apps/web: Right at the search's end goes to the effort column,
-                              // picking the highlighted model first, as the column shows its levels.
-                              key === "ArrowRight" &&
-                              !shift &&
-                              !alt &&
-                              !ctrl &&
-                              !meta &&
-                              selectionStart === options.query.length
-                                ? ComposerMessage.PressedModelSearchEffortKey(
-                                    enterRow !== undefined &&
-                                      modelKey(enterRow.provider, enterRow.model) !==
-                                        options.current
-                                      ? { provider: enterRow.provider, model: enterRow.model }
-                                      : {},
-                                  )
-                                : // apps/web: Left in an empty search, or Shift+Tab, goes to the rail.
-                                  !searching &&
+                            ({ key, shift, alt, ctrl, meta, composing, repeat, selectionStart }) =>
+                              // apps/web: an input method's, a held or a modified Enter or Escape
+                              // neither picks nor closes; Shift+Enter still toggles.
+                              (key === "Enter" || key === "Escape") &&
+                              (composing ||
+                                repeat ||
+                                alt ||
+                                ctrl ||
+                                meta ||
+                                (key === "Escape" && shift))
+                                ? undefined
+                                : // apps/web: Right at the search's end goes to the effort column,
+                                  // picking the highlighted model first, as the column shows its levels.
+                                  key === "ArrowRight" &&
+                                    !shift &&
                                     !alt &&
                                     !ctrl &&
                                     !meta &&
-                                    ((key === "ArrowLeft" &&
-                                      !shift &&
-                                      options.query.length === 0) ||
-                                      (key === "Tab" && shift))
-                                  ? ComposerMessage.PressedModelSearchRailKey()
-                                  : key === "ArrowDown" || key === "ArrowUp"
-                                    ? ComposerMessage.MovedModelHighlight({
-                                        delta: key === "ArrowDown" ? 1 : -1,
-                                      })
-                                    : key === "Enter" && enterRow
-                                      ? pick(enterRow, shift)
-                                      : key === "Escape"
-                                        ? ComposerMessage.PressedModelSearchEscape()
-                                        : undefined,
+                                    selectionStart === options.query.length
+                                  ? ComposerMessage.PressedModelSearchEffortKey(
+                                      enterRow !== undefined &&
+                                        modelKey(enterRow.provider, enterRow.model) !==
+                                          options.current
+                                        ? { provider: enterRow.provider, model: enterRow.model }
+                                        : {},
+                                    )
+                                  : // apps/web: Left in an empty search, or Shift+Tab, goes to the rail.
+                                    !searching &&
+                                      !alt &&
+                                      !ctrl &&
+                                      !meta &&
+                                      ((key === "ArrowLeft" &&
+                                        !shift &&
+                                        options.query.length === 0) ||
+                                        (key === "Tab" && shift))
+                                    ? ComposerMessage.PressedModelSearchRailKey()
+                                    : key === "ArrowDown" || key === "ArrowUp"
+                                      ? ComposerMessage.MovedModelHighlight({
+                                          delta: key === "ArrowDown" ? 1 : -1,
+                                        })
+                                      : key === "Enter" && enterRow
+                                        ? pick(enterRow, shift)
+                                        : key === "Escape"
+                                          ? ComposerMessage.PressedModelSearchEscape()
+                                          : undefined,
                             { preventDefault: true },
                           ),
                       ),
