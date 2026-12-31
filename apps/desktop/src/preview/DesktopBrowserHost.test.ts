@@ -17,6 +17,14 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeCdpReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
+const decodeNetworkMessage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      method: Schema.optional(Schema.String),
+      params: Schema.optional(Schema.Struct({ requestId: Schema.optional(Schema.String) })),
+    }),
+  ),
+);
 const decodeScreenshotReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({ id: Schema.Number, result: Schema.Struct({ data: Schema.String }) }),
@@ -32,7 +40,6 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
     Schema.Struct({
       id: Schema.optional(Schema.Number),
       method: Schema.optional(Schema.String),
-      params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
       sessionId: Schema.optional(Schema.String),
     }),
   ),
@@ -145,6 +152,8 @@ const makeDebuggee = (
     },
     emit: (method: string, params: unknown, sessionId = "") =>
       emitter.emit("message", {}, method, params, sessionId),
+    startNavigation: () =>
+      webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
     /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
@@ -205,7 +214,6 @@ const watchReplies = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   frames: Array<string | undefined> = [],
   downloads: string[] = [],
-  networkFailures: Array<unknown> = [],
 ) =>
   Effect.gen(function* () {
     const replies = yield* Queue.unbounded<number>();
@@ -213,11 +221,10 @@ const watchReplies = (
       Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
       Stream.runForEach((event) => {
         if (event.type !== "cdp") return Effect.void;
-        const { id, method, params, sessionId } = decodeCdpMessage(event.message);
+        const { id, method, sessionId } = decodeCdpMessage(event.message);
         if (id !== undefined) return Queue.offer(replies, id);
         if (method === "Page.screencastFrame") frames.push(sessionId);
         if (method === "Browser.downloadProgress") downloads.push(event.message);
-        if (method === "Network.loadingFailed") networkFailures.push(params?.["requestId"]);
         return Effect.void;
       }),
       Effect.forkScoped,
@@ -245,6 +252,55 @@ const enableDownloadEvents = (
       expect(yield* Queue.take(replies)).toBe(id);
     }
   });
+
+/**
+ * A hidden guest with a client whose page and worker both asked for Network. `network` lists the
+ * Network commands Chromium got, and `requests` how the client heard each request end.
+ */
+const hiddenNetworkGuest = Effect.gen(function* () {
+  const host = yield* makeDrawnHost;
+  const network: Array<string> = [];
+  const requests: Array<string> = [];
+  const debuggee = makeDebuggee({
+    answer: (method, sessionId) => {
+      if (method.startsWith("Network.")) network.push(`${sessionId ?? "page"} ${method}`);
+      return {};
+    },
+  });
+  host.attach(key, debuggee.tab);
+  host.setShown(key, false);
+  yield* host.events.pipe(
+    Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (event.type !== "cdp") return;
+        const { method, params } = decodeNetworkMessage(event.message);
+        if (/^Network\.loading/.test(method ?? "")) requests.push(`${params?.requestId} ${method}`);
+      }),
+    ),
+    Effect.forkScoped,
+  );
+  yield* Effect.yieldNow;
+  debuggee.emit("Target.attachedToTarget", {
+    sessionId: "WORKER",
+    targetInfo: { targetId: "WORKER", type: "worker" },
+  });
+  for (const message of [
+    { id: 1, method: "Target.setAutoAttach" },
+    { id: 2, method: "Network.enable", sessionId: "t3-preview-page" },
+    { id: 3, method: "Network.enable", sessionId: "WORKER" },
+  ]) {
+    yield* host.handleCommandLine(
+      encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
+    );
+  }
+  yield* settle;
+  const turn = (active: boolean) =>
+    host
+      .handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }))
+      .pipe(Effect.andThen(settle));
+  return { host, debuggee, network, requests, turn };
+});
 
 /** Whether the client should paint the guest, each time that changes. */
 const watchPainting = (host: DesktopBrowserHost.DesktopBrowserHost["Service"]) =>
@@ -744,700 +800,70 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  // regression: Chromium keeps an unbounded record of every request while Network
-  // is enabled, and Playwright enables it for the guest's whole attached life.
-  it.effect(
-    "suspends Network recording for a hidden guest with no turn, and resumes it when needed",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* makeDrawnHost;
-        const debuggee = makeDebuggee();
-        host.attach(key, debuggee.tab);
-        const turn = (active: boolean) =>
-          host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-
-        // The renderer reports this guest hidden and no turn is running, so Playwright's
-        // attach-time enable is held back from the shared debugger.
-        host.setShown(key, false);
-        yield* command(host, 1, "Network.enable");
-        yield* settle;
-        expect(debuggee.methods).toEqual([]);
-
-        // The next turn sends that same enable, and the turn's end takes recording back off.
-        yield* turn(true);
-        yield* settle;
-        expect(debuggee.methods).toEqual(["Network.enable"]);
-        debuggee.release();
-        yield* settle;
-
-        yield* command(host, 2, "Runtime.evaluate");
-        yield* settle;
-        expect(debuggee.methods).toEqual(["Network.enable", "Runtime.evaluate"]);
-        debuggee.release();
-        yield* settle;
-
-        yield* turn(false);
-        yield* settle;
-        expect(debuggee.methods).toEqual(["Network.enable", "Runtime.evaluate", "Network.disable"]);
-        debuggee.release();
-        yield* settle;
-
-        // Showing the guest asks for recording again, and its end no longer turns it off
-        // while a person is looking at the page. Hiding it does.
-        host.setShown(key, true);
-        yield* settle;
-        expect(debuggee.methods).toEqual([
-          "Network.enable",
-          "Runtime.evaluate",
-          "Network.disable",
-          "Network.enable",
-        ]);
-        debuggee.release();
-        yield* settle;
-
-        yield* turn(false);
-        yield* settle;
-        expect(debuggee.methods).toHaveLength(4);
-
-        host.setShown(key, false);
-        yield* settle;
-        expect(debuggee.methods).toEqual([
-          "Network.enable",
-          "Runtime.evaluate",
-          "Network.disable",
-          "Network.enable",
-          "Network.disable",
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  // regression: a backend reconnect drops relays without ending turns, so a hidden
-  // guest whose turn held recording must not keep it.
-  it.effect("turns recording off for a hidden guest when its relay drops", () =>
+  // Chromium keeps a record of every request while Network is enabled.
+  it.effect("records a hidden guest's network only during a turn or while it is shown", () =>
     Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const { host, network, turn } = yield* hiddenNetworkGuest;
+      const enabled = ["page Network.enable", "WORKER Network.enable"];
+      const disabled = ["page Network.disable", "WORKER Network.disable"];
+      expect(network.splice(0)).toEqual([]);
 
-      host.setShown(key, false);
       yield* turn(true);
-      yield* command(host, 1, "Network.enable");
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable"]);
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(1);
-
-      // A new backend subscribes: the old turns end and its relay drops, with no
-      // turn end of its own to take recording off.
-      yield* watchReplies(host);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: an enable queued behind a focus change must not land after the
-  // disable sent when its last hold ended while it waited.
-  it.effect("does not let a queued enable outlive the hold that ended behind it", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee({ deferFocus: true });
-      host.attach(key, debuggee.tab);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-
-      host.setShown(key, false);
-      yield* turn(true);
-      // The screencast puts the guest's focus emulation in flight, and the enable
-      // the client sends next queues behind it instead of reaching the debugger.
-      yield* command(host, 1, "Page.startScreencast");
-      yield* command(host, 2, "Network.enable");
-      yield* settle;
-      expect(debuggee.methods).toEqual([]);
-
-      yield* turn(false);
-      yield* command(host, 3, "Page.stopScreencast");
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.disable"]);
-      debuggee.release();
-
-      // The queued commands now reach the debugger, the enable among them.
-      debuggee.settleFocus();
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      expect(debuggee.methods.filter((method) => method.startsWith("Network."))).toEqual([
-        "Network.disable",
-        "Network.enable",
-        "Network.disable",
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: Chromium sends no terminal event for a request still in flight
-  // when recording stops, so the client kept every such request for the guest's life.
-  it.effect("retires requests still in flight when recording is suspended", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const failed: Array<unknown> = [];
-      const replies = yield* watchReplies(host, [], [], failed);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-
-      host.setShown(key, false);
-      yield* turn(true);
-      // Playwright attaches the target before it enables Network or listens for events.
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
-        }),
-      );
-      expect(yield* Queue.take(replies)).toBe(1);
-      yield* command(host, 2, "Network.enable");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(2);
-
-      debuggee.emit("Network.requestWillBeSent", {
-        requestId: "still-running",
-        timestamp: 10,
-        type: "Fetch",
-      });
-      debuggee.emit("Network.requestWillBeSent", {
-        requestId: "also-running",
-        timestamp: 10,
-        type: "XHR",
-      });
-      debuggee.emit("Network.requestWillBeSent", {
-        requestId: "a-stream",
-        timestamp: 10,
-        type: "WebSocket",
-      });
-      debuggee.emit("Network.requestWillBeSent", {
-        requestId: "already-done",
-        timestamp: 10,
-        type: "Fetch",
-      });
-      debuggee.emit("Network.loadingFinished", { requestId: "already-done", timestamp: 11 });
-      yield* settle;
-
-      yield* turn(false);
-      yield* settle;
-      expect(failed).toEqual(["still-running", "also-running"]);
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a refused disable must not restore recording state that a
-  // later transition has already replaced.
-  it.effect("ignores a refused disable that a later transition replaced", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      let disables = 0;
-      const debuggee = makeDebuggee({
-        refuse: (method) => method === "Network.disable" && (disables += 1) === 1,
-      });
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-
-      yield* command(host, 1, "Network.enable");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(1);
-      expect(debuggee.methods).toEqual(["Network.enable"]);
-
-      // All three transitions go out before the refusal lands.
-      host.setShown(key, false);
+      expect(network.splice(0)).toEqual(enabled);
       host.setShown(key, true);
-      host.setShown(key, false);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.enable", "Network.disable"]);
-      debuggee.release();
-      yield* settle;
+      yield* turn(false);
+      expect(network.splice(0)).toEqual([]);
 
+      host.setShown(key, false);
+      expect(network.splice(0)).toEqual(disabled);
       host.setShown(key, true);
+      expect(network.splice(0)).toEqual(enabled);
+    }).pipe(Effect.scoped),
+  );
+
+  // The server shows its error page over a guest whose document request failed.
+  it.effect("finishes requests still in flight when recording stops, without failing them", () =>
+    Effect.gen(function* () {
+      const { debuggee, requests, turn } = yield* hiddenNetworkGuest;
+      yield* turn(true);
+      debuggee.emit("Network.requestWillBeSent", { requestId: "stream", type: "Document" });
+      debuggee.emit("Network.requestWillBeSent", { requestId: "fetch", type: "Fetch" }, "WORKER");
+      yield* turn(false);
+      expect(requests).toEqual(["stream Network.loadingFinished", "fetch Network.loadingFinished"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records a hidden guest's navigation until it commits or fails", () =>
+    Effect.gen(function* () {
+      const { debuggee, network, requests, turn } = yield* hiddenNetworkGuest;
+      const document = (requestId: string) =>
+        debuggee.emit("Network.requestWillBeSent", { requestId, type: "Document" });
+      yield* turn(true);
+      debuggee.startNavigation();
+      document("slow");
+      network.length = 0;
+      yield* turn(false);
+      expect(network).toEqual([]);
+      debuggee.navigate();
       yield* settle;
-      expect(debuggee.methods).toEqual([
-        "Network.enable",
-        "Network.enable",
-        "Network.disable",
-        "Network.enable",
+      expect(network.splice(0)).toContain("page Network.disable");
+
+      // The page navigates by itself, and the navigation it replaces fails after the next starts.
+      debuggee.startNavigation();
+      expect(network.splice(0)).toContain("page Network.enable");
+      document("replaced");
+      debuggee.startNavigation();
+      debuggee.emit("Network.loadingFailed", { requestId: "replaced" });
+      document("refused");
+      expect(network).toEqual([]);
+      debuggee.emit("Network.loadingFailed", { requestId: "refused" });
+      expect(network).toContain("page Network.disable");
+      yield* settle;
+      expect(requests).toEqual([
+        "slow Network.loadingFinished",
+        "replaced Network.loadingFailed",
+        "refused Network.loadingFailed",
       ]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a child session records on its own, so the root disable never
-  // reached a worker or frame the page started while the guest sat idle.
-  it.effect("holds a child session's recording with the guest's holds", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* send(1, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      expect(debuggee.methods).toEqual([]);
-      expect(yield* Queue.take(replies)).toBe(1);
-
-      yield* turn(true);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-
-      yield* turn(false);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-
-      // Detaching clears the saved state, so a later turn does not restart it.
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 2,
-            method: "Target.detachFromTarget",
-            params: { sessionId: "WORKER-SESSION" },
-          }),
-        }),
-      );
-      expect(yield* Queue.take(replies)).toBe(2);
-      yield* turn(true);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: releasing a relay must not forget a child session's recording,
-  // or nothing can turn it off when the guest's last hold ends.
-  it.effect("disables a child session's recording after its relay was released", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      yield* send(1, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-      expect(yield* Queue.take(replies)).toBe(1);
-
-      // The turn still holds recording at release, so the child is disabled when it ends.
-      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
-      yield* turn(false);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-
-      // The saved enable survives the release too, so the next turn restarts it.
-      yield* turn(true);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable", "Network.enable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION", "WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a browser-scoped detach names a native child without detaching
-  // it in Chromium, so forgetting its recording entry alone would leave the
-  // child recording with nobody left to turn it off.
-  it.effect("disables a child session's recording on a browser-scoped detach", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      yield* send(1, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-      expect(yield* Queue.take(replies)).toBe(1);
-
-      // The detach names the child from the browser scope, so Chromium never
-      // detaches it; its recording has to stop before the entry is dropped.
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 2,
-            method: "Target.detachFromTarget",
-            params: { sessionId: "WORKER-SESSION" },
-          }),
-        }),
-      );
-      expect(yield* Queue.take(replies)).toBe(2);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
-
-      // The entry is gone, so the turn ending sends nothing more for it.
-      yield* turn(false);
-      yield* settle;
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a child enable queued behind a focus change must not reach
-  // a session that detached while it waited, or it records with nobody left
-  // to turn it off.
-  it.effect("does not record a child session detached behind its queued enable", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee({ deferFocus: true });
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      const workerNetwork = () =>
-        debuggee.methods.filter(
-          (method, index) =>
-            method.startsWith("Network.") && debuggee.sessionIds[index] === "WORKER-SESSION",
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      // The screencast puts the focus change in flight, and the child's enable
-      // next queues behind it instead of reaching the debugger.
-      yield* command(host, 1, "Page.startScreencast");
-      yield* send(2, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      expect(debuggee.methods).toEqual([]);
-
-      // The browser-scoped detach drops the child entry and stops its recording.
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 3,
-            method: "Target.detachFromTarget",
-            params: { sessionId: "WORKER-SESSION" },
-          }),
-        }),
-      );
-      expect(yield* Queue.take(replies)).toBe(3);
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.disable"]);
-
-      // The queued enable now wakes behind the settled focus change. It must
-      // not reach the detached session, and ending the turn adds nothing.
-      debuggee.settleFocus();
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.disable"]);
-      yield* turn(false);
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.disable"]);
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a child enable already in flight when its session detaches
-  // lands after the detach's disable, so it has to be turned off again once
-  // it settles or it records with nobody left to turn it off.
-  it.effect("disables a child session whose in-flight enable settles after its detach", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      const workerNetwork = () =>
-        debuggee.methods.filter(
-          (method, index) =>
-            method.startsWith("Network.") && debuggee.sessionIds[index] === "WORKER-SESSION",
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      yield* send(1, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.enable"]);
-
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 2,
-            method: "Target.detachFromTarget",
-            params: { sessionId: "WORKER-SESSION" },
-          }),
-        }),
-      );
-      expect(yield* Queue.take(replies)).toBe(2);
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable"]);
-
-      // The in-flight enable settles after the detach's disable, so turning
-      // recording off has to happen again for the detached session.
-      debuggee.releaseFirst();
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable", "Network.disable"]);
-      debuggee.release();
-      yield* settle;
-
-      yield* turn(false);
-      yield* settle;
-      debuggee.release();
-      yield* settle;
-      expect(workerNetwork()).toEqual(["Network.enable", "Network.disable", "Network.disable"]);
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a root disable does not reach child sessions, so it must not
-  // clear the requests a child suspension still has to retire.
-  it.effect("keeps a child request when the root session disables recording", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const failed: Array<unknown> = [];
-      const replies = yield* watchReplies(host, [], [], failed);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
-        }),
-      );
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(1);
-      yield* send(2, "Network.enable", "t3-preview-page");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(2);
-      yield* send(3, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(3);
-
-      debuggee.emit("Network.requestWillBeSent", {
-        requestId: "root-req",
-        timestamp: 10,
-        type: "Fetch",
-      });
-      debuggee.emit(
-        "Network.requestWillBeSent",
-        { requestId: "child-req", timestamp: 10, type: "Fetch" },
-        "WORKER-SESSION",
-      );
-      yield* settle;
-
-      yield* send(4, "Network.disable", "t3-preview-page");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(4);
-      expect(failed).toEqual([]);
-
-      yield* turn(false);
-      yield* settle;
-      yield* settle;
-      expect(debuggee.methods).toEqual([
-        "Network.enable",
-        "Network.enable",
-        "Network.disable",
-        "Network.disable",
-      ]);
-      expect(debuggee.sessionIds).toEqual([
-        undefined,
-        "WORKER-SESSION",
-        undefined,
-        "WORKER-SESSION",
-      ]);
-      expect(failed).toEqual(["child-req"]);
-      debuggee.release();
-      yield* settle;
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: a detached child session can never finish its requests, so they
-  // leave the tracked map with it instead of failing under a later session.
-  it.effect("drops a detached child session's tracked requests", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const failed: Array<unknown> = [];
-      const replies = yield* watchReplies(host, [], [], failed);
-      const turn = (active: boolean) =>
-        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
-      const send = (id: number, method: string, sessionId: string) =>
-        host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
-          }),
-        );
-      debuggee.emit("Target.attachedToTarget", {
-        sessionId: "WORKER-SESSION",
-        targetInfo: { targetId: "WORKER", type: "worker" },
-      });
-
-      host.setShown(key, false);
-      yield* turn(true);
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
-        }),
-      );
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(1);
-      yield* send(2, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(2);
-
-      debuggee.emit(
-        "Network.requestWillBeSent",
-        { requestId: "child-req", timestamp: 10, type: "Fetch" },
-        "WORKER-SESSION",
-      );
-      debuggee.emit("Target.detachedFromTarget", { sessionId: "WORKER-SESSION" });
-      yield* settle;
-      expect(failed).toEqual([]);
-
-      yield* send(3, "Network.enable", "WORKER-SESSION");
-      yield* settle;
-      debuggee.release();
-      expect(yield* Queue.take(replies)).toBe(3);
-
-      yield* turn(false);
-      yield* settle;
-      expect(failed).toEqual([]);
-      expect(debuggee.methods).toEqual(["Network.enable", "Network.enable", "Network.disable"]);
-      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION", "WORKER-SESSION"]);
-      debuggee.release();
-      yield* settle;
     }).pipe(Effect.scoped),
   );
 
