@@ -8,18 +8,19 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 
 export class PortForwardError extends Schema.TaggedError<PortForwardError>()("PortForwardError", {
   port: Schema.Number,
   /** What the desktop reported, for the reasons the person can act on. */
   reason: Schema.Literals(["same-machine", "unreachable", "failed"]),
+  /** The desktop's own text, shown to the person only when `reason` is "failed", as apps/web does. */
   detail: Schema.String,
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return this.detail;
+    return `Port forward for ${this.port} failed (${this.reason})`;
   }
 }
 
@@ -80,7 +81,7 @@ const unavailable = PortForwards.of({
 });
 
 const make = Effect.gen(function* () {
-  const bridge = desktopBridge?.preview;
+  const bridge = (yield* DesktopBridgeRef)?.preview;
   if (!bridge) return unavailable;
   const rpc = yield* T3Rpc.T3Rpc;
 
