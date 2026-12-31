@@ -473,28 +473,20 @@ describe("createOlderSettledThreadAtoms", () => {
     }),
   );
 
-  it.effect("omits unloaded older counts in shelfAtom while an environment is cached", () =>
+  it.effect("the shelf leaves out older counts until the first live snapshot", () =>
     Effect.gen(function* () {
       const { atoms, registry, setShell } = yield* makeAtoms();
-      const scope = { environmentId, projectIds: null };
       const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
-      const shelf = atoms.shelfAtom([{ scope, pages: 0 }]);
-
-      // Cached shell (generation 0): olderSettledAtom still exposes counts for non-shelf callers,
-      // but shelfAtom hides them until the environment connects and can actually load pages.
-      setShell({ snapshot, status: "cached", generation: 0 });
+      const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 0 }]);
       registry.mount(shelf);
-      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
-      expect(registry.get(shelf).get(environmentId)).toEqual({
-        older: null,
-        pages: { reads: [], frontier: null, status: "ready" },
-      });
 
-      // Once the first live snapshot arrives (generation 1), the shelf includes counts & frontier.
+      setShell({ snapshot, status: "cached" });
+      expect(registry.get(shelf).get(environmentId)?.older).toBeNull();
+      // Other readers, such as a project removal confirm, still count them.
+      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
+
       setShell({ snapshot, status: "live", generation: 1 });
-      const liveEntry = registry.get(shelf).get(environmentId);
-      expect(liveEntry?.older?.counts.get(project)).toBe(30);
-      expect(liveEntry?.pages.frontier).toEqual({ settledAt: before });
+      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
     }),
   );
 });

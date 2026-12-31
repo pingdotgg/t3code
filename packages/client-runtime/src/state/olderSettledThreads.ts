@@ -432,7 +432,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     ),
   );
 
-  const searchGenerationAtom = Atom.family((environmentId: EnvironmentId) =>
+  /** The generation older threads can be read for; none before this session's first snapshot. */
+  const readGenerationAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): number | "waiting" | "none" => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       if (state !== null && state.generation > 0) return state.generation;
@@ -458,7 +459,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       OrchestrationV2SearchThreadsInput,
     ];
     return Atom.make((get) => {
-      const generation = get(searchGenerationAtom(environmentId));
+      const generation = get(readGenerationAtom(environmentId));
       // Nothing is read before this session's first snapshot, which would drop the rows. It shows
       // as loading only while that snapshot is on its way, so an offline environment never spins.
       return typeof generation === "number"
@@ -475,12 +476,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        const state = shellStateValue(get(shellStateAtom(environmentId as EnvironmentId)));
-        // A cached shell (not connected yet, or offline) has no loadable pages (`pagesAtom`
-        // returns NO_PAGES for generation 0), so its unloaded counts must not inflate the
-        // Settled total or leave a "Show more" control that can never load them.
+        // A cached shell cannot load its older threads, so counting them would promise rows that
+        // "Show more" never reaches.
         const older =
-          state !== null && state.generation > 0
+          typeof get(readGenerationAtom(environmentId as EnvironmentId)) === "number"
             ? get(olderSettledAtom(environmentId as EnvironmentId))
             : null;
         const pages = get(pagesAtom(pagesKey));
@@ -517,7 +516,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   return {
     /** The environment's cut and current counts, or null when its shell keeps every settled thread. */
     olderSettledAtom,
-    /** Each scope's cut, counts and first `pages` pages. */
+    /** Each scope's cut, counts and first `pages` pages; no cut or counts while its shell is cached. */
     shelfAtom: (
       scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
     ) =>
