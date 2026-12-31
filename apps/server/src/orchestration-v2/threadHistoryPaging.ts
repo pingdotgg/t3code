@@ -190,6 +190,8 @@ export type DetachedPrompt = {
   readonly item: OrchestrationV2TurnItem;
   /** Rows come before the prompt. */
   readonly hasEarlier: boolean;
+  /** The thread is a fork that also shows rows of its source. */
+  readonly inheritsRows?: boolean;
 };
 
 export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidThreadHistoryCursorError>()(
@@ -1428,7 +1430,7 @@ export function buildBoundedThreadProjection(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly pruneOffWindowMessages?: boolean | undefined;
-  /** Leads the window when the window has no user turn of its own. */
+  /** Leads the window when the byte budget or row limit cut it. */
   readonly detachedPrompt?: DetachedPrompt | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
@@ -1498,18 +1500,22 @@ export function buildBoundedThreadProjection(input: {
     const restBudget = windowBudget - rowEncodedBytes(promptRow);
     const fits = (page: SelectTimelinePageResult) =>
       page.items.reduce((total, row) => total + rowEncodedBytes(row), 0) <= restBudget;
-    const rest = fits(whole) ? whole : selectRecent(Math.max(restBudget, 0));
-    // The selector always admits the newest row, which alone can leave the prompt no room.
-    return fits(rest)
-      ? withDetachedPrompt(rest, prompt, promptRow, threadId, input.snapshotSequence)
-      : undefined;
+    let rest = whole;
+    if (!fits(rest)) {
+      rest = selectRecent(Math.max(restBudget, 0));
+      // The selector always admits the newest row, which alone can leave the prompt no room.
+      if (!fits(rest)) return undefined;
+    }
+    return withDetachedPrompt(rest, prompt, promptRow, threadId, input.snapshotSequence);
   };
   // Without its prompt, the window keeps the whole budget and the prompt stays behind the top cursor.
-  const holdsUserTurn = whole.items.some((row) => isThreadHistoryUserTurn(row.item));
+  const oldest = whole.items[0];
   const promptWindow =
-    input.detachedPrompt === undefined || holdsUserTurn
-      ? undefined
-      : openWithPrompt(input.detachedPrompt);
+    input.detachedPrompt !== undefined &&
+    oldest?.visibility === "local" &&
+    input.detachedPrompt.item.ordinal < oldest.item.ordinal
+      ? openWithPrompt(input.detachedPrompt)
+      : undefined;
   const window: BoundedWindow = promptWindow ?? whole;
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
@@ -1609,16 +1615,15 @@ function withDetachedPrompt(
   snapshotSequence: number,
 ): BoundedWindow | undefined {
   const oldest = window.items[0];
-  // The store checks for turn starts only up to the first row it read after the prompt. This
-  // window can start later, in a wake's run, so the prompt must share the window's first run.
+  // This window can start later than the store's, in a wake's run, so the prompt must share the
+  // window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
-  if (
-    oldest === undefined ||
-    oldest.visibility !== "local" ||
-    prompt.item.ordinal >= oldest.item.ordinal ||
-    windowRunId !== prompt.item.runId
-  ) {
-    return undefined;
+  if (oldest === undefined || windowRunId !== prompt.item.runId) return undefined;
+  const items = [promptRow, ...window.items];
+  // Clients place a gap's pages by ordinal, which rows a fork inherits do not share. The window's
+  // cursor stays the only one, so earlier pages fill the turn first, then load the source.
+  if (prompt.inheritsRows) {
+    return { items, nextCursor: window.nextCursor, hasMoreHistory: window.hasMoreHistory };
   }
   const cursorAt = (sourceItemId: string, ordinal: number) =>
     encodeThreadHistoryCursor({
@@ -1629,7 +1634,7 @@ function withDetachedPrompt(
       ordinal,
     });
   return {
-    items: [promptRow, ...window.items],
+    items,
     nextCursor: prompt.hasEarlier ? cursorAt(prompt.item.id, prompt.item.ordinal) : null,
     hasMoreHistory: prompt.hasEarlier,
     gapCursor: window.nextCursor ?? cursorAt(oldest.sourceItemId, oldest.item.ordinal),

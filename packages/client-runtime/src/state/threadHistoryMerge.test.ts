@@ -313,6 +313,25 @@ describe("threadHistoryMerge", () => {
     expect(mergeOlderSubagentsIntoProjection(projection, undefined)).toBe(projection);
   });
 
+  it("fills a fork's turn below its prompt, then puts the source's rows above it", () => {
+    // The source's ordinals run past the fork's, which restart.
+    const inherited = {
+      ...row(500),
+      visibility: "inherited" as const,
+      sourceThreadId: "source" as never,
+    };
+    const opened: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      turnItems: [],
+      visibleTurnItems: [row(1), row(5)],
+    };
+    const filled = mergeOlderHistoryIntoProjection(opened, [row(3), row(4)]);
+    const merged = mergeOlderHistoryIntoProjection(filled, [inherited, row(1), row(2)]);
+    expect(merged.visibleTurnItems.map((entry) => entry.item.ordinal - 1)).toEqual([
+      500, 1, 2, 3, 4, 5,
+    ]);
+  });
+
   it("fills inherited activity without confusing identical item IDs from different source threads", () => {
     const inherited = (index: number) => ({
       ...row(index),

@@ -4406,6 +4406,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       rows: number,
       offset: number,
       padding = "",
+      target = threadId,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4413,7 +4414,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
         runEvent(
           `event:${runId}`,
           "run.updated",
-          makeRun(threadId, runId, at, {
+          makeRun(target, runId, at, {
             ordinal: runOrdinal,
             modelSelection,
             userMessageId,
@@ -4424,7 +4425,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       const item = (index: number) =>
         ({
           id: TurnItemId.make(`turn-item:${runId}:${index}`),
-          threadId,
+          threadId: target,
           runId,
           nodeId,
           providerThreadId: null,
@@ -4538,6 +4539,50 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
     );
     assert.isDefined(heavy.historyGapCursor);
     assert.isTrue(heavy.hasMoreHistory);
+
+    // A fork's rows restart at ordinal 1 beside its source's, so clients cannot place a gap there.
+    // One cursor loads the rest of the turn, then the rows it inherits.
+    const forkId = ThreadId.make("thread:prompt-gap:fork");
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:prompt-gap:fork-created",
+        makeThread(forkId, at, {
+          projectId: ProjectId.make("project:prompt-gap"),
+          title: "Prompt gap fork",
+          modelSelection,
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
+          forkedFrom: { type: "run", threadId, runId: RunId.make("run:prompt-gap:first") },
+        }),
+      ),
+    );
+    const forkRun = RunId.make("run:prompt-gap:fork");
+    yield* turn(forkRun, 1, 300, 1, "x".repeat(8_000), forkId);
+    const fork = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(forkId, { ...options, detachPrompt: true }),
+    );
+    const [forkPrompt, ...forkTail] = fork.projection.visibleTurnItems.map(
+      (row) => row.sourceItemId,
+    );
+    assert.equal(forkPrompt, `turn-item:${forkRun}:0`);
+    assert.equal(forkTail.at(-1), `turn-item:${forkRun}:300`);
+    assert.isUndefined(fork.historyGapCursor);
+    const earlier: Array<string> = [];
+    let forkCursor = fork.historyCursor;
+    while (forkCursor !== null) {
+      const page = yield* store.getThreadHistoryPage(forkId, forkCursor);
+      earlier.unshift(...page.items.map((row) => row.sourceItemId));
+      forkCursor = page.hasMoreHistory ? page.nextCursor : null;
+    }
+    assert.deepEqual(
+      [...earlier, ...forkTail],
+      (yield* store.getThreadSnapshot(forkId)).projection.visibleTurnItems.map(
+        (row) => row.sourceItemId,
+      ),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
