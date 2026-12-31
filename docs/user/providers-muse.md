@@ -6,7 +6,7 @@ Run [Muse Code](https://dev.meta.ai/docs/muse-code) on your T3 Code server. Muse
 
 1. Install Muse Code on the server machine.
 2. Open **Settings → Providers**, select the environment, enable **Muse Code** (set **Command** if not on `PATH`), and refresh provider status.
-3. Click **Sign in** and approve the code on Meta's page. Signing in replaces a key saved with `muse auth set`. To sign out or remove the key, run `muse logout` on the server.
+3. Click **Sign in** and approve the code on Meta's page. Signing in replaces a key saved with `muse auth set`. To sign out or remove the key, run `muse logout` on the server. If this provider has its own `XDG_CONFIG_HOME` or `HOME`, set it first.
 
 > Note: On macOS, Muse keeps its login in the Keychain, which T3 Code never opens. Provider status relies on Muse's `auth.json` to say that a login is saved there.
 
