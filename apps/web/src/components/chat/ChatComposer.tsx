@@ -1601,8 +1601,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
-  const offersLinks = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
-  const mayLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const {
     items: composerMenuItems,
     settledTrigger: settledComposerTrigger,
@@ -4557,8 +4555,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           description:
             isEnvironmentRequestInvalidError(error) &&
             error.reason === "thread_transcript_too_large"
-              ? offersLinks &&
-                mayLink &&
+              ? appAtomRegistry.get(offersLinkedEnvironmentsAtom(environmentId)) &&
+                appAtomRegistry.get(peerLinkEnvironment.link.permissionAtom(environmentId)) &&
                 appAtomRegistry.get(offersLinkedEnvironmentsAtom(ref.environmentId))
                 ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → ${{ page: gt`Environments` }}, then drop it again to add it as a reference.`
                 : gt`This thread exceeds the attachment size limit. Try a shorter thread.`
