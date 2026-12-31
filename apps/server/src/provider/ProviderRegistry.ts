@@ -1506,7 +1506,12 @@ export const layer = Layer.effect(
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
       const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
-      if (input.modelsOnly && !instance.listsWorkspaceModels) return providers;
+      if (
+        input.modelsOnly &&
+        (!instance.needsWorkspaceModelScan || !(yield* instance.needsWorkspaceModelScan(scanCwd)))
+      ) {
+        return providers;
+      }
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;

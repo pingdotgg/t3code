@@ -33,6 +33,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
@@ -997,7 +998,31 @@ export const OpenCodeDriver: ProviderDriver<
                 }),
               ),
             ),
-      listsWorkspaceModels: true,
+      needsWorkspaceModelScan: Effect.fnUntraced(function* (cwd: string) {
+        const runtime = Option.getOrUndefined(yield* runtimeProbe.lastSuccess);
+        if (runtime?.generation !== "v2" || (yield* openCode2Server.isRunning)) return true;
+
+        // OpenCode reads config up to the filesystem root. Only folders not shared with the
+        // machine catalog can change the models, including config unique to the host's cwd.
+        const machine = host.paths.cwd;
+        for (const [start, other] of [
+          [cwd, machine],
+          [machine, cwd],
+        ] as const) {
+          let directory = pathService.resolve(start);
+          while (!isSameOrInsideProjectPath(directory, other)) {
+            for (const name of ["opencode.json", "opencode.jsonc", ".opencode"]) {
+              const file = pathService.join(directory, name);
+              if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => true)))
+                return true;
+            }
+            const parent = pathService.dirname(directory);
+            if (parent === directory) break;
+            directory = parent;
+          }
+        }
+        return false;
+      }),
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
       // On Windows a running server locks the executable the installer must replace.

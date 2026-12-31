@@ -476,6 +476,31 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
+  it.effect(
+    "a models-only lookup can leave OpenCode 2 idle unless the folders differ in config",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const host = NodePath.join(root, "host");
+        const project = NodePath.join(root, "project");
+        const cwd = NodePath.join(project, "nested");
+        yield* fs.makeDirectory(host);
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(root, "opencode.json"), "{}");
+        const instance = yield* create({}, noHttp).pipe(
+          Effect.provide(TestProviderHost.layer({ cwd: host })),
+        );
+        yield* instance.snapshot.refresh;
+        const needsScan = instance.needsWorkspaceModelScan!;
+        assert.isFalse(yield* needsScan(cwd));
+        yield* fs.writeFileString(NodePath.join(project, "opencode.jsonc"), "{}");
+        assert.isTrue(yield* needsScan(cwd));
+        yield* fs.makeDirectory(NodePath.join(host, ".opencode"));
+        assert.isTrue(yield* needsScan(root));
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
   it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
     Effect.gen(function* () {
       const snapshotFor = yield* makeOpenCode2ProjectInstance("listed");
