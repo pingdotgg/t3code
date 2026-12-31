@@ -1,12 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import {
-  CommandId,
-  type MessageId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type {
@@ -76,6 +71,30 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
   return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
+}
+
+const MAX_REFERENCE_SCAN_LENGTH = 8_000;
+const MAX_REFERENCED_THREADS = 5;
+const MIN_THREAD_ID_LENGTH = 32;
+
+/** Ids the message may name threads by: its thread chips, then id-like words, which links end in. */
+function referencedThreadIdCandidates(
+  message: OrchestrationV2ConversationMessage,
+): ReadonlyArray<ThreadId> {
+  const ids = new Set<ThreadId>();
+  for (const record of message.context?.records ?? []) {
+    if (record.kind === "thread" && "threadId" in record) ids.add(record.threadId);
+  }
+  for (const [word] of message.text
+    .slice(0, MAX_REFERENCE_SCAN_LENGTH)
+    .matchAll(/\w+(?:[:%-]+\w+)*/g)) {
+    if (word.length < MIN_THREAD_ID_LENGTH) continue;
+    ids.add(ThreadId.make(word));
+    // Hosted links escape the colons some ids hold.
+    ids.add(ThreadId.make(word.replace(/%3A/gi, ":")));
+  }
+  ids.delete(message.threadId);
+  return [...ids];
 }
 
 const make = Effect.gen(function* () {
@@ -153,6 +172,15 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const referencedThreadTitles = Effect.fn("ThreadTitleRegenerationService.referencedThreadTitles")(
+    function* (message: OrchestrationV2ConversationMessage) {
+      const ids = referencedThreadIdCandidates(message);
+      if (ids.length === 0) return [];
+      const titles = yield* threads.getThreadTitles(ids);
+      return ids.flatMap((id) => titles[id] ?? []).slice(0, MAX_REFERENCED_THREADS);
+    },
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
@@ -177,6 +205,7 @@ const make = Effect.gen(function* () {
         readonly message: string;
         readonly attachments: ReadonlyArray<ChatAttachment>;
       };
+      let referencedTitles: ReadonlyArray<string> = [];
       if (input.kind.type === "initial") {
         const messageId = input.kind.messageId;
         const message = projection.messages.find(
@@ -189,6 +218,7 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
+        if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),
@@ -229,6 +259,7 @@ const make = Effect.gen(function* () {
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
+        ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,

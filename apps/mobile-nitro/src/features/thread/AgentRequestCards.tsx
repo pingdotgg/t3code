@@ -17,6 +17,7 @@ import {
   secretRequestLink,
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
+  secretRequestReasonLinks,
   secretRequestReference,
   configuredSecretSources,
   type SecretRequestItem,
@@ -42,6 +43,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  POP_DIRECTIONAL_ISOLATE,
+  textDirectionIsolate,
+  withTextDirectionMark,
+} from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -61,6 +67,7 @@ import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
   Card,
+  CopyLinkMenu,
   RequestError,
   RequestField,
   RequestNote,
@@ -180,7 +187,7 @@ function SecretRequestCard(props: {
             ? "checkmark"
             : "minus"
       }
-      label={`${item.label} · ${display.label}`}
+      label={`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
     />
   );
 }
@@ -226,6 +233,8 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
+  const { url } = item;
+  const alertTitle = withTextDirectionMark(item.label);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -261,7 +270,7 @@ function PendingSecretRequest(props: {
     if (inFlight.current || source !== null || multiple || input === undefined) return false;
     void guarded(async () => {
       const confirmed = await confirmAlert({
-        title: item.label,
+        title: alertTitle,
         message: privacyNote,
         confirmTitle: mNow(msg("Save securely")),
       });
@@ -285,18 +294,21 @@ function PendingSecretRequest(props: {
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({
-        title: item.label,
+        title: alertTitle,
         message: privacyNote,
-        fields: inputs.map((input) => ({
-          label: multiple ? input.label : item.label,
-          // An alert's fields have no labels of their own.
-          placeholder: !multiple
-            ? input.placeholder
-            : input.placeholder
-              ? `${input.label} (${input.placeholder})`
-              : input.label,
-          secure: input.secret,
-        })),
+        fields: inputs.map((input) => {
+          const label = withTextDirectionMark(input.label, input.labelDirection);
+          return {
+            label,
+            // An alert's fields have no labels of their own.
+            placeholder: !multiple
+              ? input.placeholder
+              : input.placeholder
+                ? `${label} (${input.placeholder})`
+                : label,
+            secure: input.secret,
+          };
+        }),
         confirmText: mNow(msg("Save securely")),
       });
       if (typed === undefined) return;
@@ -317,7 +329,15 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} singleLine />
+      <RequestTitle
+        title={item.label}
+        detail={item.reason}
+        // A reason without a link gets no menu.
+        detailLinks={
+          item.reason.includes("://") ? () => secretRequestReasonLinks(item.reason) : undefined
+        }
+        singleLine
+      />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -327,10 +347,12 @@ function PendingSecretRequest(props: {
             onPress={() => openUrl(link.href)}
           />
           {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <Text fontSize={12} color={theme.muted}>
-              {item.url}
-            </Text>
+          {url !== undefined ? (
+            <CopyLinkMenu links={() => [url]}>
+              <Text fontSize={12} color={theme.muted}>
+                {url}
+              </Text>
+            </CopyLinkMenu>
           ) : null}
         </View>
       ) : null}
@@ -401,7 +423,7 @@ function PendingSecretRequest(props: {
             items={[]}
             onSelect={() => {}}
             accessibilityTitle={privacyLabel}
-            onPress={() => alert(item.label, privacyNote)}
+            onPress={() => alert(alertTitle, privacyNote)}
           />
         </View>
         <Button

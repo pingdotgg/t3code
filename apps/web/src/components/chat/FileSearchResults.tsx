@@ -116,7 +116,7 @@ export function FileSearchResults(props: {
     labelCounts.get(group.label) === 1 ? group.label : group.fileName;
   if (props.results.every((result) => result.line === undefined && !result.preview?.trim())) {
     return (
-      <ul className={cn("list-none", resultsClassName)}>
+      <ul aria-keyshortcuts="Space Shift+Space" className={cn("list-none", resultsClassName)}>
         {groups.map((group) => (
           <li key={group.fileName} className="wrap-anywhere">
             <FileToolResultPath path={displayPath(group)} />
@@ -132,6 +132,7 @@ export function FileSearchResults(props: {
   );
   return (
     <div
+      aria-keyshortcuts="Space Shift+Space"
       className={cn("divide-y divide-border/60", fileToolResultFrameClassName, resultsClassName)}
     >
       {groups.map((group) => {
@@ -148,7 +149,10 @@ export function FileSearchResults(props: {
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <FileToolResultPath path={displayPath(group)} className="min-w-0 truncate" />
+              <FileToolResultPath
+                path={displayPath(group)}
+                className="min-w-0 truncate whitespace-pre"
+              />
               {lines.length > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
                   {gt`${plural(

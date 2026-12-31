@@ -32,7 +32,7 @@ const COMMIT_PATH =
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 // A repository is exactly two segments here, so its bare URL matches too and loses a `?tab=` suffix.
 const REPOSITORY_PAGE_PATH =
-  /^\/(?!(?:orgs|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|issues|commits?|compare|releases|tags|branches|actions|discussions|wiki)(?:\/|$))/u;
+  /^\/(?!(?:orgs|organizations|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|stack|issues|commits?|compare|releases|tags|branches|actions|runs|discussions|wiki|labels|milestones?|projects|packages|pkgs|queue|deployments|settings|security|insights|pulse|graphs|network|activity|forks?|stargazers|watchers|custom-properties|attestations|edit|new|upload|delete|search|find|community|contribute|codespaces)(?:\/|$))/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
@@ -110,8 +110,10 @@ export const definition = defineSourceControl({
   // project's host vouches for it as a GitHub Enterprise Server.
   parseIssueUrl: (url, known) =>
     known || isGitHubHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
-  repositoryUrlFromPage: (url) =>
-    isGitHubHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
+  repositoryUrlFromPage: (url, known) =>
+    known || isGitHubHost(url.hostname)
+      ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH)
+      : null,
   // GitHub writes every bare reference through `/issues/`, including pull requests.
   changeRequestUrlFromReferenceAutolink: (url) => {
     const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;

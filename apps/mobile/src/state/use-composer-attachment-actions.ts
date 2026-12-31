@@ -140,6 +140,7 @@ export function useComposerAttachmentActions(props: {
     return appendComposerDraftAttachments(target, accepted, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
+      addition: operation.addition,
       // The selection was in the draft this left, so chips go after the new draft's text.
       insertion: moved ? { text, start: text.length, end: text.length } : insertion,
       maxAttachments:
