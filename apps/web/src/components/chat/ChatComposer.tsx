@@ -5469,6 +5469,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
 
               <div
+                // Safari types at the text cursor, not at the focus, so the editor cannot wait
+                // for the thread's deferred inert when Settings or Usage opens.
+                inert={hiddenThread}
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
