@@ -4251,12 +4251,13 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: DETAIL_AND_CHECKS_CACHE_CAPACITY,
-      timeToLive: (exit) =>
-        !Exit.isSuccess(exit)
-          ? Duration.zero
-          : isFinal(exit.value, clock.currentTimeMillisUnsafe())
-            ? Duration.infinity
-            : detailTimeToLive(exit.value.state),
+      timeToLive: (exit) => {
+        if (!Exit.isSuccess(exit)) return Duration.zero;
+        const final = isFinal(exit.value, clock.currentTimeMillisUnsafe());
+        return final && checksSettled(exit.value, final)
+          ? Duration.infinity
+          : detailTimeToLive(exit.value.state);
+      },
     },
   );
   const summaryFromDetail = (

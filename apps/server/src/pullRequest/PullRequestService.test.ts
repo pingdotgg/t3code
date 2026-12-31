@@ -2593,6 +2593,7 @@ it.effect.each(["merged", "closed"] as const)(
 it.effect("re-reads a recently closed pull request and unsettled checks on a merged one", () =>
   Effect.gen(function* () {
     let detailReads = 0;
+    let mergedReads = 0;
     let checksReads = 0;
     const closedRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const mergedRef = { projectId: "p1" as ProjectId, repository: "acme/web", number: 2 };
@@ -2601,8 +2602,19 @@ it.effect("re-reads a recently closed pull request and unsettled checks on a mer
       projects: [web],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () =>
+          getChangeRequest: ({ number }) =>
             Effect.sync(() => {
+              if (number === mergedRef.number) {
+                mergedReads += 1;
+                const status = mergedReads === 1 ? ("pending" as const) : ("success" as const);
+                return {
+                  ...hostedChangeRequest("body"),
+                  number,
+                  state: "merged" as const,
+                  mergedAt: "2026-07-02T00:00:00Z",
+                  checks: [{ name: "deploy", status, description: null, url: null }],
+                };
+              }
               detailReads += 1;
               return {
                 ...hostedChangeRequest("body"),
@@ -2633,6 +2645,13 @@ it.effect("re-reads a recently closed pull request and unsettled checks on a mer
     yield* TestClock.adjust("16 seconds");
     yield* service.checks(mergedRef);
     expect(checksReads).toBe(2);
+    yield* service.detail({ ...mergedRef, allowStale: false });
+    yield* TestClock.adjust("11 minutes");
+    const settled = yield* service.detail({ ...mergedRef, allowStale: false });
+    expect(settled.checks[0]?.status).toBe("success");
+    yield* TestClock.adjust("11 minutes");
+    yield* service.detail({ ...mergedRef, allowStale: false });
+    expect(mergedReads).toBe(2);
   }),
 );
 
