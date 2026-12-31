@@ -710,7 +710,7 @@ const make = Effect.gen(function* () {
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
     let linkedProjectPath: string | undefined;
-    let launchRepositories: ReadonlySet<string> | undefined;
+    let createdBranches: GitVcsDriver.CreatedBranches = new Map();
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
@@ -997,6 +997,7 @@ const make = Effect.gen(function* () {
                   },
                   {
                     progress,
+                    createdBranches,
                     preparedCheckout,
                     checkUnused: (path) => taskFolders.checkUnused(path, threadId),
                   },
@@ -1040,7 +1041,7 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.map((created) => {
                     // A repository added later can check out a branch the user already had.
-                    launchRepositories = created.createdBranchIn;
+                    createdBranches = created.createdBranchIn;
                     linkedProjectPath = created.linkedProjectPath;
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
@@ -1385,7 +1386,7 @@ const make = Effect.gen(function* () {
                                 .deleteLocalBranch({
                                   cwd: project.workspaceRoot,
                                   refName: removedBranch,
-                                  force: true,
+                                  createdBranches,
                                 })
                                 .pipe(Effect.ignoreCause({ log: true })),
                         ),
@@ -1399,7 +1400,7 @@ const make = Effect.gen(function* () {
                         forget: true,
                         projectCommands: projectCommandsNow,
                         deleteBranch: removedBranch ?? undefined,
-                        deleteBranchIn: launchRepositories,
+                        deleteBranchIn: createdBranches,
                       })
                       .pipe(
                         Effect.flatMap(({ kept }) =>

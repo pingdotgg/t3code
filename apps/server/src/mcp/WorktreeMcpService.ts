@@ -314,6 +314,7 @@ const make = Effect.gen(function* () {
     // Mask interruption after worktree creation through setup; binding can detach and interrupt the caller.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        const createdBranches: GitVcsDriver.CreatedBranches = new Map();
         const worktree = yield* restore(
           Effect.suspend(
             (): Effect.Effect<
@@ -321,7 +322,7 @@ const make = Effect.gen(function* () {
                 readonly path: string;
                 readonly refName: string;
                 readonly taskFolder: string | null;
-                readonly createdBranchIn?: ReadonlySet<string>;
+                readonly createdBranchIn: GitVcsDriver.CreatedBranches;
               },
               GitCommandError | TaskFolderError
             > =>
@@ -335,9 +336,15 @@ const make = Effect.gen(function* () {
                         baseRefName,
                         path: null,
                       },
-                      { preparedCheckout },
+                      { preparedCheckout, createdBranches },
                     )
-                    .pipe(Effect.map((created) => ({ ...created.worktree, taskFolder: null })))
+                    .pipe(
+                      Effect.map((created) => ({
+                        ...created.worktree,
+                        taskFolder: null,
+                        createdBranchIn: createdBranches,
+                      })),
+                    )
                 : taskFolders
                     .create({
                       plan: taskPlan,
@@ -390,7 +397,7 @@ const make = Effect.gen(function* () {
                         gitWorkflow.deleteLocalBranch({
                           cwd: projectCwd,
                           refName: worktree.refName,
-                          force: true,
+                          createdBranches: worktree.createdBranchIn,
                         }),
                       ),
                     ),

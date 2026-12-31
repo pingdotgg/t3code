@@ -204,7 +204,7 @@ export class TaskFolders extends Context.Service<
         readonly laidOutByProject: boolean;
         readonly linkedProjectPath?: string | undefined;
         /** Only branches this creation made are eligible for rollback. */
-        readonly createdBranchIn: ReadonlySet<string>;
+        readonly createdBranchIn: GitVcsDriver.CreatedBranches;
         /** A repository's worktree starts from the commit just fetched from its remote. */
         readonly repositoriesStartedFromOrigin: boolean;
         /** Optional repositories of the plan that could not get a worktree, and why. */
@@ -250,7 +250,7 @@ export class TaskFolders extends Context.Service<
       /** Anything but permitted leaves the project's teardown command out. */
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
-      readonly deleteBranchIn?: ReadonlySet<string> | undefined;
+      readonly deleteBranchIn?: GitVcsDriver.CreatedBranches | undefined;
       readonly checkUnused?: Effect.Effect<string | null, TaskFolderError>;
       /** The thread's branch. A checkout a link leads to outside the folder is removed only on it. */
       readonly branch?: string | undefined;
@@ -1140,6 +1140,7 @@ const make = Effect.gen(function* () {
     checkout: TaskFolderCheckout,
     force: boolean,
     deleteBranch: string | undefined,
+    createdBranches: GitVcsDriver.CreatedBranches | undefined,
     allowUntracked = false,
     checkUnused?: GitVcsDriver.CreateWorktreeOptions["checkUnused"],
   ) {
@@ -1150,9 +1151,9 @@ const make = Effect.gen(function* () {
       allowUntracked,
       checkUnused,
     });
-    if (deleteBranch !== undefined) {
+    if (deleteBranch !== undefined && createdBranches !== undefined) {
       yield* git
-        .deleteLocalBranch({ cwd: checkout.repositoryPath, refName: deleteBranch, force: true })
+        .deleteLocalBranch({ cwd: checkout.repositoryPath, refName: deleteBranch, createdBranches })
         .pipe(Effect.ignoreCause({ log: true }));
     }
   });
@@ -1161,7 +1162,7 @@ const make = Effect.gen(function* () {
   // ownership decisions until the folder is forgotten.
   const failedCreations = new Map<
     string,
-    { readonly layoutStarted: boolean; readonly branchMadeIn: ReadonlySet<string> }
+    { readonly layoutStarted: boolean; readonly branchMadeIn: GitVcsDriver.CreatedBranches }
   >();
 
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
@@ -1301,7 +1302,8 @@ const make = Effect.gen(function* () {
       const removal = removeCheckout(
         checkout,
         force,
-        deleteBranchIn?.has(checkout.repositoryPath) === false ? undefined : input.deleteBranch,
+        input.deleteBranch,
+        deleteBranchIn,
         allowUntracked,
         (resolved) =>
           removalBlock(checkout.worktreePath, checkResolved(resolved, checkout.repositoryPath)),
@@ -1436,7 +1438,7 @@ const make = Effect.gen(function* () {
     branch: string,
     startFromOrigin: boolean,
     baseBranch: string | undefined,
-    branchMadeIn: Set<string>,
+    branchMadeIn: GitVcsDriver.CreatedBranches,
     onClaimed: (repository: TaskFolderRepository) => Effect.Effect<void>,
   ) {
     const worktreePath = mapped(taskFolder, repository.path);
@@ -1466,13 +1468,8 @@ const make = Effect.gen(function* () {
         },
         {
           checkUnused,
-          progress: {
-            onBranchCreated: () =>
-              Effect.sync(() => {
-                branchMadeIn.add(repository.path);
-              }),
-            onWorktreeClaimed: () => onClaimed(created),
-          },
+          createdBranches: branchMadeIn,
+          progress: { onWorktreeClaimed: () => onClaimed(created) },
         },
       )
       .pipe(
@@ -1483,9 +1480,8 @@ const make = Effect.gen(function* () {
           return occupied(worktreePath).pipe(
             Effect.flatMap((left) =>
               left
-                ? removeCheckout(created, true, branch, false, checkUnused).pipe(
+                ? removeCheckout(created, true, branch, branchMadeIn, false, checkUnused).pipe(
                     Effect.onError(() => onClaimed(created)),
-                    Effect.tap(() => Effect.sync(() => branchMadeIn.delete(repository.path))),
                   )
                 : Effect.void,
             ),
@@ -1576,7 +1572,7 @@ const make = Effect.gen(function* () {
         ...taskPlan.trackedRepositories,
       ];
       let layoutStarted = false;
-      const branchMadeIn = new Set<string>();
+      const branchMadeIn: GitVcsDriver.CreatedBranches = new Map();
       return yield* Effect.gen(function* () {
         yield* fileSystem.makeDirectory(root, { recursive: true });
         // Recorded before any checkout, so an interrupted creation is still found and removed.
@@ -1626,8 +1622,15 @@ const make = Effect.gen(function* () {
             }
             // Git writes `C:/repo` where Windows resolves `C:\repo`.
             const repository = yield* real(repositoryPath);
-            if (made.some((folder) => sameFolder(folder, repository)))
-              branchMadeIn.add(repositoryPath);
+            if (made.some((folder) => sameFolder(folder, repository))) {
+              const { stdout } = yield* gitDriver.execute({
+                operation: "TaskFolders.create.createdBranch",
+                cwd: repositoryPath,
+                args: ["rev-list", "--walk-reflogs", `refs/heads/${branch}`, "--"],
+              });
+              // The command may have committed since, so the oldest entry is where it began.
+              branchMadeIn.set(repositoryPath, stdout.trim().split("\n").at(-1)!);
+            }
             if (repositoryPath === taskPlan.projectRoot) {
               const resolved = yield* real(checkout.worktreePath);
               if (!isWithinRoot(path, resolved, yield* real(root))) linkedProjectPath = resolved;
@@ -1676,14 +1679,8 @@ const make = Effect.gen(function* () {
             },
             {
               checkUnused: checkoutGuard(root),
-              progress: {
-                ...input.projectProgress,
-                onBranchCreated: Effect.fnUntraced(function* () {
-                  branchMadeIn.add(taskPlan.projectRoot);
-                  if (input.projectProgress?.onBranchCreated)
-                    yield* input.projectProgress.onBranchCreated();
-                }),
-              },
+              createdBranches: branchMadeIn,
+              ...(input.projectProgress ? { progress: input.projectProgress } : {}),
             },
           );
         } else {
@@ -1840,10 +1837,10 @@ const make = Effect.gen(function* () {
               kept.length > 0
                 ? Effect.logWarning("A failed task folder was not fully removed", { root, kept })
                 : Effect.forEach(
-                    branchMadeIn,
+                    [...branchMadeIn.keys()],
                     (cwd) =>
                       git
-                        .deleteLocalBranch({ cwd, refName: branch, force: true })
+                        .deleteLocalBranch({ cwd, refName: branch, createdBranches: branchMadeIn })
                         .pipe(Effect.ignore),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   ),
@@ -1997,10 +1994,17 @@ const make = Effect.gen(function* () {
         const checkout = { repositoryPath, worktreePath, name: folder.name };
         const updated = { ...taskFolder, repositories: [...taskFolder.repositories, checkout] };
         const checkUnused = checkoutGuard(taskFolder.root, input.threadId);
+        const createdBranches: GitVcsDriver.CreatedBranches = new Map();
         const createCheckout = (request: VcsCreateWorktreeInput) =>
-          git.createWorktree(request, { checkUnused });
-        const ownedBranch = existing ? undefined : branch;
-        const rollback = removeCheckout(checkout, true, ownedBranch, false, checkUnused).pipe(
+          git.createWorktree(request, { checkUnused, createdBranches });
+        const rollback = removeCheckout(
+          checkout,
+          true,
+          branch,
+          createdBranches,
+          false,
+          checkUnused,
+        ).pipe(
           // A later removal needs the record to unregister a kept checkout.
           Effect.onError(() =>
             unadoptable(checkout, branch).pipe(

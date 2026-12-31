@@ -11597,7 +11597,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
     // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
     // so the cleanup below never deletes a branch this call did not create.
-    let createdBranch = false;
+    const createdBranches = options?.createdBranches ?? new Map<string, string>();
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const rollback = (path: string) =>
@@ -11613,11 +11613,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "git branch failed",
           ).pipe(
             Effect.andThen(
-              Effect.sync(() => {
-                createdBranch = true;
-              }),
+              executeGit("GitVcsDriver.createWorktree.createdBranch", input.cwd, [
+                "rev-list",
+                "--walk-reflogs",
+                `refs/heads/${newRefName}`,
+                "--",
+              ]),
             ),
-            Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
+            Effect.map(({ stdout }) =>
+              createdBranches.set(input.cwd, stdout.trim().split("\n").at(-1)!),
+            ),
             Effect.uninterruptible,
           );
         }
@@ -11774,7 +11779,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { worktreePath, cloned };
       }).pipe(
         Effect.onError((cause) =>
-          newRefName && createdBranch && !claimed
+          newRefName && createdBranches.has(input.cwd) && !claimed
             ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
               (Cause.hasInterrupts(cause)
                 ? lockReason
@@ -11783,7 +11788,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 : Effect.void
               ).pipe(
                 Effect.andThen(
-                  deleteLocalBranch({ cwd: input.cwd, refName: newRefName, force: true }),
+                  deleteLocalBranch({ cwd: input.cwd, refName: newRefName, createdBranches }),
                 ),
                 Effect.catch((cause) =>
                   Effect.logWarning("could not clean up a failed worktree or its branch", {
@@ -12761,26 +12766,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
     "deleteLocalBranch",
   )(function* (input) {
-    if (input.force === true) {
-      const history = yield* executeGit("GitVcsDriver.deleteLocalBranch.history", input.cwd, [
-        "rev-list",
-        "--walk-reflogs",
-        `refs/heads/${input.refName}`,
-        "--",
-      ]);
-      // A rename logs the same commit again. Without a log, nothing shows the branch is unused.
-      if (new Set(history.stdout.split("\n").filter(Boolean)).size !== 1) {
-        yield* Effect.logInfo("kept a branch that moved since it was created", {
-          cwd: input.cwd,
-          branch: input.refName,
-        });
-        return;
-      }
+    const createdAt = input.createdBranches.get(input.cwd);
+    if (createdAt === undefined) return;
+    const tip = yield* executeGit("GitVcsDriver.deleteLocalBranch.tip", input.cwd, [
+      "for-each-ref",
+      "--format=%(objectname)",
+      `refs/heads/${input.refName}`,
+    ]);
+    if (tip.stdout.trim() !== createdAt) {
+      yield* Effect.logInfo("kept a branch that moved since it was created", {
+        cwd: input.cwd,
+        branch: input.refName,
+      });
+      return;
     }
     yield* executeGit(
       "GitVcsDriver.deleteLocalBranch",
       input.cwd,
-      ["branch", input.force === true ? "-D" : "-d", "--", input.refName],
+      ["branch", "-D", "--", input.refName],
       {
         timeoutMs: 10_000,
         fallbackErrorDetail: "git branch delete failed",
@@ -12788,6 +12791,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         writesSharedConfig: true,
       },
     );
+    input.createdBranches.delete(input.cwd);
   });
 
   const renameBranch: GitVcsDriver.GitVcsDriver["Service"]["renameBranch"] = Effect.fn(
