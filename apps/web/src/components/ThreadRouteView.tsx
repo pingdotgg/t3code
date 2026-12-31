@@ -345,7 +345,7 @@ export function ThreadRouteView({
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
     // A fresh shell can omit a visible settled root until its family arrives.
-    if (bootstrapComplete && unlistedThread !== null && !checkingVisibility) {
+    if (bootstrapComplete && familyMerged && unlistedThread !== null && !checkingVisibility) {
       redirect = <Navigate to="/" replace />;
     }
   } else if (poppedOut) {
