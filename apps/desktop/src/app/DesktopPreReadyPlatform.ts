@@ -153,6 +153,12 @@ const LinuxDesktopEntryConfig = Config.all({
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
 
+function writeFileAtomically(path: string, contents: string): void {
+  const staging = `${path}.${process.pid}.tmp`;
+  NodeFS.writeFileSync(staging, contents, "utf8");
+  NodeFS.renameSync(staging, path);
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
@@ -333,7 +339,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
             if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
           } catch {}
         }
-        NodeFS.writeFileSync(
+        writeFileAtomically(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({
@@ -344,7 +350,6 @@ export const configureAfterSingleInstanceLock = Effect.fn(
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
-          "utf8",
         );
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
