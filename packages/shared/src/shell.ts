@@ -697,7 +697,7 @@ export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath"
     }
     return result;
   });
-  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
+  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER);
 });
 
 export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
