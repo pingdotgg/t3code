@@ -536,6 +536,7 @@ export function NewTaskFlowProvider(
       options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
       option.providerDriver,
       option.capabilities,
+      selectedModel,
     );
     rememberModelOptions(selection);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
