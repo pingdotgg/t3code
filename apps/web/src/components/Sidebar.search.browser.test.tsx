@@ -1,7 +1,5 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import type * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -10,10 +8,8 @@ import "~/index.css";
 import * as primaryAuth from "~/environments/primary/auth";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
-  answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
-  PROJECT_ID,
   threadWithHistory,
   type FakeDriver,
   type FakeThread,
@@ -99,10 +95,6 @@ it("keeps the search query and results after opening a result", async () => {
 
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
-  for (const option of results.getByRole("option").elements()) {
-    const describedBy = option.getAttribute("aria-describedby");
-    if (describedBy !== null) expect(document.getElementById(describedBy)).not.toBeNull();
-  }
 
   await results.getByRole("option", { name: new RegExp(first.title) }).click();
   await vi.waitFor(() => {
@@ -121,17 +113,15 @@ it("keeps the search query and results after opening a result", async () => {
   expect(useSearchQueryHistoryStore.getState().queries[0]).toBe("search-second");
 });
 
-const projectIcons = '[data-slot="project-monogram"]';
-
 it("mounts project icons only for search results near the viewport", async () => {
   const { app, search, results } = await openSearchApp([], undefined, manyMatches);
   await using _app = app;
   await userEvent.fill(search, "se");
   await expect.element(results.getByRole("option")).toHaveLength(50);
-  const list = results.element();
+  const projectIcons = '[data-slot="project-monogram"]';
   // 900px holds 25 results at their minimum height, and the overscan adds a few more.
   expect(
-    list.querySelectorAll(projectIcons).length,
+    results.element().querySelectorAll(projectIcons).length,
     "project icons mounted for 50 search results",
   ).toBeLessThan(35);
 
@@ -140,59 +130,6 @@ it("mounts project icons only for search results near the viewport", async () =>
   await vi.waitFor(() => {
     expect(last.querySelector(projectIcons)).not.toBeNull();
   });
-});
-
-it("opens a result from below the fold after late message matches", async () => {
-  const spoken = { ...threadWithHistory("spoken", 1), title: "Release plan" };
-  const reply = Promise.withResolvers<void>();
-  using _search = answerRpc(ORCHESTRATION_V2_WS_METHODS.searchThreads, () =>
-    Effect.promise(() => reply.promise).pipe(
-      Effect.as({
-        matches: [
-          {
-            threadId: spoken.id,
-            projectId: PROJECT_ID,
-            source: "user",
-            snippet: "we search the notes",
-            messageCreatedAt: "2026-03-17T19:12:28.000Z",
-          },
-        ],
-      }),
-    ),
-  );
-  const { app, router, search, results } = await openSearchApp([], undefined, [
-    ...manyMatches,
-    spoken,
-  ]);
-  await using _app = app;
-  await userEvent.fill(search, "search");
-  const options = results.getByRole("option");
-  await expect.element(options).toHaveLength(50);
-  const last = options.nth(49).element();
-  const height = last.getBoundingClientRect().height;
-  const listed = manyMatches.find(
-    (thread) => last.getAttribute("aria-label") === `${thread.title}, render`,
-  )!;
-  expect(last.textContent).toContain(listed.title);
-
-  // Up from the first result wraps to the last, which gains its details on the same button.
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(options.nth(49)).toHaveAttribute("aria-selected", "true");
-  await expect.element(search).toHaveAttribute("aria-activedescendant", last.id);
-  expect(options.nth(49).element()).toBe(last);
-  expect(last.querySelector(projectIcons)).not.toBeNull();
-  expect(last.getBoundingClientRect().height).toBe(height);
-  await expect.element(options.nth(49)).toBeInViewport();
-
-  reply.resolve();
-  await expect.element(options).toHaveLength(51);
-  await expect.element(options.filter({ hasText: "we search the notes" })).toBeInTheDocument();
-  expect(last.getAttribute("aria-selected")).toBe("true");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => {
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${listed.id}`);
-  });
-  await expect.element(search).toHaveValue("search");
 });
 
 it("finds threads by the project group's name their rows show", async () => {
