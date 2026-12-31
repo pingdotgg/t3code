@@ -229,6 +229,17 @@ it("follows a field changed elsewhere when only its neighbour was edited here", 
     threadMode: "continue",
     baseRef: "dev",
   });
+  // Picking another project clears the branch: that is no edit of the opening project's branch.
+  const away = rebaseTaskDraft(
+    { base: opened, draft: changeDraftProject(opened, "project:other", legacyTask) },
+    branch("dev"),
+  );
+  const back = rebaseTaskDraft(away, branch("release"));
+  const returned = {
+    ...back,
+    draft: changeDraftProject(back.draft, legacyTask.projectId, branch("release")),
+  };
+  expect(rebaseTaskDraft(returned, branch("hotfix")).draft.baseRef).toBe("hotfix");
 });
 
 it("keeps an edited schedule put back after its type was changed elsewhere", () => {

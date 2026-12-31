@@ -29,16 +29,6 @@ function keep<T>(session: RebasedDraft<T>, keys: ReadonlyArray<PropertyKey>): Re
   return { ...session, kept: new Set([...(session.kept ?? []), ...keys]) };
 }
 
-/** Whether both sides moved a field away from `base`. Identity first: it spares long values. */
-function changedOnBothSides<T>({ base, draft }: RebasedDraft<T>, remote: T, key: keyof T) {
-  return (
-    base[key] !== draft[key] &&
-    base[key] !== remote[key] &&
-    !sameValue(base[key], remote[key]) &&
-    !sameValue(base[key], draft[key])
-  );
-}
-
 function takeRemote<T extends object>(
   session: RebasedDraft<T>,
   keys: FieldGroup<T>,
@@ -57,17 +47,22 @@ function takeRemote<T extends object>(
  * A group follows the server until the user changes one of its fields. Its base stays behind from
  * then on, so a later server value that happens to match the user's does not release the group.
  * A kept group's `saved*` field still follows the server: it decides what the save sends.
+ * `movedElsewhere` tells whether the server changed a field the user edited: that field is kept.
  */
 function rebaseFields<T extends object>(
   groups: ReadonlyArray<FieldGroup<T>>,
   session: RebasedDraft<T>,
   remote: T,
+  movedElsewhere: (key: keyof T) => boolean,
 ): RebasedDraft<T> {
   let rebased = session;
   const contested: Array<PropertyKey> = [];
   for (const keys of groups) {
     const kept = keys.some((key) => session.kept?.has(key));
-    if (kept || keys.some((key) => !sameValue(session.base[key], session.draft[key]))) {
+    const edited = kept
+      ? []
+      : keys.filter((key) => !sameValue(session.base[key], session.draft[key]));
+    if (kept || edited.length > 0) {
       const baseline = keys.find((key) => String(key).startsWith("saved"));
       if (baseline !== undefined) {
         rebased = {
@@ -75,7 +70,7 @@ function rebaseFields<T extends object>(
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
         };
       }
-      if (!kept) contested.push(...keys.filter((key) => changedOnBothSides(session, remote, key)));
+      contested.push(...edited.filter(movedElsewhere));
       continue;
     }
     if (keys.every((key) => sameValue(session.base[key], remote[key]))) continue;
@@ -102,7 +97,16 @@ export function rebaseScheduledTaskFields<T extends { readonly projectId: unknow
     session.draft.projectId === session.base.projectId
       ? [groups.destination, groups.workspace]
       : [[...groups.destination, ...groups.workspace]];
-  return rebaseFields([...groups.fields, ...destinationGroups], session, remote);
+  // A draft in another project holds that project's thread and checkout, not edits of this one's.
+  const ownProject = session.draft.projectId === session.base.projectId;
+  return rebaseFields(
+    [...groups.fields, ...destinationGroups],
+    session,
+    remote,
+    (key) =>
+      (ownProject || key === "projectId" || groups.fields.some((keys) => keys.includes(key))) &&
+      !sameValue(session.base[key], remote[key]),
+  );
 }
 
 /** `rebaseScheduledTaskFields` for the schedule, whose fields only combine within one type. */
@@ -119,11 +123,17 @@ export function rebaseScheduledTaskSchedule<
 ): RebasedDraft<T> {
   const { base, draft } = session;
   // Unchanged filters keep their rows, so their ids and inputs survive the update.
-  const remote = webhookFilterDraftsChanged(base.savedFilters, task.savedFilters)
+  const filtersChanged = webhookFilterDraftsChanged(base.savedFilters, task.savedFilters);
+  const remote = filtersChanged
     ? task
     : { ...task, filters: base.filters, savedFilters: base.savedFilters };
+  // The filters were compared above; the rest is short.
+  const movedElsewhere = (key: keyof T) =>
+    key === "filters" || key === "savedFilters"
+      ? filtersChanged
+      : !sameValue(base[key], remote[key]);
   if (base[mode] === draft[mode] && draft[mode] === remote[mode]) {
-    return rebaseFields(groups, session, remote);
+    return rebaseFields(groups, session, remote, movedElsewhere);
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   const keys = [mode, ...groups.flat()];
@@ -136,7 +146,10 @@ export function rebaseScheduledTaskSchedule<
   // A type changed elsewhere contests the whole edited schedule, whichever field was edited.
   const contested =
     base[mode] === remote[mode]
-      ? keys.filter((key) => !unused.includes(key) && changedOnBothSides(session, remote, key))
+      ? keys.filter(
+          (key) =>
+            !unused.includes(key) && movedElsewhere(key) && !sameValue(base[key], draft[key]),
+        )
       : [mode];
   return contested.length > 0 ? keep(session, contested) : session;
 }
