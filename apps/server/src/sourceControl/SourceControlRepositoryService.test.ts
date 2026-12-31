@@ -329,17 +329,18 @@ it.effect("retries an Azure SSH URL using its HTTPS host and repository path", (
   }),
 );
 
-it.effect("does not retry over HTTPS when the caller asked for SSH", () =>
+it.effect.each([
+  ["the caller asked for SSH", { remoteUrl: CLONE_URLS.sshUrl, protocol: "ssh" }],
+  [
+    "a Git SSH alias has a password",
+    { remoteUrl: "ssh+git://git:secret@github.com/octocat/t3code.git" },
+  ],
+] as const)("does not retry over HTTPS when %s", ([, input]) =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
-    yield* Effect.flip(
-      cloneInTemporaryDirectory(rejectingSsh(urls), {
-        remoteUrl: CLONE_URLS.sshUrl,
-        protocol: "ssh",
-      }),
-    );
+    yield* Effect.flip(cloneInTemporaryDirectory(rejectingSsh(urls), input));
 
-    assert.deepStrictEqual(urls, [CLONE_URLS.sshUrl]);
+    assert.deepStrictEqual(urls, [input.remoteUrl]);
   }),
 );
 

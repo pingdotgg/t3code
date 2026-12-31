@@ -184,10 +184,13 @@ type CloneFallback =
   | { readonly protocol: "https"; readonly url: string }
   | { readonly protocol: "ssh"; readonly url: string };
 
+const SSH_ALIAS_WITH_PASSWORD = /^(?:git\+ssh|ssh\+git):\/\/[^/]*:[^/]*@/;
+
 /**
  * SSH rejection can be retried over HTTPS when the host's credential helper is available,
  * and a GitHub HTTPS authentication failure can be retried over SSH. Explicit protocol
  * requests and embedded URL credentials must not fall back; unknown URL shapes must not be guessed.
+ * A plain `ssh://` URL with a password still retries, so public repositories clone.
  */
 function fallbackClone(
   input: SourceControlCloneRepositoryInput,
@@ -196,6 +199,7 @@ function fallbackClone(
   const protocol = cloneUrlProtocol(prepared.cloneUrl);
   if (protocol === "ssh") {
     if (input.protocol === "ssh") return null;
+    if (SSH_ALIAS_WITH_PASSWORD.test(prepared.cloneUrl)) return null;
     const url =
       prepared.repository?.sshUrl === prepared.cloneUrl
         ? prepared.repository.url
