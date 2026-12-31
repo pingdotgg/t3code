@@ -363,6 +363,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
+  /** PowerShell's cursor query while it is the last output and has no answer. */
+  openCursorQuery: { askedOf: TerminalViewer | null } | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -1720,6 +1722,8 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
+const CURSOR_QUERY = "\u001b[6n";
+const CURSOR_REPORT = /\u001b\[\d+;\d+R/;
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -2588,6 +2592,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     session.outputDeltaBasePending = session.pendingHistoryControlSequence.length > 0;
     session.outputDeltaTrailingHighSurrogate = false;
     session.omittedQueries = [];
+    session.openCursorQuery = null;
   };
   const recordOutputDelta = (
     session: TerminalSessionState,
@@ -2691,6 +2696,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // Once .NET got a cursor position, PowerShell waits for every later one without a time limit.
+  const cursorAnsweredProcesses = new WeakSet<PtyAdapter.PtyProcess>();
   // A held line resolves `true` once written; input typed after a failed one is dropped with it.
   const heldLines = new WeakMap<
     PtyAdapter.PtyProcess,
@@ -2830,6 +2837,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
+  const viewersOf = (session: TerminalSessionState) =>
+    terminalViewers.get(toSessionKey(session.threadId, session.terminalId))?.values() ?? [];
 
   const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
     let viewers = terminalViewers.get(sessionKey);
@@ -3460,11 +3469,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
-          const sanitized = sanitizeTerminalHistoryChunk(
-            session.pendingHistoryControlSequence,
-            nextEvent.data,
-            omitted,
-          );
+          const held = session.pendingHistoryControlSequence;
+          const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
+          session.openCursorQuery =
+            session.process !== null &&
+            cursorAnsweredProcesses.has(session.process) &&
+            `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
+            platform !== "win32" &&
+            /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "")
+              ? { askedOf: [...viewersOf(session)][0] ?? null }
+              : null;
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
@@ -3501,6 +3515,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
         session.omittedQueries = [];
+        session.openCursorQuery = null;
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3576,6 +3591,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
       session.omittedQueries = [];
+      session.openCursorQuery = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -4241,6 +4257,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
         omittedQueries: [],
+        openCursorQuery: null,
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -4919,6 +4936,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         try: () => {
           session.inputCount += 1;
           process.write(PtyAdapter.ptyInput(data, binary));
+          if (CURSOR_REPORT.test(data)) {
+            cursorAnsweredProcesses.add(process);
+            session.openCursorQuery = null;
+          }
           // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
           if (viewerId === undefined) session.omittedQueries = [];
         },
@@ -5103,6 +5124,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
     performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
 
+  // PowerShell reads no input until its query is answered. A viewer reports its size once it is
+  // live, so unlike in the output it starts with, a query sent then gets an answer.
+  const repeatOpenCursorQuery = Effect.fnUntraced(function* (
+    input: TerminalResizeInput,
+    viewer: TerminalViewer,
+  ) {
+    const session = Option.getOrUndefined(yield* getSession(input.threadId, input.terminalId));
+    const query = session?.openCursorQuery;
+    if (!session || !query) return;
+    if (query.askedOf && [...viewersOf(session)].includes(query.askedOf)) return;
+    query.askedOf = viewer;
+    yield* publishEvent({
+      type: "output",
+      threadId: session.threadId,
+      terminalId: session.terminalId,
+      sequence: advanceEventSequence(session).sequence,
+      data: CURSOR_QUERY,
+    });
+  });
+
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
     viewerId: string | undefined,
@@ -5112,7 +5153,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
     if (viewer) {
       viewer.grid = { cols: input.cols, rows: input.rows };
-      return yield* applySharedGrid(input.threadId, input.terminalId);
+      yield* applySharedGrid(input.threadId, input.terminalId);
+      return yield* repeatOpenCursorQuery(input, viewer);
     }
     // A caller that is not attached cannot override the viewers that are.
     if (sharedViewerGrid(sessionKey)) return;

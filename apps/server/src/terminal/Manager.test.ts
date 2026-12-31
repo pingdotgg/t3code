@@ -3165,6 +3165,55 @@ it.layer(
     }),
   );
 
+  // PowerShell reads no input until its query is answered, so a lost one leaves a dead terminal.
+  it.effect("asks a returning viewer for the cursor PowerShell still waits for, once", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/usr/bin/pwsh",
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const target = { threadId: input.threadId, terminalId: input.terminalId };
+      const query = "\u001b[6n";
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const visit = Effect.fnUntraced(function* (answer: boolean) {
+        const asked: string[] = [];
+        const stop = yield* manager.attachStream(
+          input,
+          (event) =>
+            Effect.sync(() => {
+              if (event.type === "output") asked.push(event.data);
+            }),
+          undefined,
+          "viewer",
+        );
+        yield* manager.resize({ ...target, cols: 100, rows: 30 }, "viewer");
+        yield* manager.resize({ ...target, cols: 101, rows: 30 }, "viewer");
+        if (answer) yield* manager.write({ ...target, data: "\u001b[2;8R", reply: true }, "viewer");
+        stop();
+        return asked;
+      });
+
+      yield* emitAndWait(`PS /a> ${query}`);
+      expect(yield* visit(true)).toEqual([]);
+      yield* emitAndWait(`\r\nPS /a> ${query}`);
+      yield* manager.write({ ...target, data: "ls\r" });
+      expect(yield* visit(false)).toEqual([query]);
+      expect(yield* visit(true)).toEqual([query]);
+      expect(yield* visit(true)).toEqual([]);
+    }),
+  );
+
   it.effect(
     "replays only missed output for incremental attach and observe, falling back on reset or eviction",
     () =>
