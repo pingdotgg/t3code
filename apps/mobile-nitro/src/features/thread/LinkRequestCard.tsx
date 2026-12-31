@@ -226,6 +226,10 @@ const uikit = () => (native ??= new T3UIKit());
 function openLinkRequestSheet(target: SheetTarget) {
   const session = ++sessions;
   appAtomRegistry.set(sheetTargetAtom, { ...target, session });
+  // Links change outside this client and are not pushed, and a settings page left open keeps the
+  // list mounted, so opening the sheet asks again.
+  const links = peerLinkEnvironment.list({ environmentId: target.environmentId, input: {} });
+  if (!appAtomRegistry.get(links).waiting) appAtomRegistry.refresh(links);
   // Connect hosts are listed only once something asked for them, so ask on open.
   const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
   if (discovery.environments.size === 0 && !discovery.refreshing) {
