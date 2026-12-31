@@ -61,6 +61,7 @@ function setup() {
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
+  usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
 }
 
 import "~/index.css";
