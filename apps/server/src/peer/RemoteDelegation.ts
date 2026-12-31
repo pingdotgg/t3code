@@ -499,11 +499,8 @@ const make = Effect.gen(function* () {
 
   const trackRun: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.trackRun")(
     function* (scope, environmentId, request, sent) {
-      // A steer joins a run that is already some task's, or no one's. So does a restart, unless
-      // the agent there cannot restart its turn and runs the message as the next one.
-      const joins =
-        sent.delivery === "steered" || (sent.delivery === "restarted" && sent.status !== "queued");
-      if (scope.thread === undefined || joins) return sent;
+      // A steer joins a run that is already some task's, or no one's.
+      if (scope.thread === undefined || sent.delivery === "steered") return sent;
       const parentThreadId = scope.thread.threadId;
       const { answeredRequestId } = request;
       const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
@@ -532,6 +529,10 @@ const make = Effect.gen(function* () {
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
       const there = parent?.subagents.filter(isThere) ?? [];
+      // A restart joins a task's run too, unless the agent there runs it as its next turn.
+      const joined = there.find((task) => task.remoteChild?.runId === sent.runId);
+      if (sent.delivery === "restarted" && joined !== undefined)
+        return { ...sent, taskId: joined.id };
       if (answeredRequestId !== undefined) {
         // That run is already a task, or already gave one its result.
         const taken = there.flatMap((task) => [task.remoteResultRunId, task.remoteChild?.runId]);
@@ -589,7 +590,7 @@ const make = Effect.gen(function* () {
             runId: sent.runId,
           },
           completionWake: "always",
-          ...(sent.delivery === "started" ? {} : { queued: true }),
+          ...(sent.status === "queued" ? { queued: true } : {}),
         })
         .pipe(Effect.catch(unrecorded));
       const taskEvent = recorded.storedEvents.find(

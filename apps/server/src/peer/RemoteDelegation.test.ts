@@ -649,10 +649,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
             updatedAt: DateTime.makeUnsafe(0),
           },
           run: queued
-            ? runOf("queued", boxQueuedRunId, 2, input.messageId)
+            ? runOf(
+                input.mode === "queue" ? "queued" : "starting",
+                boxQueuedRunId,
+                2,
+                input.messageId,
+              )
             : runOf("running", boxLaterRunId, 2, input.messageId),
           turnItem: null,
-          // As an agent that cannot restart its turn does: the message runs as the next one.
+          // As an agent that cannot restart its turn does: the message runs as the next one, which
+          // may have started by the time the send is read back.
           delivery:
             input.mode === "restart" ? "restarted" : queued ? "queued" : ("started" as const),
         }),
@@ -2193,7 +2199,7 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
 it.effect.each([
   { first: "finished", status: "running" },
   { first: "still runs", mode: "queue", status: "pending" },
-  { first: "is stopped for it", mode: "restart", status: "pending" },
+  { first: "is stopped for it", mode: "restart", status: "running" },
 ] as const)("a parent whose own run ended hears a follow-up to a task that $first", (row) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2240,15 +2246,20 @@ it.effect.each([
         ],
       });
 
-      const sent = yield* a.call("t3_thread_send", {
+      const send = a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
         message: "Now run the slow suite too.",
         ...("mode" in row ? { mode: row.mode } : {}),
       });
+      const sent = yield* send;
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUp = sent.structuredContent as { taskId?: NodeId };
       expect(followUp.taskId, JSON.stringify(followUp)).toBeDefined();
+      // A restart that joins a run which already has its task makes no second one.
+      if (row.first === "is stopped for it") {
+        expect((yield* send).structuredContent).toMatchObject({ taskId: followUp.taskId });
+      }
       const tasks = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents;
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,
