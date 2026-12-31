@@ -1,0 +1,50 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 6ee53e1db4c61e2eeca5617e84cb16ce8b4730a0..f755b4067b2402a553a79fffadee30ef4829936b 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -71,6 +71,9 @@ function scanFor(node, off, targetNode, targetOff, dir) {
+     }
+   }
+ }
++function clampToNode(pos) {
++    return pos.offset <= nodeSize(pos.node) ? pos : { node: pos.node, offset: nodeSize(pos.node) };
++}
+ function nodeSize(node) {
+   return node.nodeType == 3 ? node.nodeValue.length : node.childNodes.length;
+ }
+@@ -971,6 +974,10 @@ var ViewDesc = function () {
+       }
+       var anchorDOM = this.domFromPos(anchor, anchor ? -1 : 1);
+       var headDOM = head == anchor ? anchorDOM : this.domFromPos(head, head ? -1 : 1);
++      // A browser edit that has not been read yet can leave the DOM shorter than the document.
++      // Keep the caret inside it instead of throwing; the pending DOM read corrects the state.
++      anchorDOM = clampToNode(anchorDOM);
++      headDOM = clampToNode(headDOM);
+       var domSel = view.root.getSelection();
+       var selRange = view.domSelectionRange();
+       var brKludge = false;
+diff --git a/dist/index.js b/dist/index.js
+index 012237dd813a21d86d6d527263b49c5af0a0e2f0..fc080f062358d08e110ca2690e6287ef368f6b36 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -65,6 +65,9 @@ function scanFor(node, off, targetNode, targetOff, dir) {
+         }
+     }
+ }
++function clampToNode(pos) {
++    return pos.offset <= nodeSize(pos.node) ? pos : { node: pos.node, offset: nodeSize(pos.node) };
++}
+ function nodeSize(node) {
+     return node.nodeType == 3 ? node.nodeValue.length : node.childNodes.length;
+ }
+@@ -1033,6 +1036,10 @@ class ViewDesc {
+         }
+         let anchorDOM = this.domFromPos(anchor, anchor ? -1 : 1);
+         let headDOM = head == anchor ? anchorDOM : this.domFromPos(head, head ? -1 : 1);
++        // A browser edit that has not been read yet can leave the DOM shorter than the document.
++        // Keep the caret inside it instead of throwing; the pending DOM read corrects the state.
++        anchorDOM = clampToNode(anchorDOM);
++        headDOM = clampToNode(headDOM);
+         let domSel = view.root.getSelection();
+         let selRange = view.domSelectionRange();
+         let brKludge = false;

@@ -33,7 +33,8 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { PdfPreview } from "../../components/PdfPreview";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
+import { removePickerCacheFiles } from "../../lib/composerImages";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
@@ -104,7 +105,7 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
         (await response.text()) || (await getMessages())(msg("The upload was refused.")),
       );
   } finally {
-    await removeDocumentPickerCacheFiles(stagedUris);
+    await removePickerCacheFiles(stagedUris);
   }
 }
 
@@ -598,6 +599,7 @@ function PreviewStreamDocumentView({
                   onPress={() =>
                     command({
                       type: "dialog",
+                      dialogId: control.dialog?.dialogId,
                       accept: false,
                       authChallengeId: control.dialog?.authChallengeId,
                     })
@@ -609,6 +611,7 @@ function PreviewStreamDocumentView({
                   onPress={() =>
                     command({
                       type: "dialog",
+                      dialogId: control.dialog?.dialogId,
                       accept: true,
                       ...(control.dialog?.type === "prompt" ? { promptText } : {}),
                       ...(control.dialog?.type === "auth"
@@ -649,9 +652,7 @@ function PreviewStreamDocumentView({
               accessibilityRole="button"
               accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
               className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
-              onPress={() => {
-                void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
-              }}
+              onPress={() => copyTextWithHaptic(hostSetup.command, { target: "setup command" })}
             >
               <AppText selectable className="flex-1 font-mono text-sm text-secondary-foreground">
                 {hostSetup.command}

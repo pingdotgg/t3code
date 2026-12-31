@@ -81,6 +81,7 @@ import {
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
   RECORDING_POINTER_CHANNEL,
+  REPORT_FOCUS_CHANNEL,
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
@@ -420,6 +421,7 @@ const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["comma
   "preview.zoomIn",
   "preview.zoomOut",
   "preview.resetZoom",
+  "terminal.toggle",
 ]);
 
 const decodePageShortcutKeys = Schema.decodeUnknownOption(
@@ -510,7 +512,7 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   const key = input.key.toLowerCase();
   // Option changes the DOM key for macOS Paste and Match Style (for example, to ◊).
   if (isMac && input.alt && input.shift && input.code === "KeyV") return true;
-  if (key === "v" && input.shift) return input.alt === isMac;
+  if (key === "v" && input.shift) return !input.alt || isMac;
   if (input.alt) return false;
   if (key === "z") return !input.shift || platform !== "win32";
   if (input.shift) return false;
@@ -1592,6 +1594,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     };
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
+      // Without a focused frame Chromium sends the guest's keys to the host window. An agent's press
+      // must not repair that: it would take the keyboard from whoever is typing in the app.
+      if (
+        isPreviewInputSignal(rawSignal) &&
+        rawSignal.kind === "pointer" &&
+        rawSignal.button <= 2 &&
+        !wc.isDestroyed() &&
+        wc.focusedFrame === null &&
+        browserHost.pressedLocally(wc)
+      ) {
+        wc.send(REPORT_FOCUS_CHANNEL);
+      }
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
@@ -1681,6 +1695,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           shiftKey: input.shift,
           altKey: input.alt,
         });
+      if (
+        hostPlatform !== "darwin" &&
+        input.type === "keyDown" &&
+        input.key === "F11" &&
+        !input.control &&
+        !input.meta &&
+        !input.shift &&
+        !input.alt &&
+        currentMainWindow &&
+        host === currentMainWindow.webContents &&
+        holdsKeyboardFocus(wc) &&
+        (input.isAutoRepeat || !forwarded || currentMainWindow.isFullScreen())
+      ) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) currentMainWindow.setFullScreen(!currentMainWindow.isFullScreen());
+        return;
+      }
       if (forwarded && host) {
         // The page keeps these keys. Only the main-frame preload can report one it
         // left unhandled, so a focused iframe (e.g. Google Docs' input) keeps its own find or zoom.
@@ -2385,7 +2416,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
     if (webContentsId == null) return;
     const wc = webContents.fromId(webContentsId);
-    if (!wc || wc.isDestroyed() || !wc.isDevToolsOpened()) return;
+    if (!wc || wc.isDestroyed()) return;
+    // No isDevToolsOpened() check: it is false while DevTools is opening, and this cancels that.
     yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
   });
 
@@ -2545,7 +2577,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.strokes.map((target) => target.bounds),
           ];
           runFork(
-            capturePageWithRetry(
+            captureStillImage(
               { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
               tabId,
               wc,

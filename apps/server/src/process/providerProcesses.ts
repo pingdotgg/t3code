@@ -104,11 +104,14 @@ const make = Effect.gen(function* () {
     const recordPath = NodePath.join(directory, file);
     const record = readRecord(recordPath);
     if (record === undefined) continue;
-    if (record.hostname !== hostname || record.stateDir !== stateDir) continue;
+    if (record.stateDir !== stateDir) continue;
     if (matches(record.owner)) {
       if (record.owner.pid !== process.pid) hasOtherLiveOwner = true;
       continue;
     }
+    // A hostname can change under a live server, so it only limits cleanup: an owner on
+    // another machine or in another container looks dead from here.
+    if (record.hostname !== hostname) continue;
     let survived = false;
     for (const survivor of record.processes) {
       if (survivor.pid === process.pid || !matches(survivor)) continue;

@@ -7,6 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -42,11 +43,17 @@ import {
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { formatQueryError } from "../../state/forge.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  shownConnectionPhaseAtom,
+} from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -64,6 +71,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
+const NO_CONNECTION_PHASE = Atom.make(undefined);
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
@@ -174,12 +182,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     project,
     projectLabel,
   } = context;
-  const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
-    context;
+  const {
+    branchesResult,
+    branchList,
+    knownIsGitRepo,
+    isGitRepo,
+    currentBranch,
+    workspaceMode,
+    baseBranch,
+  } = context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const clone = useAtomValue(projectCloneAtom(environmentId, project?.id ?? null));
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
+  const shownPhase = useAtomValue(
+    environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
+  );
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
@@ -254,6 +272,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const prepareWorktree = () => {
+    if (workspaceMode !== "worktree" || draft.pullRequestReference) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      context.config,
+      project,
+      baseBranch,
+      context.startFromOrigin,
+    );
+  };
 
   const addProject = () => {
     dismissKeyboard();
@@ -324,8 +353,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
-    if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
-      return m(msg("Still reading the project's branches."));
+    // Without the branches the workspace mode would be a guess.
+    if (ready && branchList === null && project !== null && !isScratchDraft)
+      return branchesResult._tag === "Failure"
+        ? formatQueryError(branchesResult.cause, m)
+        : m(msg("Still reading the project's branches."));
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
@@ -335,7 +367,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         attachments,
         mentions,
         currentBranch,
-        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
+        isGitRepo: knownIsGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
       });
       if (result.failure !== null) {
@@ -347,7 +379,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         return result.failure;
       }
       if (result.queued || environmentId === null) {
-        navigation.goBack();
+        if (navigation.isFocused()) navigation.goBack();
+        else setSubmitting(false);
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         dismissKeyboard();
@@ -370,11 +403,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const groupLabel =
+    draft.group !== undefined && context.config?.settings.threadGroupsEnabled === true
+      ? m(msg`In group ${{ name: draft.group.name }}`)
+      : null;
+  const groupNote =
+    groupLabel === null ? null : (
+      <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        {groupLabel}
+      </Text>
+    );
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
-    target?.connected === false ? (
+    target !== null && shownPhase !== "connected" ? (
       <View
         layout={{ width: 6, height: 6 }}
         style={{ background: theme.danger, cornerRadius: 3 }}
@@ -408,8 +452,6 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           : context.startFromOrigin
             ? m(msg`From ${{ branchName: shownBranch }} (remote)`)
             : m(msg`From ${{ branchName: shownBranch }}`);
-  // Unread refs count as a repository, like apps/mobile, so the controls do not flash disabled.
-  const gitRepo = branchList === null ? !isScratchDraft : isGitRepo;
 
   const environmentControl = (
     <Pressable
@@ -474,7 +516,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           chevron
         />
       ) : null}
-      {worktree && !gitRepo ? (
+      {worktree && !isGitRepo ? (
         <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
           <Text
             fontSize={14}
@@ -490,7 +532,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <InlineControl
           icon="arrow.triangle.branch"
           label={branchLabel}
-          {...(gitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
+          {...(isGitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
           chevron
         />
       )}
@@ -498,11 +540,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   );
   const accessory =
     project === null ? null : (
-      // The composer stacks this 6pt above the bar; apps/mobile leaves 4.
-      <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
-        {editing ? contextControls : null}
-        {isScratchDraft ? null : workspaceControls}
-      </View>
+      <>
+        {cloning ? <ProjectCloneBanner clone={clone} project={project} /> : null}
+        {/* The composer stacks this 6pt above the bar; apps/mobile leaves 4. */}
+        <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
+          {editing ? contextControls : null}
+          {isScratchDraft ? null : workspaceControls}
+        </View>
+      </>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
   return (
@@ -601,6 +646,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {groupNote}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -616,23 +662,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
+              {groupNote}
             </View>
             {environmentControl}
           </View>
         )}
         <View layout={{ flexGrow: 2 }} />
       </View>
-      {cloning && project !== null ? (
-        <View
-          layout={{
-            paddingLeft: insets.left + 12,
-            paddingRight: insets.right + 12,
-            paddingBottom: 8,
-          }}
-        >
-          <ProjectCloneBanner clone={clone} project={project} />
-        </View>
-      ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
@@ -640,6 +676,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
+          onEdit={prepareWorktree}
           onSend={send}
         />
       )}

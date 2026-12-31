@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Notification,
@@ -137,6 +138,45 @@ describe("ProviderContinuationService", () => {
       assert.equal(message.text, "Delegated task completed.");
       assert.deepEqual(message.notification, notification);
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
+  );
+
+  it.effect("shortens an over-limit buffered wake and still refuses an over-limit prompt", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const detail = "report ".repeat(20_000);
+      const promptRefused = yield* Deferred.make<void>();
+      const wakeRefused = yield* Deferred.make<void>();
+      const runCreated = yield* awaitEvent(
+        (event) => event.type === "run.created" && event.threadId === threadId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail,
+        delivery: "message_text",
+        clearIfCurrent: () => Deferred.succeed(promptRefused, undefined),
+      });
+      yield* Deferred.await(promptRefused);
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail,
+        clearIfCurrent: () => Deferred.succeed(wakeRefused, undefined),
+      });
+      yield* Effect.raceFirst(Fiber.join(runCreated), Deferred.await(wakeRefused));
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.lengthOf(projection.messages, 1);
+      const message = projection.messages[0]!;
+      assert.equal(message.creationSource, "provider");
+      assert.equal(projection.runs[0]?.userMessageId, message.id);
+      assert.isAtMost(message.text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+      assert.isTrue(message.text.startsWith("report report "));
+      assert.include(message.text, "Shortened from 140,000 characters");
+    }).pipe(Effect.provide(harnessLayer("continuation-over-limit")), Effect.scoped),
   );
 
   it.effect(
