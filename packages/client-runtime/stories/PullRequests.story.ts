@@ -1255,6 +1255,13 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       const resolve = { ...ACTION_REFERENCE, threadId: thread.id, resolved: true };
       const request = { ...ACTION_REFERENCE, reviewers: [candidate], requested: true };
       const typed = { id: "Maria", kind: "user" as const };
+      const newcomer = { login: "sam@example.com", name: null, avatarUrl: null };
+      const known = { ...newcomer, name: "Sam" };
+      const requestTyped = {
+        ...ACTION_REFERENCE,
+        reviewers: [{ id: newcomer.login, kind: "user" as const }],
+        requested: true,
+      };
       const removeTyped = { ...ACTION_REFERENCE, reviewers: [typed], requested: false };
       const readers = ["detail", "activity"];
 
@@ -1318,13 +1325,32 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.publishRefresh(ORIGIN_HOST, 2, 2, readers),
         ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
         PullRequests.expectAtom(readers, { reviewers: [maria] }),
-        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations" }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          detail: makeDetail(),
+          reviewers: [],
+        }),
         PullRequests.mutate(ORIGIN_HOST, "requestReviewers", removeTyped, { fork: "removing" }),
         PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
         PullRequests.expectAtom(readers, { reviewers: [] }),
         PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
         PullRequests.joinFork("removing"),
         PullRequests.expectAtom(readers, { reviewers: [] }),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          detail: makeDetail({ reviewers: [known] }),
+          reviewers: [known],
+        }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", requestTyped, { fork: "adding" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom(readers, { reviewers: [newcomer] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("adding"),
+        PullRequests.expectAtom(readers, { reviewers: [newcomer] }),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [known] }),
       );
     });
 

@@ -568,7 +568,7 @@ type ReviewerRequestInput = Omit<PullRequestReviewerRequestInput, "reviewers"> &
   >;
 };
 
-/** A typed reviewer has only an id, which on such hosts can be a login that is already shown. */
+/** A typed reviewer has only an id: the login of somebody shown, or a stand-in until the host answers. */
 function reviewerEdit(
   input: ReviewerRequestInput,
   shown: ReadonlyArray<PullRequestActor>,
@@ -576,7 +576,9 @@ function reviewerEdit(
   const people = input.reviewers.flatMap(
     (reviewer): ReadonlyArray<PullRequestReviewerCandidate> => {
       if ("login" in reviewer) return [reviewer];
-      const actor = shown.find(({ login }) => login.toLowerCase() === reviewer.id.toLowerCase());
+      const actor =
+        shown.find(({ login }) => login.toLowerCase() === reviewer.id.toLowerCase()) ??
+        (input.requested ? { login: reviewer.id, name: null, avatarUrl: null } : undefined);
       return actor === undefined ? [] : [{ ...actor, ...reviewer, isRequested: input.requested }];
     },
   );
@@ -2381,13 +2383,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         onSuccess: (target, registry, _result, revision) =>
           Effect.sync(() => {
             const edit = reviewerEdit(target.input, hostReviewers(registry, target));
-            if (edit === null) {
+            // Only the host knows who a typed id is, so its answer has to replace what is shown.
+            const typed = target.input.reviewers.some((reviewer) => !("login" in reviewer));
+            if (typed) {
               for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
               registry.refresh(activity(target));
-              return;
             }
-            const committed = registry.get(refRefreshTrigger(target)) !== revision;
-            settleEdit(registry, target.environmentId, edit, false, committed);
+            const committed = !typed && registry.get(refRefreshTrigger(target)) !== revision;
+            settleEdit(registry, target.environmentId, edit, typed, committed);
           }),
       }),
       (registry, target) => reviewerEdit(target.input, hostReviewers(registry, target)),
