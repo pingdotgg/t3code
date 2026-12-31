@@ -85,7 +85,10 @@ import {
   removePersistedComposerAttachmentFile,
 } from "../../lib/composerImages";
 import { useNewSession } from "../../state/assets";
-import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import {
+  appendComposerDraftAttachments,
+  readLookalikeFiles,
+} from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import { zipDownloadTimeLeft } from "./zipFile";
@@ -764,16 +767,22 @@ async function addZipEntry(
   });
   try {
     signal.throwIfAborted();
-    const attachment = await createComposerFileAttachment({
+    const created = await createComposerFileAttachment({
       uri: file.uri,
       name: entry.name,
       mimeType: entry.mimeType,
       sizeBytes: entry.sizeBytes,
       maxBytes: input.maxBytes,
     });
-    if (signal.aborted) {
-      await removePersistedComposerAttachmentFile(attachment.fileUri);
+    const read = await readLookalikeFiles(
+      () => (signal.aborted ? null : input.draftKey),
+      [created],
+    );
+    const attachment = read?.[0];
+    if (!attachment) {
+      await removePersistedComposerAttachmentFile(created.fileUri);
       signal.throwIfAborted();
+      return;
     }
     // Rejected attachments are cleaned up by the draft store.
     if (

@@ -19,6 +19,7 @@ import {
   countPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
 import { restoreComposerDraft } from "./components/chat/chatViewSend";
+import { pendingDraftWork } from "./components/chat/pendingDraftWork";
 import { toastManager } from "./components/ui/toast";
 import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
@@ -409,3 +410,40 @@ it("persists question voice drafts while pending and stops writing once resolved
   draft.commitStoredText("ignored after resolved announcement");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
 });
+
+it.each([
+  ["keeps an edited copy", "xyz", 2],
+  ["drops an unchanged repeat", "abc", 1],
+] as const)(
+  "%s of a thread draft's file when an option sets a question's files aside",
+  async (_name, text, expected) => {
+    const store = useComposerDraftStore.getState();
+    const thread = { environmentId, threadId };
+    const question = questionAttachmentDraftId(environmentId, threadId, requestId, "notes");
+    const notes = (id: string, content: string) => ({
+      type: "file" as const,
+      id,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      file: new File([content], "notes.txt", { type: "text/plain" }),
+    });
+    store.addFiles(thread, [notes("held", "abc")]);
+    const again = notes("again", text);
+    store.addFiles(question, [again], { appendReference: false });
+
+    // The file left the question at once and joins the thread draft when its bytes are read.
+    expect(setQuestionAttachmentsAside(question, thread, thread)).toEqual(["again"]);
+    expect(store.getComposerDraft(question)?.files ?? []).toEqual([]);
+    expect(pendingDraftWork.has(scopedThreadKey(thread))).toBe(true);
+    expect(release).not.toHaveBeenCalledWith([again]);
+
+    await vi.waitFor(() => expect(pendingDraftWork.has(scopedThreadKey(thread))).toBe(false));
+    expect(store.getComposerDraft(thread)?.files).toHaveLength(expected);
+    await vi.waitFor(() =>
+      expect(release.mock.calls.some(([released]) => released.includes(again))).toBe(
+        expected === 1,
+      ),
+    );
+  },
+);

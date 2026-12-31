@@ -15,6 +15,8 @@ import {
   appendComposerDraftAttachments,
   clearComposerDraft,
   getComposerDraftSnapshot,
+  hasUnreadLookalikeFiles,
+  readLookalikeFiles,
   releaseUnusedComposerAttachmentFiles,
 } from "./use-composer-drafts";
 
@@ -45,15 +47,16 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
     ) => {
+      const attachments = await readLookalikeFiles(currentDestination, result.attachments);
       const target = currentDestination();
-      if (target === null || (target === key && !scope.isActive())) {
+      if (attachments === null || target === null || (target === key && !scope.isActive())) {
         await releaseUnusedComposerAttachmentFiles(result.attachments);
         return { error: null, rejected: 0 };
       }
       const rejected =
         target === key
-          ? scope.append(result.attachments, addition)
-          : appendUnsentQuestionAttachments(target, result.attachments, { addition });
+          ? scope.append(attachments, addition)
+          : appendUnsentQuestionAttachments(target, attachments, { addition });
       return { error: result.error, rejected };
     },
     finish: () => {
@@ -93,13 +96,24 @@ export function appendUnsentQuestionAttachments(
  * Moves a question draft's attachments to the thread draft. When the thread draft has no room
  * for all of them it moves none and returns false: what it rejects would be deleted.
  */
-export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
+export function moveQuestionAttachmentsToThread(
+  key: string,
+  threadKey: string,
+): "moved" | "full" | "reading" {
   const { attachments } = getComposerDraftSnapshot(key);
-  if (attachments.length === 0) return true;
+  if (attachments.length === 0) return "moved";
+  // A file that looks like one in the thread draft is read first, as a preparation of the question.
+  if (hasUnreadLookalikeFiles(threadKey, attachments)) {
+    changeQuestionAttachmentPreparation(key, 1);
+    void readLookalikeFiles(() => threadKey, attachments).finally(() =>
+      changeQuestionAttachmentPreparation(key, -1),
+    );
+    return "reading";
+  }
   if (appendUnsentQuestionAttachments(threadKey, attachments, { allOrNothing: true }) > 0)
-    return false;
+    return "full";
   clearComposerDraft(key);
-  return true;
+  return "moved";
 }
 
 interface QuestionAttachmentScope {

@@ -63,6 +63,8 @@ export interface DraftComposerFileAttachment {
   readonly mimeType: string;
   readonly sizeBytes: number;
   readonly fileUri: string;
+  /** Read only once another file with its name, type and size meets it in a draft. */
+  readonly contentDigest?: string;
   readonly source?: PastedTextAttachmentSource;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;

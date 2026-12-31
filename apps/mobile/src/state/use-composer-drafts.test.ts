@@ -49,9 +49,11 @@ const composerDraftFileMocks = vi.hoisted(() => {
   let onWrite: (() => void) | null = null;
   const writes: string[] = [];
   const readImage = vi.fn(async () => "YWJj");
+  const digest = vi.fn(async (uri: string) => `digest of ${uri}`);
 
   return {
     readImage,
+    digest,
     blockRead() {
       readBarrier = new Promise<void>((resolve) => {
         releaseRead = resolve;
@@ -97,6 +99,12 @@ const composerDraftFileMocks = vi.hoisted(() => {
       size = 3;
       parentDirectory = null;
       uri = "file:///documents/attachment.png";
+
+      constructor(private readonly source?: unknown) {}
+
+      async digest() {
+        return digest(String(this.source));
+      }
 
       create() {}
 
@@ -190,6 +198,7 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { questionAttachmentPreparationAtom } from "./question-attachments";
 import {
   appendUnsentQuestionAttachments,
   moveQuestionAttachmentsToThread,
@@ -218,6 +227,7 @@ import {
   flushComposerDrafts,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
+  readLookalikeFiles,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
@@ -257,6 +267,8 @@ afterEach(() => {
   composerDraftFileMocks.resetWrites();
   composerDraftFileMocks.readImage.mockReset();
   composerDraftFileMocks.readImage.mockResolvedValue("YWJj");
+  composerDraftFileMocks.digest.mockReset();
+  composerDraftFileMocks.digest.mockImplementation(async (uri) => `digest of ${uri}`);
   appAtomRegistry.set(composerDraftsAtom, {});
   appAtomRegistry.set(composerCloudDraftsAtom, { accountId: null, signedOut: {} });
   appAtomRegistry.set(stickyComposerModelSelectionAtom, null);
@@ -795,7 +807,7 @@ describe("mobile composer drafts", () => {
     const questionKey = "environment-1:question-draft";
     appendComposerDraftAttachments(questionKey, images);
 
-    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(false);
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("full");
     expect(getComposerDraftSnapshot(threadKey)).toEqual(thread);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual(images);
     await releaseUnusedComposerAttachmentFiles(images);
@@ -810,7 +822,7 @@ describe("mobile composer drafts", () => {
       [questionKey]: { text: "", attachments: images },
     });
     setComposerDraftText(threadKey, "");
-    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("moved");
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
   });
@@ -1034,6 +1046,90 @@ describe("mobile composer drafts", () => {
       appAtomRegistry.get(composerDraftsAtom)[storedKey]?.attachments.map(({ id }) => id),
     ).toEqual(["red", "green", "legacy"]);
     await repeatCleanup.promise;
+  });
+
+  it("keeps an edited file attached again and drops an unchanged repeat", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+    const makeNotes = (id: string, name = "notes.txt") => ({
+      id,
+      type: "file" as const,
+      name,
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${id}-${name}`,
+    });
+    // The edit keeps the name, type and size; only the content differs.
+    composerDraftFileMocks.digest.mockImplementation(async (uri) =>
+      uri.includes("edited") ? "xyz" : "abc",
+    );
+    const draftKey = "new-task:environment-1:project-edited-file";
+    const attach = async (attachment: ReturnType<typeof makeNotes>) => {
+      const read = await readLookalikeFiles(() => draftKey, [attachment]);
+      appendComposerDraftAttachments(draftKey, read ?? []);
+    };
+    const heldIds = () => getComposerDraftSnapshot(draftKey).attachments.map(({ id }) => id);
+
+    await attach(makeNotes("held"));
+    await attach(makeNotes("other", "todo.txt"));
+    // Nothing looks alike yet, so no file is read.
+    expect(composerDraftFileMocks.digest).not.toHaveBeenCalled();
+
+    await attach(makeNotes("edited"));
+    expect(heldIds()).toEqual(["held", "other", "edited"]);
+
+    await attach(makeNotes("again"));
+    expect(heldIds()).toEqual(["held", "other", "edited"]);
+    // Each file is read once: the held ones keep what was read.
+    expect(composerDraftFileMocks.digest.mock.calls.map(([uri]) => uri)).toEqual([
+      makeNotes("edited").fileUri,
+      makeNotes("held").fileUri,
+      makeNotes("again").fileUri,
+    ]);
+
+    // A file that cannot be read cannot be told apart, so it stays a repeat.
+    composerDraftFileMocks.digest.mockRejectedValue(new Error("gone"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    await attach(makeNotes("unreadable"));
+    expect(heldIds()).toEqual(["held", "other", "edited"]);
+  });
+
+  it("reads a question's file that looks like one in the thread draft before it moves", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+    const makeNotes = (id: string) => ({
+      id,
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      fileUri: `file:///documents/t3-composer-attachments/${id}-notes.txt`,
+    });
+    const read = Promise.withResolvers<void>();
+    composerDraftFileMocks.digest.mockImplementation(async (uri) => {
+      await read.promise;
+      return uri.includes("edited") ? "xyz" : "abc";
+    });
+    const threadKey = "environment-1:lookalike-thread";
+    const questionKey = "environment-1:lookalike-question";
+    appendComposerDraftAttachments(threadKey, [makeNotes("held")]);
+    appendComposerDraftAttachments(questionKey, [makeNotes("edited")]);
+    const preparing = () => appAtomRegistry.get(questionAttachmentPreparationAtom)[questionKey];
+
+    // The option is not taken while the files are read, as with any attachment still preparing.
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("reading");
+    expect(preparing()).toBe(1);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toHaveLength(1);
+    read.resolve();
+    await vi.waitFor(() => expect(preparing()).toBe(0));
+
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("moved");
+    expect(getComposerDraftSnapshot(threadKey).attachments.map(({ id }) => id)).toEqual([
+      "held",
+      "edited",
+    ]);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
   });
 
   it("keeps shared attachment files until every draft releases them", async () => {

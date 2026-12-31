@@ -18,7 +18,11 @@ import {
   composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { questionAttachmentDraftId } from "../../questionAttachments";
+import {
+  questionAttachmentDraftId,
+  setQuestionAttachmentsAside,
+  useQuestionAttachmentPreparation,
+} from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
@@ -339,6 +343,89 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
   const files = store.getComposerDraft(target)?.files ?? [];
   expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["abc", "xyz", "def"]);
 });
+
+it.each([
+  ["an edited copy", "xyz", ["abc", "xyz"]],
+  ["an unchanged repeat", "abc", ["abc"]],
+] as const)(
+  "moves %s to the thread draft when an option is picked while a question reads it",
+  async (_name, text, expected) => {
+    const store = useComposerDraftStore.getState();
+    const environmentId = EnvironmentId.make(`intake-question-read-${text}`);
+    const threadId = ThreadId.make("thread");
+    const target = scopeThreadRef(environmentId, threadId);
+    const question = questionAttachmentDraftId(
+      environmentId,
+      threadId,
+      RuntimeRequestId.make("question"),
+      "notes",
+    );
+    using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+    let intake!: Intake;
+    await using _screen = await render(
+      <Harness
+        input={{
+          isPasteAsTextShortcutTaken: () => false,
+          activeThreadId: threadId,
+          activePendingProgress: null,
+          activePendingIsResponding: false,
+          pendingUserInputs: [],
+          supportsQuestionAttachments: true,
+          isLiteralPendingAnswer: true,
+          projectSelectionRequired: false,
+          questionAttachmentTarget: question,
+          attachmentTargetKey: question,
+          attachmentDraftTarget: question,
+          fileStagingLimit: 1024 * 1024,
+          indirectUploadRoute: null,
+          promptRef: { current: "" },
+          composerImagesRef: { current: [] },
+          composerFilesRef: { current: [] },
+          composerEditorRef: { current: null },
+          isRevertingCheckpointRef: { current: false },
+          setThreadError: () => {},
+          countReservedAttachments: () => 0,
+          addComposerImage: (image) => [image.id],
+          addComposerImagesToDraft: () => [],
+          addComposerFilesToDraft: (files, options) =>
+            store.addFiles(question, files, { ...options, appendReference: false }),
+          removeComposerImageFromDraft: () => {},
+          insertAttachmentReferences: () => false,
+        }}
+        ready={(value) => {
+          intake = value;
+        }}
+      />,
+    );
+    const notes = (content: string) => new File([content], "notes.txt", { type: "text/plain" });
+    await act(() => intake.addComposerAttachments([notes("abc")]));
+
+    const read = deferred<void>();
+    const again = notes(text);
+    const slice = again.slice.bind(again);
+    again.slice = (...range) => {
+      const chunk = slice(...range);
+      chunk.arrayBuffer = () => read.promise.then(() => new Response(chunk).arrayBuffer());
+      return chunk;
+    };
+    const adding = intake.addComposerAttachments([again]);
+    await vi.waitFor(() =>
+      expect(useQuestionAttachmentPreparation.getState().counts[question]).toBe(1),
+    );
+
+    // The option takes the question's attachments to the thread draft during the read.
+    expect(setQuestionAttachmentsAside(question, target, target)).toHaveLength(1);
+    await act(async () => {
+      read.resolve();
+      await adding;
+    });
+
+    const files = store.getComposerDraft(target)?.files ?? [];
+    expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(expected);
+    expect(store.getComposerDraft(question)?.files ?? []).toEqual([]);
+    expect(useQuestionAttachmentPreparation.getState().counts[question] ?? 0).toBe(0);
+  },
+);
 
 it("keeps an edited copy of a file restored after reload without its bytes", async () => {
   const target = DraftId.make("intake-restored-file");

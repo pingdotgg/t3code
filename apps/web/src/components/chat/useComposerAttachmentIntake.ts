@@ -28,7 +28,10 @@ import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { type PendingUserInput } from "../../session-logic";
-import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
+import {
+  changeQuestionAttachmentPreparation,
+  holdQuestionAttachmentPreparation,
+} from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
@@ -64,6 +67,7 @@ import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
 import { serializeComposerImages } from "./composerImagePersistence";
 import { pendingDraftWork } from "./pendingDraftWork";
+import { addFileUnlessRepeated } from "./restoreDraftAttachments";
 import {
   addPreparingComposerImages,
   getPreparingComposerImages,
@@ -437,7 +441,7 @@ export function useComposerAttachmentIntake(input: {
     }
     // The draft drops a file whose name, type and size match one it holds. Only those files are
     // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
-    // answer keeps the drop: an option picked during the read sets its attachments aside.
+    // holds its answer for the read like any attachment still preparing.
     const heldFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
     const heldFileIds = new Set(heldFiles.map((f) => f.id));
     const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
@@ -446,8 +450,11 @@ export function useComposerAttachmentIntake(input: {
     );
     // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
     const keepDistinctFiles = async (fallbacks: Promise<void>) => {
-      if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
-      await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+      if (repeatedFiles.length === 0) return fallbacks;
+      const hold = questionAttachmentTarget
+        ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
+        : null;
+      const staged = pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
         await fallbacks;
         let storedAll = true;
         for (const file of repeatedFiles) {
@@ -470,6 +477,12 @@ export function useComposerAttachmentIntake(input: {
             held = nextHeld();
           }
           if (drop) continue;
+          if (hold && !hold.owns()) {
+            // An option or a closed question moved the attachments during the read: follow them.
+            const movedTo = hold.movedTo();
+            if (movedTo) await addFileUnlessRepeated(movedTo, file);
+            continue;
+          }
           // Another paste may have taken the last slot during the read.
           if (addLateFiles([file], { allowDuplicates: true, insertChips: true }).length === 0) {
             setThreadError(threadId, attachmentLimitError);
@@ -478,6 +491,7 @@ export function useComposerAttachmentIntake(input: {
         }
         return storedAll;
       });
+      await staged.finally(() => hold?.release());
     };
 
     const applyLocalPathFallbacks = async () => {

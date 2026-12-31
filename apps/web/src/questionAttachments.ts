@@ -17,6 +17,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
 import {
+  type ComposerFileAttachment,
   type ComposerThreadTarget,
   composerTargetKey,
   DraftId,
@@ -231,6 +232,13 @@ export function countQuestionAttachments(keys: ReadonlyArray<DraftId>): number {
 // Setting a question's attachments aside or clearing it ends its slot, even when a later
 // attachment reopens the same key; work held on the old slot must not land in the new one.
 const preparationSlots = new Map<string, object>();
+// Where a slot's attachments went when an option or a closed question took them off the question.
+const movedSlots = new WeakMap<object, ComposerThreadTarget>();
+
+function markQuestionAttachmentsMoved(key: string, to: ComposerThreadTarget): void {
+  const slot = preparationSlots.get(key);
+  if (slot) movedSlots.set(slot, to);
+}
 
 /** Reserves a question attachment slot for work that lands later, until it is released. */
 export function holdQuestionAttachmentPreparation(key: DraftId) {
@@ -245,6 +253,8 @@ export function holdQuestionAttachmentPreparation(key: DraftId) {
   const owns = () => preparationSlots.get(key) === held;
   return {
     owns,
+    /** The draft work held on a slot that ended should finish in; null when it was discarded. */
+    movedTo: () => movedSlots.get(held) ?? null,
     release: () => {
       if (!holding) return;
       holding = false;
@@ -292,10 +302,22 @@ export function clearQuestionAttachmentDraft(
   endQuestionAttachmentPreparation(key);
 }
 
+/** Releases each file whose bytes, once read, matched a file its destination already held. */
+function releaseRepeatedFiles(
+  files: ReadonlyArray<ComposerFileAttachment>,
+  comparing: ReadonlyMap<string, Promise<boolean>>,
+): void {
+  for (const file of files) {
+    void comparing.get(file.id)?.then((added) => {
+      if (!added) releaseDraftAttachments([file]);
+    });
+  }
+}
+
 /**
  * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
- * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released, and a toast names the ones without room. Thread chips stay behind: an answer
+ * ids that arrived, or will once their bytes are read. One the destination has no room for, or
+ * already holds a copy of, is released, and a toast names the ones without room. Thread chips stay behind: an answer
  * restored with undo still references them.
  */
 export function moveDraftAttachments(
@@ -310,11 +332,13 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  restoreDraftAttachments(to, images, files);
+  const comparing = restoreDraftAttachments(to, images, files);
+  releaseRepeatedFiles(files, comparing);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
-  const arrived = new Set(
-    [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
-  );
+  const arrived = new Set([
+    ...[...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
+    ...comparing.keys(),
+  ]);
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(to, images, draft.persistedAttachments);
   releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
@@ -357,6 +381,7 @@ export function setQuestionAttachmentsAside(
   const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
   if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
   // Downloads in flight hold this slot too; ending it keeps them off the question.
+  markQuestionAttachmentsMoved(key, target);
   endQuestionAttachmentPreparation(key);
   return [...moveDraftAttachments(key, target), ...preparingIds];
 }
@@ -431,6 +456,7 @@ function returnUnsentAnswersToThreadDraft(
   for (const key of keyOwners.filter(wasUnanswered)) movePendingKeys(key, scopedThreadKey(target));
   for (const key of preparingKeys.filter(wasUnanswered)) {
     movePreparingComposerImagesToThread(key, target);
+    markQuestionAttachmentsMoved(key, target);
   }
   const questionDrafts = Object.entries(store.draftsByThreadKey).filter(([key]) =>
     wasUnanswered(key),
@@ -438,9 +464,13 @@ function returnUnsentAnswersToThreadDraft(
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
   if (images.length === 0 && files.length === 0) return;
-  restoreDraftAttachments(target, images, files);
+  const comparing = restoreDraftAttachments(target, images, files);
+  releaseRepeatedFiles(files, comparing);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);
-  const movedIds = new Set([...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id));
+  const movedIds = new Set([
+    ...[...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id),
+    ...comparing.keys(),
+  ]);
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(
     target,

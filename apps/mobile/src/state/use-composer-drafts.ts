@@ -1688,11 +1688,90 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
-  if (a.type !== "image" || b.type !== "image") return true;
+  if (a.type !== "image" || b.type !== "image") {
+    // An edited file keeps its name, type and size, so content decides once both are read.
+    if (a.type !== b.type || !a.contentDigest || !b.contentDigest) return true;
+    return a.contentDigest === b.contentDigest;
+  }
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
     return a.contentDigest === b.contentDigest;
   }
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
+}
+
+// A file that cannot be read cannot be sent either, so it keeps counting as a repeat.
+const unreadableAttachmentIds = new Set<string>();
+
+function unreadLookalikeFiles(
+  held: ReadonlyArray<DraftComposerAttachment>,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
+): ReadonlyArray<DraftComposerAttachment> {
+  const unread = new Set<DraftComposerAttachment>();
+  const known = [...held, ...incoming];
+  for (const file of incoming) {
+    if (file.type !== "file") continue;
+    for (const other of known) {
+      if (other === file || other.type !== "file" || !isSameAttachment(other, file)) continue;
+      for (const each of [file, other]) {
+        if (!each.contentDigest && !unreadableAttachmentIds.has(each.id)) unread.add(each);
+      }
+    }
+  }
+  return [...unread];
+}
+
+/** True when the draft cannot yet tell whether one of `incoming` repeats a file or replaces it. */
+export function hasUnreadLookalikeFiles(
+  draftKey: string,
+  incoming: ReadonlyArray<DraftComposerAttachment>,
+): boolean {
+  return unreadLookalikeFiles(getComposerDraftSnapshot(draftKey).attachments, incoming).length > 0;
+}
+
+/**
+ * Reads the content of each file in `incoming` that matches another in name, type and size, and
+ * of that other, so the draft drops an unchanged repeat and keeps an edited copy. Nothing is read
+ * when no file matches. Append what it returns before the next await; null when the draft is gone.
+ */
+export async function readLookalikeFiles<T extends DraftComposerAttachment>(
+  draftKey: () => string | null,
+  incoming: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T> | null> {
+  let attachments = incoming;
+  for (;;) {
+    const key = draftKey();
+    if (key === null) return null;
+    // Read again after each await: another pick may have added a match meanwhile.
+    const unread = unreadLookalikeFiles(getComposerDraftSnapshot(key).attachments, attachments);
+    if (unread.length === 0) return attachments;
+    const { File } = await import("expo-file-system");
+    const digests = new Map<string, string>();
+    for (const { id, fileUri } of unread) {
+      try {
+        if (fileUri === undefined) throw new Error("The attachment has no file.");
+        digests.set(id, await new File(fileUri).digest("SHA-256"));
+      } catch (error) {
+        console.warn("[composer-attachments] could not read a file to compare it", error);
+        unreadableAttachmentIds.add(id);
+      }
+    }
+    const withDigest = <A extends DraftComposerAttachment>(attachment: A): A => {
+      const contentDigest = digests.get(attachment.id);
+      return contentDigest === undefined ? attachment : { ...attachment, contentDigest };
+    };
+    attachments = attachments.map(withDigest);
+    updateComposerDrafts((current) => {
+      const read = Object.entries(current).filter(([, draft]) =>
+        draft.attachments.some(({ id }) => digests.has(id)),
+      );
+      if (read.length === 0) return current;
+      const next = { ...current };
+      for (const [heldKey, draft] of read) {
+        next[heldKey] = { ...draft, attachments: draft.attachments.map(withDigest) };
+      }
+      return next;
+    });
+  }
 }
 
 /**

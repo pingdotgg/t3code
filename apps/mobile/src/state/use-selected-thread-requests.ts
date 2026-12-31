@@ -17,9 +17,14 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   getComposerDraftSnapshot,
+  hasUnreadLookalikeFiles,
   questionAttachmentDraftsAtom,
+  readLookalikeFiles,
   setComposerDraftText,
 } from "./use-composer-drafts";
+import { startComposerDraftOperation } from "./composerDraftOperations";
+import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
+import { isFileBackedComposerAttachment } from "../lib/composerImages";
 import {
   composerAttachmentUploadsAtom,
   composerAttachmentUploadBlockReason,
@@ -179,7 +184,29 @@ function returnUnsentAnswersToThreadDraft(
     otherRequestKeys.has(key) ? [] : draft.attachments,
   );
   // Whatever the caps rejected here would be deleted.
-  appendUnsentQuestionAttachments(threadKey, attachments, { uncapped: true });
+  if (!hasUnreadLookalikeFiles(threadKey, attachments)) {
+    appendUnsentQuestionAttachments(threadKey, attachments, { uncapped: true });
+    return;
+  }
+  // A file that looks like one in the thread draft is read first. The question drafts are pruned
+  // meanwhile, so the files are held, and they follow the thread draft like a pick in progress.
+  const releases = attachments
+    .filter(isFileBackedComposerAttachment)
+    .map(retainComposerAttachmentFileForPreview);
+  const operation = startComposerDraftOperation(threadKey);
+  operation.startAttachmentImport();
+  const destination = () => (operation.signal.aborted ? null : operation.draftKey());
+  void readLookalikeFiles(destination, attachments)
+    .then((read) => {
+      const target = destination();
+      if (read !== null && target !== null) {
+        appendUnsentQuestionAttachments(target, read, { uncapped: true });
+      }
+    })
+    .finally(() => {
+      operation.finish();
+      for (const release of releases) release();
+    });
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
@@ -333,13 +360,14 @@ export function useSelectedThreadRequests() {
         Dialog.alert(m(msg("Attachments are not ready")));
         return;
       }
-      if (
-        !moveQuestionAttachmentsToThread(
-          key,
-          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
-        )
-      ) {
-        Dialog.alert(m(msg("Too many attachments")));
+      const moved = moveQuestionAttachmentsToThread(
+        key,
+        scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+      );
+      if (moved !== "moved") {
+        Dialog.alert(
+          moved === "full" ? m(msg("Too many attachments")) : m(msg("Attachments are not ready")),
+        );
         return;
       }
     }
