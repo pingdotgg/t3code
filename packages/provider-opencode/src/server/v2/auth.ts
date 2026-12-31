@@ -384,8 +384,6 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
     })
     .pipe(Effect.timeout("5 seconds"));
 
-  const refuseLogout = (detail: string) =>
-    new ProviderSetupError({ instanceId, operation: "logout", detail });
   const bounded = <A, E>(effect: Effect.Effect<A, E>) =>
     effect.pipe(
       Effect.timeout(RPC_TIMEOUT),
@@ -410,11 +408,17 @@ export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
         Effect.fnUntraced(function* (connection) {
           const account = localAccount(yield* listIntegrations(connection));
           if (connection.external || !account || profileId === undefined)
-            return yield* refuseLogout("Manage these accounts directly in OpenCode.");
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: "Manage these accounts directly in OpenCode.",
+            });
           if (account.id !== profileId)
-            return yield* refuseLogout(
-              `OpenCode is now signed in with another account (${account.name}). Sign out again to remove that one.`,
-            );
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: `OpenCode is now signed in with another account (${account.name}). Sign out again to remove that one.`,
+            });
           return account.id;
         }),
       ),
