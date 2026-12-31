@@ -165,16 +165,22 @@ export function pullRequestInboxFilter(
   }
   if (archived.size === 0) return undefined;
 
-  // Older servers list a shared repository under its first checkout, even if archived.
-  const active = new Map<EnvironmentId, Set<string>>();
-  for (const project of projects) {
-    if (project.archivedAt != null) continue;
-    const key = pullRequestRepositoryKey(project);
-    if (!key) continue;
-    const repositories = active.get(project.environmentId) ?? new Set<string>();
-    repositories.add(sourceControlClients.canonicalRepositoryKey(key));
-    active.set(project.environmentId, repositories);
-  }
+  // Older servers list a shared repository under its first checkout, even if archived. Current ones
+  // send no such row, so the repositories are read only when one turns up.
+  let active: Map<EnvironmentId, Set<string>> | undefined;
+  const activeRepositories = () => {
+    if (active !== undefined) return active;
+    active = new Map();
+    for (const project of projects) {
+      if (project.archivedAt != null) continue;
+      const key = pullRequestRepositoryKey(project);
+      if (!key) continue;
+      const repositories = active.get(project.environmentId) ?? new Set<string>();
+      repositories.add(sourceControlClients.canonicalRepositoryKey(key));
+      active.set(project.environmentId, repositories);
+    }
+    return active;
+  };
   return (
     row:
       | EnvironmentPullRequestEntry
@@ -186,7 +192,10 @@ export function pullRequestInboxFilter(
     )
       return true;
     if (!("repository" in row)) return false;
-    return active.get(row.environmentId)?.has(pullRequestListEntryRepositoryKey(row)) ?? false;
+    return (
+      activeRepositories().get(row.environmentId)?.has(pullRequestListEntryRepositoryKey(row)) ??
+      false
+    );
   };
 }
 

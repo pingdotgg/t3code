@@ -3706,7 +3706,7 @@ it.effect(
       });
       yield* service.list({ state: "open" });
       const scansAfterArchive = listShellsCalls;
-      const archivedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 2);
+      const archivedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 3);
       title = "After archived turn";
       yield* service.refreshAfterTurn(refP1.projectId);
       assert.strictEqual(listShellsCalls, scansAfterArchive);
@@ -3714,9 +3714,12 @@ it.effect(
 
       // Reading the archived checkout keeps the index, so an active turn still refreshes only its own.
       yield* service.refreshAfterTurn(refP3.projectId);
+      // The index does not know the archived p1 holds this repository, so the edit names no
+      // projects and p1's own list refreshes too.
+      yield* service.update({ ...refP2, title: "After active edit" });
       assert.deepStrictEqual(
         Array.from(yield* Fiber.join(archivedFiber), ({ scope }) => scope?.projectIds),
-        [undefined, [refP3.projectId]],
+        [[refP1.projectId, refP2.projectId], [refP3.projectId], undefined],
       );
     }),
 );
