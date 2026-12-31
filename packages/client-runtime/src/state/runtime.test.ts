@@ -49,6 +49,7 @@ import {
   atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
+  environmentConnectionAtom,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
@@ -95,6 +96,7 @@ const CONFIG_WITHOUT_CAPABILITIES = {
 const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness")(function* <A, E>(
   execute: Effect.Effect<A, E>,
   {
+    staleTimeMs = 60_000,
     refreshTrigger,
     refreshIntervalMs,
     idleTtlMs,
@@ -104,6 +106,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     isFinal,
     onAnswer,
   }: {
+    readonly staleTimeMs?: number;
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshIntervalMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
@@ -168,7 +171,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",
-    staleTimeMs: 60_000,
+    staleTimeMs,
     ...(persistence === undefined ? {} : { persistence }),
     execute: () => execute,
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
@@ -2484,6 +2487,50 @@ describe("environment query lifecycle", () => {
       expect(fetches).toBe(2);
     }),
   );
+
+  it.effect("retries on remount when a refresh failed within staleTimeMs of a prior success", () =>
+    Effect.gen(function* () {
+      let now = 10_000;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      let attempts = 0;
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.suspend(() => {
+          attempts += 1;
+          if (attempts === 1) return Effect.succeed("v1");
+          if (attempts === 2) return Effect.fail(new TestQueryError({ message: "transient" }));
+          return Effect.succeed("v2");
+        }),
+        { staleTimeMs: Number.POSITIVE_INFINITY },
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      let unmount = registry.mount(harness.atom);
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe("v1");
+
+      // A refresh fails while keeping the prior success on the Failure result.
+      now = 10_500;
+      registry.refresh(harness.atom);
+      const failedExit = yield* readEnvironmentQuery(registry, harness.atom).pipe(Effect.exit);
+      expect(Exit.isFailure(failedExit)).toBe(true);
+      const failed = registry.get(harness.atom);
+      expect(AsyncResult.isFailure(failed)).toBe(true);
+      expect(AsyncResult.getOrElse(failed, () => null)).toBe("v1");
+      // Staying mounted does not retry in a loop.
+      yield* Effect.yieldNow;
+      expect(attempts).toBe(2);
+
+      // Unmounting and remounting immediately (still within staleTimeMs / Infinity) retries.
+      unmount();
+      yield* Effect.yieldNow;
+      now = 10_600;
+      unmount = registry.mount(harness.atom);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+      yield* Effect.yieldNow;
+      expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe("v2");
+      expect(attempts).toBe(3);
+    }),
+  );
 });
 
 describe("runtime command runner", () => {
@@ -2662,6 +2709,75 @@ describe("persisted environment queries", () => {
         yield* Effect.yieldNow;
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
         expect(yield* Queue.take(saves)).toBe("updated");
+      }),
+  );
+
+  it.effect(
+    "stamps disk-cached emits at epoch 0 and retries on remount when the live fetch fails",
+    () =>
+      Effect.gen(function* () {
+        let now = 50_000;
+        using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+        const persistence: QueryPersistence<string> = {
+          load: () => Effect.succeedSome("from-disk"),
+          save: () => Effect.void,
+        };
+        const liveStarted = yield* Deferred.make<void>();
+        const releaseFirst = yield* Deferred.make<void>();
+        let attempts = 0;
+        const harness = yield* makeEnvironmentQueryHarness(
+          Effect.suspend(() => {
+            attempts += 1;
+            if (attempts === 1) {
+              return Deferred.succeed(liveStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFirst)),
+                Effect.andThen(Effect.fail(new TestQueryError({ message: "503" }))),
+              );
+            }
+            return Effect.succeed("from-server");
+          }),
+          { persistence, staleTimeMs: 60_000 },
+        );
+        const registry = AtomRegistry.make();
+        const unmountConnection = registry.mount(
+          environmentConnectionAtom(harness.runtime, QUERY_ENVIRONMENT.environmentId),
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmountConnection();
+            registry.dispose();
+          }),
+        );
+        yield* Effect.yieldNow;
+
+        let unmount = registry.mount(harness.atom);
+        yield* Deferred.await(liveStarted);
+        const provisional = registry.get(harness.atom);
+        expect(AsyncResult.isSuccess(provisional)).toBe(true);
+        if (AsyncResult.isSuccess(provisional)) {
+          expect(provisional.value).toBe("from-disk");
+          expect(provisional.waiting).toBe(true);
+          expect(provisional.timestamp).toBe(0);
+        }
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        const failedExit = yield* readEnvironmentQuery(registry, harness.atom).pipe(Effect.exit);
+        expect(Exit.isFailure(failedExit)).toBe(true);
+        const failed = registry.get(harness.atom);
+        expect(AsyncResult.isFailure(failed)).toBe(true);
+        if (AsyncResult.isFailure(failed)) {
+          expect(Option.getOrUndefined(failed.previousSuccess)?.timestamp).toBe(0);
+        }
+
+        // Navigate away and immediately return within staleTimeMs: must retry the failed live fetch.
+        unmount();
+        yield* Effect.yieldNow;
+        now = 51_000;
+        unmount = registry.mount(harness.atom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmount));
+        yield* Effect.yieldNow;
+        expect(yield* readEnvironmentQuery(registry, harness.atom)).toBe("from-server");
+        expect(attempts).toBe(2);
       }),
   );
 });

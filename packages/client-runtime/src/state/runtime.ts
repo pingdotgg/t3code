@@ -659,11 +659,10 @@ const refreshEveryUntilFinal =
 
 const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
-  const success =
-    result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
-  if (success?._tag !== "Success") return result._tag === "Failure";
+  if (result._tag === "Failure") return true;
+  if (result._tag !== "Success") return false;
   // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
-  return Date.now() - success.timestamp >= staleTimeMs;
+  return Date.now() - result.timestamp >= staleTimeMs;
 };
 
 /**
@@ -847,8 +846,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             ),
             value,
           );
-        const emit = (value: A) =>
-          Effect.sync(() => get.setSelf(AsyncResult.success(share(value), { waiting: true }))).pipe(
+        const emit = (value: A, timestamp?: number) =>
+          Effect.sync(() =>
+            get.setSelf(
+              AsyncResult.success(
+                share(value),
+                timestamp === undefined ? { waiting: true } : { waiting: true, timestamp },
+              ),
+            ),
+          ).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
             // waiting forever. Suspend on a promise (`yieldNow` is drained
@@ -875,7 +881,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                     options
                       .execute(
                         target.input,
-                        emit,
+                        (value) => emit(value),
                         Option.flatMap(
                           get.self<AsyncResult.AsyncResult<A, unknown>>(),
                           AsyncResult.value,
@@ -949,7 +955,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           ) {
             return cached.value;
           }
-          if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value);
+          if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value, 0);
           // Readers must not wait on the disk: web saves one IndexedDB row per listed PR's stats.
           // The save ends with the query, so a removed environment's cache stays cleared.
           return yield* answer().pipe(
