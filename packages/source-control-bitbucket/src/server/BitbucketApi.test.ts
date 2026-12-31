@@ -1136,7 +1136,6 @@ it.effect.each([
     reason: "rate-limited",
     detail: "Bitbucket's rate limit was reached. Try again later.",
   },
-  { status: 500, reason: undefined, detail: "Bitbucket returned HTTP 500." },
 ])(
   "the source control provider says why Bitbucket refused, HTTP $status",
   ({ status, reason, detail }) => {

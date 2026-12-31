@@ -6,23 +6,13 @@ import {
 } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import type { NormalizedBitbucketPullRequestRecord } from "./bitbucketPullRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import type { SourceControlApiDiscoverySpec } from "@t3tools/source-control-core/server/discovery";
 
-const isRepositoryLocatorError = Schema.is(BitbucketApi.BitbucketRepositoryLocatorError);
-
-/** A repository named some other way than `workspace/repository` is the user's to fix. */
-const repositoryDetail = (error: BitbucketApi.BitbucketApiError, fallback: string) =>
-  isRepositoryLocatorError(error) ? error.detail : fallback;
-
-/**
- * What the user can do about a Bitbucket failure: the status Bitbucket sent, as the pull request
- * provider already reports it. Errors with no status keep the operation's own detail.
- */
+/** Failures the user cannot act on keep the operation's own detail; some name local paths. */
 function failure(
   error: BitbucketApi.BitbucketApiError,
   fallback: string,
@@ -47,8 +37,10 @@ function failure(
             ? { reason: "not-found" }
             : {}),
       };
+    case "BitbucketRepositoryLocatorError":
+      return { detail: error.detail };
     default:
-      return { detail: repositoryDetail(error, fallback) };
+      return { detail: fallback };
   }
 }
 
