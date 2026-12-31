@@ -48,7 +48,6 @@ import {
   type ChatImageAttachment,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
@@ -716,11 +715,13 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   };
 }
 
-function readFileLimit(environmentId: EnvironmentId): number | null {
-  return serverFileAttachmentLimit(
+function readFileLimit(environmentId: EnvironmentId, copyLimit = Infinity): number | null {
+  const limit = serverFileAttachmentLimit(
     appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
     appAtomRegistry.get(serverEnvironment.fileUploadLimitAtom(environmentId)),
   );
+  // Android cut its copies off at `copyLimit`, whatever the route allows by now.
+  return Platform.OS === "android" && limit !== null ? Math.min(limit, copyLimit) : limit;
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
@@ -1145,12 +1146,7 @@ async function importPickedAttachments(
     if (target?.environmentId === waitingFor) break;
   }
   if (target === null) return discardAttachmentFiles(result.attachments);
-  const serverLimit = readFileLimit(target.environmentId);
-  // Android cut its copies off at the import limit, whatever the route allows by now.
-  const fileLimit =
-    Platform.OS === "android" && importLimit > 0 && serverLimit !== null
-      ? Math.min(importLimit, serverLimit)
-      : serverLimit;
+  const fileLimit = readFileLimit(target.environmentId, importLimit);
   const current = readDraftAttachments(target.key);
   const available =
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
@@ -1214,12 +1210,17 @@ async function importSharedAttachments(
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   }
   picker ??= new T3UIKit();
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  // The draft may move to a server that takes more, so a smaller limit applies after the copy.
+  const importLimit = Math.max(
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? 0,
+  );
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
-    // The draft may move to a server that takes more, so its limit applies after the copy.
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
+      pickerOptions(remaining, importLimit),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
@@ -1242,7 +1243,7 @@ async function importSharedAttachments(
   }
   const current = readDraftAttachments(target.key);
   const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length;
-  const fileLimit = readFileLimit(target.environmentId);
+  const fileLimit = readFileLimit(target.environmentId, importLimit);
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }

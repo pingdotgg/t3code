@@ -1,5 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
@@ -65,6 +66,10 @@ export function useComposerAttachmentActions(props: {
     props.serverConfig && capabilities?.fileAttachments
       ? serverEnvironment.fileUploadLimitAtom(props.serverConfig.environment.environmentId)
       : undefined;
+  // The draft may move to a server that takes more, so only a recording stops below the usual limit.
+  const copyLimitAtom =
+    limitAtom &&
+    Atom.map(limitAtom, (limit) => limit && Math.max(PROVIDER_SEND_TURN_MAX_FILE_BYTES, limit));
   const readEdit = () =>
     props.queuedEditThreadKey ? getQueuedRunEdit(props.queuedEditThreadKey) : null;
   const countAfterSelection = (key: string, insertion: ComposerDraftInsertion) => {
@@ -88,7 +93,8 @@ export function useComposerAttachmentActions(props: {
   ): Promise<{ readonly rejected: number; readonly problems: ReadonlyArray<string> }> => {
     // A new task can change machines without changing its draft key.
     const files = picked ? prepared.filter((item) => item.type === "file") : [];
-    let waitedFor: EnvironmentId | undefined;
+    // The picker already waited for this server's route before it copied.
+    let waitedFor: EnvironmentId | undefined = props.serverConfig?.environment.environmentId;
     let selected: ReturnType<typeof selectIncomingShareAttachments> | undefined;
     while (files.length > 0 && !operation.signal.aborted) {
       const draftKey = operation.draftKey();
@@ -189,8 +195,7 @@ export function useComposerAttachmentActions(props: {
         countAccepted: countAccepted(operation),
         existingCount: countAfterSelection(key, insertion),
         source,
-        limitAtom,
-        deferFileLimit: true,
+        limitAtom: source === "library" ? copyLimitAtom : limitAtom,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -216,8 +221,7 @@ export function useComposerAttachmentActions(props: {
         acceptSelection: importOnSelection(operation),
         countAccepted: countAccepted(operation),
         existingCount: countAfterSelection(key, insertion),
-        limitAtom,
-        deferFileLimit: true,
+        limitAtom: copyLimitAtom,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(

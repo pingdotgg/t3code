@@ -7,7 +7,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type PastedTextAttachmentSource,
@@ -374,7 +373,6 @@ async function limitForPicked(
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
-  readonly deferFileLimit?: boolean;
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
@@ -420,10 +418,8 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes = input.deferFileLimit
-      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
-      : ((await limitForPicked(result.assets, input.limitAtom)) ??
-        PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    const maxBytes =
+      (await limitForPicked(result.assets, input.limitAtom)) ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -536,7 +532,6 @@ export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
   readonly limitAtom?: Atom.Atom<number | null>;
-  readonly deferFileLimit?: boolean;
   readonly countAccepted?: CountAccepted;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
@@ -592,9 +587,7 @@ export async function pickComposerMedia(input: {
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      input.deferFileLimit && input.limitAtom
-        ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
-        : await limitForPicked(result.assets, input.limitAtom),
+      await limitForPicked(result.assets, input.limitAtom),
       input.resizeImages,
       input.countAccepted,
     );

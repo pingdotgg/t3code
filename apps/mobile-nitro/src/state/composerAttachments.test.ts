@@ -10,7 +10,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ChatAttachmentId,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
@@ -491,9 +490,9 @@ it("holds files to the limits of the server their thread moved to while they wer
   const pick = (key: string, environmentId: EnvironmentId) =>
     pickDraftAttachments({ key, environmentId, source: "files", readExistingCount: () => 0 });
 
-  for (const [name, start, copy, maxVideoBytes] of [
-    ["share", share, importAttachmentFiles, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES],
-    ["pick", pick, pickDocuments, PROVIDER_SEND_TURN_MAX_FILE_BYTES],
+  for (const [name, start, copy] of [
+    ["share", share, importAttachmentFiles],
+    ["pick", pick, pickDocuments],
   ] as const) {
     for (const [from, to, kept] of [
       [large, small, ["photo.png", "small.txt"]],
@@ -515,7 +514,9 @@ it("holds files to the limits of the server their thread moved to while they wer
         readDraftAttachments(scopedThreadKey(moved)).map((attachment) => attachment.name),
       ).toEqual(kept);
       // Android cuts a copy off at this size, so the first server's smaller limit must not reach it.
-      expect(copy.mock.lastCall?.at(-1)).toMatchObject({ maxVideoBytes });
+      expect(copy.mock.lastCall?.at(-1)).toMatchObject({
+        maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
     }
   }
 });
