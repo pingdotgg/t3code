@@ -135,6 +135,37 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
   );
 });
 
+it("recognizes quota errors from ACP and Codex before the first provider turn", () => {
+  const resetAt = "2030-01-02T03:04:05.000Z";
+  for (const request of [
+    {
+      _tag: "AcpRequestError",
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details: "Quota exceeded. Private diagnostics.", resetAt },
+    },
+    {
+      _tag: "CodexAppServerRequestError",
+      code: -32603,
+      errorMessage: "You've hit your usage limit. Private diagnostics.",
+      data: { resetAt },
+    },
+  ]) {
+    const cause = new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("codex"),
+      providerSessionId: ProviderSessionId.make("provider-session:quota"),
+      cause: request,
+    });
+    assert.deepEqual(makeProviderFailure({ cause, class: "provider_error" }), {
+      class: "usage_limit",
+      message: "The provider reached its usage limit.",
+      code: null,
+      retryable: null,
+      resetAt,
+    });
+  }
+});
+
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
   const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({
@@ -159,6 +190,12 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
   const details = "MCP private-name initialize failed: HTTP 401: private details";
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(sessionOpenFailure(-32603, details.replace("401", "quota exceeded"))),
+    }).message,
+    makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32603, details)) }).message,
+  );
   for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
     assert.equal(
       makeProviderFailure({

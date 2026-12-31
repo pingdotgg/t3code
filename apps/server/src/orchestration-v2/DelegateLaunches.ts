@@ -11,7 +11,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  antigravityModelPool,
+  exhaustedUsageWindow,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -172,6 +176,8 @@ interface Job {
 }
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
+  /** The Antigravity pool a refusal spent, with the saved-default names that draw from it. */
+  readonly pool?: { readonly id: "gemini" | "3p"; readonly aliases: readonly string[] } | undefined;
   readonly confirmed?: boolean;
   readonly source?:
     | {
@@ -185,6 +191,18 @@ interface QuotaHold {
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
+}
+
+function antigravityPool(
+  { models }: Pick<ServerProvider, "models">,
+  model: string,
+): QuotaHold["pool"] {
+  const id = antigravityModelPool(
+    models.find((entry) => entry.aliases?.includes(model))?.slug ?? model,
+  );
+  if (id === undefined) return undefined;
+  const pooled = models.filter((entry) => antigravityModelPool(entry.slug) === id);
+  return { id, aliases: pooled.flatMap((entry) => entry.aliases ?? []) };
 }
 
 function quotaDeadline(hold: QuotaHold | undefined) {
@@ -260,8 +278,18 @@ function reconcileQuota(
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
-    const window =
-      model === undefined
+    // A pool can have a healthy session window beside its spent weekly one.
+    const pooled = hold.pool
+      ? usageLimits.windows.filter(({ id }) => id.startsWith(`${hold.pool?.id}-`))
+      : undefined;
+    const window = pooled
+      ? (pooled
+          .filter(
+            (w) => !w.overageAllowed && w.usedPercent >= 100 && Date.parse(w.resetsAt ?? "") > now,
+          )
+          .sort((a, b) => Date.parse(b.resetsAt ?? "") - Date.parse(a.resetsAt ?? ""))[0] ??
+        pooled[0])
+      : model === undefined
         ? exhaustedUsageWindow(provider, now, null)
         : usageLimits.windows.find((candidate) =>
             typeof model === "string"
@@ -284,6 +312,7 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      ...(hold.pool && { pool: hold.pool }),
     };
   }
   return next;
@@ -336,12 +365,13 @@ function limit(account: Account, now: number, until = now) {
 function modelReset({ modelResets }: Account, model: string | undefined) {
   if (!model || !modelResets.size) return 0;
   let reset = modelResets.get(model)?.reset ?? 0;
-  for (const { model: window, reset: end } of modelResets.values()) {
-    if (
-      typeof window === "object" &&
-      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
-    )
-      reset = Math.max(reset, end);
+  for (const { model: window, reset: end, pool } of modelResets.values()) {
+    const limits = pool
+      ? (antigravityModelPool(model) ?? (pool.aliases.includes(model) ? pool.id : undefined)) ===
+        pool.id
+      : typeof window === "object" &&
+        (window.modelIds?.includes(model) ?? windowLimitsModel(window, model));
+    if (limits) reset = Math.max(reset, end);
   }
   return reset;
 }
@@ -372,6 +402,18 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /**
+     * When a model may start again, from the limits the launch queue holds after a refusal.
+     * A usage report alone proves nothing: extra usage or credits can carry a spent window.
+     * Undefined while nothing is held, so callers do no work per provider or model.
+     */
+    readonly quotaResets: Effect.Effect<
+      | ((
+          provider: ServerProvider,
+          cwd: string | undefined,
+        ) => Effect.Effect<(model: string) => string | undefined>)
+      | undefined
+    >;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -893,6 +935,34 @@ const make = Effect.gen(function* () {
       }
       return blocked;
     }),
+    quotaResets: Effect.gen(function* () {
+      if (!accounts.size) return undefined;
+      const now = yield* Clock.currentTimeMillis;
+      const held = accounts
+        .values()
+        .some((account) => (account.quota?.reset ?? 0) > now || account.modelResets.size > 0);
+      if (!held) return undefined;
+      return Effect.fn("DelegateLaunches.quotaResets")(function* (
+        snapshot: ServerProvider,
+        cwd: string | undefined,
+      ) {
+        const { instanceId } = snapshot;
+        const instance = yield* instances.getInstance(instanceId);
+        // A folder that is not known yet can use another login, so its start decides.
+        if (instance?.usageLimitKeyForCwd && cwd === undefined) return () => undefined;
+        const { key } = yield* accountKey(
+          instanceId,
+          snapshot,
+          instance?.usageLimitKeyForCwd && cwd !== undefined ? Effect.succeed(cwd) : undefined,
+        );
+        return (model: string) => {
+          const account = accounts.get(launchKey(key, model));
+          if (account === undefined) return undefined;
+          const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, model));
+          return reset > now ? DateTime.formatIso(DateTime.makeUnsafe(reset)) : undefined;
+        };
+      });
+    }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<number | undefined>();
@@ -1016,7 +1086,7 @@ const make = Effect.gen(function* () {
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
       const restoring = "resetAt" in item;
-      const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
+      const instance = yield* instances.getInstance(instanceId);
       // Claude can report a known account limit alongside an undated model limit.
       if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
       const checkQuota =
@@ -1102,6 +1172,27 @@ const make = Effect.gen(function* () {
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
+      // A refusal spends one Antigravity pool. The other pool's models keep running. A start
+      // refused in a checkout has no snapshot in `source`, so the registry names the driver.
+      const published = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
+      const pool =
+        !restoring &&
+        !modelCooldown &&
+        model &&
+        (instance?.driverKind ?? published?.driver) === "antigravity"
+          ? antigravityPool(
+              published ??
+                (yield* instance?.snapshot.getSnapshot ?? Effect.undefined) ?? {
+                  models: [],
+                },
+              model,
+            )
+          : undefined;
+      if (pool && model && reset > now) {
+        recordModel(model, { ...hold, model, pool });
+        limit(account, now, until);
+        return yield* signal;
+      }
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       // A gateway refusal identifies one route. Other models can use different upstreams.
       if (

@@ -104,7 +104,8 @@ import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
@@ -6291,6 +6292,185 @@ describe("OrchestratorMcpService thread stop", () => {
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "a delegate whose session is refused for quota fails at once and only its pool reads as spent",
+    () =>
+      Effect.gen(function* () {
+        const parentDriver = ProviderDriverKind.make("codex");
+        const parentInstanceId = ProviderInstanceId.make("codex");
+        const driver = ProviderDriverKind.make("antigravity");
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const cwd = yield* checkpointWorkspace("delegate-start-quota");
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+        const parentAdapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: parentInstanceId,
+          driver: parentDriver,
+          model: "gpt-5.4",
+          cwd,
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        });
+        let openAttempts = 0;
+        const childAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+          ...McpToolkitSupport.makeScriptedProviderAdapter({
+            instanceId,
+            driver,
+            model: "claude-opus-5-5",
+            cwd,
+            capabilities: CodexProviderCapabilities,
+            turns: [],
+          }),
+          openSession: (input) => {
+            openAttempts++;
+            return Effect.fail(
+              new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver,
+                providerSessionId: input.providerSessionId,
+                cause: {
+                  _tag: "AcpRequestError",
+                  code: -32603,
+                  errorMessage: "Internal error",
+                  method: "session/new",
+                  data: { details: "Quota exceeded", resetAt },
+                },
+              }),
+            );
+          },
+        };
+        const snapshot = (
+          id: ProviderInstanceId,
+          kind: ProviderDriverKind,
+          models: ReadonlyArray<string>,
+        ): ServerProvider => ({
+          instanceId: id,
+          driver: kind,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: DateTime.formatIso(now),
+          models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+          slashCommands: [],
+          skills: [],
+        });
+        const antigravity = snapshot(instanceId, driver, ["gemini-4-neon", "claude-opus-5-5"]);
+        const layerTest = OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(
+            McpToolkitSupport.makeMcpTestBaseLayer({
+              prefix: "t3-delegate-start-quota-",
+              name: "delegate-start-quota",
+              adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+                parentAdapter,
+                childAdapter,
+              ]),
+              providerRegistry: ProviderRegistryMock.layer([
+                snapshot(parentInstanceId, parentDriver, ["gpt-5.4"]),
+                antigravity,
+              ]),
+              // Antigravity signs in without a credential binding, as its driver does.
+              providerInstances: {
+                getInstance: (id) =>
+                  Effect.succeed(
+                    id === instanceId
+                      ? ({
+                          instanceId,
+                          driverKind: driver,
+                          snapshot: {
+                            getSnapshot: Effect.succeed(antigravity),
+                            isAwaitingFirstCheck: Effect.succeed(false),
+                          },
+                        } as unknown as ProviderInstance)
+                      : undefined,
+                  ),
+              },
+              settings: {
+                providerInstances: {
+                  [parentInstanceId]: { driver: parentDriver, enabled: true },
+                  [instanceId]: { driver, enabled: true },
+                },
+              },
+              environmentDescriptor: defaultEnvDescriptor,
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const parentThreadId = ThreadId.make("thread:delegate-start-quota-parent");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent"),
+            threadId: parentThreadId,
+            projectId: ProjectId.make("project:delegate-start-quota"),
+            title: "Parent",
+            modelSelection: { instanceId: parentInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-parent"),
+            text: "Delegate to Antigravity",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          const scope: McpInvocationScope = {
+            environmentId: defaultEnvDescriptor.environmentId,
+            requestNamespace: "provider-session:delegate-start-quota",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:delegate-start-quota",
+              providerInstanceId: parentInstanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+          const delegated = yield* service.delegateTask(scope, {
+            task: "Investigate bug",
+            target: { providerInstanceId: instanceId, model: "claude-opus-5-5" },
+            mode: "async",
+          });
+          yield* worker.drain();
+          // Another try cannot refill the quota, so the start is not retried.
+          assert.equal(openAttempts, 1);
+          assert.equal((yield* service.taskStatus(scope, delegated.taskId)).status, "failed");
+          const child = yield* orchestrator.getThreadProjection(delegated.childThreadId!);
+          const refusal = child.turnItems.find((item) => item.type === "error");
+          assert.deepInclude(refusal?.type === "error" ? refusal.failure : undefined, {
+            class: "usage_limit",
+            resetAt,
+          });
+
+          // The instance stays eligible: a retry of an accepted launch must still reach it.
+          const capability = (yield* service.capabilities(scope)).providers.find(
+            (provider) => provider.providerInstanceId === instanceId,
+          )!;
+          assert.isTrue(capability.canRunChildTask);
+          assert.deepEqual(
+            capability.models.map((model) => [model.id, model.unavailableReason]),
+            [
+              ["gemini-4-neon", undefined],
+              ["claude-opus-5-5", `Usage limit reached. It resets at ${resetAt}.`],
+            ],
+          );
         }).pipe(Effect.provide(layerTest));
       }),
   );

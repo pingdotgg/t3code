@@ -897,6 +897,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      /** Set while the provider's usage limit refuses this model. */
+      unavailableReason: Schema.optional(Schema.String),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */

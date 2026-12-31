@@ -19,6 +19,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -343,6 +344,111 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "an Antigravity refusal at start holds its own pool and leaves the other pool running",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [
+          { slug: "gemini-4-neon", name: "Neon", isCustom: false, capabilities: null },
+          {
+            slug: "claude-opus-5-5",
+            aliases: ["antigravity-default"],
+            name: "Opus",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      };
+      const layerInstances = Layer.effect(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+            ...empty,
+            // Antigravity signs in without a credential binding, as its driver does.
+            getInstance: () =>
+              Effect.succeed({
+                instanceId,
+                driverKind: provider.driver,
+                snapshot: {
+                  getSnapshot: Effect.succeed(provider),
+                  isAwaitingFirstCheck: Effect.succeed(false),
+                },
+              } as unknown as ProviderInstance),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const acquire = (model: string) =>
+          launches
+            .acquire(
+              instanceId,
+              threadId,
+              RunAttemptId.make(model),
+              { capacity: 1, release: Effect.void },
+              model,
+            )
+            .pipe(Effect.scoped);
+        assert.isUndefined(yield* launches.quotaResets);
+        // The context a refused start reports with: its checkout and a current report.
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("3p-limit"),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: null,
+              message: "The provider reached its usage limit.",
+              retryable: null,
+              resetAt,
+            },
+          },
+          {
+            model: "claude-opus-5-5",
+            timedRetries: new Map(),
+            cwd: "/home/user/acme",
+            isUsageReportCurrent: () => Effect.succeed(true),
+          },
+        );
+        // A refusal still slows the next launch for a moment.
+        yield* TestClock.adjust("2 seconds");
+        for (const model of ["claude-sonnet-5-5", "antigravity-default"])
+          assert.deepInclude(yield* Effect.flip(acquire(model)), {
+            _tag: "DelegateQuotaExceeded",
+            resetAt,
+          });
+        yield* acquire("gemini-4-neon");
+        const resets = yield* (yield* launches.quotaResets)!(provider, "/home/user/acme");
+        assert.isUndefined(resets("gemini-4-neon"));
+        assert.equal(resets("claude-sonnet-5-5"), resetAt);
+        assert.equal(resets("antigravity-default"), resetAt);
+        yield* TestClock.adjust("2 hours");
+        assert.isUndefined(yield* launches.quotaResets);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(layerInstances))),
+      );
+    }),
 );
 
 const lockedIndexMessage =

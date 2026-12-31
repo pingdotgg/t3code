@@ -3163,11 +3163,43 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
+          Effect.catchCause((cause) => {
+            const startFailure = makeProviderFailure({
+              cause: Cause.squash(cause),
+              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+            });
+            return Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
               cause,
             }).pipe(
+              // A refused send writes no error item for ingestion to report.
+              Effect.andThen(
+                startFailure.class === "usage_limit"
+                  ? Effect.flatMap(DateTime.now, (updatedAt) =>
+                      launches.observe(
+                        input.run.providerInstanceId,
+                        {
+                          id: idAllocator.derive.runSignalTurnItem({
+                            runId: input.run.id,
+                            signal: "provider-turn-start-failure",
+                          }),
+                          providerThreadId: input.providerThread.id,
+                          startedAt: updatedAt,
+                          updatedAt,
+                          status: "failed",
+                          failure: startFailure,
+                        },
+                        {
+                          timedRetries,
+                          cwd: input.runtimePolicy.cwd,
+                          isUsageReportCurrent: () => Effect.succeed(true),
+                          isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                          model: input.run.modelSelection.model,
+                        },
+                      ),
+                    )
+                  : Effect.void,
+              ),
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
@@ -3187,13 +3219,7 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
+                          terminal: makeFailedTerminalEvent(startFailure, latestItemOrdinal + 1),
                           failureItemPersisted: false,
                           refreshAfterTurn,
                         }),
@@ -3210,8 +3236,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

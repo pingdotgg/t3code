@@ -404,6 +404,10 @@ const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
+// Another try cannot refill a spent quota. It only keeps the run starting.
+const refusedForQuota = (error: unknown): boolean =>
+  makeProviderFailure({ cause: error }).class === "usage_limit";
+
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
 // any prompt. A failed reload is a failed resume that surfaced after the run began.
 const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
@@ -1568,7 +1572,36 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          /** The provider refused the start here, so the launch queue can learn its limit. */
+          readonly refusedIn?: string | null;
         }) {
+          const failure = makeProviderFailure({
+            cause: failed.error,
+            message: failed.message ?? startFailureMessage(failed.error),
+            class: "provider_error",
+            code: failed.code,
+          });
+          const now = yield* DateTime.now;
+          // A refused start writes no error item for ingestion to report.
+          if (failed.refusedIn !== undefined && failure.class === "usage_limit") {
+            yield* launches.observe(
+              run.providerInstanceId,
+              {
+                id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: failed.signal }),
+                providerThreadId: providerThread.id,
+                startedAt: now,
+                updatedAt: now,
+                status: "failed",
+                failure,
+              },
+              {
+                timedRetries: new Map(),
+                cwd: failed.refusedIn,
+                isUsageReportCurrent: () => Effect.succeed(true),
+                model: run.modelSelection.model,
+              },
+            );
+          }
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -1576,19 +1609,10 @@ export const layer: Layer.Layer<
             turnItems: projection.turnItems,
             signal: failed.signal,
             status: "failed",
-            now: yield* DateTime.now,
+            now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: providerThread.id,
-            item: {
-              type: "error",
-              title: failed.title,
-              failure: makeProviderFailure({
-                cause: failed.error,
-                message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
-                code: failed.code,
-              }),
-            },
+            item: { type: "error", title: failed.title, failure },
           });
         },
       );
@@ -2050,11 +2074,18 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          !refusedForQuota(failure)
+        )
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: failure,
+          refusedIn: resolvedRuntimePolicy.cwd,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
             : {}),
@@ -2335,13 +2366,18 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          !refusedForQuota(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
           signal: "provider-thread-load-failure",
           title: "Provider turn failed to start",
           error: loaded.failure,
+          refusedIn: resolvedRuntimePolicy.cwd,
         });
         return undefined;
       });

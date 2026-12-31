@@ -131,6 +131,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -680,6 +681,11 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
+
+const quotaUnavailable = (resetAt: string | undefined) =>
+  resetAt === undefined
+    ? {}
+    : { unavailableReason: `Usage limit reached. It resets at ${resetAt}.` };
 
 function providerConstraints(
   provider: ServerProvider | undefined,
@@ -1916,6 +1922,9 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const delegateLaunches = Option.getOrUndefined(
+    yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches),
+  );
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
@@ -3644,6 +3653,20 @@ const make = Effect.gen(function* () {
         settings,
         parent?.thread.projectId ?? null,
       ).settings;
+      // Only a refused start holds a limit, so this is empty unless one is exhausted now.
+      const heldResets = yield* delegateLaunches?.quotaResets ?? Effect.undefined;
+      const quotaResets = new Map(
+        heldResets === undefined
+          ? []
+          : yield* Effect.forEach(
+              providers.filter((provider) => provider.enabled),
+              (provider) =>
+                Effect.map(
+                  heldResets(provider, cwd),
+                  (resetAt) => [provider.instanceId, resetAt] as const,
+                ),
+            ),
+      );
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
@@ -3712,6 +3735,7 @@ const make = Effect.gen(function* () {
                       options: options.map((option) => capabilityModelOption(option, serviceTier)),
                     }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                ...quotaUnavailable(quotaResets.get(provider.instanceId)?.(model.slug)),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
