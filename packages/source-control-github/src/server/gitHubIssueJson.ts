@@ -121,7 +121,7 @@ function toIssueState(
 
 type IssueStatusRead = NonNullable<Issues.IssueDetailWithStatus.Result["repository"]>;
 
-function toSummary(
+export function toSummary(
   raw: Omit<Issues.IssueSearchSearchNodesIssue, "__typename"> & {
     readonly status?: Issues.PlanningStatusFields | null;
   },

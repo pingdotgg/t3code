@@ -591,6 +591,7 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
 
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
+  id: "CR_first",
   name: "",
   status: "COMPLETED",
   conclusion: null,
@@ -3198,6 +3199,55 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("distinguishes a chmod, binary edit and withheld text on the same files page", () =>
+    Effect.gen(function* () {
+      const entry = (oid: string, mode: number, isBinary = false) => ({
+        object: {
+          __typename: "Commit",
+          file: { oid, mode, object: { __typename: "Blob", isBinary, byteSize: 12 } },
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
+      route(
+        [
+          "/pulls/7/files",
+          ["run", "logo", "large"].map((filename) => ({
+            filename,
+            status: "modified",
+            additions: 0,
+            deletions: 0,
+          })),
+        ],
+        ["/pulls/7", { base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } }],
+        ["/compare/", { merge_base_commit: { sha: "c1d2e3f" } }],
+        [
+          "_0_repository:",
+          {
+            data: {
+              _0_repository: entry("same", 0o100644),
+              _1_repository: entry("same", 0o100755),
+              _2_repository: entry("old", 0o100644, true),
+              _3_repository: entry("new", 0o100644, true),
+              _4_repository: entry("a", 0o100644),
+              _5_repository: entry("b", 0o100644),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const diff = yield* cli.getPullRequestDiff(pullRequestInput);
+      expect(varsAt(4)).toMatchObject({
+        _0_revision: "c1d2e3f",
+        _0_path: "run",
+        _1_revision: "b1c2d3e",
+        _1_path: "run",
+      });
+      expect(diff.patch).toContain("old mode 100644\nnew mode 100755");
+      expect(diff.patch).toContain("Binary files a/logo and b/logo differ");
+      expect(diff.omittedFileStats).toEqual([{ path: "large", additions: 0, deletions: 0 }]);
+    }),
+  );
+
   it.effect("cuts one withheld file out of GitHub's whole diff", () =>
     Effect.gen(function* () {
       const sdk = "diff --git a/patches/sdk.patch b/patches/sdk.patch\n@@ -1 +1 @@\n-old\n+new\n";
@@ -3724,7 +3774,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.headSha).toBe("abc123");
       expect(detail.checks).toMatchObject([
         { name: "build", status: "success" },
-        { name: "lint", status: "pending", required: true },
+        { name: "lint", status: "pending", required: true, unreported: true },
       ]);
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual(detail.checks);
@@ -3891,7 +3941,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           return Effect.succeed(
             output(
               variables?.["after"] === "c1"
-                ? checkContextsPage([checkRun({ name: "last", conclusion: "FAILURE" })], null)
+                ? checkContextsPage(
+                    [checkRun({ id: "CR_last", name: "last", conclusion: "FAILURE" })],
+                    null,
+                  )
                 : encodeJson(answer),
             ),
           );
@@ -3910,6 +3963,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           "last",
           "missing",
         ]);
+        expect(detail.checks.find((check) => check.name === "last")?.attemptId).toBe("CR_last");
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
         expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
@@ -3944,6 +3998,59 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
+  it.effect.each(["partial", "no-data", "http-403"])(
+    "keeps watch counts when GitHub refuses individual check runs: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const refusal = refusedChecks(["nodes", 0]);
+        const contexts = {
+          checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
+          statusContextCountsByState: [],
+        };
+        const repository = coreResponse({
+          comments: { totalCount: 0, nodes: [] },
+          reviews: { totalCount: 0, nodes: [] },
+          reviewThreads: { totalCount: 0 },
+          mergeQueueRemovals: { filteredCount: 0 },
+          commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+        }).data.repository;
+        const refused = {
+          data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },
+          errors: [{ ...refusal, path: ["_0_repository", ...refusal.path.slice(1)] }],
+        };
+        const counts = { data: { _0_repository: repository, _1_repository: repository } };
+        mockedExecute
+          .mockReturnValueOnce(
+            Effect.succeed(
+              output(encodeJson(refused), false, false, {}, mode === "http-403" ? 403 : 200),
+            ),
+          )
+          .mockReturnValue(Effect.succeed(output(encodeJson(counts))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const batch = Effect.forEach(
+          [`acme/limited-${mode}`, "acme/readable"],
+          (repository) => cli.getPullRequestWatchFingerprint({ ...pullRequestInput, repository }),
+          { concurrency: "unbounded" },
+        );
+        const reads = yield* Effect.all([batch, batch]).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        const [first, again] = yield* Fiber.join(reads);
+        expect(first[0]?.status).toContain("FAILURE:1");
+        expect(first[1]).toEqual(first[0]);
+        expect(again).toEqual(first);
+        expect(
+          variablesOf("PullRequestWatchFingerprint").map((v) => [
+            v["_0_checkIds"],
+            v["_1_checkIds"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, mode === "partial" ? undefined : false],
+          [mode === "no-data", true],
+        ]);
+      }),
+  );
+
   const aggregateOnly = (state: string, required = false) =>
     coreResponse({
       baseRef: {

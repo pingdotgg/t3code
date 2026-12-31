@@ -19,7 +19,10 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
+  isNetworkPath,
   newProjectFolderName,
+  normalizeProjectPathForDispatch,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -32,14 +35,21 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   findProjectByPath,
+  getBrowseLeafPathSegment,
   getBrowseParentPath,
+  hasTrailingPathSeparator,
+  hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
-import { readHostCredentialSettings, sourceControlClients } from "../sourceControlClients.ts";
+import {
+  readHostCredentialSettings,
+  sourceControlClients,
+  sourceControlProviderName,
+} from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -151,7 +161,9 @@ export function parseAddProjectRemoteSource(
   return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
 }
 
-const REPOSITORY_SHORTHAND = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+(?:\.git)?$/;
+// A GitHub Enterprise managed user's login holds an underscore (octocat_acme).
+const REPOSITORY_SHORTHAND =
+  /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?\/[A-Za-z0-9._-]+(?:\.git)?$/;
 
 /**
  * The clone URL of `owner/name` on the public host of the host a repository reads as before it
@@ -217,8 +229,15 @@ function knownProviderKind(
 }
 
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
-  const trimmed = input.trim();
-  if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
+  const typed = input.trim();
+  // Commands with options, a target folder or a local path stay as typed.
+  const target = /^(?:git|gh\s+repo)\s+clone\s+([^-\s"'&;|][^\s"'&;|]*)$/.exec(typed)?.[1];
+  const trimmed =
+    target && (/^(?:https?|ssh|git):\/\//.test(target) || isScpLikeCloneUrl(target))
+      ? target
+      : typed;
+  const shorthand = /^gh\s+repo\s+clone\s+(\S+)$/.exec(trimmed)?.[1] ?? trimmed;
+  if (REPOSITORY_SHORTHAND.test(shorthand)) return defaultHostCloneUrl(shorthand) ?? trimmed;
   return (
     sourceControlClients.repositoryUrlFromPage(
       trimmed,
@@ -291,7 +310,7 @@ export function buildAddProjectRemoteSourceReadiness(
         hint:
           Option.getOrNull(provider.auth.detail) ??
           resolve(
-            msg`${{ provider: provider.label }} is not authenticated. Open Source Control settings for setup guidance.`,
+            msg`${{ provider: sourceControlProviderName(provider.kind, provider.label) }} is not authenticated. Open Source Control settings for setup guidance.`,
           ),
       };
     }
@@ -318,12 +337,12 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  * so this is the `/`-separated folder the project opens at once cloned ("" when none).
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  if (!repositoryRoot) return "";
-  const prefix = repositoryRoot.replace(/[\\/]+$/, "");
-  const rest = workspaceRoot.slice(prefix.length);
-  return workspaceRoot.startsWith(prefix) && /^[\\/]/.test(rest)
-    ? rest.slice(1).replaceAll("\\", "/")
-    : "";
+  // `workspaceRelativeFilePath` only folds case on a forward-slash UNC root when the path uses `\\`.
+  const project = normalizeProjectPathForDispatch(
+    isNetworkPath(workspaceRoot) ? `\\\\${workspaceRoot.slice(2)}` : workspaceRoot,
+  );
+  const relative = workspaceRelativeFilePath(project, repositoryRoot);
+  return relative === null || relative === "." ? "" : relative;
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {
@@ -464,11 +483,18 @@ export function getCloneDestinationForPickedFolder(input: {
   }
   return getCloneDestinationBrowsePath({
     browseDirectoryPath: parentPath,
-    selectedDirectoryName: inferProjectTitleFromPath(input.pickedPath),
+    // Untrimmed: `/srv/demo ` is not `/srv/demo`.
+    selectedDirectoryName: getBrowseLeafPathSegment(
+      hasTrailingPathSeparator(input.pickedPath) ? input.pickedPath.slice(0, -1) : input.pickedPath,
+    ),
     cloneDirectoryName: input.cloneDirectoryName,
     caseSensitive: input.caseSensitive,
   });
 }
+
+export const projectPathWhitespaceMessage = msg(
+  "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+);
 
 export function resolveAddProjectPath(
   input: {
@@ -481,6 +507,9 @@ export function resolveAddProjectPath(
   const rawPath = input.rawPath.trim();
   if (rawPath.length === 0) {
     return { ok: false, error: resolve(msg("Enter a project path.")) };
+  }
+  if (hasUnrepresentableProjectPathWhitespace(rawPath, input.platform, input.currentProjectCwd)) {
+    return { ok: false, error: resolve(projectPathWhitespaceMessage) };
   }
   if (isUnsupportedWindowsProjectPath(rawPath, input.platform)) {
     return {

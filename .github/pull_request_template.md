@@ -13,7 +13,8 @@ reproduction steps or environment where relevant. -->
 ## Change
 
 <!-- Explain how this fixes the problem. If it spans components or clients,
-explain why those changes are needed for the same fix. Split independent fixes. -->
+explain why those changes are needed for the same fix. Split independent fixes.
+If anything now waits, restarts or changes by default, say that first, with numbers. -->
 
 ## Surfaces
 
