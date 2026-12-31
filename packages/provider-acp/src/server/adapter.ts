@@ -6609,7 +6609,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ): AcpToolCallState => {
           if (appendOutput.length === 0) return toolCall;
           const shown = toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
-          return setToolOutputText(toolCall, `${shown}${appendOutput}`);
+          const text = `${shown}${appendOutput}`;
+          const exitCode = endedToolExitCode(toolCall) ?? 0;
+          // Not typed "Text": a failed command's own text must still outrank its terminal.
+          return exitCode === 0
+            ? setToolOutputText(toolCall, text)
+            : { ...toolCall, data: { ...toolCall.data, rawOutput: { text, exitCode } } };
         };
 
         const boundStreamedOutput = (

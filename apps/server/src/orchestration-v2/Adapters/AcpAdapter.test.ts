@@ -3322,11 +3322,16 @@ describe("AcpAdapter", () => {
               u.tcc("chunks", "building\n"),
               fail("chunks"),
               u.tcc("chunks", "make: denied"),
+              run("mixed", terminal("c")),
+              u.termChunk("c", "building\n"),
+              fail("mixed", { stderr: "make: denied" }),
+              u.tcc("mixed", "\nsee log"),
+              u.term("c", { exitStatus: { exitCode: 1 } }),
             ).pipe(Effect.as(END_TURN)),
         },
       });
       yield* acp.thread.turn("run");
-      const shown = ["result", "code", "chunks"].map((id) => {
+      const shown = ["result", "code", "chunks", "mixed"].map((id) => {
         const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
         return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
       });
@@ -3334,6 +3339,7 @@ describe("AcpAdapter", () => {
         ["make: denied", 1],
         ["building\n", 1],
         ["building\nmake: denied", 1],
+        ["make: denied\nsee log", 1],
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
