@@ -847,30 +847,30 @@ describe("PreviewManager", () => {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;
       const preview = makeFaviconWebContents();
       fromId.mockReturnValue(preview.webContents);
-      const sendInputEvent = vi.fn();
-      Object.assign(preview.webContents, { sendInputEvent });
       yield* manager.createTab("tab_refresh_agent", {
         serverTab: { threadId: "thread-refresh", tabId: "agent-refresh" },
       });
       yield* manager.registerWebview("tab_refresh_agent", 42);
-      const beforeInput = preview.listeners.get("before-input-event")!;
-      const preventDefault = vi.fn();
-      sendInputEvent.mockImplementation((input: { readonly type: string }) => {
-        if (input.type !== "rawKeyDown") return;
-        beforeInput(
-          { preventDefault } as never,
-          {
-            type: "keyDown",
-            key: "r",
-            code: "KeyR",
-            meta: true,
-            control: false,
-            shift: false,
-            alt: false,
-          } as never,
-        );
-      });
       yield* Effect.yieldNow;
+      const preventDefault = vi.fn();
+      const previewDebugger = (preview.webContents as unknown as Electron.WebContents).debugger;
+      vi.mocked(previewDebugger.sendCommand).mockImplementation(async (method: string) => {
+        if (method === "Input.dispatchKeyEvent") {
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              meta: true,
+              control: false,
+              shift: false,
+              alt: false,
+            } as never,
+          );
+        }
+        return {};
+      });
       yield* host.handleCommandLine(
         JSON.stringify({
           type: "cdp",

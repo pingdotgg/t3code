@@ -441,6 +441,7 @@ const sendPointerCommand = async (
 };
 
 const keyCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
+type InputDispatch = <A>(dispatch: () => A) => A;
 
 /**
  * Electron's input skips a key's editing commands, so they run here unless the page prevented
@@ -451,7 +452,7 @@ const sendKeyCommand = async (
   debuggee: Electron.Debugger,
   params: Record<string, unknown>,
   beforeDispatch: (() => void) | undefined,
-  duringInputDispatch: ((dispatch: () => void) => void) | undefined,
+  duringInputDispatch: InputDispatch | undefined,
 ) => {
   const commands = editingCommands(params) ?? [];
   const previous = keyCommands.get(webContents) ?? Promise.resolve();
@@ -524,8 +525,12 @@ export const sendPageCommand = async (
   routeMouse?: PointerRoute,
   beforeDispatch?: () => void,
   routeKeys?: KeyRoute,
-  duringInputDispatch?: (dispatch: () => void) => void,
+  duringInputDispatch?: InputDispatch,
 ): Promise<unknown> => {
+  const dispatchKey = (dispatch: () => Promise<unknown>) =>
+    method === "Input.dispatchKeyEvent" && duringInputDispatch
+      ? duringInputDispatch(dispatch)
+      : dispatch();
   if (method === "Input.dispatchMouseEvent") {
     return sendPointerCommand(
       webContents,
@@ -548,7 +553,9 @@ export const sendPageCommand = async (
       beforeDispatch,
     );
   }
-  if (sessionId !== undefined) return debuggee.sendCommand(method, params, sessionId);
+  if (sessionId !== undefined) {
+    return dispatchKey(() => debuggee.sendCommand(method, params, sessionId));
+  }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
   if (method === "Page.reload") {
     if (params["ignoreCache"] === true) webContents.reloadIgnoringCache();
@@ -560,7 +567,7 @@ export const sendPageCommand = async (
     return {};
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
-    return debuggee.sendCommand(method, params);
+    return dispatchKey(() => debuggee.sendCommand(method, params));
   }
   // Direct input reaches only the page's process; insertText crashes when a cross-site frame has focus.
   const focus = await walkFocus(debuggee);
@@ -569,7 +576,7 @@ export const sendPageCommand = async (
     const routed = routeKeys ? await routeKeys(params, focus.frameId) : null;
     if (!routed) throw new Error(CROSS_SITE_FOCUS_MESSAGE);
     beforeDispatch?.();
-    return sendToFrame(debuggee, method, routed);
+    return dispatchKey(() => sendToFrame(debuggee, method, routed));
   }
   releaseObject(debuggee, focus.document);
   switch (method) {

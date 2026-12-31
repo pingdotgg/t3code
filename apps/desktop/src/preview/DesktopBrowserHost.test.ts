@@ -1245,12 +1245,13 @@ describe("DesktopBrowserHost", () => {
 
   it.effect("does not report a relayed key from the focused frame as local input", () =>
     Effect.gen(function* () {
+      using now = vi.spyOn(performance, "now").mockReturnValue(0);
       const host = yield* makeDrawnHost;
       let webContents!: Electron.WebContents;
       const debuggee = makeDebuggee({
         answer: (method) => {
           if (method !== "Input.dispatchKeyEvent") return undefined;
-          webContents.emit("input-event", {}, { type: "keyDown" });
+          webContents.emit("before-input-event", {}, { type: "keyDown" });
           return {};
         },
       });
@@ -1274,6 +1275,8 @@ describe("DesktopBrowserHost", () => {
 
       expect(yield* Queue.take(replies)).toBe(1);
       expect(host.pressedLocally(webContents)).toBe(false);
+      now.mockReturnValue(6_000);
+      expect(host.humanStartedDownload(webContents)).toBe(false);
     }),
   );
 

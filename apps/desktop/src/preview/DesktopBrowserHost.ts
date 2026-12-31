@@ -716,10 +716,10 @@ export const make = Effect.gen(function* () {
         pressSent = true;
         tab.relayedPresses += 1;
       };
-      const duringInputDispatch = (dispatch: () => void) => {
+      const duringInputDispatch = <A>(dispatch: () => A): A => {
         tab.relayingInput = true;
         try {
-          dispatch();
+          return dispatch();
         } finally {
           tab.relayingInput = false;
         }
