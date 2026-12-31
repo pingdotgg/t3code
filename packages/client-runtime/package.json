@@ -185,6 +185,7 @@
     "./thread-jump-hints": "./src/threadJumpHints.ts",
     "./time-order": "./src/timeOrder.ts",
     "./delayed-status": "./src/delayedStatus.ts",
+    "./state/grouped-updates": "./src/state/groupedUpdates.ts",
     "./state/connections": "./src/state/connections.ts",
     "./state/entities": "./src/state/entities.ts",
     "./state/filesystem": "./src/state/filesystem.ts",

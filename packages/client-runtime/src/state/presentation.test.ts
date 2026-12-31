@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
@@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import { groupUpdates, groupUpdatesIn, MAX_GROUP_MS } from "./groupedUpdates.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -94,6 +95,34 @@ describe("environment summary subscriptions", () => {
       stop();
       h.registry.dispose();
     }
+  });
+});
+
+describe("grouped environment updates", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("updates a list of every environment once when they change together", () => {
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    groupUpdatesIn(registry);
+    const sources = Array.from({ length: 24 }, () => Atom.make(0));
+    const grouped = sources.map((source) => groupUpdates(source));
+    const total = Atom.make((get) => grouped.reduce((sum, atom) => sum + get(atom), 0));
+    const seen: Array<number> = [];
+    registry.subscribe(total, (value) => seen.push(value));
+    registry.get(total);
+
+    // A value that changes alone waits only for its turn.
+    registry.set(sources[0]!, 1);
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual([1]);
+
+    for (const value of [1, 2, 3]) for (const source of sources) registry.set(source, value);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(seen).toEqual([1, 72]);
+    registry.dispose();
   });
 });
 

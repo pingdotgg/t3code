@@ -9,6 +9,9 @@ export type ConnectionWakeup =
   | "application-active-probe"
   | "application-active-long"
   | "application-focused"
+  /** An account signed in where there was none, as when a launch restores it. */
+  | "credentials-loaded"
+  /** The account signed out or was replaced. */
   | "credentials-changed"
   | "network-changed";
 
@@ -21,7 +24,12 @@ function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
 }
 
 export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
-  return isApplicationActiveWakeup(reason) || reason === "network-changed";
+  return (
+    isApplicationActiveWakeup(reason) ||
+    reason === "network-changed" ||
+    // Attempts made before the account loaded failed for lack of it, not because of the host.
+    reason === "credentials-loaded"
+  );
 }
 
 // A resume from suspension leaves freshness to the supervisor's probe: a socket that answers it has

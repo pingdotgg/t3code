@@ -8,7 +8,12 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import {
+  managedRelayCredentialWakeups,
+  setManagedRelaySession,
+} from "../relay/managedRelayState.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
@@ -196,5 +201,48 @@ it.effect("a direct route that stalls during setup is not blamed on T3 Connect",
     expect(Option.getOrThrow(failed).lastFailure?.message).toBe(
       "Host did not respond during connection setup.",
     );
+  }),
+);
+
+it.effect("an attempt keeps going when the account loads and restarts when it changes", () =>
+  Effect.gen(function* () {
+    const registry = AtomRegistry.make();
+    const signIn = (accountId: string) =>
+      setManagedRelaySession(registry, { accountId, readClerkToken: async () => null });
+    const dials = yield* Queue.unbounded<number>();
+    let dialed = 0;
+
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({
+          changes: managedRelayCredentialWakeups(registry),
+        }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: () => Queue.offer(dials, ++dialed).pipe(Effect.andThen(Effect.never)),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () => Effect.succeed("unchecked"),
+        }),
+      ),
+    );
+    yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, { initiallyDesired: true }).pipe(
+      Effect.provide(dependencies),
+    );
+    expect(yield* Queue.take(dials)).toBe(1);
+
+    signIn("account-1");
+    yield* TestClock.adjust("1 second");
+    expect(dialed).toBe(1);
+
+    signIn("account-2");
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.take(dials)).toBe(2);
   }),
 );

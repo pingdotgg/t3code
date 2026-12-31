@@ -68,6 +68,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { groupUpdates } from "./groupedUpdates.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
@@ -1111,10 +1112,12 @@ export function createServerEnvironmentAtoms<R, E>(
       subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true,
   );
   const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(
-      Stream.unwrap(
-        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
-          servers.projection(environmentId),
+    groupUpdates(
+      runtime.atom(
+        Stream.unwrap(
+          Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+            servers.projection(environmentId),
+          ),
         ),
       ),
     ),

@@ -27,10 +27,12 @@ import {
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { relaySessionRestore } from "./relaySessionRestore";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
 export function deactivateCloudRelayAccount(): void {
+  relaySessionRestore.forget();
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
 }
@@ -46,6 +48,7 @@ export function activateCloudRelayAccount(
     readClerkToken: tokenProvider,
     ...(readSignIn ? { readSignIn } : {}),
   });
+  relaySessionRestore.remember(accountId, tokenProvider);
 }
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {

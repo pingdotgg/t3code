@@ -11,6 +11,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import { RelayConnectionTarget } from "../connection/model.ts";
 import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
@@ -20,6 +22,7 @@ import {
   managedRelaySessionAtom,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
+import { createRelaySessionRestore } from "./relaySessionRestore.ts";
 
 let registry = AtomRegistry.make();
 
@@ -154,6 +157,63 @@ describe("hostRequestNotice", () => {
     expect(hostRequestPollMs(approved, next, now + 4 * 60_000)).toBe(60_000);
     expect(hostRequestNotice({ ...state, mutedUntil: now + 1 }, [first], now + 2)).toBeNull();
   });
+});
+
+describe("createRelaySessionRestore", () => {
+  afterEach(resetRegistry);
+  const relayMachine = {
+    enabled: true,
+    target: new RelayConnectionTarget({ environmentId: environment.environmentId, label: "Desk" }),
+  } as ConnectionCatalogEntry;
+  const launch = (saved: string | null) => {
+    let account: string | null = saved;
+    const restore = createRelaySessionRestore(registry, {
+      get: () => account,
+      set: (next) => {
+        account = next;
+      },
+      remove: () => {
+        account = null;
+      },
+    });
+    return { restore, saved: () => account };
+  };
+
+  it.effect("keeps the restored session when Clerk names the same account", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      expect(restore.restore([relayMachine])).toBe(true);
+      const restored = registry.get(managedRelaySessionAtom);
+      expect(restored?.accountId).toBe("user-1");
+
+      // A connect that needs a new token waits for Clerk's reader.
+      const token = yield* Effect.forkChild(restored!.readClerkToken());
+      yield* Effect.yieldNow;
+      const readClerkToken = async () => "token-1";
+      setManagedRelaySession(registry, { accountId: "user-1", readClerkToken });
+      restore.remember("user-1", readClerkToken);
+      expect(yield* Fiber.join(token)).toBe("token-1");
+      expect(registry.get(managedRelaySessionAtom)).toBe(restored);
+    }),
+  );
+
+  it.effect("never hands another account's token to the restored one", () =>
+    Effect.gen(function* () {
+      const { restore, saved } = launch("user-1");
+      restore.restore([relayMachine]);
+      const token = yield* Effect.forkChild(
+        registry.get(managedRelaySessionAtom)!.readClerkToken(),
+      );
+      yield* Effect.yieldNow;
+      restore.remember("user-2", async () => "token-2");
+      expect(yield* Fiber.join(token)).toBeNull();
+      expect(saved()).toBe("user-2");
+
+      restore.forget();
+      expect(saved()).toBeNull();
+      expect(restore.restore([relayMachine])).toBe(false);
+    }),
+  );
 });
 
 describe("createManagedRelayQueryManager", () => {

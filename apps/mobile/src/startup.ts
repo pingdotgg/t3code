@@ -5,6 +5,7 @@ import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
+import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
@@ -79,11 +80,30 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+/** Names the last signed-in account once the saved machines are known, before any answers. */
+function startRelaySessionRestore(): () => void {
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const onCatalog = () => {
+    const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+    if (!catalog.isReady) return;
+    stop();
+    relaySessionRestore.restore(catalog.entries.values());
+  };
+  unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
+  onCatalog();
+  return stop;
+}
+
 const startupDisposers = [
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
   appAtomRegistry.mount(mobilePreferencesAtom),
+  startRelaySessionRestore(),
   startRememberedThreadPreopen(),
 ];
 

@@ -2149,6 +2149,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         // A suspended app can miss a network change, and rotated credentials can
         // make a previously refused route ready again.
         (reason === "network-changed" ||
+        reason === "credentials-loaded" ||
         reason === "credentials-changed" ||
         reason === "application-active-probe" ||
         reason === "application-active-long"

@@ -477,7 +477,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   );
   yield* wakeups.changes.pipe(
     Stream.runForEach((reason) =>
-      reason === "credentials-changed"
+      reason === "credentials-changed" || reason === "credentials-loaded"
         ? Effect.gen(function* () {
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
