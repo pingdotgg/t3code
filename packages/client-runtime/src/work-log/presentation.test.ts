@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
@@ -374,6 +377,13 @@ describe("summarizeToolGroup steps that did not happen", () => {
   });
   const edit = (file: string, status?: Status) =>
     step("file_change", status, { changedFiles: [file] });
+  const awaitingApproval = { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL };
+  // Only the kind of the payload is read, so a command item stands in for the edit's own.
+  const unapprovedEdit = (file: string) =>
+    step("file_change", "stopped", {
+      changedFiles: [file],
+      structuredPayload: commandItem(awaitingApproval),
+    });
   const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
     step("command_execution", status, { structuredPayload: commandItem(fields) });
 
@@ -383,6 +393,14 @@ describe("summarizeToolGroup steps that did not happen", () => {
     ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
     ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
     ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
+    ["Tried to change 1 file", [unapprovedEdit("a")]],
+    ["Changed 1 file", [unapprovedEdit("a"), edit("b")]],
+    ["Tried to run 1 command", [command("stopped", awaitingApproval)]],
+    // Claude also says "user-rejected" for a command that Stop cut off while it ran.
+    [
+      "Ran 2 commands",
+      [command("stopped", { toolNonExecutionKind: "user-rejected" }), command("failed")],
+    ],
   ])("says %s", (summary, entries) => {
     expect(summarizeToolGroup(entries).summary).toBe(summary);
   });
