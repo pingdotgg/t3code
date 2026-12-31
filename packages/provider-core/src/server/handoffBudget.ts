@@ -492,7 +492,9 @@ export function selectHistory(input: {
     if (selectedErrors.has(key)) repeatedErrors.add(index);
     else if (selected.has(index)) selectedErrors.add(key);
   }
-  // Freeing this room any earlier would let a longer message take it and push out one that fit.
+  addAttached();
+  for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  // Freeing this room any earlier would let another item take it and push out one that fit.
   for (const index of repeatedErrors) {
     if (selected.delete(index)) remaining += costOf(messages[index]!);
   }
