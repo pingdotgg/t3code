@@ -3844,22 +3844,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const projectPickerOpenedOnPress = useRef(false);
   // Opens the picker on the press, like the menu next to the button.
-  const handleNewThreadPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    projectPickerOpenedOnPress.current =
-      event.pointerType === "mouse" &&
-      event.button === 0 &&
-      // Screen readers send a mouse press without pressure before their click.
-      event.pressure > 0 &&
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !isMobile &&
-      !canReuseCurrentProject &&
-      !scopedNewThreadProjectRef(false);
-    if (!projectPickerOpenedOnPress.current) return;
-    // Lets the search field take focus without first focusing the button.
-    event.preventDefault();
-    openCommandPalette({ open: "new-thread-in" });
-  };
+  const handleNewThreadPointerDown = useStableCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      projectPickerOpenedOnPress.current =
+        event.pointerType === "mouse" &&
+        event.button === 0 &&
+        // Screen readers send a mouse press without pressure before their click.
+        event.pressure > 0 &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !isMobile &&
+        !canReuseCurrentProject &&
+        !scopedNewThreadProjectRef(false);
+      if (!projectPickerOpenedOnPress.current) return;
+      // Lets the search field take focus without first focusing the button.
+      event.preventDefault();
+      openCommandPalette({ open: "new-thread-in" });
+    },
+  );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     if (event && event.detail > 0 && projectPickerOpenedOnPress.current) return;
     const scopedProjectRef = scopedNewThreadProjectRef(event?.shiftKey ?? false);
