@@ -12,7 +12,7 @@ import * as Haptics from "expo-haptics";
 import { type M, useMessages, msg, part, plural } from "gt-react-native";
 import { useRef } from "react";
 
-import { withThreadDismissal } from "./thread-dismissal";
+import { afterThreadDismissal, withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
@@ -1180,10 +1180,12 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("settle", key);
         const claim = ThreadUndo.begin("snooze", key);
         return (async () => {
-          const result = await snoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
-          });
+          const result = await afterThreadDismissal(key, () =>
+            snoozeMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, snoozedUntil },
+            }),
+          );
           if (result._tag === "Failure") {
             claim.finish();
             failures.push(
@@ -1253,10 +1255,12 @@ export function useThreadListActions(): {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("snooze", key);
         return (async () => {
-          const result = await unsnoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, reason: "user" },
-          });
+          const result = await afterThreadDismissal(key, () =>
+            unsnoozeMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, reason: "user" },
+            }),
+          );
           if (result._tag === "Failure") {
             failures.push(
               causeErrorText(result.cause, m(msg("The thread could not be woken.")), m),

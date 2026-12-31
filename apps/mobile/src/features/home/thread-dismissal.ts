@@ -4,6 +4,11 @@ interface ThreadDismissal {
 }
 
 const rows = new Map<string, Set<() => ThreadDismissal>>();
+const waiting = new Map<string, Promise<unknown>>();
+
+/** Sends now, or right after a row action that is still waiting for its row to slide out. */
+export const afterThreadDismissal = <T>(key: string, send: () => Promise<T>): Promise<T> =>
+  waiting.get(key)?.then(send) ?? send();
 
 export function registerThreadDismissal(key: string, dismiss: () => ThreadDismissal) {
   const registrations = rows.get(key) ?? new Set();
@@ -21,9 +26,12 @@ export async function withThreadDismissal<T>(
   succeeded: (result: T) => boolean,
 ): Promise<T> {
   const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss());
+  const finished = Promise.all(dismissals.map((dismissal) => dismissal.finished));
+  waiting.set(key, finished);
   let committed = false;
   try {
-    await Promise.all(dismissals.map(({ finished }) => finished));
+    await finished;
+    if (waiting.get(key) === finished) waiting.delete(key);
     const result = await action();
     committed = succeeded(result);
     return result;
