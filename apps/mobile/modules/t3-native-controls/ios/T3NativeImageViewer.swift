@@ -378,7 +378,8 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
             .map { UIImage(cgImage: $0) }
         }
         try? await Task.sleep(until: due, clock: .continuous)
-        if let frame { await self?.show(frame: frame) }
+        // A hidden page keeps its place and decodes this frame again once it is visible.
+        if let frame, await self?.show(frame: frame) == false { continue }
         due = max(due, .now) + .seconds(frameDuration(source, index))
         index = (index + 1) % count
       }
@@ -390,10 +391,11 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     return convert(bounds, to: window).intersects(window.bounds)
   }
 
-  private func show(frame: UIImage) {
+  private func show(frame: UIImage) -> Bool {
     // The page can be hidden or show something else by the time this frame is due.
-    guard !Task.isCancelled, isOnScreen else { return }
+    guard !Task.isCancelled, isOnScreen else { return false }
     imageView.image = frame
+    return true
   }
 
   /// Gives back a far-away page's decoded original, keeping the thumbnail until it returns.
