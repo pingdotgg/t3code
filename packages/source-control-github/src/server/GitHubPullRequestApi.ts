@@ -4111,12 +4111,19 @@ export const make = Effect.gen(function* () {
 
     commentOnPullRequest: Effect.fn("GitHubPullRequestApi.commentOnPullRequest")(function* (input) {
       const target = { ...input, operation: "commentOnPullRequest" };
-      const known = yield* Cache.has(
-        knownPullRequests,
-        `${yield* refusalKey(input)}\0${input.number}`,
-      );
-      if (!known) yield* pullRequestNodeId(target);
       const { owner, name } = parseRepositorySelector(input.repository);
+      const key = `${yield* refusalKey(input)}\0${input.number}`;
+      if (!(yield* Cache.has(knownPullRequests, key))) {
+        // Not `pullRequestNodeId`: the IDs it holds never expire, so they say nothing about now.
+        yield* client
+          .PullRequestNodeId({ owner, name, number: input.number })
+          .pipe(
+            graphql({ ...target, allowReserve: true }),
+            Effect.map(toPullRequestNodeId),
+            Effect.flatMap(found(target)),
+          );
+        yield* Cache.set(knownPullRequests, key, undefined);
+      }
       yield* api.rest({
         host: input.host,
         operation: target.operation,
