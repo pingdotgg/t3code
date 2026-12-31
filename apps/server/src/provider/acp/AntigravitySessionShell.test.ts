@@ -41,4 +41,19 @@ layer(NodeServices.layer)("makeAntigravitySessionShell", (it) => {
       expect(yield* run(undefined)).toBe(`unset|/agy/bin:${PATH}|an arg`);
     }),
   );
+
+  it.effect.skipIf(windowsHost)("runs the shims with the sh on PATH instead of /bin/sh", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tools = yield* fs.makeTempDirectoryScoped();
+      yield* fs.symlink("/bin/sh", `${tools}/sh`);
+      const shell = yield* makeAntigravitySessionShell({
+        directory: yield* fs.makeTempDirectoryScoped(),
+        environment: { PATH: tools },
+      });
+      // NixOS envfs resolves /bin/sh through the caller's PATH, where the shim itself comes first.
+      const shim = yield* fs.readFileString(`${shell.environment.PATH?.split(":")[0]}/sh`);
+      expect(shim.split("\n")[0]).toBe(`#!${tools}/sh`);
+    }),
+  );
 });
