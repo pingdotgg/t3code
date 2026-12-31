@@ -240,7 +240,6 @@ vi.mock("./use-composer-drafts", async () => {
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: state.appendAttachments,
-    digestLookalikeFiles: () => undefined,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
     removeComposerDraftAttachment: vi.fn(),

@@ -37,6 +37,7 @@ import {
   composerFileAttachmentMimeType,
   composerFilesHaveSameBytes,
   composerImageSourceKey,
+  linkFilesWithSameBytes,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
   rememberComposerImageSource,
@@ -365,6 +366,23 @@ export function useComposerAttachmentIntake(input: {
     let insertedAny = false;
     let stagedCount = 0;
     const selectionAddedIds: string[] = [];
+    // An option or Stop moves these to the message at once, where a repeat must not take a slot.
+    // Read in the background: neither the answer nor the option waits for it.
+    const linkQuestionFiles = (stored: ReadonlyArray<ComposerFileAttachment>) => {
+      const drafts = Object.values(useComposerDraftStore.getState().draftsByThreadKey);
+      for (const { id, file, ...metadata } of stored) {
+        if (file === null) continue;
+        const key = composerFileDedupKey(metadata);
+        const lookalikes = drafts.flatMap((draft) =>
+          draft.files.flatMap((held) =>
+            held.id !== id && held.file !== null && composerFileDedupKey(held) === key
+              ? [held.file]
+              : [],
+          ),
+        );
+        void linkFilesWithSameBytes(file, lookalikes);
+      }
+    };
     const storeFiles = (
       batch: ComposerFileAttachment[],
       addOptions: { readonly allowDuplicates?: boolean; readonly addition: AttachmentAddition },
@@ -373,7 +391,9 @@ export function useComposerAttachmentIntake(input: {
       stagedCount += committedIds.length;
       selectionAddedIds.push(...addedIds);
       const storedIds = new Set(addedIds);
-      return batch.filter((file) => storedIds.has(file.id));
+      const storedFiles = batch.filter((file) => storedIds.has(file.id));
+      if (questionAttachmentTarget) linkQuestionFiles(storedFiles);
+      return storedFiles;
     };
     const insertFileReferences = (
       storedFiles: ComposerFileAttachment[],

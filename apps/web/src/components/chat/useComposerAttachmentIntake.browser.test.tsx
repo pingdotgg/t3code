@@ -18,8 +18,8 @@ import {
   composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { questionAttachmentDraftId } from "../../questionAttachments";
-import { readComposerImageBytes } from "./composerAttachmentFiles";
+import { questionAttachmentDraftId, setQuestionAttachmentsAside } from "../../questionAttachments";
+import { isKnownSameContent, readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
   getPreparingComposerImages,
@@ -297,8 +297,10 @@ it.each(["message", "question answer"])(
   "keeps a file whose bytes differ from a held %s file with the same name, type and size",
   async (kind) => {
     const target = DraftId.make(`intake-distinct-files-${kind}`);
+    const message = DraftId.make("intake-distinct-files-moved");
     const store = useComposerDraftStore.getState();
     using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+    using _message = { [Symbol.dispose]: () => store.clearComposerContent(message) };
     let intake!: Intake;
     await using _screen = await render(
       <Harness
@@ -336,6 +338,18 @@ it.each(["message", "question answer"])(
       />,
     );
     const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+    if (kind === "question answer") {
+      store.addFiles(message, [
+        {
+          type: "file",
+          id: "held-notes",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 3,
+          file: notes("abc"),
+        },
+      ]);
+    }
     await act(() => intake.addComposerAttachments([notes("abc")]));
     await act(() => intake.addComposerAttachments([notes("abc")]));
     await act(() => intake.addComposerAttachments([notes("xyz")]));
@@ -343,6 +357,19 @@ it.each(["message", "question answer"])(
 
     const files = store.getComposerDraft(target)?.files ?? [];
     expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual([
+      "abc",
+      "xyz",
+      "def",
+    ]);
+    if (kind === "message") return;
+
+    // Moved to a message that already holds the unchanged file, only the edits take a slot.
+    const [held] = store.getComposerDraft(message)?.files ?? [];
+    await vi.waitFor(() => expect(isKnownSameContent(held!.file!, files[0]!.file!)).toBe(true));
+    const thread = scopeThreadRef(EnvironmentId.make("intake-move"), ThreadId.make("thread"));
+    setQuestionAttachmentsAside(target, message, thread);
+    const moved = store.getComposerDraft(message)?.files ?? [];
+    expect(await Promise.all(moved.map((file) => file.file?.text()))).toEqual([
       "abc",
       "xyz",
       "def",

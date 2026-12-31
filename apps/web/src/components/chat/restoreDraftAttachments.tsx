@@ -17,7 +17,7 @@ import {
 } from "../../composerDraftStore";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { toastManager } from "../ui/toast";
-import { composerImageDedupKey } from "./composerAttachmentFiles";
+import { composerImageDedupKey, isKnownSameContent } from "./composerAttachmentFiles";
 
 function ToastMessage({ message }: { readonly message: string | Msg }) {
   const m = useMessages();
@@ -69,7 +69,13 @@ export function restoreDraftAttachments(
       const { contextId } = fileContextReference(file);
       const held = store
         .getComposerDraft(target)
-        ?.files.find((other) => isSameAttachmentFile(other, file));
+        ?.files.find(
+          (other) =>
+            isSameAttachmentFile(other, file) ||
+            (other.file !== null &&
+              file.file !== null &&
+              isKnownSameContent(other.file, file.file)),
+        );
       if (held) {
         if (chips.has(contextId)) heldReferences.set(contextId, fileContextReference(held));
       } else {

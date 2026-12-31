@@ -10,17 +10,13 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
-import { appAtomRegistry } from "./atom-registry";
-import {
-  changeQuestionAttachmentPreparation,
-  questionAttachmentPreparationAtom,
-} from "./question-attachments";
+import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
-  digestLookalikeFiles,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
+  withLookalikeDigests,
 } from "./use-composer-drafts";
 
 const imagePreparations = new Map<string, Set<(threadKey: string | null) => void>>();
@@ -50,17 +46,16 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
     ) => {
-      const compared = currentDestination();
-      if (compared !== null) await digestLookalikeFiles(compared, result.attachments);
+      const attachments = await withLookalikeDigests(result.attachments);
       const target = currentDestination();
       if (target === null || (target === key && !scope.isActive())) {
-        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        await releaseUnusedComposerAttachmentFiles(attachments);
         return { error: null, rejected: 0 };
       }
       const rejected =
         target === key
-          ? scope.append(result.attachments, addition)
-          : appendUnsentQuestionAttachments(target, result.attachments, { addition });
+          ? scope.append(attachments, addition)
+          : appendUnsentQuestionAttachments(target, attachments, { addition });
       return { error: result.error, rejected };
     },
     finish: () => {
@@ -93,25 +88,6 @@ export function appendUnsentQuestionAttachments(
     appendReference: true,
     insertion: { text, start: text.length, end: text.length },
     ...options,
-  });
-}
-
-/**
- * Await before moving a question's attachments, so a file the thread already holds takes no slot.
- * Undefined when none look alike; resolves to false when the question closed meanwhile.
- */
-export function compareQuestionFilesWithThread(
-  key: string,
-  threadKey: string,
-): Promise<boolean> | undefined {
-  const comparing = digestLookalikeFiles(threadKey, getComposerDraftSnapshot(key).attachments);
-  if (!comparing) return undefined;
-  // Counted as preparing, so the answer cannot be sent or changed to another option meanwhile.
-  changeQuestionAttachmentPreparation(key, 1);
-  return comparing.then(() => {
-    const open = key in appAtomRegistry.get(questionAttachmentPreparationAtom);
-    changeQuestionAttachmentPreparation(key, -1);
-    return open;
   });
 }
 

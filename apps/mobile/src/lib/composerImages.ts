@@ -63,6 +63,8 @@ export interface DraftComposerFileAttachment {
   readonly mimeType: string;
   readonly sizeBytes: number;
   readonly fileUri: string;
+  /** Read once another file has the same name, type and size: only this tells an edit from a repeat. */
+  readonly contentDigest?: string;
   readonly source?: PastedTextAttachmentSource;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;

@@ -198,7 +198,6 @@ import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   appendUnsentQuestionAttachments,
-  compareQuestionFilesWithThread,
   moveQuestionAttachmentsToThread,
 } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -206,7 +205,7 @@ import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
-  digestLookalikeFiles,
+  withLookalikeDigests,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
   clearComposerDraftContent,
@@ -822,7 +821,7 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
 
-    // A file the full thread already holds needs no room, so it never blocks the move.
+    // A file the full thread already holds needs no room, whether an option or Stop moves it.
     const file = (id: string, name: string) => ({
       id,
       type: "file" as const,
@@ -831,25 +830,35 @@ describe("mobile composer drafts", () => {
       sizeBytes: 3,
       fileUri: `file:///${id}.txt`,
     });
-    const fullThreadKey = "environment-1:full-files-thread";
-    const fullQuestionKey = "environment-1:full-files-question";
+    const fullKey = "environment-1:full-files-thread";
+    const answerKey = "environment-1:full-files-question";
     const cleanup = Promise.withResolvers<void>();
     composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
       cleanup.resolve();
       return undefined;
     });
-    const held = Array.from({ length: 100 }, (_, index) =>
-      file(`held-${index}`, `notes-${index}.txt`),
-    );
     appAtomRegistry.set(composerDraftsAtom, {
       ...appAtomRegistry.get(composerDraftsAtom),
-      [fullThreadKey]: { text: "", attachments: held },
-      [fullQuestionKey]: { text: "", attachments: [file("again", "notes-0.txt")] },
+      [fullKey]: {
+        text: "",
+        attachments: Array.from({ length: 100 }, (_, index) =>
+          file(`held-${index}`, `notes-${index}.txt`),
+        ),
+      },
     });
-    expect(await compareQuestionFilesWithThread(fullQuestionKey, fullThreadKey)).toBe(true);
-    expect(moveQuestionAttachmentsToThread(fullQuestionKey, fullThreadKey)).toBe(true);
-    expect(getComposerDraftSnapshot(fullThreadKey).attachments).toEqual(held);
+    const heldIds = () => getComposerDraftSnapshot(fullKey).attachments.map(({ id }) => id);
+    const before = heldIds();
+    const picked = await withLookalikeDigests([file("again", "notes-0.txt")]);
+    appendComposerDraftAttachments(answerKey, picked);
+    appendUnsentQuestionAttachments(fullKey, picked, { uncapped: true });
+    expect(heldIds()).toEqual(before);
+    expect(moveQuestionAttachmentsToThread(answerKey, fullKey)).toBe(true);
+    expect(heldIds()).toEqual(before);
     await cleanup.promise;
+
+    const edited = await withLookalikeDigests([file("edited", "notes-0.txt")]);
+    appendUnsentQuestionAttachments(fullKey, edited, { uncapped: true });
+    expect(heldIds()).toEqual([...before, "edited"]);
   });
 
   it("releases a selected file when replaced by attachment", async () => {
@@ -1010,12 +1019,15 @@ describe("mobile composer drafts", () => {
     });
 
     // An edited file can keep its name and size, so only its contents tell it from a repeat.
-    const picked = [makeVideo("again"), makeVideo("edited"), makeVideo("again-2")];
-    await digestLookalikeFiles(draftKey, picked);
+    const picked = await withLookalikeDigests([
+      makeVideo("again"),
+      makeVideo("edited"),
+      makeVideo("again-2"),
+    ]);
     expect(appendComposerDraftAttachments(draftKey, picked)).toBe(0);
     expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toEqual([
-      makeVideo("held"),
-      makeVideo("edited"),
+      { ...makeVideo("held"), contentDigest: "digest-original" },
+      { ...makeVideo("edited"), contentDigest: "digest-edited" },
     ]);
     await cleanup.promise;
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(makeVideo("again").fileUri);

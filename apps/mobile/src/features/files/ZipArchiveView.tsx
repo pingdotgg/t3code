@@ -87,7 +87,7 @@ import {
 import { useNewSession } from "../../state/assets";
 import {
   appendComposerDraftAttachments,
-  digestLookalikeFiles,
+  withLookalikeDigests,
 } from "../../state/use-composer-drafts";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
@@ -774,14 +774,14 @@ async function addZipEntry(
       sizeBytes: entry.sizeBytes,
       maxBytes: input.maxBytes,
     });
-    await digestLookalikeFiles(input.draftKey, [attachment]);
+    const prepared = await withLookalikeDigests([attachment]);
     if (signal.aborted) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       signal.throwIfAborted();
     }
     // Rejected attachments are cleaned up by the draft store.
     if (
-      appendComposerDraftAttachments(input.draftKey, [attachment], {
+      appendComposerDraftAttachments(input.draftKey, prepared, {
         appendReference: true,
         addition,
       })
