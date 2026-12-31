@@ -1412,7 +1412,7 @@ function ChatsContent() {
 
   const selectedEnvironmentLabel =
     environmentFilter === "all" ? null : (labelByEnvironmentId.get(environmentFilter) ?? null);
-  const hasCachedSettled = olderSettledShelf.hasCached;
+  const hasCachedSettled = layout.settledCount === 0 && olderSettledShelf.hasCached();
   const listEmpty =
     searchQuery !== "" && threadSearch.isPending
       ? {
@@ -1503,6 +1503,7 @@ function ChatsContent() {
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
+    hasCachedSettled ||
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         projectScope !== null ||

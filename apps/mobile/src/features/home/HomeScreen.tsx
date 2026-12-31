@@ -625,10 +625,12 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const hasCachedSettled = threadListItems.length === 0 && olderSettledShelf.hasCached();
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
+    hasCachedSettled ||
     (boringSidebarEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         scopedProjectGroup !== null ||
@@ -1105,7 +1107,7 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : scopedProjectGroup !== null ? (
       <EmptyState
         title={
-          olderSettledShelf.hasCached
+          hasCachedSettled
             ? gt`No active threads in ${{ name: scopedProjectGroup.title }}`
             : gt`No threads in ${{ name: scopedProjectGroup.title }}`
         }
@@ -1115,7 +1117,7 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : selectedEnvironmentLabel ? (
       <EmptyState
         title={
-          olderSettledShelf.hasCached
+          hasCachedSettled
             ? gt`No active threads in ${{ name: selectedEnvironmentLabel }}`
             : gt`No threads in ${{ name: selectedEnvironmentLabel }}`
         }
@@ -1124,7 +1126,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : (
       <EmptyState
-        title={olderSettledShelf.hasCached ? gt`No active threads` : gt`No threads yet`}
+        title={hasCachedSettled ? gt`No active threads` : gt`No threads yet`}
         detail={gt`Create a task to start a new coding session.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />

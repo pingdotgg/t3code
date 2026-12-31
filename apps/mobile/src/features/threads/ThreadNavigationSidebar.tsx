@@ -842,6 +842,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
+  const hasCachedSettled = threadListItems.length === 0 && olderSettledShelf.hasCached();
   const listEmpty = (
     <View>
       <Text
@@ -862,10 +863,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   ? gt`Couldn't search thread messages`
                   : gt`No matching threads`
               : selectedProjectScope !== null
-                ? olderSettledShelf.hasCached
+                ? hasCachedSettled
                   ? gt`No active threads in ${{ project: selectedProjectScope.title }}`
                   : gt`No threads in ${{ project: selectedProjectScope.title }}`
-                : olderSettledShelf.hasCached
+                : hasCachedSettled
                   ? gt`No active threads`
                   : gt`No threads yet`}
       </Text>

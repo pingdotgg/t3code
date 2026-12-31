@@ -74,7 +74,10 @@ export function useOlderSettledShelf(input: {
       }),
     [shelf, scopes],
   );
-  const hasCached = useMemo(() => hasCachedOlderSettled(shelf, scopes), [shelf, scopes]);
+  const hasCached = useMemo(() => {
+    let known: boolean | undefined;
+    return () => (known ??= hasCachedOlderSettled(shelf, scopes));
+  }, [shelf, scopes]);
   const grow = useCallback(
     (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
     [scopeKey],
@@ -92,7 +95,10 @@ export function useOlderSettledShelf(input: {
     isListed,
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount,
-    /** A cached shell counts older settled threads in scope, which the shelf cannot list yet. */
+    /**
+     * Whether a cached shell counts older settled threads in scope, which the shelf cannot list
+     * yet. Only an empty list asks.
+     */
     hasCached,
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
