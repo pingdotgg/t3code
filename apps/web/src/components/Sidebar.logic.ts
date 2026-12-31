@@ -903,21 +903,24 @@ type ThreadStatusInput = Pick<
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
-export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
+export function threadShortcutContext(
+  routeThreadRef: ScopedThreadRef | null,
+  doc: Document = document,
+) {
   return {
-    terminalFocus: isTerminalFocused(),
+    terminalFocus: isTerminalFocused(doc),
     terminalOpen:
       routeThreadRef !== null &&
       selectThreadTerminalUiState(
         useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
         routeThreadRef,
       ).terminalOpen,
-    previewFocus: isPreviewFocused(),
+    previewFocus: isPreviewFocused(doc),
     previewOpen:
       selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
       "preview",
     rightPanelOpen: isRightPanelOpen(routeThreadRef),
-    modelPickerOpen: isModelPickerOpen(),
+    modelPickerOpen: isModelPickerOpen(doc),
     isWeb: !isElectron,
     isDesktop: isElectron,
   };

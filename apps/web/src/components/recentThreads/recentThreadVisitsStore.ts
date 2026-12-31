@@ -1,4 +1,4 @@
-/** This window's thread visits, most recent first. Lives in memory only. */
+/** Thread visits in the main window and its pop-outs, most recent first. Lives in memory only. */
 let visits: readonly string[] = [];
 
 export function readThreadVisits(): readonly string[] {
