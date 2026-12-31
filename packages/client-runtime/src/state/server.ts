@@ -68,7 +68,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { groupUpdates } from "./groupedUpdates.ts";
+import { groupUpdates, publishWaitingUpdates } from "./groupedUpdates.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
@@ -2011,6 +2011,8 @@ export function createServerEnvironmentAtoms<R, E>(
       // Untraced: the RPC command wrapper and `EnvironmentServers.recordProviderRefresh` own the spans.
       execute: Effect.fnUntraced(function* (input, registry, environmentId) {
         const { instanceId, cwd } = input;
+        // A changed catalog can still wait for its group, and then its lists would not be asked for.
+        publishWaitingUpdates();
         const currentConfig: ServerConfig | null = registry.get(configValueAtom(environmentId));
         const provider =
           instanceId === undefined || cwd === undefined

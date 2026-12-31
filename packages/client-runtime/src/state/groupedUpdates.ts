@@ -57,16 +57,20 @@ const scheduleGroup = () => {
   );
 };
 
+/** For an action that decides from these values: what waits for a group publishes now. */
+export const publishWaitingUpdates = (): void => {
+  clearTimeout(timer);
+  timer = undefined;
+  if (waiting.size > 0) publishGroup();
+};
+
 /**
  * For a host that stops timers, such as an Android app in the background: no group would ever
  * publish there, and queued messages wait for these values. While paused, changes publish at once.
  */
 export const pauseUpdateGroups = (paused: boolean): void => {
   timersPaused = paused;
-  if (!paused) return;
-  clearTimeout(timer);
-  timer = undefined;
-  if (waiting.size > 0) publishGroup();
+  if (paused) publishWaitingUpdates();
 };
 
 /**

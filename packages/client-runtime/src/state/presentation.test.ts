@@ -7,7 +7,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
-import { groupUpdates, groupUpdatesIn, MAX_GROUP_MS, pauseUpdateGroups } from "./groupedUpdates.ts";
+import {
+  groupUpdates,
+  groupUpdatesIn,
+  MAX_GROUP_MS,
+  pauseUpdateGroups,
+  publishWaitingUpdates,
+} from "./groupedUpdates.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -135,6 +141,14 @@ describe("grouped environment updates", () => {
     registry.set(sources[1]!, 3);
     vi.advanceTimersByTime(MAX_GROUP_MS);
     expect(registry.get(total)).toBe(72);
+    seen.length = 0;
+
+    // An action that decides from these values reads the latest ones.
+    registry.set(sources[0]!, 4);
+    publishWaitingUpdates();
+    expect(registry.get(grouped[0]!)).toBe(4);
+    registry.set(sources[0]!, 3);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
     seen.length = 0;
 
     // Android stops timers in the background: what waits publishes, and later changes do not wait.
