@@ -40,21 +40,29 @@ import {
   resolvePreviewHost,
 } from "./browserHost.ts";
 
-export class PreviewActionUnavailableError extends Schema.TaggedError<PreviewActionUnavailableError>()(
-  "PreviewActionUnavailableError",
-  { action: Schema.String, reason: Schema.Literals(["modifiers", "noPersonThere"]) },
+export class PreviewActionModifiersError extends Schema.TaggedError<PreviewActionModifiersError>()(
+  "PreviewActionModifiersError",
+  { action: Schema.String },
 ) {
   override get message(): string {
-    return this.reason === "modifiers"
-      ? `${this.action} does not take modifiers; only press does.`
-      : "handoff hands a tab to the person at the user's own browser. T3's built-in preview has no one there: ask the user in chat instead.";
+    return `${this.action} does not take modifiers; only press does.`;
+  }
+}
+
+export class PreviewHandoffUnavailableError extends Schema.TaggedError<PreviewHandoffUnavailableError>()(
+  "PreviewHandoffUnavailableError",
+  {},
+) {
+  override get message(): string {
+    return "handoff hands a tab to the person at the user's own browser. T3's built-in preview has no one there: ask the user in chat instead.";
   }
 }
 
 type PreviewActionError =
   | PreviewAutomationError
   | OrchestratorMcpFailure
-  | PreviewActionUnavailableError
+  | PreviewActionModifiersError
+  | PreviewHandoffUnavailableError
   | Schema.SchemaError;
 
 /** What may follow an action: a look at the page, and closing the tab. */
@@ -280,7 +288,9 @@ const captureCompactSnapshot = Effect.fn("PreviewToolkit.captureCompactSnapshot"
   })),
 );
 
-const navigateTab = Effect.fnUntraced(function* (input: PreviewAutomationNavigateInput) {
+const navigateTab = Effect.fn("PreviewActions.navigateTab")(function* (
+  input: PreviewAutomationNavigateInput,
+) {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const host = yield* resolvePreviewHost(scope, {
     tabId: input.tabId,
@@ -339,7 +349,7 @@ const HANDOFF_WAIT_MS = 120_000;
 const HANDOFF_PENDING =
   "The user has not handed the tab back yet. Repeat the handoff to keep waiting.";
 
-const invokeAction = Effect.fnUntraced(function* (
+const invokeAction = Effect.fn("PreviewActions.invokeAction")(function* (
   action: PreviewAutomationAction,
   input: Omit<PreviewAutomationActBatchStep, "action"> & {
     readonly tabId?: PreviewTabId | undefined;
@@ -350,14 +360,14 @@ const invokeAction = Effect.fnUntraced(function* (
     input.modifiers !== undefined &&
     !("modifiers" in PreviewAutomationActInputs[action].fields)
   ) {
-    return yield* new PreviewActionUnavailableError({ action, reason: "modifiers" });
+    return yield* new PreviewActionModifiersError({ action });
   }
   const decoded = yield* decodeActInput[action](input);
   if (action === "handoff") {
     const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
     const host = yield* resolvePreviewHost(scope, { tabId: decoded.tabId });
     if (host.kind !== "external") {
-      return yield* new PreviewActionUnavailableError({ action, reason: "noPersonThere" });
+      return yield* new PreviewHandoffUnavailableError();
     }
     return yield* invokeTargeted<Record<string, unknown>>(action, decoded, HANDOFF_WAIT_MS, host);
   }
@@ -368,7 +378,7 @@ const invokeAction = Effect.fnUntraced(function* (
   );
 });
 
-const runBatchStep = Effect.fnUntraced(function* (
+const runBatchStep = Effect.fn("PreviewActions.runBatchStep")(function* (
   { action, ...fields }: PreviewAutomationActBatchStep,
   tabId: PreviewTabId | undefined,
   index: number,
@@ -411,7 +421,7 @@ const runBatchStep = Effect.fnUntraced(function* (
   }
 });
 
-const finishAct = Effect.fnUntraced(function* (
+const finishAct = Effect.fn("PreviewActions.finishAct")(function* (
   tabId: PreviewTabId | undefined,
   snapshot: boolean | undefined,
   close: boolean | undefined,

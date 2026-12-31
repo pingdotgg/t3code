@@ -197,7 +197,9 @@ export const layerStandard = McpToolAccess.toLayer(
         Effect.catchTags({
           SchemaError: ({ message }) =>
             Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
-          PreviewActionUnavailableError: ({ message }) =>
+          PreviewActionModifiersError: ({ message }) =>
+            Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
+          PreviewHandoffUnavailableError: ({ message }) =>
             Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
         }),
       ),
