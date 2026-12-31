@@ -567,7 +567,7 @@ describe("limitRecoveryCommand arming", () => {
               status: "completed" | "failed",
             ) {
               const providerTurn = (yield* orchestrator.getThreadProjection(
-                childThreadId,
+                turn.threadId,
               )).providerTurns.find((item) => item.runAttemptId === turn.attemptId)!;
               const ended = yield* watch(
                 (event) =>
@@ -628,6 +628,38 @@ describe("limitRecoveryCommand arming", () => {
               const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
               return subagents.find((item) => item.id === id)!;
             });
+            const switchAccount = Effect.fnUntraced(function* (
+              runId: RunId,
+              accountId: ProviderInstanceId,
+            ) {
+              const commandId = CommandId.make(`switch:${runId}`);
+              const { modelSelection: threadSelection } = (yield* orchestrator.getThreadProjection(
+                childThreadId,
+              )).thread;
+              return yield* startTurn(
+                orchestrator
+                  .dispatch({
+                    type: "message.dispatch",
+                    commandId,
+                    threadId: childThreadId,
+                    messageId: MessageId.make(commandId),
+                    manualContinuationOfRunId: runId,
+                    modelSelection: { ...threadSelection, instanceId: accountId },
+                    text: "Continue where you left off.",
+                    attachments: [],
+                    dispatchMode: { type: "start_immediately" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.provideService(AccountFallback, {
+                      commandId,
+                      threadSelection,
+                      requestedSelection: undefined,
+                    }),
+                  ),
+              );
+            });
             for (const [open, accountId] of [
               [false, instanceId],
               [true, spareId],
@@ -662,37 +694,45 @@ describe("limitRecoveryCommand arming", () => {
               yield* endTurn(followup, "failed");
               const limitedTask = yield* taskOf(limitedRunId);
               assert.equal(limitedTask.result === null, open);
-              const commandId = CommandId.make(`switch-follow-up:${open}`);
-              const { modelSelection: threadSelection } = (yield* orchestrator.getThreadProjection(
-                childThreadId,
-              )).thread;
-              const switched = yield* startTurn(
-                orchestrator
-                  .dispatch({
-                    type: "message.dispatch",
-                    commandId,
-                    threadId: childThreadId,
-                    messageId: MessageId.make(commandId),
-                    manualContinuationOfRunId: limitedRunId,
-                    modelSelection: { ...threadSelection, instanceId: accountId },
-                    text: "Continue where you left off.",
-                    attachments: [],
-                    dispatchMode: { type: "start_immediately" },
-                    createdBy: "agent",
-                    creationSource: "server",
-                  })
-                  .pipe(
-                    Effect.provideService(AccountFallback, {
-                      commandId,
-                      threadSelection,
-                      requestedSelection: undefined,
-                    }),
-                  ),
-              );
+              const switched = yield* switchAccount(limitedRunId, accountId);
               const task = yield* taskOf(switched.turn.runId!);
               assert.equal(task.id === limitedTask.id, open);
               assert.isUndefined(task.completionWake);
               yield* endTurn(switched, "completed");
+              if (!open) continue;
+              // The nested result starts a run that belongs to the follow-up only through its message.
+              const nested = turns.findLast(
+                (entry) => entry.turn.threadId !== childThreadId && entry !== turns[0],
+              )!;
+              yield* endTurn(nested, "completed");
+              const owner = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+                (item) => item.id === limitedRunId,
+              )!;
+              const delivery = owner.delegatedCompletion!.delivery!;
+              const wake = yield* startTurn(
+                orchestrator.dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make("nested-result"),
+                  threadId: childThreadId,
+                  messageId: delivery.messageId,
+                  text: "Nested work finished",
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "agent",
+                  creationSource: "server",
+                  delegatedCompletion: {
+                    parentRunId: limitedRunId,
+                    generation: delivery.generation,
+                    taskIds: delivery.taskIds,
+                  },
+                }),
+              );
+              assert.isUndefined(yield* taskOf(wake.turn.runId!));
+              yield* endTurn(wake, "failed");
+              const continued = yield* switchAccount(wake.turn.runId!, instanceId);
+              const continuedTask = yield* taskOf(continued.turn.runId!);
+              assert.isUndefined(continuedTask.completionWake);
+              yield* endTurn(continued, "completed");
             }
             return;
           }

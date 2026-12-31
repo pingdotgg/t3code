@@ -9334,6 +9334,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
   });
 
+  /** The follow-up a run works for. A delegated wake names it only through the run it reports to. */
+  const followupTaskOfRun = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    const seen = new Set<RunId>();
+    let next: RunId | undefined = runId;
+    while (next !== undefined && !seen.has(next)) {
+      seen.add(next);
+      const run: OrchestrationV2Run | undefined = yield* projectionStore.getRun(threadId, next);
+      if (run === undefined || run.delegatedTaskId !== undefined) return run?.delegatedTaskId;
+      const messages: ReadonlyMap<MessageId, OrchestrationV2ConversationMessage> =
+        yield* projectionStore.getMessagesById(threadId, [run.userMessageId]);
+      next = messages.get(run.userMessageId)?.delegatedCompletion?.parentRunId;
+    }
+    return undefined;
+  });
+
   /**
    * Whether another run owes the cut run's result, so an answer joins it: a restart continuation,
    * or a live run that an earlier answer started. A continuation that is only pending does not
@@ -12932,7 +12947,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sourceTaskId =
       sourceRunId === undefined
         ? undefined
-        : (yield* projectionStore.getRun(command.threadId, sourceRunId))?.delegatedTaskId;
+        : answeredRunId === undefined
+          ? yield* followupTaskOfRun(command.threadId, sourceRunId)
+          : (yield* projectionStore.getRun(command.threadId, sourceRunId))?.delegatedTaskId;
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
