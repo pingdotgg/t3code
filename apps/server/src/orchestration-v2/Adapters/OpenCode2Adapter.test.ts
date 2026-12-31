@@ -3897,6 +3897,371 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // Newest first, as OpenCode lists it: the first turn, the subagent's report, and the run it woke.
+  const historyAfterWake = [
+    idleMsg("msg_idle_wake", "succeeded", 6),
+    {
+      id: "msg_assistant_wake",
+      time: { created: 5, completed: 5 },
+      type: "assistant",
+      agent: "build",
+      model: defaultModel,
+      content: [{ type: "text", text: "FINAL CHILD_OK" }],
+      finish: "stop",
+    },
+    {
+      id: "msg_report",
+      time: { created: 4 },
+      type: "synthetic",
+      sessionID: SESSION,
+      text: `<subagent sessionID="${CHILD}" state="completed" description="Sleep">\nCHILD_OK\n</subagent>`,
+      description: "Sleep",
+      metadata: { source: "subagent", childID: CHILD, agent: "General", state: "completed" },
+    },
+    idleMsg("msg_idle_first", "succeeded", 3),
+    {
+      id: "msg_assistant_first",
+      time: { created: 2, completed: 2 },
+      type: "assistant",
+      agent: "build",
+      model: defaultModel,
+      content: [{ type: "text", text: "WAITING" }],
+      finish: "stop",
+    },
+    userMsg(PROMPT_ID, "hi"),
+  ];
+
+  it.effect("[#70076] completes a subagent that reported while the event stream was down", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const { subagent } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.completedAt !== null,
+      );
+      assert.equal(subagent.status, "completed");
+      assert.include(subagent.result ?? "", "CHILD_OK");
+    }),
+  );
+
+  it.effect("[#70076] keeps a woken run's answer out of the turn that ended before it", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      );
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["WAITING"]);
+    }),
+  );
+
+  it.effect.each(["after", "during"] as const)(
+    "[#70076] runs the answer to a report missed %s the first turn as its own continuation",
+    (gap) =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const history = req("message.list", "<any>", { data: historyAfterWake, cursor: {} });
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            ...launchedAndRunning.slice(promptSeq().length),
+            ...(gap === "after" ? [execOk()] : []),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...history,
+            ...history,
+          ],
+          { processExit: Effect.never },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        const first = yield* thread.turn("hi");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+        assert.lengthOf(offers, 1);
+        assert.include(offers[0]!.detail ?? "", "CHILD_OK");
+        const woken = yield* (yield* startContinuation(thread, offers[0]!)).awaitTerminal();
+        assert.equal(woken.status, "completed");
+        assert.deepEqual(asstTexts(harness, woken.providerTurnId), ["FINAL CHILD_OK"]);
+        assert.notInclude(asstTexts(harness, first.terminal.providerTurnId), "FINAL CHILD_OK");
+      }),
+  );
+
+  it.effect(
+    "[#70076] leaves a later turn and its subagent out of a missed run's continuation",
+    () =>
+      Effect.gen(function* () {
+        const CHILD_B = "ses_f1485c529ffeBBBBBBBBBBBBBB";
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            ...launchedAndRunning.slice(promptSeq().length),
+            execOk(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execStart(),
+            ...subagentStart(SESSION, "call-b", CHILD_B, "Later"),
+            returnedRunning("call-b", CHILD_B),
+            textEnded("msg_assistant_later", "LATER"),
+            execOk(),
+            ...req("message.list", "<any>", {
+              data: [
+                idleMsg("msg_idle_later", "succeeded", 9),
+                {
+                  id: "msg_assistant_later",
+                  time: { created: 8, completed: 8 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "LATER" }],
+                  finish: "stop",
+                },
+                userMsg("msg_prompt_later", "hi", 7),
+                ...historyAfterWake,
+              ],
+              cursor: {},
+            }),
+          ],
+          { processExit: Effect.never },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        yield* thread.turn("hi");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        const continuation = yield* thread.startTurn(offers[0]!.detail ?? "", {
+          runId: RunId.make("run:opencode2-adapter:wake"),
+          runOrdinal: 3,
+          providerTurnOrdinal: 3,
+          attemptId: RunAttemptId.make("attempt:opencode2-adapter:wake"),
+          messageId: offers[0]!.messageId!,
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        const woken = yield* continuation.awaitTerminal();
+        assert.deepEqual(asstTexts(harness, woken.providerTurnId), ["FINAL CHILD_OK"]);
+        assert.deepInclude(
+          harness.subagents().find((s) => s.title === "Later"),
+          { status: "running", result: null },
+        );
+      }),
+  );
+
+  it.effect("[#70076] gives a report seen before the gap to no later call of the same child", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...launchedAndRunning,
+          execOk(CHILD),
+          ...callAgain(),
+          execOk(),
+          subagentReport("msg_report", "CHILD_OK"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+      assert.deepEqual(
+        Object.fromEntries(
+          harness.subagents().map((s) => [s.title, { status: s.status, result: s.result }]),
+        ),
+        {
+          Sleep: { status: "completed", result: "CHILD_OK" },
+          Again: {
+            status: "interrupted",
+            result:
+              "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.",
+          },
+        },
+      );
+    }),
+  );
+
+  it.effect(
+    "[#70076] gives a report delivered before a child's second call to neither call again",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            ...launchedAndRunning.slice(promptSeq().length),
+            execOk(CHILD),
+            subagentReport("msg_report", "CHILD_OK"),
+            delivered("msg_report"),
+            ...callAgain(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            // The second run failed without a report; the first one's is still in the turn's history.
+            ...req("message.list", "<any>", {
+              data: [3, 4, 2, 5].map((index) => historyAfterWake[index]),
+              cursor: {},
+            }),
+          ],
+          { processExit: Effect.never },
+        );
+        yield* thread.turn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Again" && e.subagent.completedAt !== null,
+        );
+        assert.deepEqual(
+          Object.fromEntries(
+            harness.subagents().map((s) => [s.title, { status: s.status, result: s.result }]),
+          ),
+          {
+            Sleep: { status: "completed", result: "CHILD_OK" },
+            Again: {
+              status: "interrupted",
+              result:
+                "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.",
+            },
+          },
+        );
+      }),
+  );
+
+  it.effect("[#70076] completes a subagent whose report still waits in a busy caller's inbox", () =>
+    Effect.gen(function* () {
+      const [report] = historyAfterWake.slice(2, 3);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...req("message.list", "<any>", { data: historyAfterWake.slice(4), cursor: {} }),
+          ...reqData("session.inbox.list", { sessionID: SESSION }, [
+            {
+              id: "msg_report",
+              type: "synthetic",
+              sessionID: SESSION,
+              time: { created: 4 },
+              payload: report,
+              delivery: "steer",
+            },
+          ]),
+          ...openRequests(),
+          delivered("msg_report"),
+          execOk(),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepInclude(
+        harness.subagents().find((s) => s.title === "Sleep"),
+        { status: "completed", result: "CHILD_OK" },
+      );
+    }),
+  );
+
+  it.effect(
+    "[#70076] gives a child called again during the gap's first report to the known call",
+    () =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const [idleWake, assistantWake, report, ...first] = historyAfterWake;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            ...launchedAndRunning.slice(promptSeq().length),
+            execOk(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...req("message.list", "<any>", {
+              data: [
+                idleMsg("msg_idle_again", "succeeded", 9),
+                { ...(assistantWake as object), id: "msg_assistant_again", time: { created: 8 } },
+                {
+                  ...(report as object),
+                  id: "msg_report_again",
+                  time: { created: 7 },
+                  text: `<subagent sessionID="${CHILD}" state="completed" description="Again">\nAGAIN_OK\n</subagent>`,
+                },
+                idleWake,
+                assistantWake,
+                report,
+                ...first,
+              ],
+              cursor: {},
+            }),
+          ],
+          { processExit: Effect.never },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.completedAt !== null);
+        assert.deepInclude(
+          harness.subagents().find((s) => s.title === "Sleep"),
+          { status: "completed", result: "CHILD_OK" },
+        );
+        assert.deepEqual(
+          offers.map((offer) => offer.detail?.includes("AGAIN_OK")),
+          [false, true],
+        );
+      }),
+  );
+
+  it.effect("[#70076] holds each run that starts while a missed run's history is read", () =>
+    Effect.gen(function* () {
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          // The woken run is still going when the stream returns.
+          ...req("message.list", "<any>", { data: historyAfterWake.slice(2), cursor: {} }),
+          ...openRequests(),
+          out("message.list", "<any>"),
+          execOk(),
+          execStart(),
+          textEnded("msg_assistant_next", "NEXT"),
+          execOk(),
+          execStart(),
+          textEnded("msg_assistant_third", "THIRD"),
+          execOk(),
+          reply("message.list", { data: historyAfterWake, cursor: {} }),
+        ],
+        { processExit: Effect.never },
+      ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      yield* thread.turn("hi");
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+      const woken = yield* (yield* startContinuation(thread, offers[0]!)).awaitTerminal();
+      assert.equal(woken.status, "completed");
+      assert.deepEqual(asstTexts(harness, woken.providerTurnId), ["FINAL CHILD_OK"]);
+      assert.lengthOf(offers, 3);
+    }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
@@ -3906,6 +4271,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          // The subagent left no report, so it stays lost.
+          ...req("message.list", "<any>", { data: historyAfterWake.slice(3), cursor: {} }),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
@@ -7259,6 +7626,58 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
       assert.equal(forked.nativeThreadRef?.nativeId, FORK);
     }),
+  );
+
+  it.effect(
+    "[#70076] keeps goal rounds that ended while the event stream was down in the goal turn",
+    () =>
+      Effect.gen(function* () {
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const round = (n: number) => [
+          idleMsg(`msg_idle_${n}`, "succeeded", n * 2 + 1),
+          {
+            id: `msg_round_${n}`,
+            time: { created: n * 2, completed: n * 2 },
+            type: "assistant",
+            agent: "build",
+            model: defaultModel,
+            content: [{ type: "text", text: `ROUND ${n}` }],
+            finish: "stop",
+          },
+        ];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...commandSeq("goal", "Write proof.txt"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            goalEv(nativeGoal("active")),
+            execStart(),
+            ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+            returnedRunning(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...req("rpc.call", "<any>", { output: nativeGoal("complete") }),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...emptyShells,
+            ...emptyShells,
+            ...activeSeq({ [CHILD]: { type: "running" } }),
+            ...req("message.list", "<any>", {
+              data: [...round(3), ...round(2), ...round(1)],
+              cursor: {},
+            }),
+            ...reqData("permission.list", { sessionID: CHILD }, []),
+            ...reqData("session.form.list", { sessionID: CHILD }, []),
+          ],
+          { version: "2.2.5", processExit: Effect.never },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        const { terminal } = yield* thread.turn("/goal Write proof.txt");
+        assert.equal(terminal.status, "completed");
+        assert.deepEqual(asstTexts(harness, terminal.providerTurnId), [
+          "ROUND 1",
+          "ROUND 2",
+          "ROUND 3",
+        ]);
+        assert.lengthOf(offers, 0);
+      }),
   );
 
   it.effect.each(["complete", "paused"] as const)(
