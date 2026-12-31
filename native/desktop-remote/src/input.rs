@@ -443,12 +443,18 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
     }
 
-    /// Whether a key-down is the viewer's keyboard repeating a key that is held.
+    /// Whether a key-down is the viewer's keyboard repeating a key that is held. Not so for a
+    /// key of a Command chord: a Mac never reports its release, so the next key-down for it
+    /// is as likely the viewer pressing the shortcut again.
     pub fn repeats(&self, command: &Command) -> bool {
         matches!(
             command,
             Command::Key { action: KeyAction::Down, key, code, .. }
-                if self.keys.iter().any(|held| held.id == key_id(key, code) && held.name == *key)
+                if self.keys.iter().any(|held| {
+                    held.id == key_id(key, code)
+                        && held.name == *key
+                        && held.role != Role::MetaChord
+                })
         )
     }
 
@@ -684,6 +690,12 @@ mod tests {
         assert!(repeats(key("down", "a", "KeyA", 0)));
         assert!(!repeats(key("down", "b", "KeyB", 0)));
         assert!(!repeats(key("up", "a", "KeyA", 0)));
+        // The Z of a Cmd+Z, pressed again: no Mac viewer said it came up in between.
+        let (input, _) = run(&[
+            &key("down", "Meta", "MetaLeft", 4),
+            &key("down", "z", "KeyZ", 4),
+        ]);
+        assert!(!input.repeats(&parse(key("down", "z", "KeyZ", 4).as_bytes()).unwrap()));
     }
 
     #[test]

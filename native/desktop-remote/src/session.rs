@@ -185,16 +185,9 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
                 }
                 _ if paused && !matches!(command, Command::FrameCap { .. }) => {}
                 command if in_turn => apply(command, &mut held, &mut typing, &mut cap, &mut owed),
-                // The viewer's keyboard repeating a key it holds. Queued, the repeat would come
-                // out after the text, and keep the key's release waiting behind it.
-                command if waiting.eased_through() && held.input.repeats(&command) => {}
                 command => {
                     waiting.push(command, bytes);
-                    // A key-up lets go now and takes its turn later, where it finds nothing
-                    // left to do.
-                    for command in waiting.ease() {
-                        held.input.release_early(command, &mut held.desktop);
-                    }
+                    ease(&mut waiting, &mut held);
                     continue;
                 }
             }
@@ -210,13 +203,13 @@ pub fn run(desktop: impl Desktop, terminated: &AtomicBool) -> Result<(), Failure
             if over() {
                 return Ok(());
             }
-            apply(command, &mut held, &mut typing, &mut cap, &mut owed);
+            if let Some(command) = command {
+                apply(command, &mut held, &mut typing, &mut cap, &mut owed);
+            }
             inbox.applied(bytes);
             // A key-up that waited behind this command waits no longer, and is not held
             // through the text this may have started.
-            for command in waiting.ease() {
-                held.input.release_early(command, &mut held.desktop);
-            }
+            ease(&mut waiting, &mut held);
         }
         if let Some(piece) = typing.front_mut() {
             let typed = held.desktop.type_text(piece);
@@ -290,6 +283,33 @@ fn minds_keys(command: &Command) -> bool {
         )
 }
 
+/// Lets the commands waiting get as far ahead of their turn as they can.
+fn ease<D: Desktop>(waiting: &mut Waiting, held: &mut Held<D>) {
+    waiting.ease(|command| {
+        if held.input.repeats(command) {
+            // Queued, the repeat would come out after the text, and keep the release of its
+            // own key waiting behind it.
+            return Eased::Skipped;
+        }
+        if minds_keys(command) {
+            return Eased::Waits;
+        }
+        // A key-up lets go now and takes its turn later, where it finds nothing left to do.
+        held.input.release_early(command, &mut held.desktop);
+        Eased::Passed
+    });
+}
+
+/// What `Waiting::ease` is to do about a command.
+enum Eased {
+    /// It minds no key, and has let go of its own if it is a key-up.
+    Passed,
+    /// It is not to take its turn at all.
+    Skipped,
+    /// It minds the keys held: no key-up behind it lets go before it had its turn.
+    Waits,
+}
+
 /// Commands that arrived behind text being typed, each with the bytes it came as. They keep
 /// their order and take their turn once the text is out, with one exception: a key-up lets go
 /// ahead of its turn, so that text is not typed with a key down that the viewer let go of.
@@ -297,9 +317,10 @@ fn minds_keys(command: &Command) -> bool {
 /// be up before the S.
 #[derive(Default)]
 struct Waiting {
-    commands: VecDeque<(Command, usize)>,
+    /// None for a command that was skipped, which only has its bytes left to give back.
+    commands: VecDeque<(Option<Command>, usize)>,
     /// How many commands, from the front, `ease` has been over: all of them, or as far as
-    /// the first that minds the keys held.
+    /// the first that waits.
     eased: usize,
     /// How many commands, from the front, a viewer that let go has left to be done.
     kept: usize,
@@ -307,33 +328,28 @@ struct Waiting {
 
 impl Waiting {
     fn push(&mut self, command: Command, bytes: usize) {
-        self.commands.push_back((command, bytes));
+        self.commands.push_back((Some(command), bytes));
     }
 
-    fn pop(&mut self) -> Option<(Command, usize)> {
+    fn pop(&mut self) -> Option<(Option<Command>, usize)> {
         let popped = self.commands.pop_front()?;
         self.eased = self.eased.saturating_sub(1);
         self.kept = self.kept.saturating_sub(1);
         Some(popped)
     }
 
-    /// The commands in front of the first that minds the keys held, each returned once: the
-    /// key-ups among them can let go by now. To be called after every push and pop.
-    fn ease(&mut self) -> impl Iterator<Item = &Command> {
-        let from = self.eased;
-        self.eased += self
-            .commands
-            .range(from..)
-            .take_while(|(command, _)| !minds_keys(command))
-            .count();
-        self.commands
-            .range(from..self.eased)
-            .map(|(command, _)| command)
-    }
-
-    /// Whether no command waiting minds the keys held, and every key-up has let go.
-    fn eased_through(&self) -> bool {
-        self.eased == self.commands.len()
+    /// Shows `look` each command once, in order, up to the first that waits. That one is
+    /// shown again the next time, when what was in front of it may have had its turn. To be
+    /// called after every push and pop.
+    fn ease(&mut self, mut look: impl FnMut(&Command) -> Eased) {
+        while let Some((command, _)) = self.commands.get_mut(self.eased) {
+            match command.as_ref().map(&mut look) {
+                Some(Eased::Waits) => return,
+                Some(Eased::Skipped) => *command = None,
+                Some(Eased::Passed) | None => {}
+            }
+            self.eased += 1;
+        }
     }
 
     /// The viewer let go of the host: what it sent the host to do is dropped. Its text stays,
@@ -345,10 +361,10 @@ impl Waiting {
         let mut pressed = false;
         // What an earlier letting go left is not gone over again.
         for (command, size) in self.commands.split_off(self.kept) {
-            pressed |= presses(&command);
+            pressed |= command.as_ref().is_some_and(presses);
             let stays = match command {
-                Command::Text { .. } => !pressed,
-                Command::FrameCap { .. } => true,
+                Some(Command::Text { .. }) => !pressed,
+                Some(Command::FrameCap { .. }) => true,
                 _ => false,
             };
             if stays {
@@ -366,7 +382,7 @@ impl Waiting {
         let mut bytes = 0;
         let mut cap = None;
         for (command, size) in self.commands.drain(..) {
-            bytes += if matches!(command, Command::FrameCap { .. }) {
+            bytes += if matches!(command, Some(Command::FrameCap { .. })) {
                 cap.replace((command, size)).map_or(0, |(_, size)| size)
             } else {
                 size
@@ -563,7 +579,30 @@ mod tests {
 
     fn left(mut waiting: Waiting) -> Vec<Command> {
         std::iter::from_fn(|| waiting.pop())
-            .map(|(command, _)| command)
+            .filter_map(|(command, _)| command)
+            .collect()
+    }
+
+    /// Eases as the session does, with the host holding Control. Returns what passed.
+    fn eased(waiting: &mut Waiting) -> Vec<String> {
+        let mut passed = Vec::new();
+        waiting.ease(|command| {
+            if *command == key("down", "Control") {
+                Eased::Skipped
+            } else if minds_keys(command) {
+                Eased::Waits
+            } else {
+                passed.push(format!("{command:?}"));
+                Eased::Passed
+            }
+        });
+        passed
+    }
+
+    fn named(commands: Vec<Command>) -> Vec<String> {
+        commands
+            .iter()
+            .map(|command| format!("{command:?}"))
             .collect()
     }
 
@@ -573,8 +612,7 @@ mod tests {
         // nothing to wait for.
         let behind = || vec![text("more"), mouse("move", "none"), key("up", "Control")];
         let mut queue = waiting(behind());
-        assert!(queue.ease().eq(behind().iter()));
-        assert!(queue.eased_through());
+        assert_eq!(eased(&mut queue), named(behind()));
         // Behind the S of a Ctrl+S, the same release would turn the shortcut into a letter,
         // and behind the end of a drag a copy into a move.
         for minds in [key("down", "s"), mouse("up", "left")] {
@@ -582,6 +620,9 @@ mod tests {
             let chord = || {
                 vec![
                     key("up", "s"),
+                    // The keyboard repeating the Control it holds is no press to wait behind,
+                    // here or once it is the first in the queue.
+                    key("down", "Control"),
                     key("up", "Control"),
                     text("more"),
                     key("up", "Shift"),
@@ -589,13 +630,18 @@ mod tests {
             };
             for command in chord() {
                 queue.push(command, 1);
-                assert_eq!(queue.ease().count(), 0);
+                assert_eq!(eased(&mut queue), [""; 0]);
             }
-            assert!(!queue.eased_through());
             // Once it has had its turn, what is behind it waits for nothing.
             queue.pop();
-            assert!(queue.ease().eq(chord().iter()));
-            assert_eq!(queue.ease().count(), 0);
+            let mut passed = chord();
+            passed.remove(1);
+            assert_eq!(eased(&mut queue), named(passed));
+            assert_eq!(eased(&mut queue), [""; 0]);
+            // The repeat gives its bytes back in its turn, and does nothing else.
+            let turns: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
+            assert_eq!(turns.len(), 5);
+            assert_eq!(turns[1], (None, 1));
         }
     }
 
@@ -619,8 +665,7 @@ mod tests {
         assert_eq!(queue.let_go(), 6);
         // Letting go again finds nothing more to drop, and nothing to go over again.
         assert_eq!(queue.let_go(), 0);
-        assert_eq!(queue.kept, 4);
-        assert!(queue.eased_through());
+        assert_eq!((queue.kept, queue.eased), (4, 4));
         queue.push(text("later"), 1);
         assert_eq!(
             left(queue),
