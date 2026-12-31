@@ -179,6 +179,7 @@ export class CodexInstallation extends Context.Service<
       return yield* makeCodexInstallation({
         baseDir: config.baseDir,
         deleteUnusedReleases: yield* makeDeleteUnusedReleases,
+        initializeInBackground: true,
       });
     }),
   ).pipe(Layer.provide(ProcessRunner.layer));
@@ -188,6 +189,8 @@ export interface CodexInstallationOptions {
   /** Checks for other users before deleting superseded releases; without it only leases count, at startup. */
   readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: CodexReleaseAsset | null;
+  /** Returns before the startup check of the local Codex ends; operations wait for it instead. */
+  readonly initializeInBackground?: boolean;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -402,6 +405,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
   const acquire = Effect.fn("CodexInstallation.acquire")(function* () {
+    yield* initialized;
     return yield* Effect.acquireRelease(
       gate.withPermit(
         resolve().pipe(
@@ -544,6 +548,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     Effect.orElseSucceed(() => null),
   );
   const resolve = Effect.fn("CodexInstallation.resolve")(function* () {
+    yield* initialized;
     const local = yield* resolveLocal();
     return local ?? (yield* resolveManaged());
   });
@@ -915,6 +920,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
 
   const cancel = Effect.fn("CodexInstallation.cancel")(function* (operationId: string) {
+    yield* initialized;
     return yield* gate.withPermit(
       Effect.gen(function* () {
         const current = yield* SubscriptionRef.get(state);
@@ -934,6 +940,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
 
   const remove = Effect.fn("CodexInstallation.remove")(
     function* (protectedBinaryPaths: ReadonlyArray<string> = []) {
+      yield* initialized;
       yield* gate.withPermit(
         Effect.gen(function* () {
           if (isRunning(yield* SubscriptionRef.get(state)) || leases.size > 0) {
@@ -983,7 +990,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
 
-  yield* Effect.gen(function* () {
+  const initialize = Effect.gen(function* () {
     // Shared-home installs do not refresh parent mtimes; remove only staging directories far older than the 45-minute download cap.
     let canRemove = false;
     if (yield* fs.exists(managedDirectory)) {
@@ -1040,20 +1047,27 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
-
-  // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  const initialization = yield* initialize.pipe(
+    Effect.andThen(SubscriptionRef.get(state)),
+    // A startup install prunes when it activates; pruning now could delete the release it is verifying.
+    Effect.andThen((current) => (isRunning(current) ? Effect.void : pruneInactiveReleases)),
+    Effect.forkIn(serviceScope),
+  );
+  // Operations wait for this. `start` does so only for callers, because `initialize` runs it too.
+  const initialized = Fiber.join(initialization);
+  if (!options.initializeInBackground) yield* initialized;
 
   return CodexInstallation.of({
     managedDirectory,
     resolve,
     acquire,
     compatibility,
-    start,
+    start: Effect.andThen(initialized, start),
     cancel,
-    state: SubscriptionRef.get(state),
-    changes: SubscriptionRef.changes(state),
-    checkForUpdate,
+    state: Effect.andThen(initialized, SubscriptionRef.get(state)),
+    // Subscribers skip the first state, so it must already include the startup check.
+    changes: Stream.unwrap(Effect.as(initialized, SubscriptionRef.changes(state))),
+    checkForUpdate: Effect.andThen(initialized, checkForUpdate),
     remove,
   });
 });

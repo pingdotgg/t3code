@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,6 +12,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,6 +21,8 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 
 const archive = Buffer.from(
@@ -42,6 +46,8 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     environment?: NodeJS.ProcessEnv;
     /** Served by URL instead of the pinned package. */
     responses?: Readonly<Record<string, () => Response>>;
+    /** Builds the layer the server uses, which ignores `options`. */
+    serverLayer?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -63,12 +69,21 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const digest = yield* Digest.Digest;
   const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, archive).pipe(Effect.orDie));
   const spawner = input.spawner ?? (yield* ChildProcessSpawner.ChildProcessSpawner);
-  const installation = yield* CodexInstallation.makeCodexInstallation({
-    baseDir,
-    releaseAsset: { ...asset, sha256 },
-    validate: () => Effect.void,
-    ...input.options,
-  }).pipe(
+  const installation = yield* (
+    input.serverLayer
+      ? Layer.build(
+          CodexInstallation.CodexInstallation.layer.pipe(
+            Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+            Layer.provide(ServerSettings.layerTest()),
+          ),
+        ).pipe(Effect.map(Context.get(CodexInstallation.CodexInstallation)))
+      : CodexInstallation.makeCodexInstallation({
+          baseDir,
+          releaseAsset: { ...asset, sha256 },
+          validate: () => Effect.void,
+          ...input.options,
+        })
+  ).pipe(
     Effect.provideService(ModelManifest.ModelManifest, {
       current: input.manifestCurrent ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -145,6 +160,75 @@ it.effect.each(["0.156.0"])(
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+/** Starts with an installed Codex whose checks run for real, but only once `release` is done. */
+const startWithHeldChecks = Effect.fn("test.startWithHeldChecks")(function* (
+  input: Parameters<typeof makeHarness>[0],
+) {
+  const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const started = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const spawner = ChildProcessSpawner.make((command) =>
+    Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Deferred.await(release)),
+      Effect.andThen(nodeSpawner.spawn(command)),
+    ),
+  );
+  const startup = yield* makeHarness({ local: { version: "0.156.1" }, spawner, ...input }).pipe(
+    Effect.forkScoped,
+  );
+  yield* Deferred.await(started);
+  const blocking = startup.pollUnsafe() === undefined ? 1 : 0;
+  expect(blocking, "local Codex checks blocking server startup").toBe(0);
+  return { ...(yield* Fiber.join(startup)), release };
+});
+
+it.effect("server startup does not wait for the local Codex check, and shutdown stops it", () =>
+  Effect.gen(function* () {
+    const serverScope = yield* Scope.fork(yield* Effect.scope);
+    const { installation } = yield* startWithHeldChecks({ serverLayer: true }).pipe(
+      Scope.provide(serverScope),
+    );
+    const waiting = yield* installation.state.pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Scope.close(serverScope, Exit.void);
+    expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("callers during the startup check share it and get what a finished check reports", () =>
+  Effect.gen(function* () {
+    const h = yield* startWithHeldChecks({ options: { initializeInBackground: true } });
+    const callers = yield* Effect.all(
+      {
+        state: h.installation.state,
+        firstChange: h.installation.changes.pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+        started: h.installation.start,
+        resolved: h.installation.resolve(),
+        acquired: Effect.scoped(h.installation.acquire()),
+      },
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(h.release, undefined);
+    const answers = yield* Fiber.join(callers);
+    expect((yield* h.fs.readFileString(h.probeLog)).trim().split("\n")).toEqual([
+      "--version",
+      "app-server --help",
+    ]);
+    expect(h.downloads()).toBe(0);
+
+    const eager = yield* makeHarness({ baseDir: h.baseDir, local: { version: "0.156.1" } });
+    const state = yield* eager.installation.state;
+    const executable = yield* eager.installation.resolve();
+    expect(state).toMatchObject({ source: "local", installedVersion: "0.156.1" });
+    expect(answers).toEqual({
+      state,
+      firstChange: state,
+      started: state,
+      resolved: executable,
+      acquired: executable,
+    });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("probes an installed Codex without the server's AppImage runtime", () =>
   Effect.gen(function* () {
     const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
