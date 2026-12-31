@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { savedModelName } from "@t3tools/client-runtime/settings-models";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
   modelKeptNote,
-  modelSettingName,
   providerFitsModelSetting,
   REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
   SOURCE_CONTROL_WRITING_STYLES,
@@ -195,7 +195,28 @@ function ModelRow(props: {
   );
   const mixed = scopedSettingsAreMixed(targets, [setting]);
   const selection = target?.settings[setting] ?? null;
-  const name = target && selection ? modelSettingName(config?.providers, selection) : null;
+  const shownName =
+    selection && !mixed
+      ? savedModelName([{ providers: config?.providers ?? null }], selection)
+      : undefined;
+  // The other environments are watched only while the first one cannot name the model.
+  const others = useAtomValue(
+    serverEnvironment.providersListAtom(
+      JSON.stringify(
+        selection === null || mixed || shownName !== undefined
+          ? []
+          : targets.slice(1).map(({ environment }) => environment.environmentId),
+      ),
+    ),
+  );
+  const name =
+    selection &&
+    (shownName ??
+      savedModelName(
+        others.map((providers) => ({ providers })),
+        selection,
+      ) ??
+      selection.model);
   const pick = (next: ModelSelection) => {
     const current = latest.current;
     const { targets: open } = current.availability([setting]);

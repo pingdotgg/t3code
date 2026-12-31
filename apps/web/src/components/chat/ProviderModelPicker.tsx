@@ -22,7 +22,7 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
+import { nameUnlistedModel, retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -123,6 +123,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   popupAlign?: "start" | "end";
   triggerClassName?: string;
   triggerLabel?: string;
+  /** The selected model's name where this environment's providers do not list it. */
+  unlistedModelName?: string | undefined;
   /** The setting this model is for; screen readers hear it before the model. */
   settingLabel?: string;
   onOpenChange?: (open: boolean) => void;
@@ -255,16 +257,19 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const activeInstanceId = props.activeInstanceId;
   const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
-  const selectedModel =
+  const selectedModel = nameUnlistedModel(
     resolveModelPickerSelectedModel({
       driverKind: activeEntry?.driverKind,
       model: props.model,
       options: selectedInstanceOptions,
     }) ??
-    retainedModelWhileProviderLocked(activeEntry, props.model) ??
-    (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
-      ? undefined
-      : selectedInstanceOptions[0]);
+      retainedModelWhileProviderLocked(activeEntry, props.model) ??
+      (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
+        ? undefined
+        : selectedInstanceOptions[0]),
+    props.model,
+    props.unlistedModelName,
+  );
   const triggerTitle = selectedModel
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)
     : props.model === ANTIGRAVITY_DEFAULT_MODEL

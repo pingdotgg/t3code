@@ -27,7 +27,10 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
-import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
+import {
+  resolveDefaultModelSettingsPresentation,
+  unlistedModelName,
+} from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -71,12 +74,17 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       ? providersByEnvironment.get(representative.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
+  const modelTargets = targets.map((candidate) => ({
+    ...candidate,
+    providers: providersByEnvironment.get(candidate.environmentId) ?? null,
+  }));
   const presentation = resolveDefaultModelSettingsPresentation(
     {
       entries,
       providers,
       settings,
       projectId: target?.projectId ?? null,
+      targets: modelTargets,
     },
     m,
   );
@@ -170,7 +178,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           ? automaticModel
             ? gt`Automatic defaults differ. Select one environment or choose a shared model to edit effort.`
             : gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
-          : (presentation.providerNote ?? effortDisabledReason)
+          : (presentation.note ?? effortDisabledReason)
       }
       resetAction={
         settings.defaultModelSelection !== null ? (
@@ -192,6 +200,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               modelOptionsByInstance={modelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               settingLabel={gt`Default model`}
+              unlistedModelName={unlistedModelName(providers, modelTargets, selection)}
               {...(mixedModel
                 ? {
                     triggerLabel: automaticModel
@@ -311,6 +320,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               modelOptionsByInstance={fallbackModelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
               settingLabel={gt`Fallback model`}
+              unlistedModelName={unlistedModelName(providers, modelTargets, fallbackSelection)}
               {...(mixedFallback
                 ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                 : settings.fallbackModelSelection === null

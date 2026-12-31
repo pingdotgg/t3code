@@ -53,6 +53,18 @@ const findModel = (provider: ServerProvider | undefined, slug: string) =>
   provider?.models.find((model) => model.slug === slug) ??
   provider?.models.find((model) => model.aliases?.includes(slug) === true);
 
+/** A saved model's name from the first target that lists it: the one shown may not. */
+export const savedModelName = (
+  targets: ReadonlyArray<Pick<ModelSettingTarget, "providers">>,
+  { instanceId, model }: Pick<ModelSelection, "instanceId" | "model">,
+): string | undefined => {
+  for (const { providers } of targets) {
+    const found = findModel(findProvider(providers, instanceId), model);
+    if (found) return found.name;
+  }
+  return undefined;
+};
+
 /** Why the provider of a saved model cannot run it, or null when it can. */
 export function modelProviderNote(
   provider:
@@ -93,22 +105,28 @@ export function describeModelSetting(
   if (saved === null || Equal.equals(saved, unsetModelSetting(key))) {
     return { selection: null, unset: true, value: resolve(UNSET_MODEL_LABELS[key]), note: null };
   }
-  const notes = targets.flatMap((target) => {
+  const labelsByNote = new Map<string, Set<string>>();
+  let noted = 0;
+  for (const target of targets) {
     const note = savedModelNote(target, key, saved.instanceId, resolve);
-    return note === null ? [] : [{ label: target.label, note }];
-  });
-  const noted = notes[0];
+    if (note === null) continue;
+    noted += 1;
+    labelsByNote.set(note, (labelsByNote.get(note) ?? new Set()).add(target.label));
+  }
+  const [only] = labelsByNote.keys();
   return {
     selection: saved,
     unset: false,
-    value:
-      findModel(findProvider(first.providers, saved.instanceId), saved.model)?.name ?? saved.model,
+    value: savedModelName(targets, saved) ?? saved.model,
+    // One reason for every target needs no names; otherwise each reason names the ones it is for.
     note:
-      noted === undefined
+      only === undefined
         ? null
-        : notes.length === targets.length
-          ? noted.note
-          : `${noted.label}: ${noted.note}`,
+        : labelsByNote.size === 1 && noted === targets.length
+          ? only
+          : Array.from(labelsByNote, ([note, labels]) => `${[...labels].join(", ")}: ${note}`).join(
+              " · ",
+            ),
   };
 }
 

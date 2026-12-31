@@ -84,4 +84,25 @@ describe("a model setting over several environments", () => {
       describeDefault([chosen, target("Studio", { defaultModelSelection: selection }, [])]).note,
     ).toMatch(/^Studio: /);
   });
+
+  it("names the model and every environment that cannot run it", () => {
+    const saved = { defaultModelSelection: selection };
+    const off = (label: string) =>
+      target(label, {
+        ...saved,
+        providerInstances: { [claude]: { driver: provider.driver, enabled: false } },
+      });
+    const missing = target("Studio", saved, []);
+    const describeDefault = (targets: ReadonlyArray<ModelSettingTarget>) =>
+      describeModelSetting(targets, "defaultModelSelection");
+
+    expect(describeDefault([missing, target("Laptop", saved)])).toMatchObject({
+      value: "Claude Opus",
+      note: "Studio: This provider is not available on this environment.",
+    });
+    expect(describeDefault([off("Laptop"), missing, off("Mini")]).note).toBe(
+      "Laptop, Mini: Claude is turned off. · Studio: This provider is not available on this environment.",
+    );
+    expect(describeDefault([off("Laptop"), off("Mini")]).note).toBe("Claude is turned off.");
+  });
 });

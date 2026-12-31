@@ -58,7 +58,7 @@ export function ModelSettingRow(props: {
       icon={props.icon}
       label={props.label}
       detail={value}
-      {...(note === null ? {} : { description: note, oneLine: true })}
+      {...(note === null ? {} : { description: note })}
       disabled={props.disabled}
       onPress={() => navigation.navigate("SettingsModel", { setting: props.setting })}
     />

@@ -1310,6 +1310,14 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  // Keyed by the IDs as JSON, so one row watches only the environments it shows.
+  const providersListAtom = Atom.family((environmentIds: string) =>
+    Atom.make((get) =>
+      (JSON.parse(environmentIds) as ReadonlyArray<EnvironmentId>).map((environmentId) =>
+        get(providersValueAtom(environmentId)),
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:providers-list:${environmentIds}`)),
+  );
   // A server picks an instance's installer when it is watched. Only Codex on a ChatGPT connection,
   // which runs a download of T3 Code's own, reports its folders.
   const providerInstallerAtom = Atom.family((key: string) => {
@@ -1606,6 +1614,7 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    providersListAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

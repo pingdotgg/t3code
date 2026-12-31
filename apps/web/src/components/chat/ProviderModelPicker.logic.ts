@@ -16,3 +16,14 @@ export function retainedModelWhileProviderLocked(
   if (entry.driverKind === "opencode" || entry.driverKind === "antigravity") return undefined;
   return entry.models.find((candidate) => candidate.slug === model) ?? { slug: model, name: model };
 }
+
+/** Gives a selection this environment does not list the name another environment has for it. */
+export function nameUnlistedModel(
+  shown: ModelEsque | undefined,
+  model: string,
+  name: string | undefined,
+): ModelEsque | undefined {
+  if (name === undefined || !model) return shown;
+  if (shown === undefined) return { slug: model, name };
+  return shown.slug === model ? { ...shown, name } : shown;
+}
