@@ -9436,6 +9436,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               ...(heldBefore?.providerTurnId === requestedTurnId ? [heldBefore] : []),
             ];
+            // An earlier Stop can end the turn while this one still waits for the pause.
+            if (turnInput.reason !== undefined) {
+              for (const context of turnsBefore) context.interruptReason = turnInput.reason;
+            }
             const activation = goalActivations.get(goalThreadId);
             if (activation !== undefined) activation.stopped = true;
             if (goalsByNativeThread.get(goalThreadId)?.status === "active") {

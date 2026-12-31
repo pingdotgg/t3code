@@ -7272,6 +7272,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = threads.get(sessionId);
           if (state === undefined) return;
           const turn = state.active;
+          // An earlier Stop can end the turn while this one still stops its background work.
+          if (
+            interruptInput.reason !== undefined &&
+            turn?.providerTurn.id === interruptInput.providerTurnId
+          ) {
+            turn.interruptReason = interruptInput.reason;
+          }
           // User Stop must end background children and their report execution; steering leaves them running.
           if (interruptInput.requestRuntimeRestart === true) {
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
@@ -7295,7 +7302,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (shownIn !== turn && native.tool.turn !== turn) continue;
             (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
           }
-          if (interruptInput.reason !== undefined) turn.interruptReason = interruptInput.reason;
           const releaseInterruptAttempt = () => {
             turn.interruptAttempts -= 1;
             if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
