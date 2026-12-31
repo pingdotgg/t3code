@@ -3043,29 +3043,24 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return display.hasSubagents && display.agentsPillLiveCount !== undefined
-    ? withThreadActiveAgents(result, display.agentsPillLiveCount)
-    : result;
-}
-
-type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
-
-const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
-
-/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
-function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
-  const index = rows.findLastIndex((row) => row.type === "run-fold");
-  const fold = rows[index];
-  if (fold?.type !== "run-fold" || (fold.agents?.active ?? 0) === count) return rows;
+  // Only the latest fold gets the thread count. The cache keeps its original for later turns.
+  const count = display.agentsPillLiveCount;
+  if (count === undefined) return result;
+  const index = result.findLastIndex((row) => row.type === "run-fold");
+  const fold = result[index];
+  if (fold?.type !== "run-fold" || (fold.agents?.active ?? 0) === count) return result;
   let counted = threadActiveAgentRows.get(fold);
   if (counted?.threadActiveAgents !== count) {
     counted = { ...fold, threadActiveAgents: count };
     threadActiveAgentRows.set(fold, counted);
   }
-  const next = rows.slice();
-  next[index] = counted;
-  return next;
+  const rows = result.slice();
+  rows[index] = counted;
+  return rows;
 }
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
 
 /** Keep the link on an open fold when its entries don't cover the live count, including workflow members. */
 export function runFoldAgentsLink(

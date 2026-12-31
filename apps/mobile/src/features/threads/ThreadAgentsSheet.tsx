@@ -241,37 +241,7 @@ function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "she
   );
 }
 
-export function useThreadAgentsPill(target: AgentsTarget | null) {
-  const messages = useMessages();
-  const familySettled = useAtomValue(
-    target === null
-      ? NO_FAMILY_READ_ATOM
-      : threadFamilies.familyAtom(target.environmentId, target.threadId),
-    (result) => threadFamilyRead(result) === "settled",
-  );
-  const subagentsSource = useAtomValue(
-    target === null
-      ? EMPTY_SUBAGENTS_SOURCE_ATOM
-      : environmentThreadDetails.subagentsSourceAtom(target),
-  );
-  const descendantShells = useAtomValue(
-    target === null
-      ? EMPTY_DESCENDANT_SUBAGENTS_ATOM
-      : environmentThreadShells.descendantSubagentsAtom(target),
-  );
-  if (target === null) return null;
-  return resolveThreadSubagentsPillSegment(
-    {
-      currentThreadId: target.threadId,
-      projection: subagentsSource,
-      shells: descendantShells,
-      childShellsComplete: familySettled,
-    },
-    messages,
-  );
-}
-
-export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
+function useAgentFamily(target: AgentsTarget | null) {
   useMountThreadFamily(target, "badge");
   const familySettled = useAtomValue(
     target === null
@@ -295,14 +265,26 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
       : environmentThreadShells.quietThreadShellAtom(target),
     (shell) => (shell?.runningSubagentCount ?? 0) > 0,
   );
-  if (target === null) return false;
-  if (hasRunningSubagent) return true;
-  return hasAnyThreadSubagents({
+  const family = target && {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
     childShellsComplete: familySettled,
-  });
+  };
+  return family && (hasRunningSubagent || hasAnyThreadSubagents(family)) ? family : null;
+}
+
+export function useThreadHasSubagents(target: AgentsTarget | null) {
+  return useAgentFamily(target) !== null;
+}
+
+export function useThreadAgentsStatus(target: AgentsTarget | null) {
+  const family = useAgentFamily(target);
+  const m = useMessages();
+  return {
+    hasSubagents: family !== null,
+    agentsSegment: family && resolveThreadSubagentsPillSegment(family, m),
+  };
 }
 
 export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {

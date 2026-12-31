@@ -169,18 +169,6 @@ export function FloatingWorkingControl(props: {
     hasAgents ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
-  const agentsShareCapsule =
-    hasStatus || extensionStatus !== null || actions.length > 0 || hasPreview || hasQueue;
-  const agentsText =
-    agents !== null && agents.liveCount > 0 && agentsShareCapsule
-      ? gt({ context: "number of agents working" })`${plural(
-          { count: agents.liveCount },
-          {
-            one: part`${{ count: agents.liveCount }} active`,
-            other: part`${{ count: agents.liveCount }} active`,
-          },
-        )}`
-      : agents?.label;
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
@@ -290,7 +278,7 @@ export function FloatingWorkingControl(props: {
             <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
           )}
           <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {agentsText}
+            {agents.label}
           </Text>
         </Pressable>
       ) : null}

@@ -259,7 +259,7 @@ import {
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadHasSubagents, useThreadAgentsPill } from "./ThreadAgentsSheet";
+import { useThreadAgentsStatus } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -687,8 +687,7 @@ function ThreadDetailBody(
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = useThreadAgentsPill(hasSubagents ? props.selectedThreadDetailRef : null);
+  const { hasSubagents, agentsSegment } = useThreadAgentsStatus(props.selectedThreadDetailRef);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);

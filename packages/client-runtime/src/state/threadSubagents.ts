@@ -47,8 +47,9 @@ export interface SubagentPillSegment {
 }
 
 /** A running workflow counts each of its unfinished agents; between phases it counts as one. */
-function liveAgentCount(subagent: Pick<Subagent, "workflow">): number {
-  const live = (subagent.workflow?.agents ?? []).filter(
+function liveAgentCount(subagent: Subagent | null): number {
+  if (!subagent?.workflow) return 1;
+  const live = subagent.workflow.agents.filter(
     (agent) => agent.state === "queued" || (agent.state === "running" && agent.stopped !== true),
   );
   return Math.max(1, live.length);
@@ -104,16 +105,9 @@ export function deriveThreadTurnSubagents(
       (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
       (shellIds === null || !isGoneChildSubagent(subagent, shellIds)),
   );
-  const [first] = eligible;
-  if (first === undefined) return null;
+  if (!eligible.length) return null;
   const activeRun = resolveActiveThreadRun(projection);
-  const latestUpdated = eligible.reduce(
-    (latest, subagent) =>
-      DateTime.toEpochMillis(subagent.updatedAt) > DateTime.toEpochMillis(latest.updatedAt)
-        ? subagent
-        : latest,
-    first,
-  );
+  const runId = resolveFocusSubagentRunId(projection, eligible);
   // Ordinal, not array position: a reordered queue can leave the projection's runs out of order.
   // Queued and never-started runs have not replaced anything yet.
   const latestStartedRun = projection.runs.reduce<Projection["runs"][number] | null>(
@@ -125,11 +119,6 @@ export function deriveThreadTurnSubagents(
         : latest,
     null,
   );
-  const latestStartedRunHasAgents =
-    latestStartedRun !== null &&
-    eligible.some((subagent) => subagent.runId === latestStartedRun.id);
-  const runId =
-    activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : latestUpdated.runId);
   const subagents = copySorted(
     deduplicateSubagentsByThread(
       eligible.filter(
@@ -143,19 +132,13 @@ export function deriveThreadTurnSubagents(
   );
   if (subagents.length === 0) return null;
 
-  // Counts the latest turn that had agents, which a running turn without any leaves out of `subagents`.
-  // Earlier turns' finished workflows stay listed without adding to the count.
-  const countedRunId = resolveFocusSubagentRunId(projection, eligible);
-  const counted = deduplicateSubagentsByThread(
-    eligible.filter(
-      (subagent) => subagent.runId === countedRunId || isActiveSubagentStatus(subagent.status),
-    ),
-  );
   let liveCount = 0;
   let settledCount = 0;
-  for (const subagent of counted) {
+  for (const subagent of subagents) {
     const active = isActiveSubagentStatus(subagent.status);
-    if (!active && !isTerminalSubagentStatus(subagent.status)) continue;
+    // Finished workflows from older turns stay in the list but not in the pill.
+    if (!active && (subagent.runId !== runId || !isTerminalSubagentStatus(subagent.status)))
+      continue;
     const live = active ? liveAgentCount(subagent) : 0;
     liveCount += live;
     settledCount += Math.max(1, subagent.workflow?.agents.length ?? 0) - live;
@@ -186,8 +169,7 @@ export function resolveSubagentPillSegment(
   }
   const total = turn.liveCount + turn.settledCount;
   if (total === 0) return null;
-  const count = turn.liveCount > 0 ? turn.liveCount : total;
-  const label = subagentCountLabel(count, resolve);
+  const label = subagentCountLabel(turn.liveCount || total, resolve);
   if (turn.liveCount > 0) {
     return {
       label,
@@ -1223,8 +1205,8 @@ export function deriveThreadSubagentsOverview(input: {
     const effectiveStatus = resumed?.status ?? row.status;
     totalCount += 1;
     statuses.push(effectiveStatus);
-    if (isActiveSubagentStatus(effectiveStatus))
-      liveCount += resumed?.count ?? liveAgentCount(row.rawSubagent ?? {});
+    if (resumed) liveCount += resumed.count;
+    else if (row.active) liveCount += liveAgentCount(row.rawSubagent);
     else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   for (const row of rows) countRow(row);

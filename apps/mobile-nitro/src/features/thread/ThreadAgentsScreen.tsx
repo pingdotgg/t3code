@@ -628,10 +628,6 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   );
 }
 
-/**
- * apps/mobile's floating status pills above the composer: the agents running in the thread, or this
- * turn's finished ones, opening the agents screen, beside the queue.
- */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
@@ -639,21 +635,8 @@ export function ThreadStatusPills(props: {
   readonly onOpenAgents: () => void;
 }) {
   const theme = useTheme();
-  const m = useMessages();
   const { agents } = props;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
-  const label =
-    agents.liveCount > 0 && props.queuedCount > 0
-      ? m(
-          msg({ context: "number of agents working" })`${plural(
-            { count: agents.liveCount },
-            {
-              one: part`${{ count: agents.liveCount }} active`,
-              other: part`${{ count: agents.liveCount }} active`,
-            },
-          )}`,
-        )
-      : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable accessibilityTitle={agents.accessibilityLabel} onPress={props.onOpenAgents}>
@@ -675,7 +658,7 @@ export function ThreadStatusPills(props: {
             <Icon name="person.2" size={13} color={theme.foreground} />
           )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {label}
+            {agents.label}
           </Text>
         </GlassSurface>
       </Pressable>

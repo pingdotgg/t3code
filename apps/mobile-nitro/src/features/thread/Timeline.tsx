@@ -148,7 +148,6 @@ import {
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
-import { useWorkflowOpeningParentId, WorkflowOpening } from "./WorkflowOpening.tsx";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -203,6 +202,7 @@ export interface TimelineRow {
   readonly showAssistantMeta: boolean;
   /** A steer straight after another steer; only the first of them is labelled. */
   readonly continuesSteer?: boolean;
+  readonly workflowScript?: boolean;
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
@@ -670,8 +670,9 @@ function DeliveryBadge(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-const AutomationMessage = memo(function AutomationMessage(props: {
+/** Keep runbooks and workflow scripts folded until the user opens them. */
+const FoldedPrompt = memo(function FoldedPrompt(props: {
+  readonly workflow: boolean;
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
   readonly continuesSteer: boolean;
@@ -693,19 +694,21 @@ const AutomationMessage = memo(function AutomationMessage(props: {
     withSecretNames(presentation.text),
     message.context?.records,
   );
-  const citations = collectAssistantCitations(body.text);
-  const withoutRefs = replaceComposerContextReferences(
-    body.text,
-    (reference) => reference.label || reference.kind,
-  );
+  const citations = props.workflow ? [] : collectAssistantCitations(body.text);
+  const withoutRefs = props.workflow
+    ? message.text
+    : replaceComposerContextReferences(body.text, (reference) => reference.label || reference.kind);
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
   const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
-  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const markdown =
+    !props.workflow && text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
-  const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
+  const summary = props.workflow
+    ? ""
+    : (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
@@ -721,7 +724,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           style={styles.userBubble}
         >
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
-            <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
+            <Icon
+              name={
+                props.workflow ? "point.3.connected.trianglepath.dotted" : "calendar.badge.clock"
+              }
+              size={14}
+              color={theme.userBubbleForegroundMuted}
+            />
             <Text
               fontSize={14}
               fontWeight="medium"
@@ -730,7 +739,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               iosRenderer="label"
               layout={NO_SHRINK}
             >
-              {m(msg("Automation"))}
+              {props.workflow ? m(msg("Workflow started")) : m(msg("Automation"))}
             </Text>
             {summary.length > 0 ? (
               <Text
@@ -812,10 +821,6 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
-  const workflowParentId = useWorkflowOpeningParentId(threadRef, message.id);
-  if (workflowParentId !== null) {
-    return <WorkflowOpening threadRef={threadRef} parentThreadId={workflowParentId} />;
-  }
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -1607,7 +1612,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
 }
 
 /** Opens an agent's thread as its rows do: in the inspector where the layout has one, else pushed. */
-export function useOpenAgentThread() {
+function useOpenAgentThread() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   return (target: SubagentThreadTarget, title: string) => {
@@ -2173,9 +2178,10 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      if (isAutomationMessage(entry.message)) {
+      if (props.row.workflowScript || isAutomationMessage(entry.message)) {
         return (
-          <AutomationMessage
+          <FoldedPrompt
+            workflow={props.row.workflowScript === true}
             entry={entry}
             expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
             continuesSteer={props.row.continuesSteer === true}

@@ -1,3 +1,4 @@
+import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -301,6 +302,7 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.continuesSteer === right.data.continuesSteer &&
+  left.data.workflowScript === right.data.workflowScript &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
@@ -1816,6 +1818,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         : null,
     );
 
+    const workflowScriptId =
+      projection && workflowOpeningParentThreadId(projection)
+        ? projection.messages.find((message) => message.role === "user")?.id
+        : undefined;
     const toRow = (
       entry: ThreadFeedEntry,
       previous: ThreadFeedEntry | undefined,
@@ -1846,6 +1852,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
+          ...(message && message.id === workflowScriptId ? { workflowScript: true } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
