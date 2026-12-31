@@ -3623,10 +3623,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ]);
         const turn = yield* thread.startTurn("hi");
         yield* turn.steer("steered");
-        const terminal = yield* turn
-          .awaitTerminal()
-          .pipe(Effect.timeoutOption("3 seconds"), TestClock.withLive);
-        assert.equal(Option.getOrUndefined(terminal)?.status ?? "running", "interrupted");
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       }),
   );
 

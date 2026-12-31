@@ -4489,24 +4489,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           while: (error) =>
             error._tag !== "SessionNotFoundError" && !isPermanentRecoveryError(error),
         }),
-        Effect.flatMap((result) =>
-          Effect.gen(function* () {
-            if (result.status !== "pending" || !current()) return result;
-            for (const id of result.admittedIds) yield* acceptSteer(state, turn, id);
-            const exited = turn.exitedSteers;
-            // A steer sent to the new server starts a run that reads the older ones too.
-            if (
-              !result.unread ||
-              exited === undefined ||
-              [...turn.steers.values()].some((steer) => !exited.has(steer))
-            ) {
-              return result;
-            }
-            // finishTurn interrupts the reconciliation it finds, which is this fiber.
-            turn.steerReconciliation = undefined;
-            yield* finishTurn(state, { status: "interrupted" });
-            return { status: "unconfirmed" } as const;
-          }).pipe(lock.withPermit),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (result) {
+            if (result.status !== "pending") return result;
+            return yield* Effect.gen(function* () {
+              if (!current()) return result;
+              for (const id of result.admittedIds) yield* acceptSteer(state, turn, id);
+              const exited = turn.exitedSteers;
+              // A steer sent to the new server starts a run that reads the older ones too.
+              if (
+                !result.unread ||
+                exited === undefined ||
+                [...turn.steers.values()].some((steer) => !exited.has(steer))
+              ) {
+                return result;
+              }
+              // finishTurn interrupts the reconciliation it finds, which is this fiber.
+              turn.steerReconciliation = undefined;
+              yield* finishTurn(state, { status: "interrupted" });
+              return { status: "unconfirmed" } as const;
+            }).pipe(lock.withPermit);
+          }),
         ),
         Effect.repeat({
           schedule: RECOVERY_BACKOFF,
@@ -5172,10 +5175,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 outcome: idle.outcome,
                 idleID: idle.id,
                 error: idle.error,
-                // Messages newer than the idle entry belong to a later run that has not ended.
-                unfinished: recent
-                  .slice(0, recent.indexOf(idle))
-                  .some((message) => message.type === "user" || message.type === "assistant"),
+                // A message newer than the idle entry belongs to a later run the server's exit cut off.
+                cutOff:
+                  turn.exitedSteers !== undefined &&
+                  recent.find(
+                    (message) =>
+                      message.type === "idle" ||
+                      message.type === "user" ||
+                      message.type === "assistant",
+                  ) !== idle,
               };
         }),
       );
@@ -5332,9 +5340,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* finishTurn(state, { status: "interrupted" }, "broken");
               return yield* emitLost(state);
             }
-            const cutOff = turn.exitedSteers !== undefined && ended?.unfinished === true;
             const terminal: TurnTerminal =
-              ended?.outcome === "succeeded" && !cutOff
+              ended?.outcome === "succeeded" && !ended.cutOff
                 ? { status: turn.interrupted ? "interrupted" : "completed" }
                 : ended?.outcome === "failed"
                   ? {
