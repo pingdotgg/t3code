@@ -1435,6 +1435,8 @@ export function CloudVoiceScreen() {
                   message: keyFooter,
                   placeholder: m(msg("API key")),
                   confirmText: m(msg("Use key")),
+                  // Confirming an empty field drops the entered key and keeps the chosen model.
+                  optional: draft !== "",
                 }).then((entered) => {
                   if (entered !== undefined) setDraft(entered);
                 })

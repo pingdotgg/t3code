@@ -236,11 +236,19 @@ export async function promptSecret(input: {
   readonly message?: string;
   readonly placeholder: string;
   readonly confirmText: string;
+  readonly optional?: boolean;
 }): Promise<string | undefined> {
   const values = await promptSecrets({
     title: input.title,
     message: input.message ?? "",
-    fields: [{ label: input.placeholder, placeholder: input.placeholder, secure: true }],
+    fields: [
+      {
+        label: input.placeholder,
+        placeholder: input.placeholder,
+        secure: true,
+        optional: input.optional ?? false,
+      },
+    ],
     confirmText: input.confirmText,
   });
   return values?.[0];
