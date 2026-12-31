@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useState } from "react";
@@ -10,10 +12,17 @@ import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import type { ModelEsque } from "./providerIconUtils";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  additionalModels = [],
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  additionalModels?: readonly ModelEsque[];
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -46,6 +55,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
               [
                 { slug: "original", name: "Original model" },
                 { slug: "target", name: "Target model" },
+                ...additionalModels,
               ],
             ],
           ])
@@ -90,6 +100,53 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
+});
+
+it("supports keyboard and wheel selection beyond the initially rendered rows", async () => {
+  const additionalModels = Array.from({ length: 60 }, (_, index) => ({
+    slug: `catalog-${index}`,
+    name: `Catalog model ${index}`,
+  }));
+  await using screen = await render(<Picker additionalModels={additionalModels} />);
+  const trigger = screen.getByRole("button", { name: "Fallback model: Original model" });
+  (trigger.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const search = page.getByRole("combobox", { name: "Search models..." });
+  await expect.element(search).toHaveFocus();
+  const listbox = page.getByRole("listbox", { name: "Models" });
+  await expect.element(listbox.getByRole("option").first()).toBeVisible();
+  const listBounds = listbox.element().getBoundingClientRect();
+  const offscreenOptions = listbox
+    .getByRole("option")
+    .elements()
+    .filter((option) => option.getBoundingClientRect().top >= listBounds.bottom);
+  // Allow a few rows at the measured viewport edge, but defer the five-row scroll buffer.
+  expect(offscreenOptions.length).toBeLessThan(5);
+
+  const laterOption = page.getByRole("option", { name: /^Catalog model 27 ,/ });
+  await expect.element(laterOption).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowDown}".repeat(29));
+  await expect.element(laterOption).toBeVisible();
+  await expect.element(search).toHaveAttribute("aria-activedescendant", laterOption.element().id);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("catalog-27");
+  await expect
+    .element(screen.getByRole("button", { name: "Fallback model: Catalog model 27" }))
+    .toHaveFocus();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).toHaveFocus();
+  await userEvent.wheel(listbox, { delta: { y: 10_000 } });
+  const lastOption = listbox.getByRole("option", { name: /^Catalog model 59 ,/ });
+  await expect.element(lastOption).toBeInViewport();
+  await lastOption.click();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("catalog-59");
 });
 
 it("locks background scroll on the owning pop-out window instead of the main window", async () => {

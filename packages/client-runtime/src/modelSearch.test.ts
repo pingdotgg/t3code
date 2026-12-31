@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { rankModelPickerSearch, scoreModelPickerSearch } from "./modelSearch.ts";
+import {
+  createModelPickerSearch,
+  rankModelPickerSearch,
+  scoreModelPickerSearch,
+} from "./modelSearch.ts";
 
 describe("scoreModelPickerSearch", () => {
   it("ranks exact token matches ahead of fuzzier matches", () => {
@@ -35,6 +39,11 @@ describe("scoreModelPickerSearch", () => {
     expect(
       scoreModelPickerSearch({ ...model, name: "Cafe\u0301 Pro" }, "Caf\u00e9 Pro"),
     ).not.toBeNull();
+  });
+
+  it("finds a fuzzy match that spans the model name and provider", () => {
+    const model = { name: "Nova", driverKind: "acp", providerDisplayName: "Kit" };
+    expect(scoreModelPickerSearch(model, "nova nkt")).not.toBeNull();
   });
 });
 
@@ -127,6 +136,22 @@ function search(query: string, models: ReadonlyArray<CatalogModel> = catalog): s
 }
 
 describe("rankModelPickerSearch", () => {
+  it("reuses results only while successive queries return the same ranked models", () => {
+    const indexed = createModelPickerSearch(
+      (model: CatalogModel, favorites: ReadonlySet<string>) => ({
+        ...model,
+        isFavorite: favorites.has(model.name),
+      }),
+    );
+    const favorites = new Set<string>();
+    const results = indexed(catalog, "gpt-6", favorites);
+    expect(indexed(catalog, "GPT-6", favorites)).toBe(results);
+    const narrowed = indexed(catalog, "gpt-6 luna", favorites);
+    expect(narrowed).not.toBe(results);
+    expect(narrowed).toEqual(rankModelPickerSearch(catalog, "gpt-6 luna", (model) => model));
+    expect(indexed(catalog, "gpt-6", new Set(["GPT-6.1 Sol"]))[0]?.name).toBe("GPT-6.1 Sol");
+  });
+
   it("keeps newest first when a version token narrows the family", () => {
     expect(search("opus 4")).toEqual([
       "Claude Opus 4.8",

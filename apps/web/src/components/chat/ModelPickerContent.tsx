@@ -22,6 +22,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   type ReactNode,
   type RefObject,
@@ -38,7 +39,7 @@ import {
   parseModelPickerLegacySectionKey,
   parseModelPickerModelKey,
 } from "./modelPickerKeys";
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { createModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   Combobox,
   ComboboxEmpty,
@@ -175,6 +176,7 @@ function adjacentModelPickerProvider(input: {
 }
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
+const EMPTY_FAVORITE_KEYS: ReadonlySet<string> = new Set();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
@@ -289,6 +291,7 @@ function ModelPickerList({
   renderItem: (props: { item: string; index: number }) => ReactNode;
 }) {
   const gt = useGT();
+  const [hasScrolled, setHasScrolled] = useState(false);
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
   const updateScrollFades = () => {
@@ -314,12 +317,18 @@ function ModelPickerList({
           keyExtractor={(modelKey) => modelKey}
           renderItem={renderItem}
           estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
-          drawDistance={480}
+          // On open, only mount visible rows. Once the user scrolls, keep a few rows ready
+          // on either side of the viewport.
+          drawDistance={hasScrolled ? MODEL_LIST_ESTIMATED_ITEM_SIZE * 5 : 0}
           recycleItems
           contentContainerClassName="pl-2 pr-px"
           ItemSeparatorComponent={ModelListSeparator}
           onLayout={updateScrollFades}
-          onScroll={updateScrollFades}
+          onUserScroll={() => setHasScrolled(true)}
+          onScroll={(event) => {
+            if (!hasScrolled && event.nativeEvent.contentOffset.y > 0) setHasScrolled(true);
+            updateScrollFades();
+          }}
           onReady={updateScrollFades}
           className={cn(
             "scrollbar-gutter-stable h-full overflow-x-hidden overscroll-y-contain py-1.5 [&::-webkit-scrollbar-track]:my-2",
@@ -383,6 +392,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const locale = useLocale();
   const {
     searchInputRef,
+    activeInstanceId,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
     instanceEntries,
@@ -430,6 +440,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
+    !isProviderInstancePickerReady(activeEntry) &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
       shouldIncludeModelPickerOption({
         entry: activeEntry,
@@ -437,8 +448,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         activeInstanceId: props.activeInstanceId,
         activeModel: activeModelSlug,
       }),
-    ) &&
-    !isProviderInstancePickerReady(activeEntry);
+    );
   const activeInstanceNeedsSetup =
     onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
@@ -479,7 +489,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const favoritesSet = favorites.length
+    ? new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)))
+    : EMPTY_FAVORITE_KEYS;
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -598,7 +610,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return instanceIds.size > 0 ? instanceIds : undefined;
   })();
 
-  const flatModels = (() => {
+  // oxlint-disable-next-line t3code/no-manual-memo -- the search cache uses the catalog's identity across keystrokes
+  const flatModels = useMemo(() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
     for (const [instanceId, models] of modelOptionsByInstance) {
@@ -613,7 +626,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           !shouldIncludeModelPickerOption({
             entry,
             option: model,
-            activeInstanceId: props.activeInstanceId,
+            activeInstanceId,
             activeModel: activeModelSlug,
           })
         ) {
@@ -642,7 +655,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     return out;
-  })();
+  }, [activeInstanceId, activeModelSlug, entryByInstanceId, modelOptionsByInstance]);
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -716,22 +729,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
+  const searchingModels =
+    isSearching && lockedProvider !== null ? flatModels.filter(matchesLockedProvider) : flatModels;
+  const [searchModels] = useState(() =>
+    createModelPickerSearch((model: ModelPickerItem, favoriteKeys: ReadonlySet<string>) => ({
+      name: model.name,
+      slug: model.slug,
+      ...(model.shortName ? { shortName: model.shortName } : {}),
+      ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+      driverKind: model.driverKind,
+      providerDisplayName: model.instanceDisplayName,
+      isFavorite: favoriteKeys.has(providerModelKey(model.instanceId, model.slug)),
+    })),
+  );
+
   const filteredModels = (() => {
     let result = flatModels;
 
-    if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
-        name: model.name,
-        slug: model.slug,
-        ...(model.shortName ? { shortName: model.shortName } : {}),
-        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
-        driverKind: model.driverKind,
-        providerDisplayName: model.instanceDisplayName,
-        isFavorite: favoritesSet.has(providerModelKey(model.instanceId, model.slug)),
-      }));
-    }
+    if (isSearching) return searchModels(searchingModels, searchQuery, favoritesSet);
 
     if (lockedProvider !== null) {
       result = result.filter((m) => matchesLockedProvider(m));
@@ -746,6 +761,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       result = result.filter((m) => m.instanceId === selectedInstanceId);
     }
 
+    if (selectedInstanceId !== "favorites" && favoritesSet.size === 0) return result;
     return sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
@@ -865,19 +881,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     modelJumpModelKeys.push(modelPickerModelKey(model.instanceId, model.slug));
     if (modelJumpModelKeys.length === MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length) break;
   }
-  const allItemKeys = ((): string[] => [
-    ...flatModels.map((model) => modelPickerModelKey(model.instanceId, model.slug)),
-    ...new Set(
-      flatModels
-        .filter((model) => model.isLegacy)
-        .map((model) => modelPickerLegacySectionKey(model.instanceId)),
-    ),
-    ...[...subProvidersByInstance].flatMap(([instanceId, subProviders]) =>
-      subProviders.map((subProvider) =>
-        modelPickerSubProviderSectionKey(instanceId, subProvider.name),
-      ),
-    ),
-  ])();
   const filteredItemKeys = ((): string[] => {
     const keyOf = (model: ModelPickerItem) => modelPickerModelKey(model.instanceId, model.slug);
     if (subProviderSections) {
@@ -1027,7 +1030,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
         <Combobox<string, boolean>
           inline
-          items={allItemKeys}
+          items={filteredItemKeys}
           filteredItems={filteredItemKeys}
           inputValue={searchQuery}
           filter={null}
@@ -1083,8 +1086,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               placeholder={gt`Search models...`}
               value={searchQuery}
               onChange={(e) => {
-                if (!isSearching) setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
-                setSearchQuery(e.target.value);
+                const query = e.target.value;
+                if (!props.docked && !isSearching && query.trim()) {
+                  setSearchHeight(pickerContentRef.current?.offsetHeight ?? 0);
+                }
+                setSearchQuery(query);
               }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) {

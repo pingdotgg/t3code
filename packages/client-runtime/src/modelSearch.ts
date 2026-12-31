@@ -1,7 +1,11 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { scoreQueryMatch, scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
-const normalizeModelSearchText = (value: string) => foldSearchText(value.trim());
+const NON_ASCII = /[^\x00-\x7f]/;
+const normalizeModelSearchText = (value: string) => {
+  const trimmed = value.trim();
+  return NON_ASCII.test(trimmed) ? foldSearchText(trimmed) : trimmed.toLowerCase();
+};
 
 export type ModelPickerSearchableModel = {
   driverKind: string;
@@ -18,24 +22,6 @@ const MODEL_PICKER_EXACT_NAME_SCORE = -1000;
 const IGNORE_POSITION = { ignorePosition: true } as const;
 
 const normalizeOptionalField = (value?: string) => (value ? normalizeModelSearchText(value) : "");
-
-// Each field keeps its slot's weight even when an earlier optional field is missing.
-function getModelPickerSearchFields(
-  model: ModelPickerSearchableModel,
-  name: string,
-  shortName: string,
-  slug: string,
-) {
-  return [
-    name,
-    shortName,
-    normalizeOptionalField(model.subProvider),
-    normalizeOptionalField(model.driverKind),
-    normalizeOptionalField(model.providerDisplayName),
-    buildModelPickerSearchText(model),
-    slug,
-  ];
-}
 
 function scoreNonFuzzyQueryMatch(field: string, token: string, fieldBase: number): number | null {
   return scoreQueryMatch({
@@ -64,7 +50,7 @@ export function scoreModelPickerSearch(
   query: string,
 ): number | null {
   const parsed = parseModelPickerQuery(query);
-  return parsed === null ? 0 : scoreParsedModelPickerSearch(model, parsed);
+  return parsed === null ? 0 : scoreParsedModelPickerSearch(prepareSearchModel(model), parsed);
 }
 
 function parseModelPickerQuery(query: string) {
@@ -74,29 +60,51 @@ function parseModelPickerQuery(query: string) {
   return tokens.length === 0 ? null : { tokens, normalizedQuery: tokens.join(" ") };
 }
 
-function scoreParsedModelPickerSearch(
-  model: ModelPickerSearchableModel,
-  parsed: { tokens: string[]; normalizedQuery: string },
-): number | null {
+type SearchModel = {
+  model: ModelPickerSearchableModel;
+  names: readonly [name: string, shortName: string, slug: string];
+  exactNames: readonly string[];
+  fields?: Array<string | undefined>;
+};
+
+function prepareSearchModel(model: ModelPickerSearchableModel): SearchModel {
   const name = normalizeOptionalField(model.name);
   const shortName = normalizeOptionalField(model.shortName);
   const slug = normalizeOptionalField(model.slug);
-  if (
-    parsed.normalizedQuery === collapseSearchWhitespace(name) ||
-    parsed.normalizedQuery === collapseSearchWhitespace(shortName) ||
-    parsed.normalizedQuery === collapseSearchWhitespace(slug)
-  ) {
-    return MODEL_PICKER_EXACT_NAME_SCORE;
-  }
+  return {
+    model,
+    names: [name, shortName, slug],
+    exactNames: [name, shortName, slug].map(collapseSearchWhitespace),
+  };
+}
 
-  const fields = getModelPickerSearchFields(model, name, shortName, slug);
+function scoreParsedModelPickerSearch(
+  prepared: SearchModel,
+  parsed: { tokens: string[]; normalizedQuery: string },
+): number | null {
+  if (prepared.exactNames.includes(parsed.normalizedQuery)) return MODEL_PICKER_EXACT_NAME_SCORE;
+  const {
+    model,
+    names: [name, shortName, slug],
+  } = prepared;
+  // Reserve each field's slot even when an earlier field is missing. The combined text
+  // starts empty so a direct match in an earlier field skips building it.
+  const fields = (prepared.fields ??= [
+    name,
+    shortName,
+    normalizeOptionalField(model.subProvider),
+    normalizeOptionalField(model.driverKind),
+    normalizeOptionalField(model.providerDisplayName),
+    undefined,
+    slug,
+  ]);
   let score = 0;
 
   for (const token of parsed.tokens) {
     let best = Number.POSITIVE_INFINITY;
     // Direct hits score at most slot * 10 + 6 and fuzzy hits at least 100, so the first direct hit wins.
     for (let slot = 0; slot < fields.length; slot += 1) {
-      const field = fields[slot];
+      const field = fields[slot] ?? (fields[slot] = buildModelPickerSearchText(model));
       if (!field) continue;
       const hit = scoreNonFuzzyQueryMatch(field, token, slot * 10);
       if (hit !== null) {
@@ -124,6 +132,37 @@ export function rankModelPickerSearch<T>(
   query: string,
   toSearchable: (item: T) => ModelPickerSearchableModel,
 ): T[] {
+  return rankSearch(items, query, toSearchable);
+}
+
+/** Reuse text preparation and unchanged results while the catalog and its preferences are stable. */
+export function createModelPickerSearch<T, Preferences>(
+  toSearchable: (item: T, preferences: Preferences) => ModelPickerSearchableModel,
+): (items: readonly T[], query: string, preferences: Preferences) => readonly T[] {
+  let catalog: readonly T[] | undefined;
+  let catalogPreferences: Preferences | undefined;
+  let prepared: SearchModel[] = [];
+  let previous: readonly T[] = [];
+  return (items, query, preferences) => {
+    if (catalog !== items || catalogPreferences !== preferences) {
+      catalog = items;
+      catalogPreferences = preferences;
+      prepared = [];
+    }
+    const next = rankSearch(items, query, (item) => toSearchable(item, preferences), prepared);
+    if (previous.length !== next.length || !next.every((item, index) => item === previous[index])) {
+      previous = next;
+    }
+    return previous;
+  };
+}
+
+function rankSearch<T>(
+  items: ReadonlyArray<T>,
+  query: string,
+  toSearchable: (item: T) => ModelPickerSearchableModel,
+  prepared?: SearchModel[],
+): T[] {
   const parsed = parseModelPickerQuery(query);
   const ranked: Array<{
     item: T;
@@ -132,8 +171,14 @@ export function rankModelPickerSearch<T>(
     order: number;
   }> = [];
   items.forEach((item, order) => {
-    const searchable = toSearchable(item);
-    const score = parsed === null ? 0 : scoreParsedModelPickerSearch(searchable, parsed);
+    const cached = prepared?.[order];
+    const searchable = cached?.model ?? toSearchable(item);
+    let score: number | null = 0;
+    if (parsed !== null) {
+      const model = cached ?? prepareSearchModel(searchable);
+      if (prepared && cached === undefined) prepared[order] = model;
+      score = scoreParsedModelPickerSearch(model, parsed);
+    }
     if (score !== null) {
       ranked.push({
         item,

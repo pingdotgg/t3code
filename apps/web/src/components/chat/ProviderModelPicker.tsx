@@ -166,6 +166,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openedOnPress = useRef(false);
+  const hasOpened = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
@@ -174,7 +175,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const docked = props.effortColumn !== undefined;
   const [preparation, setPreparation] = useState<
     | "idle"
-    | "done"
+    | "active"
     | {
         instanceId: ProviderInstanceId;
         model: string;
@@ -184,8 +185,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }
   >("idle");
   const preparing = typeof preparation === "object";
-  if (docked && isMenuOpen && preparation !== "done") {
-    setPreparation("done");
+  if (docked && isMenuOpen && preparation !== "active") {
+    setPreparation("active");
   } else if (
     preparing &&
     (props.disabled ||
@@ -212,12 +213,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     );
   };
   const background = useContext(BackgroundThreadContext);
-  const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "done";
+  const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "active";
   const prepareWhileIdle = useEffectEvent(() => {
     if (canPrepare && preparation === "idle") preparePicker();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- spend idle time once on the first visible composer, then only on mouse approach
   useEffect(() => {
+    if (hasOpened.current) return;
     const trigger = triggerRef.current;
     const form = trigger?.form;
     const view = form?.ownerDocument.defaultView;
@@ -467,6 +469,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
+        // Let the closing popup unmount before another mouse approach can prepare a fresh one.
+        if (!open && preparation === "active") setPreparation("idle");
         if (open && docked && target) openTarget(target);
       }}
     >
@@ -482,7 +486,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           }
         }}
         onPointerLeave={() => {
-          if (docked && preparation !== "done") setPreparation("idle");
+          if (docked && preparation !== "active") setPreparation("idle");
         }}
         onPointerDown={(event) => {
           openedOnPress.current =
@@ -614,6 +618,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         aria-label={gt`Choose model`}
         ref={(popup) => {
           popupRef.current = popup;
+          if (popup && docked && !preparing) {
+            hasOpened.current = true;
+            preparedDocuments.add(popup.ownerDocument);
+          }
           const unlock = preparing ? undefined : lockBackgroundScroll(popup);
           return () => {
             popupRef.current = null;
