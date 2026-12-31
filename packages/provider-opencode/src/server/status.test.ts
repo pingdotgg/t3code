@@ -646,6 +646,29 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
     }),
   );
 
+  it.effect("does not call OpenCode 2 authenticated just because it lists models", () =>
+    Effect.gen(function* () {
+      runtimeMock.state.versionStdout = "opencode v2.7.0\n";
+      const snapshot = yield* checkProvider(
+        makeOpenCodeSettings(),
+        process.cwd(),
+        { OPENCODE_API_KEY: "invalid-key" },
+        undefined,
+        Effect.succeed([
+          {
+            providerID: "opencode-go",
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            variants: [],
+          },
+        ]),
+      );
+
+      NodeAssert.equal(snapshot.models.length, 1);
+      NodeAssert.notEqual(snapshot.auth.status, "authenticated");
+    }),
+  );
+
   it.effect("marks older releases of a family and deprecated models as legacy", () =>
     Effect.gen(function* () {
       const releases = [
