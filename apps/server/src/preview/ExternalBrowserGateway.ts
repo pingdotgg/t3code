@@ -43,11 +43,10 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
-import { appOwningLoopbackPeer } from "./localBrowserApp.ts";
+import * as LocalBrowserApp from "./LocalBrowserApp.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
@@ -534,6 +533,7 @@ const loopbackPeerPort = (
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const gateway = yield* ExternalBrowserGateway;
+    const localBrowserApp = yield* LocalBrowserApp.LocalBrowserApp;
     yield* router.add(
       "GET",
       EXTERNAL_BROWSER_WS_ROUTE,
@@ -559,13 +559,8 @@ export const routeLayer = HttpRouter.use((router) =>
         // Without deflate every pending write sits in the socket buffer serveSocket bounds.
         delete incoming.headers["sec-websocket-extensions"];
         const transport = incoming.socket;
-        const runner = yield* ProcessRunner.ProcessRunner;
         const localAppName = loopbackPeerPort(request, transport).pipe(
-          Option.map((port) =>
-            appOwningLoopbackPeer(port).pipe(
-              Effect.provideService(ProcessRunner.ProcessRunner, runner),
-            ),
-          ),
+          Option.map(localBrowserApp.owningLoopbackPeer),
           Option.getOrUndefined,
         );
         const socket = yield* request.upgrade;

@@ -143,6 +143,7 @@ import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
+import * as LocalBrowserApp from "./preview/LocalBrowserApp.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -1077,7 +1078,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
-    ExternalBrowserGateway.routeLayer,
+    ExternalBrowserGateway.routeLayer.pipe(Layer.provide(LocalBrowserApp.layer)),
     ExternalBrowserInstaller.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,

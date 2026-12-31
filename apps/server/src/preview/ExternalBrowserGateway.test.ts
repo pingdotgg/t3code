@@ -37,6 +37,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
+import * as LocalBrowserApp from "./LocalBrowserApp.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const lateThreadId = ThreadId.make("thread-late");
@@ -221,7 +222,10 @@ it.effect.each([
               Layer.mergeAll(
                 Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
                 Layer.succeed(SessionStore.SessionStore, sessions),
-                ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
+                LocalBrowserApp.layer.pipe(
+                  Layer.provide(ProcessRunner.layer),
+                  Layer.provide(NodeServices.layer),
+                ),
                 // The sessions were issued on the test clock, so the route reads the same one.
                 Layer.succeed(Clock.Clock, clock),
               ),
