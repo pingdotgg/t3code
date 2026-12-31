@@ -6701,7 +6701,7 @@ interface ActiveClaudeProviderRetry {
 
 interface ActiveClaudeSubagent {
   task: OrchestrationV2Subagent;
-  readonly inheritedModel?: boolean;
+  readonly awaitingModel?: boolean;
   readonly nativeTaskType: string | undefined;
   readonly confirmedOutcome: ProviderAdapter.ProviderAdapterSubagentOutcome | undefined;
   readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -6871,7 +6871,8 @@ function claudeTranscriptReply(
 }
 
 interface PendingClaudeSubagentLaunch {
-  readonly model?: string;
+  /** Null when a nested agent definition chooses the model. */
+  readonly model?: string | null;
   readonly effort?: string;
   readonly ownerToolUseId?: string;
 }
@@ -6924,15 +6925,17 @@ function rememberClaudeSubagentLaunch(
 ): void {
   if (context.subagentsByToolUseId.has(toolUseId)) return;
   const requested = firstStringInputField(input, ["model"]);
-  const model =
-    requested !== "inherit"
-      ? requested && canonicalClaudeSubagentModel(catalog, requested)
-      : ownerToolUseId === null
-        ? context.input.modelSelection.model
-        : undefined;
+  const model = (() => {
+    if (requested === "inherit")
+      return ownerToolUseId === null ? context.input.modelSelection.model : undefined;
+    if (requested !== undefined) return canonicalClaudeSubagentModel(catalog, requested);
+    return ownerToolUseId !== null && firstStringInputField(input, ["subagent_type"]) !== undefined
+      ? null
+      : undefined;
+  })();
   const effort = firstStringInputField(input, ["effort"]);
   const launch: PendingClaudeSubagentLaunch = {
-    ...(model === undefined || pending.get(toolUseId)?.model !== undefined ? {} : { model }),
+    ...(model === undefined || pending.get(toolUseId)?.model != null ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
     ...(ownerToolUseId === null ? {} : { ownerToolUseId }),
   };
@@ -9896,7 +9899,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (
             registered === undefined ||
-            (registered.task.model !== null && !registered.inheritedModel) ||
+            registered.task.model !== null ||
             registered.task.status === "running"
           ) {
             return undefined;
@@ -10630,7 +10633,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly toolUseId?: string;
           readonly prompt?: string;
           readonly title?: string;
-          readonly model?: string;
+          readonly model?: string | null;
           readonly effort?: string;
           readonly transcript?: WorkflowAgentMetadata;
           readonly owner?: ActiveClaudeSubagent;
@@ -10656,10 +10659,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }) {
           const registeredSubagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId);
           const localSubagent = input.context.subagentsByTaskId.get(input.taskId);
-          // The launch turn can learn the model after a later turn cached the owner's fallback.
+          // The launch turn can learn the model after a later turn cached an earlier progress event.
           const existingSubagent =
             input.onlyIfRunningInRun !== undefined ||
-            (localSubagent?.inheritedModel &&
+            (localSubagent?.awaitingModel &&
               registeredSubagent?.task.runId === localSubagent.task.runId)
               ? registeredSubagent
               : (localSubagent ??
@@ -10751,19 +10754,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             workflow === undefined
               ? undefined
               : withWorkflowMemberThreadIds(workflow, childThreadId);
-          // A custom agent definition can override its owner's model without a streamed reply.
-          const inheritedModel =
-            input.model === undefined &&
-            (existingSubagent?.inheritedModel ?? input.owner?.task.model != null);
+          const awaitingModel =
+            input.model == null && (existingSubagent?.awaitingModel ?? input.model === null);
           const knownEffort = existingSubagent?.effort ?? input.effort;
           // A run stops consuming events once its subagents settle.
           const transcript =
             input.transcript ??
             (lifecycleChanged &&
             input.status !== "running" &&
-            (knownEffort === undefined || inheritedModel) &&
-            existingSubagent?.task.modelSelection !== undefined &&
-            (input.nativeTaskType ?? existingSubagent.nativeTaskType) !== CLAUDE_WORKFLOW_TASK_TYPE
+            (awaitingModel ||
+              (knownEffort === undefined && existingSubagent?.task.modelSelection !== undefined)) &&
+            (input.nativeTaskType ?? existingSubagent?.nativeTaskType) !== CLAUDE_WORKFLOW_TASK_TYPE
               ? yield* readSettledSubagentMetadata(
                   input.context,
                   input.taskId,
@@ -10771,10 +10772,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 )
               : undefined);
           const effort = knownEffort ?? transcript?.effort;
-          const model =
-            inheritedModel && transcript?.model !== undefined
-              ? canonicalClaudeSubagentModel(modelCatalog, transcript.model)
-              : (input.model ?? priorTask?.model ?? input.owner?.task.model ?? null);
+          const model = awaitingModel
+            ? transcript?.model === undefined
+              ? null
+              : canonicalClaudeSubagentModel(modelCatalog, transcript.model)
+            : (input.model ?? priorTask?.model ?? input.owner?.task.model ?? null);
+          const stillAwaitingModel = awaitingModel && model === null;
+          const canSelect =
+            existingSubagent === undefined ||
+            existingSubagent.awaitingModel ||
+            existingSubagent.task.modelSelection !== undefined;
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
           const task = {
@@ -10805,7 +10812,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
             ...(input.title === undefined ? {} : { title: input.title }),
             model,
-            ...(existingSubagent === undefined || existingSubagent.task.modelSelection !== undefined
+            ...(!stillAwaitingModel && canSelect
               ? {
                   modelSelection: claudeSubagentModelSelection(
                     modelCatalog,
@@ -10845,7 +10852,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? (input.toolUseId ?? null)
                 : (resumeToolUseId ?? existingSubagent.runToolUseId),
             childThread: existingSubagent?.childThread ?? null,
-            inheritedModel: inheritedModel && transcript?.model === undefined,
+            awaitingModel: stillAwaitingModel,
             effort,
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
@@ -11115,8 +11122,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             subagent === undefined ||
             subagent.task.status !== "running" ||
-            (subagent.effort !== undefined && !subagent.inheritedModel) ||
-            subagent.task.modelSelection === undefined ||
+            (!subagent.awaitingModel &&
+              (subagent.effort !== undefined || subagent.task.modelSelection === undefined)) ||
             subagent.nativeTaskType === CLAUDE_WORKFLOW_TASK_TYPE ||
             followingSubagents.has(taskId)
           ) {
@@ -11150,7 +11157,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             if (
               read.metadata.effort === undefined &&
-              (!subagent.inheritedModel || read.metadata.model === undefined)
+              (!subagent.awaitingModel || read.metadata.model === undefined)
             )
               return;
             yield* sdkMessageLock.withPermits(1)(
@@ -15331,10 +15338,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   parentToolUseId,
                   { model },
                 );
-              } else if (
-                subagent.task.status === "running" &&
-                (subagent.task.model !== model || subagent.inheritedModel)
-              ) {
+              } else if (subagent.task.status === "running" && subagent.task.model !== model) {
                 yield* updateClaudeSubagentNode({
                   context,
                   taskId: subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id),

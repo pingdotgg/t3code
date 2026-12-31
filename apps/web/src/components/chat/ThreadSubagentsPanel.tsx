@@ -476,7 +476,10 @@ function SubagentRowItem(props: {
       gt`Subagent`,
   );
   const metadataSelection =
-    subagent?.modelSelection ?? (subagent?.model?.trim() ? undefined : childShell?.modelSelection);
+    subagent?.modelSelection ??
+    (subagent?.origin === "provider_native" || subagent?.model?.trim()
+      ? undefined
+      : childShell?.modelSelection);
   const providerInstanceId =
     metadataSelection?.instanceId ?? subagent?.providerInstanceId ?? childShell?.providerInstanceId;
   const provider =
@@ -498,7 +501,10 @@ function SubagentRowItem(props: {
     },
     m,
   );
-  const modelLabel = metadata.modelSlug !== null ? metadata.modelLabel : null;
+  const modelLabel =
+    metadata.modelSlug !== null || subagent?.origin === "provider_native"
+      ? metadata.modelLabel
+      : null;
   const branchLabel =
     childShell?.branch && childShell.branch !== ctx.currentThread?.branch
       ? childShell.branch

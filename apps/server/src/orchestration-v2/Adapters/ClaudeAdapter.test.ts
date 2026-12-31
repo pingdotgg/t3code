@@ -13507,6 +13507,12 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           yield* h.startTurn("Any news?");
         }
         yield* h.claude.emitAndWait(F.taskProgress({ ...child, description: "First progress" }));
+        const unknown = yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.progress === "First progress",
+        );
+        assert.isNull(unknown.subagent.model);
+        assert.isUndefined(unknown.subagent.modelSelection);
         yield* fs.writeFileString(
           transcript,
           '{"type":"assistant","uuid":"reply-1","message":{"id":"msg-1","model":"claude-haiku-5-5"}}\n' +
