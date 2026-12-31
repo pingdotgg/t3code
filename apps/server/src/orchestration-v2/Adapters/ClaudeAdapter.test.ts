@@ -3773,6 +3773,61 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     assert.isTrue(isUnusedClaudeCompaction(entries, "s1"));
   });
 
+  it("accepts SessionStart hook results and copy notices after the synthetic stop", () => {
+    const copied = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
+      {
+        type: "assistant",
+        uuid: "stop",
+        parentUuid: "c1",
+        message: {
+          model: "<synthetic>",
+          stop_reason: "stop_sequence",
+          content: [{ type: "text", text: "No response requested." }],
+        },
+      },
+    ];
+    const hook = {
+      type: "attachment",
+      uuid: "hook",
+      parentUuid: "stop",
+      attachment: { type: "hook_success", hookEvent: "SessionStart" },
+    };
+    const notice = (parentUuid: string) => ({
+      type: "user",
+      uuid: "notice",
+      parentUuid,
+      isMeta: true,
+      origin: { kind: "task-notification" },
+      queueTranscriptOnly: true,
+      message: {
+        role: "user",
+        content: "<task-notification>This conversation is a copy.</task-notification>",
+      },
+    });
+    const boundary = (logicalParentUuid: string) => ({
+      type: "system",
+      subtype: "compact_boundary",
+      uuid: "boundary",
+      parentUuid: null,
+      logicalParentUuid,
+    });
+    const prompt = {
+      type: "user",
+      uuid: "prompt",
+      parentUuid: "hook",
+      message: { role: "user", content: "hi" },
+    };
+
+    assert.isTrue(isUnusedClaudeCompaction([...copied, notice("stop")], "s1"));
+    assert.isTrue(isUnusedClaudeCompaction([...copied, hook, notice("hook")], "s1"));
+    assert.isTrue(isUnusedClaudeCompaction([...copied, hook, boundary("hook")]));
+    // Applying still refuses a notification, and cleanup never deletes someone's prompt.
+    assert.isFalse(isUnusedClaudeCompaction([...copied, notice("stop"), boundary("notice")]));
+    assert.isFalse(isUnusedClaudeCompaction([...copied, hook, prompt], "s1"));
+  });
+
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
     const sessionId = "44444444-4444-4444-8444-444444444444";
     const copySessionId = "55555555-5555-4555-8555-555555555555";
@@ -13389,6 +13444,78 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         subagentRouting(h.harness.events(), []).assistantTexts(outer?.childThreadId),
         ["OUTER_WORKING", "OUTER_DONE"],
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69463 Claude streams task_progress but no messages for a depth-2 subagent
+  it.effect("shows task_progress as steps in a nested subagent chat until messages stream", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const launch = (id: string, parentToolUseId?: string) => [
+        F.assistantToolUse(
+          { id: `toolu-${id}`, name: "Agent", input: { description: id, prompt: id } },
+          parentToolUseId === undefined ? {} : { parentToolUseId },
+        ),
+        subagentStarted({
+          taskId: id,
+          toolUseId: `toolu-${id}`,
+          isBackgrounded: false,
+          prompt: id,
+          ...(parentToolUseId === undefined ? {} : { spawnDepth: 2 }),
+        }),
+      ];
+      const progress = (id: string, description: string) =>
+        F.taskProgress({ taskId: id, toolUseId: `toolu-${id}`, description });
+      const steps = (id: string) => {
+        const childThreadId = h.harness
+          .eventsOf("subagent.updated")
+          .find((e) => e.subagent.nativeTaskRef?.nativeId === id)?.subagent.childThreadId;
+        const latest = new Map(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .filter(
+              (e) => e.turnItem.threadId === childThreadId && e.turnItem.type === "dynamic_tool",
+            )
+            .map((e) => [e.turnItem.id, `${e.turnItem.title}: ${e.turnItem.status}`]),
+        );
+        return [...latest.values()];
+      };
+
+      yield* h.startTurn("Inspect the codebase.");
+      yield* h.claude.emitAll([
+        ...launch("outer"),
+        progress("outer", "Running Read the brief"),
+        ...launch("nested", "toolu-outer"),
+        progress("nested", "Running Read the plan"),
+        progress("nested", "Running Read the plan"),
+      ]);
+      const shown = (title: string) =>
+        h.harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.title === title);
+      yield* h.claude.emit(progress("nested", "Running Grep for handler"));
+      yield* shown("Running Grep for handler");
+      assert.deepEqual(steps("outer"), []);
+      assert.deepEqual(steps("nested"), [
+        "Running Read the plan: completed",
+        "Running Grep for handler: running",
+      ]);
+
+      yield* h.claude.emitAll([
+        ...subagentAssistant({ parentToolUseId: "toolu-nested", text: "Found the handler" }),
+        progress("nested", "Running Bash tests"),
+        ...launch("stopped", "toolu-outer"),
+      ]);
+      yield* h.claude.emit(progress("stopped", "Running Bash lint"));
+      yield* shown("Running Bash lint");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      yield* h.awaitTerminal(1);
+      assert.deepEqual(steps("nested"), [
+        "Running Read the plan: completed",
+        "Running Grep for handler: completed",
+      ]);
+      assert.deepEqual(steps("stopped"), ["Running Bash lint: interrupted"]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
