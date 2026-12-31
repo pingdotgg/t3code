@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { CommandResolutionCache } from "@t3tools/shared/shell";
 import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -694,6 +695,37 @@ it.layer(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       );
       expect(posix.update).toBeNull();
+    }),
+  );
+
+  it.effect("does not offer an npm update for a stray .exe that shadows npm's .cmd shim", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t3-npm-windows-stray-exe");
+      const packageDir = NodePath.join(tempDir, "node_modules", "@example", "package-tool");
+      NodeFS.mkdirSync(packageDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "npm.cmd"), "@echo off\r\n");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "package-tool.cmd"), "@echo off\r\n");
+      const resolve = Effect.suspend(() =>
+        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: "package-tool",
+          env: { PATH: tempDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        }).pipe(Effect.provideService(CommandResolutionCache, new Map())),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+
+      expect((yield* resolve).update).toMatchObject({
+        executable: "npm",
+        args: expect.arrayContaining(["--prefix", tempDir]),
+      });
+
+      const strayExe = NodePath.join(tempDir, "package-tool.exe");
+      NodeFS.writeFileSync(strayExe, "");
+      const shadowed = yield* resolve;
+      expect(shadowed.update).toBeNull();
+      expect(shadowed.installPath?.toLowerCase()).toBe(strayExe.toLowerCase());
     }),
   );
 

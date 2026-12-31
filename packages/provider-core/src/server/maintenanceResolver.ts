@@ -1349,8 +1349,10 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   const hasManifest = (prefix: string) =>
     exists(path.join(prefix, "node_modules", ...packageName.split("/"), "package.json"));
   // Windows npm shims sit beside node_modules; POSIX project checkouts can mimic this layout.
+  // npm never writes an .exe there, so one that shadows the shim is not npm's to update.
   const shimDir = path.dirname(context.resolvedCommandPath);
-  if (yield* hasManifest(shimDir)) {
+  const isExe = path.extname(context.resolvedCommandPath).toLowerCase() === ".exe";
+  if (!isExe && (yield* hasManifest(shimDir))) {
     return shimDir;
   }
   // A native binary sits below `<prefix>\node_modules\<pkg>\`. Only a global install also has
