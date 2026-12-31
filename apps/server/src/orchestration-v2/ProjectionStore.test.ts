@@ -8720,6 +8720,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
            'provider_native', 'running', ${nowIso}, '{}')
       `;
+        // One child messaged again: its first call completed, its second still runs in the run that made it.
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+          child_thread_id, payload_json
+        ) VALUES
+          ('subagent:turn-start-commands:call-1', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'completed', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}'),
+          ('subagent:turn-start-commands:call-2', ${threadId}, NULL, 'node', 'opencode',
+           'provider_native', 'running', ${nowIso}, 'thread:turn-start-commands:busy-child', '{}')
+      `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_context_transfers (
           context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
@@ -9790,6 +9801,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates(activeLimits)).find((row) => row.id === threadId)
           ?.usageLimitResetAt,
         limitResetAt,
+      );
+      const candidateTrace = traceSqlStatements();
+      yield* store
+        .getLimitRecoveryCandidates(activeLimits)
+        .pipe(Effect.withTracer(candidateTrace.tracer));
+      assert.isTrue(
+        candidateTrace.statements.some((query) =>
+          /json_remove\(t\.payload_json,[^)]*'\$\.issues'/.test(query),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{broken' WHERE thread_id = ${threadId}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
       );
       const departed = {
         state: "departed",

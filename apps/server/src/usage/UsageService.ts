@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
+import * as NodeBuffer from "node:buffer";
 import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
@@ -37,11 +38,15 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import {
+  sweepStaleAtomicWriteDirectories,
+  writeFileStringAtomically,
+} from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -88,6 +93,7 @@ import {
   ownRecords,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
+  makeScanCacheReader,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
   scanCacheBase,
@@ -176,6 +182,7 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
   Schema.fromJsonString(PersistedSummaryCacheFile),
 );
 
+const SCAN_CACHE_CHUNK_BYTES = 4 * 1024 * 1024;
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
@@ -1034,12 +1041,29 @@ export const make = Effect.gen(function* () {
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
-        );
+      const readDocument = Effect.fn("UsageService.readScanCacheDocument")(
+        function* (filePath: string) {
+          const { size } = yield* fileSystem.stat(filePath);
+          if (Number(size) <= NodeBuffer.constants.MAX_STRING_LENGTH) {
+            return yield* decodeScanCacheFile(yield* fileSystem.readFileString(filePath));
+          }
+          const reader = makeScanCacheReader();
+          yield* fileSystem
+            .stream(filePath, { chunkSize: SCAN_CACHE_CHUNK_BYTES })
+            .pipe(Stream.runForEach((chunk) => Effect.sync(() => reader.push(chunk))));
+          return reader.end();
+        },
+        (effect, filePath) =>
+          effect.pipe(
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not load the saved usage scan", cause).pipe(
+                Effect.annotateLogs({ filePath }),
+                Effect.as("unreadable" as const),
+              ),
+            ),
+          ),
+      );
       const saved = yield* readDocument(scanCachePath);
       let document = saved === "unreadable" ? null : saved;
       const current = document !== null;
@@ -1291,11 +1315,13 @@ export const make = Effect.gen(function* () {
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
       yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
-    // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
-    const tempPrefixes = [
-      ATOMIC_WRITE_TEMP_PREFIX,
-      ...[SCAN_CACHE_FILE_NAME, ...LEGACY_SCAN_CACHE_FILE_NAMES].map((fileName) => `${fileName}.`),
-    ];
+    yield* sweepStaleAtomicWriteDirectories(config.stateDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const tempPrefixes = [SCAN_CACHE_FILE_NAME, ...LEGACY_SCAN_CACHE_FILE_NAMES].map(
+      (fileName) => `${fileName}.`,
+    );
     const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_TEMP_DIRECTORY_MS;
     for (const name of yield* fileSystem.readDirectory(config.stateDir)) {
       if (!tempPrefixes.some((prefix) => name.startsWith(prefix))) continue;
@@ -1670,7 +1696,7 @@ export const make = Effect.gen(function* () {
       listTranscriptFiles(
         presentRoots.map(({ root }) => root),
         windowStartMs,
-        fileName === undefined ? undefined : { fileName },
+        { signal, ...(fileName === undefined ? {} : { fileName }) },
       ),
     );
     const scan = { reads, signal, claude: new Map<string, UsageRecord>() };
