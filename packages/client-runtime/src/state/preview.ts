@@ -90,7 +90,7 @@ export function createPreviewEnvironmentAtoms<R, E>(
     close: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:close",
       tag: WS_METHODS.previewClose,
-      scheduler: lifecycleScheduler,
+      // Its own lane: a page waiting for a silent site takes seconds to unload, and opens must not wait.
       concurrency: lifecycleConcurrency,
     }),
     clearProfile: createEnvironmentRpcCommand(runtime, {

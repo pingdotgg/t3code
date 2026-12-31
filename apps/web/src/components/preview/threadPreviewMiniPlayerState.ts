@@ -69,7 +69,10 @@ export function useBrowserMiniPlayerSource(
   tabId: string | null,
 ) {
   const previewState = useThreadPreviewState(threadRef);
-  const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
+  const snapshot =
+    tabId === null || previewState.closingTabIds.has(tabId)
+      ? null
+      : (previewState.sessions[tabId] ?? null);
   const runtimeTabId =
     threadRef && tabId !== null
       ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
