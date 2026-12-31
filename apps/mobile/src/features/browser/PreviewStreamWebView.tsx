@@ -73,6 +73,34 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
+interface PageFile {
+  readonly uri: string;
+  readonly name: string;
+  readonly type: string;
+}
+
+// React Native reads a form through `getParts`. Its own version percent-encodes names into `filename`,
+// which servers take literally; they decode `filename*`, which also needs these four characters escaped.
+class PageFilesForm extends FormData {
+  readonly files: Array<PageFile> = [];
+
+  getParts() {
+    return this.files.map((file) => {
+      const name = encodeURIComponent(file.name).replace(
+        /['()*]/g,
+        (char) => `%${char.charCodeAt(0).toString(16)}`,
+      );
+      return {
+        uri: file.uri,
+        headers: {
+          "content-disposition": `form-data; name="file"; filename*=UTF-8''${name}`,
+          "content-type": file.type,
+        },
+      };
+    });
+  }
+}
+
 // Expo's global fetch rejects React Native's `{ uri }` form parts and would hold every file in memory.
 // XMLHttpRequest has native code read them from disk.
 function postFiles(url: string, body: FormData, withCredentials: boolean) {
@@ -87,7 +115,7 @@ function postFiles(url: string, body: FormData, withCredentials: boolean) {
 }
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
-  const body = new FormData();
+  const body = new PageFilesForm();
   const stagedUris: string[] = [];
   if (pick) {
     const { getDocumentAsync } = await import("expo-document-picker");
@@ -100,11 +128,11 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     }
     for (const asset of result.canceled ? [] : result.assets) {
       stagedUris.push(asset.uri);
-      body.append("file", {
+      body.files.push({
         uri: asset.uri,
         name: asset.name,
         type: asset.mimeType ?? "application/octet-stream",
-      } as unknown as Blob);
+      });
     }
   }
   try {
