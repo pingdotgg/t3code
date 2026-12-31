@@ -448,6 +448,38 @@ describe("DesktopServerExposure", () => {
     );
   });
 
+  it.effect("retires the launch's Serve route when local environment is turned off", () => {
+    const offCommands: Array<ReadonlyArray<string>> = [];
+    const status = JSON.stringify({
+      Self: { DNSName: "desktop.tail.ts.net." },
+      Web: {
+        "desktop.tail.ts.net:443": {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } },
+        },
+      },
+    });
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        // This is the persisted setting changed by the local-environment IPC entry point before
+        // it requests a relaunch. The running exposure state still reflects the launch in flight.
+        yield* settings.setLocalEnvironmentEnabled(false);
+        yield* serverExposure.disableRetiredTailscaleServe;
+
+        assert.deepEqual(offCommands, [["serve", "--https=443", "--set-path=/", "off"]]);
+      }),
+      {},
+      layerMockSpawner(status, (args) => {
+        if (args.includes("off")) offCommands.push(args);
+      }),
+    );
+  });
+
   it.effect("keeps Tailscale-only hosts network-accessible", () =>
     withHarness(
       tailnetNetworkInterfaces,

@@ -580,10 +580,13 @@ export const make = Effect.gen(function* () {
   const disableRetiredTailscaleServe = Effect.gen(function* () {
     const launched = yield* Ref.get(launchedStateRef);
     const current = yield* Ref.get(stateRef);
+    const settings = yield* desktopSettings.get;
     const servePort = launched.tailscaleServePort;
     if (
       !launched.tailscaleServeEnabled ||
-      (current.tailscaleServeEnabled && current.tailscaleServePort === servePort)
+      (settings.localEnvironmentEnabled &&
+        current.tailscaleServeEnabled &&
+        current.tailscaleServePort === servePort)
     ) {
       return;
     }
