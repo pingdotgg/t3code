@@ -9446,7 +9446,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
                 if (!held) return { turnInput: { ...turnInput, providerTurnId }, goalTurns };
                 goalHolds.delete(goalThreadId);
-                yield* settleGoalHold(hold, "interrupted");
+                yield* settleGoalHold(
+                  {
+                    ...hold,
+                    event: {
+                      ...hold.event,
+                      interruptReason: turnInput.reason ?? hold.context.interruptReason,
+                    },
+                  },
+                  "interrupted",
+                );
                 return {
                   turnInput: { ...turnInput, providerTurnId, requestRuntimeRestart: true },
                   goalTurns,
