@@ -156,6 +156,16 @@ describe("findForMessageMatch", () => {
     expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
   });
 
+  it("opens on a word of an exact phrase the snippet shows with Markdown marks", () => {
+    const formatted = { snippet: "A test: run _vp_ test first" };
+    const messageId = MessageId.make("message-formatted");
+    const find = findForMessageMatch({ ...formatted, messageId }, '"run vp test"');
+    expect(find.query).toBe("test");
+    expect(find.start?.near?.before).toBe("A test: run _vp_ ");
+    const literal = { snippet: "Then call **kwargs" };
+    expect(findForMessageMatch(literal, '"call **kwargs"').query).toBe("call **kwargs");
+  });
+
   it("keeps touching hits of an unquoted query apart, so find keeps the query as typed", () => {
     for (const [snippet, query, occurrences] of [
       ["errorerror, then error.", "error", 3],

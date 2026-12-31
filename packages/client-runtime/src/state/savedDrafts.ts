@@ -35,6 +35,15 @@ export function readSavedDrafts<Draft>(
   return { drafts, unreadableDrafts };
 }
 
+/** Reports the outcome of each draft save. Warns on the first of a run of failures, not on each. */
+export function createDraftSaveReporter(warn: () => void): (saved: boolean) => void {
+  let failing = false;
+  return (saved) => {
+    if (!saved && !failing) warn();
+    failing = !saved;
+  };
+}
+
 /** Keeps the current draft's attachments first and adds the ones only the saved draft has. */
 export function mergeSavedDraftAttachments<Attachment extends { readonly id: string }>(
   current: ReadonlyArray<Attachment>,

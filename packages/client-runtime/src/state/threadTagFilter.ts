@@ -10,7 +10,8 @@ import { threadKey } from "./entities.ts";
 type FilterableThread = Pick<
   OrchestrationV2ThreadShell,
   "id" | "lineage" | "tags" | "delegatedFrom"
->;
+> &
+  Partial<Pick<OrchestrationV2ThreadShell, "handoff" | "movedFrom">>;
 
 export interface TagFilteredEnvironment {
   readonly environmentId: EnvironmentId;
@@ -31,6 +32,15 @@ export function visibilityParentKey(
     return threadKey({ environmentId, threadId: parentId });
   }
   return thread.delegatedFrom === undefined ? null : threadKey(thread.delegatedFrom);
+}
+
+/** Items referencing a scoped thread that the tag filter leaves visible. */
+export function visibleThreadRefs<Row extends ScopedThreadRef>(
+  rows: ReadonlyArray<Row>,
+  hiddenKeys: ReadonlySet<string>,
+): ReadonlyArray<Row> {
+  if (hiddenKeys.size === 0) return rows;
+  return rows.filter((row) => !hiddenKeys.has(threadKey(row)));
 }
 
 /**
@@ -62,10 +72,9 @@ function hasHiddenTag(
 }
 
 /**
- * Keys of threads the tag filter hides. Children (subagents, side chats, delegated tasks) follow
- * their parent; while any environment hides tags, a child whose parent is not loaded stays hidden.
- * For a partial list such as an archive page, `alreadyHidden` and `loadedElsewhere` give the
- * hidden and loaded keys of live threads, and `hidingAnywhere` the global flag.
+ * Children follow their parent, or stay hidden while it is not loaded and any environment hides
+ * tags; the copy a moved thread left behind follows its continuation. A partial list (an archive
+ * page) passes live threads' hidden and loaded keys as `alreadyHidden` and `loadedElsewhere`.
  */
 export function hiddenThreadKeys(
   environments: ReadonlyArray<TagFilteredEnvironment>,
@@ -86,39 +95,51 @@ export function hiddenThreadKeys(
       });
     }
   }
-  const hiddenByKey = new Map<string, boolean>();
-  const isHidden = (key: string): boolean => {
-    if (alreadyHidden.has(key)) return true;
-    const known = hiddenByKey.get(key);
-    if (known !== undefined) return known;
-    const entry = byKey.get(key);
-    if (entry === undefined) return false;
-    const { thread, environment } = entry;
-    const parentKey = visibilityParentKey(environment.environmentId, thread);
-    const followsParent =
-      parentKey !== null && (byKey.has(parentKey) || alreadyHidden.has(parentKey));
-    if (parentKey !== null && !followsParent && loadedElsewhere.has(parentKey)) {
-      hiddenByKey.set(key, false);
-      return false;
+  const dependents = new Map<string, string[]>();
+  const addDependent = (from: string, to: string) => {
+    let list = dependents.get(from);
+    if (list === undefined) {
+      list = [];
+      dependents.set(from, list);
     }
-    if (parentKey !== null && !followsParent && hidingAnywhere) {
-      hiddenByKey.set(key, true);
-      return true;
-    }
-    if (!followsParent) {
-      const hidden = hasHiddenTag(thread.tags, environment.hiddenTags);
-      hiddenByKey.set(key, hidden);
-      return hidden;
-    }
-    // Seed before following the parent so a malformed cycle ends visible.
-    hiddenByKey.set(key, false);
-    const hidden = isHidden(parentKey);
-    hiddenByKey.set(key, hidden);
-    return hidden;
+    list.push(to);
   };
+  const hiddenAll = new Set<string>(alreadyHidden);
+  const queue = [...alreadyHidden];
+  const markHidden = (key: string) => {
+    if (hiddenAll.has(key)) return;
+    hiddenAll.add(key);
+    queue.push(key);
+  };
+  for (const [key, { thread, environment }] of byKey) {
+    if (thread.movedFrom !== undefined) {
+      addDependent(key, threadKey(thread.movedFrom));
+    }
+    if (thread.handoff?.state === "departed") {
+      addDependent(threadKey(thread.handoff), key);
+    }
+    const parentKey = visibilityParentKey(environment.environmentId, thread);
+    if (parentKey !== null) {
+      if (byKey.has(parentKey) || alreadyHidden.has(parentKey) || loadedElsewhere.has(parentKey)) {
+        addDependent(parentKey, key);
+      } else if (hidingAnywhere) {
+        markHidden(key);
+      }
+    } else if (hasHiddenTag(thread.tags, environment.hiddenTags)) {
+      markHidden(key);
+    }
+  }
+  for (const key of queue) {
+    for (const dependent of dependents.get(key) ?? []) {
+      markHidden(dependent);
+    }
+  }
   const hidden = new Set<string>();
-  for (const key of byKey.keys()) {
-    if (isHidden(key)) hidden.add(key);
+  for (const [key, { thread }] of byKey) {
+    if (!hiddenAll.has(key)) continue;
+    hidden.add(key);
+    // The copy may be loaded only by the archive, which gets these keys as `alreadyHidden`.
+    if (thread.movedFrom !== undefined) hidden.add(threadKey(thread.movedFrom));
   }
   return hidden.size === 0 ? NO_HIDDEN_THREADS : hidden;
 }

@@ -2,6 +2,7 @@ import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/ass
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -270,6 +271,7 @@ function resolveT3McpToolPresentation(
   definition: T3McpToolDefinition | null,
   status: string | undefined,
   data: unknown,
+  call: T3ToolSummaryCall,
   resolve: M,
 ) {
   if (!definition) return null;
@@ -315,8 +317,18 @@ function resolveT3McpToolPresentation(
             : status === "stopped"
               ? `Stopped ${running.toLowerCase()}`
               : running;
+  const outcomeLabel =
+    status === "completed"
+      ? t3ToolOutcomeLabel(
+          definition.summaryAction,
+          call,
+          resolve,
+          pullRequestNumber === null ? undefined : { label: shortLabel, number: pullRequestNumber },
+        )
+      : undefined;
   const displayName =
-    sentence === undefined
+    outcomeLabel ??
+    (sentence === undefined
       ? `${fallbackVerb} ${pullRequestNumber === null ? detail : `${shortLabel} #${pullRequestNumber}`}`
       : pullRequestNumber !== null && sentence.changeRequest !== undefined
         ? resolve(
@@ -326,7 +338,7 @@ function resolveT3McpToolPresentation(
               number: String(pullRequestNumber),
             }),
           )
-        : resolve(sentence.detail({ status: statusKey }));
+        : resolve(sentence.detail({ status: statusKey })));
   return {
     displayName,
     icon: definition.icon,
@@ -413,21 +425,13 @@ export function resolveWorkEntryToolPresentation(
   const output = workEntryToolOutput(entry);
   const failed = definition !== null && t3ToolResultIndicatesFailure(output);
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
-  const presentation = resolveT3McpToolPresentation(
+  return resolveT3McpToolPresentation(
     definition,
     failed ? "failed" : status,
     entry.toolData,
-    resolve,
-  );
-  if (definition === null || presentation === null || failed || status !== "completed") {
-    return presentation;
-  }
-  const outcomeLabel = t3ToolOutcomeLabel(
-    definition.summaryAction,
     { input: workEntryToolInput(entry), output, outcome: "completed" },
     resolve,
   );
-  return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -443,6 +447,18 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+// These items populate `detail` with model prose, search queries, or prompts
+// rather than tool output; scanning them misreads phrases like "ENOENT" or
+// "exit code 1" as failures and rescans large prose blocks on long threads.
+const NON_OUTPUT_DETAIL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
+  "reasoning",
+  "file_search",
+  "web_search",
+  "subagent",
+  "approval_request",
+  "user_input_request",
+]);
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
@@ -454,10 +470,9 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  // Reasoning detail is the model's own prose (often tens of KB), not tool
-  // output: scanning it is slow on long threads and misreads phrases like
-  // "that exit code 2 is expected" as a failed tool.
-  if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
+  if (!workLogEntryIsToolLike(entry) || NON_OUTPUT_DETAIL_ITEM_TYPES.has(entry.itemType)) {
+    return false;
+  }
   if (
     resolveT3McpToolDefinition(workEntryToolName(entry)) &&
     t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
@@ -776,6 +791,57 @@ function toolGroupActionCount(
   return files.size + entriesWithoutFiles;
 }
 
+/** A command that exits with an error still ran, so only a declined one counts as not happening. */
+function toolGroupStepDidNotHappen(
+  action: "edit" | "command",
+  entry: WorkLogPresentationEntry,
+): boolean {
+  if (entry.toolLifecycleStatus === "declined") return true;
+  const nonExecutionKind = entry.structuredPayload?.toolNonExecutionKind;
+  // A stopped step may have run until Stop; any other kind on it, such as Claude's
+  // "user-rejected", does not say which.
+  if (entry.toolLifecycleStatus === "stopped") {
+    return nonExecutionKind === TOOL_STOPPED_AWAITING_APPROVAL;
+  }
+  if (entry.toolLifecycleStatus !== "failed") return false;
+  // Claude reports a declined call as failed and marks it as never executed.
+  return action === "edit" || nonExecutionKind !== undefined;
+}
+
+function summarizeToolGroupAction(
+  action: ToolGroupAction,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+): string {
+  if (action !== "edit" && action !== "command") {
+    return toolGroupActionLabel(action, toolGroupActionCount(action, entries), resolve);
+  }
+  const happened = entries.filter((entry) => !toolGroupStepDidNotHappen(action, entry));
+  if (happened.length > 0) {
+    return toolGroupActionLabel(action, toolGroupActionCount(action, happened), resolve);
+  }
+  const count = toolGroupActionCount(action, entries);
+  return action === "edit"
+    ? resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Tried to change ${{ count }} file`,
+            other: part`Tried to change ${{ count }} files`,
+          },
+        )}`,
+      )
+    : resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Tried to run ${{ count }} command`,
+            other: part`Tried to run ${{ count }} commands`,
+          },
+        )}`,
+      );
+}
+
 function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M): string {
   switch (action) {
     case "link-pr":
@@ -1064,18 +1130,17 @@ export function summarizeToolGroup(
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-            resolve,
-          ),
+          label: summarizeToolGroupAction(group.action, group.entries, resolve),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
-  const selected = [...summaries]
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
-    .slice(0, 2)
-    .sort((a, b) => a.index - b.index);
+  const selected =
+    summaries.length <= 3
+      ? summaries
+      : [...summaries]
+          .sort((a, b) => a.priority - b.priority || a.index - b.index)
+          .slice(0, 2)
+          .sort((a, b) => a.index - b.index);
   const labels = selected.map(({ label }) => label);
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
@@ -1258,7 +1323,25 @@ const plainText = (unlinked: string) =>
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
 
-const maxThoughtPrefix = 1024;
+// Keep only the latest result of each scan. A provider can rewrite earlier lines,
+// so reuse it only when the entire scanned prefix still matches.
+function matchingPrefix<T extends { source: string }>(source: string, cached: T | undefined) {
+  return cached && source.slice(0, cached.source.length) === cached.source ? cached : undefined;
+}
+
+let lastWorkEntry: { source: string; text: string } | undefined;
+
+export function collapseWorkEntryWhitespace(value: string): string {
+  const source = value.trim();
+  // Trimming before caching means a whitespace run never straddles the join.
+  const previous = matchingPrefix(source, lastWorkEntry);
+  const text =
+    (previous?.text ?? "") + source.slice(previous?.source.length ?? 0).replace(/\s+/g, " ");
+  lastWorkEntry = { source, text };
+  return text;
+}
+
+const maxThoughtPrefix = 2_048;
 
 function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
@@ -1270,14 +1353,25 @@ const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
 const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
 const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
 
+interface HeadingScan {
+  source: string;
+  lineStart: number;
+  heading: string;
+  fence: { marker: string; indent: number } | undefined;
+}
+
+let lastHeadingScan: HeadingScan | undefined;
+
 // Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
 // track the newest completed heading outside fenced code blocks.
 function latestThoughtHeading(markdown: string): string | undefined {
   let heading = leadingHeadingPattern.exec(markdown)?.[1];
   if (heading === undefined) return undefined;
-  let fence: { marker: string; indent: number } | undefined;
-  let lineStart = 0;
-  let lineEnd = markdown.indexOf("\n");
+  const scan = matchingPrefix(markdown, lastHeadingScan);
+  heading = scan?.heading ?? heading;
+  let fence = scan?.fence;
+  let lineStart = scan?.lineStart ?? 0;
+  let lineEnd = markdown.indexOf("\n", scan?.source.length ?? 0);
   // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
   while (lineEnd !== -1) {
     const line = markdown.slice(lineStart, lineEnd);
@@ -1300,34 +1394,85 @@ function latestThoughtHeading(markdown: string): string | undefined {
     lineStart = lineEnd + 1;
     lineEnd = markdown.indexOf("\n", lineStart);
   }
+  lastHeadingScan = { source: markdown, lineStart, heading, fence };
   return heading;
 }
 
-export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
+let completedLines: { source: string; text: string; hasSentence: boolean } | undefined;
+
+// Markdown cannot change complete lines that come before any link or bold. Keep the last partial
+// line out of the cache because a delimiter or list marker can still close there.
+function streamedThoughtText(markdown: string): string {
+  const previous = matchingPrefix(markdown, completedLines);
+  if (previous?.hasSentence) return previous.text;
+  const offset = previous?.source.length ?? 0;
+  const rest = markdown.slice(offset);
+  const unsafe = markdown.length <= maxThoughtPrefix ? 0 : rest.search(/\[|\*\*/);
+  let text = previous?.text ?? "";
+  const end = (unsafe === -1 ? rest : rest.slice(0, unsafe)).lastIndexOf("\n") + 1;
+  if (end > 0) {
+    const block = plainText(unlinkedText(rest.slice(0, end))).trimStart();
+    const sentence = firstSentence(block);
+    text += sentence ?? block;
+    completedLines = {
+      source: markdown.slice(0, offset + end),
+      text,
+      hasSentence: sentence !== undefined,
+    };
+    if (sentence !== undefined) return text;
+  }
+  if (unsafe !== -1) {
+    const whole = plainText(unlinkedText(markdown)).trim();
+    return firstSentence(whole) ?? whole;
+  }
+  const tail = plainText(unlinkedText(rest.slice(end))).trim();
+  return tail ? text + (firstSentence(tail) ?? tail) : text.trimEnd();
+}
+
+// When the caller will truncate, two UTF-16 units per code point plus one extra
+// code point suffice to detect overflow and locate the final grapheme boundary.
+export function liveThoughtLine(
+  detail: string,
+  sliceSource?: (text: string) => string,
+  previewLength = Infinity,
+): string {
+  const enough = 2 * (previewLength + 1);
   const heading = latestThoughtHeading(detail);
   const source = heading ?? detail;
   const markdown = sliceSource ? sliceSource(source) : source;
   if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
-  // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
-  // length, until one shows the first sentence. Only links and code spans reach across a blank
-  // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
-  // that fails this costs a full parse on top, so prefixes stay short enough for that to be cheap.
-  const blankLine = /\n[ \t]*\n/g;
-  while (
-    blankLine.exec(markdown) &&
-    blankLine.lastIndex <= maxThoughtPrefix &&
-    blankLine.lastIndex * 2 < markdown.length
-  ) {
-    const prefix = markdown.slice(0, blankLine.lastIndex);
-    blankLine.lastIndex *= 2;
-    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
-    const unlinked = unlinkedText(prefix);
-    if (unlinked.includes("[")) continue;
-    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
-    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
-    const sentence = firstSentence(plainText(unlinked).trimStart());
-    if (sentence !== undefined) return sentence;
+  // Read short prefixes, doubling in length, until one shows the first sentence. Only links and code
+  // spans reach across a blank line, and bold across a single newline, so a prefix with none left
+  // open reads the same as the whole text up to its end. One that fails costs a full parse on top,
+  // so prefixes stay short.
+  const start = markdown.slice(0, maxThoughtPrefix);
+  for (const boundary of [/\n[ \t]*\n/g, /\n/g]) {
+    while (boundary.exec(start) && boundary.lastIndex * 2 < markdown.length) {
+      const prefix = markdown.slice(0, boundary.lastIndex);
+      boundary.lastIndex *= 2;
+      if (prefix.length < enough && !/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+      const unlinked = unlinkedText(prefix);
+      if (unlinked.includes("[")) continue;
+      if (unlinked.includes("**")) {
+        if (!/\n[ \t]*\n$/.test(prefix)) break;
+        // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
+        if (unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+      }
+      const text = plainText(unlinked).trimStart();
+      const sentence = firstSentence(text);
+      if (sentence !== undefined) return sentence;
+      if (text.trimEnd().length >= enough) return text;
+    }
   }
-  const text = plainText(unlinkedText(markdown)).trim();
-  return firstSentence(text) ?? text;
+  // In plain prose even a single space is a safe boundary. Keep the whitespace
+  // so a list marker or sentence at the cut is read with its following delimiter.
+  if (markdown.length > start.length && !/[[*_]/.test(start)) {
+    const end =
+      Math.max(start.lastIndexOf(" "), start.lastIndexOf("\n"), start.lastIndexOf("\t")) + 1;
+    const text = plainText(unlinkedText(start.slice(0, end))).trimStart();
+    const sentence = firstSentence(text);
+    if (sentence !== undefined) return sentence;
+    if (text.trimEnd().length >= enough) return text;
+  }
+  return streamedThoughtText(markdown);
 }

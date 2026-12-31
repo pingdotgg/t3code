@@ -351,15 +351,35 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     );
   });
 
+  // Mentions in inline handoff history are history, not this turn's skill, and `$name` in code is a
+  // variable. T3 parses the code, as start and end offsets after the history. Both are for the next
+  // input only, and only if no other extension changed its length, or they could hide a skill.
+  let inlineContext: { length: number; promptLength: number; code: number[] } | undefined;
+  pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
+    description: "Tell T3 Code's skill loader which parts of the next prompt name no skill",
+    handler: async (args) => {
+      const [length = 0, promptLength = 0, ...code] = args.trim().split(" ").map(Number);
+      inlineContext = { length, promptLength, code };
+    },
+  });
+
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!/\p{Sc}/u.test(event.text)) return;
+    const context = inlineContext?.promptLength === event.text.length ? inlineContext : undefined;
+    inlineContext = undefined;
+    const ownText = event.text.slice(context?.length ?? 0);
+    const code = context?.code ?? [];
+    if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+    let passed = 0;
+    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Inside a range, an odd number of its sorted boundaries has passed.
+      while (code[passed] !== undefined && code[passed]! <= match.index) passed++;
+      if (passed % 2 === 1) continue;
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
