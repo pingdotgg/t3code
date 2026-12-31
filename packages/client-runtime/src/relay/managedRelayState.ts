@@ -96,20 +96,25 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
   let readClerkToken = input.readClerkToken;
   let readSignIn = input.readSignIn;
   let tokenProviderGeneration = 0;
+  let tokenReadGeneration = 0;
 
   const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
     if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
       return cachedToken.token;
     }
-    // A read that outlived its timeout is left running, since it still fills
-    // the cache, but later readers start a fresh one instead of joining it.
+    // A read that outlived its timeout is left running, but later readers start
+    // a fresh one instead of joining it. Only the newest read may fill cache.
     if (pendingToken && nowMillis - pendingToken.startedAtMillis < CLERK_TOKEN_READ_TIMEOUT_MS) {
       return await pendingToken.operation;
     }
 
     const operationGeneration = tokenProviderGeneration;
+    const operationReadGeneration = ++tokenReadGeneration;
     const operation = readClerkToken().then((token) => {
-      if (operationGeneration !== tokenProviderGeneration) {
+      if (
+        operationGeneration !== tokenProviderGeneration ||
+        operationReadGeneration !== tokenReadGeneration
+      ) {
         return token;
       }
       if (!token) {

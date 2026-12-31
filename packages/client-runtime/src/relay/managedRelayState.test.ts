@@ -215,13 +215,20 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
-  it.effect("replaces a Clerk token read that has not answered after 4 seconds", () =>
+  it.effect("does not let a timed-out Clerk read overwrite the replacement token", () =>
     Effect.gen(function* () {
-      const token = clerkToken(4_102_444_800);
+      const oldToken = clerkToken(4_102_444_800);
+      const replacementToken = clerkToken(4_102_444_801);
+      let resolveOldToken!: (token: string) => void;
       const readClerkToken = vi
         .fn<() => Promise<string | null>>()
-        .mockReturnValueOnce(new Promise(() => {}))
-        .mockResolvedValue(token);
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveOldToken = resolve;
+            }),
+        )
+        .mockResolvedValue(replacementToken);
       const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
 
       const readsFiber = yield* Effect.all([session.readClerkToken(), session.readClerkToken()], {
@@ -231,8 +238,12 @@ describe("createManagedRelayQueryManager", () => {
       expect(readClerkToken).toHaveBeenCalledTimes(1);
 
       yield* TestClock.adjust("1 millis");
-      expect(yield* Fiber.join(readsFiber)).toEqual([token, token]);
+      expect(yield* Fiber.join(readsFiber)).toEqual([replacementToken, replacementToken]);
       expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+      resolveOldToken(oldToken);
+      yield* Effect.yieldNow;
+      expect(yield* session.readClerkToken()).toBe(replacementToken);
     }),
   );
 
