@@ -999,7 +999,9 @@ export const OpenCodeDriver: ProviderDriver<
                 }),
               ),
             ),
-      needsWorkspaceModelScan: Effect.fnUntraced(function* (cwd: string) {
+      needsWorkspaceModelScan: Effect.fn("OpenCodeDriver.needsWorkspaceModelScan")(function* (
+        cwd: string,
+      ) {
         const runtime = Option.getOrUndefined(yield* runtimeProbe.lastSuccess);
         if (runtime?.generation !== "v2" || (yield* openCode2Server.isRunning)) return true;
 
