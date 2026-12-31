@@ -1,16 +1,21 @@
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ProviderSendTurnInput,
-  type RuntimeMode,
-} from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+} from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -28,12 +33,15 @@ import {
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+export { spawnAcpAgent } from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
@@ -83,6 +91,8 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
+  /** Named to the session's stdio MCP servers, which cannot inherit it from a shared agy. */
+  readonly threadId?: string | undefined;
 }
 
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
@@ -126,19 +136,38 @@ export function antigravitySessionMeta(
   return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
 }
 
+// agy 1.5.29 dropped `oauth-business`; its Google sign-in now offers Gemini Enterprise itself.
+export const antigravityAuthMethodId = (
+  authMethod: AntigravityAuthMethod,
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) =>
+  authMethod === "oauth-business" &&
+  initializeResult.authMethods !== undefined &&
+  !initializeResult.authMethods.some((method) => method.id === authMethod)
+    ? "oauth-personal"
+    : authMethod;
+
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   EffectAcpErrors.AcpError,
-  SecureRandom.SecureRandom | Scope.Scope
+  Scope.Scope
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
-  const withoutProfileMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+  const threadEnvironment =
+    input.threadId === undefined ? [] : [{ name: "T3CODE_THREAD_ID", value: input.threadId }];
+  const withSessionMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
     const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
-      servers?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))));
+      servers
+        ?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))))
+        .map((server) =>
+          "command" in server && Array.isArray(server.env)
+            ? { ...server, env: [...threadEnvironment, ...server.env] }
+            : server,
+        );
     return {
       ...options,
       ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
@@ -152,8 +181,9 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   };
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
-      ...withoutProfileMcp(input),
-      authMethodId: input.authMethod ?? "oauth-personal",
+      ...withSessionMcp(input),
+      authMethodId: (initializeResult) =>
+        antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
@@ -191,16 +221,16 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
-  if (profileMcpNames.size === 0) return runtime;
+  if (profileMcpNames.size === 0 && threadEnvironment.length === 0) return runtime;
   return {
     ...runtime,
-    newSession: (options) => runtime.newSession(options && withoutProfileMcp(options)),
+    newSession: (options) => runtime.newSession(options && withSessionMcp(options)),
     loadSession: (sessionId, options) =>
-      runtime.loadSession(sessionId, options && withoutProfileMcp(options)),
+      runtime.loadSession(sessionId, options && withSessionMcp(options)),
     resumeSession: (sessionId, options) =>
-      runtime.resumeSession(sessionId, options && withoutProfileMcp(options)),
+      runtime.resumeSession(sessionId, options && withSessionMcp(options)),
     forkSession: (sessionId, options, meta) =>
-      runtime.forkSession(sessionId, options && withoutProfileMcp(options), meta),
+      runtime.forkSession(sessionId, options && withSessionMcp(options), meta),
   };
 });
 
@@ -300,17 +330,13 @@ function resolveAntigravityModel(input: {
   readonly model: string | null | undefined;
   readonly defaultModel?: string | undefined;
 }): string | undefined {
-  const modelConfig = input.configOptions.find((option) => option.id === "model");
-  const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-  if (!input.defaultModel) return current;
+  if (!input.defaultModel) return undefined;
   const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
   // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
-  return (
-    (listed.includes(input.defaultModel)
-      ? input.defaultModel
-      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
-  );
+  return listed.includes(input.defaultModel)
+    ? input.defaultModel
+    : legacyAntigravityFamily(listed, input.defaultModel);
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -318,7 +344,7 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
   function* <E>(input: {
     readonly runtime: Pick<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
-      "getConfigOptions" | "setModel" | "setConfigOption"
+      "getConfigOptions" | "setConfigOption"
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
@@ -332,29 +358,60 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       model: input.model,
       defaultModel: input.defaultModel,
     });
-    const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
+    if (resolved === undefined) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
-    const legacyFamily = listed.includes(resolved)
-      ? undefined
-      : legacyAntigravityFamily(listed, resolved);
-    if (legacyFamily !== undefined) {
-      yield* input.runtime
-        .setConfigOption("model", resolved, { allowUnlistedValue: true })
-        .pipe(Effect.mapError(input.mapError));
-      return legacyFamily;
-    }
-    if (!listed.includes(resolved)) {
-      return yield* Effect.fail(
-        input.mapError(
-          EffectAcpErrors.AcpRequestError.invalidParams(
-            `Antigravity model '${resolved}' is unavailable for this Google account. Select an available model.`,
-          ),
-        ),
-      );
-    }
-    yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
-    return resolved;
+    const unlisted = !listed.includes(resolved);
+    yield* input.runtime
+      .setConfigOption("model", resolved, {
+        // A live session keeps the list it opened with, so agy decides on models added since.
+        allowUnlistedValue: unlisted,
+        // agy can advertise a current model it has not bound yet, and then fails the first prompt.
+        resendCurrentValue: true,
+      })
+      .pipe(Effect.mapError(input.mapError));
+    return unlisted ? (legacyAntigravityFamily(listed, resolved) ?? resolved) : resolved;
+  },
+);
+
+/** agy keeps the session's level when only the model is set, so an unpicked level is sent too. */
+export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinkingLevel")(
+  function* (input: {
+    readonly runtime: Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "getConfigOptions" | "setConfigOption"
+    >;
+    readonly modelSelection: ModelSelection;
+    /** The model `applyAntigravityAcpModelSelection` selected. */
+    readonly appliedModel: string | undefined;
+    readonly models: ReadonlyArray<ServerProviderModel>;
+  }): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
+    const thinking = antigravityThinkingConfig(yield* input.runtime.getConfigOptions);
+    if (thinking === undefined) return;
+    const { model, options } = input.modelSelection;
+    // A saved 1.3 ID sets its own level and is not in the catalog, so it gets no default.
+    const slug = model === ANTIGRAVITY_DEFAULT_MODEL ? input.appliedModel : model;
+    const catalogDefault = getProviderOptionCurrentValue(
+      input.models
+        .find((entry) => entry.slug === slug)
+        ?.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === thinking.id),
+    );
+    const offered = collectSessionConfigOptionValues(thinking);
+    const level = [
+      options?.find((option) => option.id === thinking.id)?.value,
+      catalogDefault,
+    ].find((value) => typeof value === "string" && offered.includes(value));
+    if (level === undefined || level === thinking.currentValue) return;
+    yield* input.runtime.setConfigOption(thinking.id, level).pipe(
+      Effect.catchTags({
+        AcpRequestError: (error) =>
+          error.code === -32602
+            ? Effect.logDebug("Antigravity rejected the thinking level", {
+                optionId: thinking.id,
+                value: level,
+              })
+            : Effect.fail(error),
+      }),
+    );
   },
 );
 
@@ -434,6 +491,8 @@ const TEXT_FILE_EXTENSIONS = new Set([
 ]);
 const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+// agy rejects a prompt whose decoded image and audio data exceeds 30 MiB (-32602).
+const ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES = 30 * 1024 * 1024;
 
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
@@ -453,6 +512,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   const text = input.input?.trim();
   if (text) blocks.push({ type: "text", text });
   let totalBytes = 0;
+  let inlineMediaBytes = 0;
 
   for (const attachment of input.attachments ?? []) {
     const isPastedText =
@@ -511,6 +571,14 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     ) {
       continue;
     }
+    // The prompt text already lists the path, so media past agy's budget stays path-only.
+    if (
+      (image || audio) &&
+      size <= limit &&
+      inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
+      continue;
+    }
     totalBytes += size;
     if (size > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
@@ -537,7 +605,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       ),
     );
     totalBytes += bytes.length - size;
-    if (bytes.length > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    if (image || audio) inlineMediaBytes += bytes.length;
+    if (
+      bytes.length > limit ||
+      totalBytes > MAX_TOTAL_ATTACHMENT_BYTES ||
+      inlineMediaBytes > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+    ) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Attachment '${attachment.name}' changed while being read and is too large.`,
       );
@@ -683,6 +756,26 @@ const terminalProfileMcpStatuses = new Set([
   "MCP_SERVER_STATUS_DISABLED_BY_ADMIN",
 ]);
 
+const PROFILE_MCP_EARLY_POLL_DELAYS: ReadonlyArray<Duration.Duration> = [
+  Duration.millis(25),
+  Duration.millis(50),
+  Duration.millis(75),
+  Duration.millis(100),
+  Duration.millis(125),
+  Duration.millis(125),
+];
+const PROFILE_MCP_STEADY_POLL_DELAY = Duration.millis(250);
+
+// Poll shortly after session setup so fast servers do not sit through a 250ms tick,
+// while staying aligned to 250ms/500ms boundaries before settling to the 250ms cadence.
+export const antigravityProfileMcpPollSchedule = Schedule.spaced(
+  PROFILE_MCP_STEADY_POLL_DELAY,
+).pipe(
+  Schedule.modifyDelay(({ attempt, duration }) =>
+    Effect.succeed(PROFILE_MCP_EARLY_POLL_DELAYS[attempt - 1] ?? duration),
+  ),
+);
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
@@ -720,7 +813,7 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
       Effect.orElseSucceed(() => true),
     );
     yield* settled.pipe(
-      Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
+      Effect.repeat({ schedule: antigravityProfileMcpPollSchedule, while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),

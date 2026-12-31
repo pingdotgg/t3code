@@ -5,12 +5,15 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -26,7 +29,12 @@ import {
   probeAcpRegistryConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+
+import * as ProcessRunner from "../processRunner.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -43,6 +51,104 @@ const layerCatalog = AcpRegistrySupport.layerFromHost.pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
 );
+const layerNpmAgentHost = Layer.merge(TestProviderHost.layer(), ProcessRunner.layer).pipe(
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeCrypto.layer),
+);
+const npmAgentRegistry = {
+  version: "1.0.0",
+  agents: [
+    {
+      id: "example-agent",
+      name: "Example Agent",
+      version: "1.2.3",
+      description: "ACP Registry test agent",
+      distribution: { npx: { package: "@example/acp@1.2.3" } },
+    },
+  ],
+};
+// Like npm, exits 0 without the optional native package; only `--include=optional` adds it here.
+// FAKE_NPM_FIRST_REPAIR spoils the first such install: "no-native" skips the package again and
+// "no-command" does not create the command at all.
+const fakeNpm = `#!/bin/sh
+prefix="$npm_config_prefix"
+case "$1" in
+  root) echo "$prefix/lib/node_modules" ;;
+  prefix) echo "$prefix" ;;
+  install)
+    echo "$*" >> "$FAKE_NPM_LOG"
+    case "$*" in *--include=optional*) native=1 ;; esac
+    if [ -n "$native" ] && [ -n "$FAKE_NPM_FIRST_REPAIR" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
+      touch "$FAKE_NPM_LOG.repaired"
+      [ "$FAKE_NPM_FIRST_REPAIR" = no-command ] && exit 0
+      native=
+    fi
+    root="$prefix/lib/node_modules/@example/acp"
+    mkdir -p "$root" "$prefix/bin"
+    echo '{"name":"@example/acp","version":"1.2.3","bin":{"example-agent":"cli.js"}}' > "$root/package.json"
+    if [ -n "$native" ]; then touch "$root/native"; fi
+    cat > "$prefix/bin/example-agent" <<EOF
+#!/bin/sh
+if [ ! -f "\\$(dirname "\\$0")/../lib/node_modules/@example/acp/native" ] || [ -n "\\$FAKE_AGENT_ERROR" ]; then
+  echo "\\\${FAKE_AGENT_ERROR:-no platform package found}" >&2
+  exit 1
+fi
+exec "$FAKE_AGENT_NODE" "$FAKE_AGENT_SCRIPT"
+EOF
+    chmod 755 "$prefix/bin/example-agent" ;;
+esac
+`;
+const npmRepairCases: ReadonlyArray<{
+  readonly name: string;
+  readonly error?: string;
+  readonly inUse?: "session" | "terminal";
+  readonly firstRepair?: "no-native" | "no-command";
+  /** One entry per consecutive probe. A terminal in use closes after the first. */
+  readonly outcomes: ReadonlyArray<string>;
+  readonly repairs: number;
+}> = [
+  {
+    name: "repairs an npm agent that cannot start",
+    outcomes: ["ready", "ready"],
+    repairs: 1,
+  },
+  {
+    name: "retries an npm agent repair that silently added nothing",
+    firstRepair: "no-native",
+    outcomes: ["probe_failed", "ready"],
+    repairs: 2,
+  },
+  {
+    name: "keeps an npm agent's install when its repair creates no command",
+    firstRepair: "no-command",
+    outcomes: ["probe_failed", "ready"],
+    repairs: 2,
+  },
+  {
+    name: "does not reinstall an npm agent under a running session",
+    inUse: "session",
+    outcomes: ["probe_failed", "probe_failed"],
+    repairs: 0,
+  },
+  {
+    name: "repairs an npm agent only after the terminal exposed to it closes",
+    inUse: "terminal",
+    outcomes: ["probe_failed", "ready"],
+    repairs: 1,
+  },
+  {
+    name: "stops repairing an npm agent that never starts",
+    error: "unsupported configuration",
+    outcomes: ["probe_failed", "probe_failed", "probe_failed", "probe_failed"],
+    repairs: 3,
+  },
+  {
+    name: "does not reinstall an npm agent that needs credentials",
+    error: "credentials missing",
+    outcomes: ["authentication_failed", "authentication_failed"],
+    repairs: 0,
+  },
+];
 
 describe("ACP Registry probe", () => {
   it("returns advertised auth methods and de-duplicated models", () => {
@@ -243,6 +349,33 @@ describe("ACP Registry probe", () => {
     ]);
   });
 
+  it("keeps every model a large catalog advertises", () => {
+    const options = Array.from({ length: 435 }, (_, index) => ({
+      value: `kilo/model-${index}`,
+      name: `Model ${index}`,
+    }));
+    const result = acpRegistryProbeResult(instanceId, {
+      sessionId: "probe-session",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: {
+        sessionId: "probe-session",
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "kilo/model-0",
+            options,
+          },
+        ],
+      },
+      modelConfigId: "model",
+    } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
+
+    expect(result.models.map((model) => model.id)).toEqual(options.map((option) => option.value));
+  });
+
   it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([
@@ -352,6 +485,108 @@ describe("ACP Registry probe", () => {
         ]);
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
+
+  // The fake npm and its generated launcher both require a POSIX shell.
+  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("managed npm repair", () => {
+    it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepair, outcomes, repairs }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-npm-repair-" });
+        const npmLogPath = NodePath.join(directory, "npm.log");
+        yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
+        yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
+        const toolsDir = NodePath.join(directory, "tools");
+        const terminalExited = yield* Deferred.make<void>();
+        let terminalPath: string | undefined;
+        const terminals = yield* TerminalManager.makeWithOptions({
+          logsDir: NodePath.join(directory, "logs"),
+          shellResolver: () => "/bin/sh",
+          managedBinaryCacheDir: directory,
+          managedBinaryToolsDir: toolsDir,
+          ptyAdapter: {
+            spawn: ({ env }) =>
+              Effect.sync(() => {
+                terminalPath = env.PATH;
+                const exitListeners = new Set<(event: PtyExitEvent) => void>();
+                return {
+                  pid: 42,
+                  write: () => {},
+                  resize: () => {},
+                  kill: () => {
+                    for (const listener of exitListeners) listener({ exitCode: 0, signal: null });
+                    Deferred.doneUnsafe(terminalExited, Effect.void);
+                  },
+                  onData: () => () => {},
+                  onExit: (listener) => {
+                    exitListeners.add(listener);
+                    return () => exitListeners.delete(listener);
+                  },
+                };
+              }),
+          },
+        });
+        const terminal = { cwd: directory, threadId: "thread", terminalId: "terminal" };
+        const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir: directory,
+          toolsDir,
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(npmAgentRegistry))),
+            ),
+          ),
+        );
+        const settings = decodeSettings({ agentId: "example-agent" });
+        const hostEnvironment = yield* HostProcess.Environment;
+        const environment = {
+          ...hostEnvironment,
+          PATH: `${directory}${NodePath.delimiter}${hostEnvironment.PATH}`,
+          FAKE_NPM_LOG: npmLogPath,
+          FAKE_NPM_FIRST_REPAIR: firstRepair ?? "",
+          FAKE_AGENT_NODE: process.execPath,
+          FAKE_AGENT_SCRIPT: mockAgentPath,
+          FAKE_AGENT_ERROR: error ?? "",
+          // This profile publishes commands at once; the probe otherwise waits 5 seconds for them.
+          T3_ACP_ANTIGRAVITY: "1",
+        };
+        if (inUse === "terminal") {
+          yield* Effect.scoped(catalog.resolve(settings, directory, environment));
+          yield* terminals.open(terminal);
+          expect(terminalPath?.split(NodePath.delimiter)).toContain(
+            NodePath.join(toolsDir, "example-agent", "1.2.3", "npm", "bin"),
+          );
+        } else if (inUse === "session") {
+          yield* catalog.resolve(settings, directory, environment);
+        }
+        const probe = probeAcpRegistryConfiguration({
+          instanceId,
+          settings,
+          cwd: directory,
+          environment,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+          Effect.match({
+            onFailure: (failure) => failure.reason,
+            onSuccess: () => "ready" as const,
+          }),
+        );
+
+        const [firstOutcome, ...laterOutcomes] = outcomes;
+        expect(yield* probe).toBe(firstOutcome);
+        if (inUse === "terminal") {
+          yield* terminals.close(terminal);
+          yield* Deferred.await(terminalExited);
+        }
+        expect(yield* Effect.forEach(laterOutcomes, () => probe)).toEqual(laterOutcomes);
+        const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
+        expect(installs).toHaveLength(1 + repairs);
+        expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(
+          repairs,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerNpmAgentHost)),
+    );
+  });
 
   it.live.each([
     { model: "default", writes: 0 },

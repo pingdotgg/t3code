@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, useMessages } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -10,15 +10,17 @@ import type { PreviewableServer } from "./useDiscoveredLocalServers";
 interface Props {
   threadRef: ScopedThreadRef;
   server: PreviewableServer;
+  disabled: boolean;
   onOpen: () => void;
 }
 
-export function PreviewLocalServerCard({ threadRef, server, onOpen }: Props) {
+export function PreviewLocalServerCard({ threadRef, server, disabled, onOpen }: Props) {
   const m = useMessages();
   const subtitle = describeServer(server, m);
   return (
     <DiscoveryListRow
       onClick={onOpen}
+      disabled={disabled}
       icon={<PreviewFaviconIcon threadRef={threadRef} url={server.requestedUrl} />}
       title={subtitle}
       description={`${server.host}:${server.port}`}

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { canWriteClipboard } from "./clipboardWriteAccess";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
@@ -41,31 +42,27 @@ export async function tryCopyTextWithHaptic(
   const target = options.target ?? "text";
   const feedback = options.feedback ?? "light-impact";
 
-  const clipboardWrite = (async () => {
-    try {
-      await Clipboard.setStringAsync(value);
-      return true;
-    } catch (cause) {
-      const error = new CopyTextClipboardWriteError({ target, cause });
-      console.error(error.message, { _tag: error._tag, target, stack: error.stack });
-      return false;
-    }
-  })();
+  try {
+    await Clipboard.setStringAsync(value);
+    if (!canWriteClipboard()) throw new Error("Android blocked the clipboard write.");
+  } catch (cause) {
+    const error = new CopyTextClipboardWriteError({ target, cause });
+    console.error(error.message, { _tag: error._tag, target, stack: error.stack });
+    return false;
+  }
 
-  void (async () => {
-    try {
-      if (feedback === "selection") {
-        await Haptics.selectionAsync();
-      } else {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }
-    } catch (cause) {
-      const error = new CopyTextHapticFeedbackError({ target, feedback, cause });
-      console.error(error.message, { _tag: error._tag, target, feedback, stack: error.stack });
+  try {
+    if (feedback === "selection") {
+      await Haptics.selectionAsync();
+    } else {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
-  })();
+  } catch (cause) {
+    const error = new CopyTextHapticFeedbackError({ target, feedback, cause });
+    console.error(error.message, { _tag: error._tag, target, feedback, stack: error.stack });
+  }
 
-  return await clipboardWrite;
+  return true;
 }
 
 export function copyTextWithHaptic(value: string, options: CopyTextWithHapticOptions = {}): void {

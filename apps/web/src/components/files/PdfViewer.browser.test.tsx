@@ -45,6 +45,7 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
+import { readPdfBinaryAsset } from "./pdfDocument";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
@@ -88,6 +89,8 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
+    container.role = "dialog";
+    container.tabIndex = -1;
     await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, {
       container,
     });
@@ -103,7 +106,8 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
     await expect.element(find).not.toBeInTheDocument();
-    region.focus();
+    // A file dialog opens with focus outside the viewer.
+    container.focus();
     await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
     await expect.element(find).toHaveFocus();
     await find.fill("quarterly outlook");
@@ -157,6 +161,42 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
   }
 });
 
+it("uses Shift+Enter to go backward through matching PDF pages", async () => {
+  const pdf = testPdf(
+    [1, 2, 3].map((page) => ({
+      box: "0 0 612 792",
+      rotate: 0,
+      text: `BT /F1 24 Tf 30 700 Td (Budget page ${page}) Tj ET`,
+    })),
+  );
+  const url = URL.createObjectURL(pdf);
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Budget PDF" />, { container });
+    await expect.element(screen.getByText("1 / 3 pages"), { timeout: 10_000 }).toBeVisible();
+    (screen.getByRole("region", { name: "Budget PDF" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const find = screen.getByRole("searchbox", { name: "Find in PDF" });
+    await find.fill("budget");
+    const status = screen.getByRole("status");
+    await expect.element(status).toHaveTextContent("1/3");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect.element(status).toHaveTextContent("3/3");
+    await expect.element(screen.getByText("3 / 3 pages")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("1/3");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("2/3");
+    await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+    await expect.element(status).toHaveTextContent("3/3");
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+    await expect.element(status).toHaveTextContent("2/3");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("offers to load a large remote PDF and reports an unavailable PDF separately", async () => {
   const url = "https://files.example.test/planning.pdf";
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
@@ -204,6 +244,9 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect
       .element(screen.getByRole("button", { name: "Load anyway" }))
       .not.toBeInTheDocument();
+    // The document had not loaded when the connection came back.
+    await screen.rerender(<PdfViewer key="missing" src={url} title="Missing PDF" reconnects={1} />);
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).toBeVisible();
 
     fetch
       .mockResolvedValueOnce(new Response(null, { status: 413 }))
@@ -347,4 +390,13 @@ it("keeps the point under a pinch in place when the parent stores each view chan
   } finally {
     URL.revokeObjectURL(url);
   }
+});
+
+it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs", async () => {
+  const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+  const dataUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
+  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+
+  expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
+  expect(fetch).not.toHaveBeenCalled();
 });

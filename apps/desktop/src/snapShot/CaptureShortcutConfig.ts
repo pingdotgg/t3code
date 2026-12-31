@@ -10,7 +10,7 @@ import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopCaptureConfigRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import {
   captureConfigKeys,
   editCaptureConfig,

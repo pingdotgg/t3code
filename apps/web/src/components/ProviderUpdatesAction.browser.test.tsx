@@ -1,14 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  type AuthSessionState,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -28,10 +25,21 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-vi.mock(import("~/state/environments"), () => ({
-  useEnvironments: (() => ({ environments: state.environments })) as never,
-  useEnvironmentProviders: () => state.providers,
-}));
+vi.mock(import("~/state/environments"), async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("./ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: (() => ({ environments: state.environments })) as never,
+    useUncheckedProviders: () => new Map(),
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+  };
+});
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
@@ -56,7 +64,7 @@ vi.mock(import("~/state/use-atom-command"), () => ({
         return AsyncResult.success(undefined);
       }
       state.checks.push({ environmentId, input });
-      return state.checkResult ?? AsyncResult.success(undefined);
+      return state.checkResult ?? AsyncResult.success({ providers: [] });
     }) as never,
 }));
 
@@ -160,7 +168,9 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await check();
   });
   // A model refresh always drops the server's cached latest provider versions.
-  expect(state.checks).toEqual([{ environmentId: writableId, input: { refreshModels: true } }]);
+  expect(state.checks).toEqual([
+    { environmentId: writableId, input: { refreshModels: true, omitProviders: false } },
+  ]);
 
   using toast = vi.spyOn(toastManager, "add");
   state.checkResult = AsyncResult.failure(Cause.interrupt());
@@ -168,6 +178,17 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await check();
   });
   expect(toast).not.toHaveBeenCalled();
+  // The machine answered, but could not look up the latest version itself.
+  const unchecked = {
+    ...provider,
+    versionAdvisory: { ...provider.versionAdvisory!, status: "unknown", checkFailed: true },
+  };
+  state.checkResult = AsyncResult.success({ providers: [unchecked] });
+  await act(async () => {
+    await check();
+  });
+  expect(toast).toHaveBeenCalledOnce();
+  toast.mockClear();
   state.checkResult = AsyncResult.failure(Cause.fail(new Error("offline")));
   await act(async () => {
     await check({ quiet: true });

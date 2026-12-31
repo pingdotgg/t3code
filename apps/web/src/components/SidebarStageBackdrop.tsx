@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentIdentificationMode } from "@t3tools/contracts";
+import type { EnvironmentIdentificationMode } from "@t3tools/contracts/settings";
 import { useId } from "react";
 
 import { APP_STAGE_LABEL } from "../branding";
@@ -36,8 +36,10 @@ export function resolveEnvironmentIdentificationPillLabel(
 }
 
 export function useEnvironmentStageLabel(): string {
-  const primaryServerVersion =
-    useAtomValue(primaryServerConfigAtom)?.environment.serverVersion ?? null;
+  const primaryServerVersion = useAtomValue(
+    primaryServerConfigAtom,
+    (config) => config?.environment.serverVersion ?? null,
+  );
 
   return resolveServerBackedAppStageLabel({
     primaryServerVersion,

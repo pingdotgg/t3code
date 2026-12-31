@@ -1,8 +1,8 @@
-import {
-  ProjectId,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts/threadPullRequest";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -175,6 +175,31 @@ describe("resolveThreadPullRequestChains", () => {
       ["derived", [8]],
     ]);
   });
+
+  it("nests a follow-up under the open PR when a closed PR shares its head branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "closed", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)])).toEqual([
+      ["derived", [1]],
+      ["derived", [2, 3]],
+    ]);
+  });
+
+  it("keeps a follow-up flat when two open PRs share its base branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => chain.layers.map((layer) => layer.number))).toEqual([
+      [1],
+      [2],
+      [3],
+    ]);
+  });
 });
 
 describe("chain selection and badge state", () => {
@@ -200,18 +225,41 @@ describe("chain selection and badge state", () => {
     },
   );
 
-  it("uses aggregate state and distinguishes unrelated work from a stack", () => {
+  it("shows open when all visible PRs are open unless every one is a draft", () => {
+    const draft = link(1, { snapshot: snapshot({ isDraft: true }) });
+    const ready = link(2, { snapshot: snapshot() });
+
+    expect(resolveThreadPullRequestBadge([draft, ready])?.state).toBe("open");
+    expect(resolveThreadPullRequestBadge([ready, draft])?.state).toBe("open");
+    expect(
+      resolveThreadPullRequestBadge([draft, ready], () => snapshot({ isDraft: true }))?.state,
+    ).toBe("draft");
+  });
+
+  it("keeps mixed or missing PR states neutral", () => {
+    const merged = link(1, { snapshot: snapshot({ state: "merged" }) });
+    const other = link(2, { snapshot: snapshot({ state: "merged" }) });
+    const draft = link(3, { snapshot: snapshot({ isDraft: true }) });
+    const ready = link(4, { snapshot: snapshot() });
+
+    expect(resolveThreadPullRequestBadge([draft, merged, other])?.state).toBeNull();
+    expect(resolveThreadPullRequestBadge([ready, draft, merged])?.state).toBeNull();
+    expect(resolveThreadPullRequestBadge([ready, link(5)])?.state).toBeNull();
+    expect(resolveThreadPullRequestBadge([merged, other])?.state).toBe("merged");
+  });
+
+  it("keeps mixed states neutral for both stacks and unrelated links", () => {
     const bottom = link(1, { snapshot: snapshot({ state: "merged", headBranch: "base" }) });
     const top = link(2, { snapshot: snapshot({ state: "closed", baseBranch: "base" }) });
     expect(resolveThreadPullRequestBadge([bottom, top])).toEqual({
       kind: "stack",
       layers: 2,
-      state: "closed",
+      state: null,
     });
     expect(resolveThreadPullRequestBadge([bottom, top, link(3)])).toEqual({
       kind: "pull-request",
       others: 2,
-      state: "open",
+      state: null,
     });
     expect(resolveThreadPullRequestBadge([link(3, { source: "stack-dismissed" })])).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { hydratePartialDiff } from "@pierre/diffs";
+import { TextDocument } from "@pierre/diffs/edit";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import {
@@ -55,15 +56,20 @@ describe("review comment context parsing", () => {
   it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
     const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
     for (const lineBreak of ["\r", "\r\n"]) {
-      const comment = buildFileReviewComment({
-        id: "comment-cr",
-        filePath: "src/server.ts",
-        startLine: 2,
-        endLine: 3,
-        text: "Check these",
-        contents: `${lines.join(lineBreak)}${lineBreak}`,
-      });
-      expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
+      const text = `${lines.join(lineBreak)}${lineBreak}`;
+      const quote = (contents: string | TextDocument, endLine: number) =>
+        buildFileReviewComment({
+          id: "comment-cr",
+          filePath: "src/server.ts",
+          startLine: 2,
+          endLine,
+          text: "Check these",
+          contents,
+        }).diff;
+      for (const contents of [text, new TextDocument("file:///server.ts", text)]) {
+        expect(quote(contents, 3)).toBe("const b = 2;\nconst c = 3;");
+        expect(quote(contents, 4)).toBe("const b = 2;\nconst c = 3;\n");
+      }
     }
   });
   it("does not render a file comment on a .diff file as a patch", () => {
@@ -360,6 +366,15 @@ describe("review comment context parsing", () => {
     })!;
     const refreshed = parsePatchFiles(patchAt(7), { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
       .files[0]!;
+    // A rewrapped file reuses the relocation; new line arrays under the same hunks must not.
+    const beforeHydration = relocateDiffReviewComment(refreshed, comment);
+    expect(beforeHydration?.startIndex).toBe(2);
+    expect(relocateDiffReviewComment({ ...refreshed }, comment)).toBe(beforeHydration);
+    const edited = {
+      ...refreshed,
+      additionLines: refreshed.additionLines.map((line) => line.replace("LINE 5", "LINE five")),
+    };
+    expect(relocateDiffReviewComment(edited, comment)).toBeNull();
     const file = (line5: string) =>
       ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
     hydratePartialDiff("merge", refreshed, {
@@ -375,6 +390,7 @@ describe("review comment context parsing", () => {
       end: 7,
       endSide: "additions",
     });
+    expect(relocated?.startIndex).toBe(7);
     expect(relocated?.diff).not.toContain("\r");
   });
 

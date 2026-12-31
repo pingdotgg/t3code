@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 
@@ -15,8 +16,6 @@ const LDD_IN_BARE_DEBIAN = `\tlinux-vdso.so.1 (0x00007ffd2d1f8000)
 \tlibX11.so.6 => not found
 \tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f0c1b4c0000)
 `;
-
-// Chrome's own abort on Ubuntu 26.04 with unprivileged user namespaces restricted.
 
 const LOADER_ERROR =
   "chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory";
@@ -55,6 +54,7 @@ const diagnose = (input: {
   ldd: string;
   version?: string;
   uid?: number;
+  profile?: boolean;
 }) => {
   const { spawner, commands } = hostReporting({
     ldd: input.ldd,
@@ -66,6 +66,14 @@ const diagnose = (input: {
     setupCommand: "sudo t3 browser setup",
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provideService(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        readFileString: () => Effect.succeed("1\n"),
+        exists: (path) =>
+          Effect.succeed(path === PreviewBrowserHost.APPARMOR_PROFILE_PATH && !!input.profile),
+      }),
+    ),
     Effect.provideService(HostProcess.Platform, input.platform),
     Effect.provideService(HostProcess.UserId, input.uid ?? 1000),
     Effect.map((error) => ({ error, commands })),
@@ -73,7 +81,7 @@ const diagnose = (input: {
 };
 
 describe("diagnoseLaunchFailure", () => {
-  it.effect("keeps host setup guidance for a nonroot sandbox failure", () =>
+  it.effect("offers setup when AppArmor restricts user namespaces and the profile is missing", () =>
     Effect.gen(function* () {
       const { error } = yield* diagnose({
         platform: "linux",
@@ -82,6 +90,23 @@ describe("diagnoseLaunchFailure", () => {
       });
       expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
       expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
+    }),
+  );
+
+  it.effect("distinguishes host policy from a missing profile and running as root", () =>
+    Effect.gen(function* () {
+      const failure = {
+        platform: "linux",
+        output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
+        profile: true,
+        ldd: "",
+      } as const;
+      const { error } = yield* diagnose(failure);
+      expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
+      expect(error?.message).toContain("container's host");
+      expect(error?.message).not.toContain("browser setup");
+      const root = yield* diagnose({ ...failure, uid: 0 });
+      expect(root.error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserRootError);
     }),
   );
 

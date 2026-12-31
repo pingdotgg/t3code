@@ -1,5 +1,7 @@
 import * as Layer from "effect/Layer";
-import { Atom, AtomRegistry, Reactivity } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Reactivity from "effect/reactivity/Reactivity";
 
 export interface AcceptingHotModule {
   readonly accept: (callback?: () => void) => void;

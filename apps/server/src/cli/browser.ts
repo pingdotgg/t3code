@@ -1,9 +1,7 @@
-import {
-  AuthPreviewOperateScope,
-  type BrowserLinkTarget,
-  EnvironmentPreviewOpenUrl,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentPreviewOpenUrl } from "@t3tools/contracts/environmentHttp";
+import type { BrowserLinkTarget } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -15,7 +13,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Argument, Command, GlobalFlag } from "effect/cli";
+import * as Stream from "effect/Stream";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -23,6 +24,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
+import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -77,11 +79,12 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
   return home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined);
 });
 
-const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
+// One `apt-cache policy` call for every name: each call loads the whole package cache, which takes about a second.
+const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const policy = yield* spawner
     .string(
-      ChildProcess.make("apt-cache", ["policy", name], {
+      ChildProcess.make("apt-cache", ["policy", ...names], {
         stdin: "ignore",
         stderr: "ignore",
         env: { LC_ALL: "C" },
@@ -89,14 +92,33 @@ const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
       }),
     )
     .pipe(Effect.orElseSucceed(() => ""));
-  const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
-  return candidate !== undefined && candidate !== "(none)";
+  const offered = new Set<string>();
+  let current: string | undefined;
+  for (const line of policy.split("\n")) {
+    const header = /^(\S+?)(?::\S+)?:$/.exec(line);
+    if (header) {
+      current = header[1];
+      continue;
+    }
+    const candidate = /^\s+Candidate:\s*(\S+)/.exec(line)?.[1];
+    if (current !== undefined && candidate !== undefined && candidate !== "(none)") {
+      offered.add(current);
+    }
+  }
+  return offered;
 });
 
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(baseDir, "tools", "chrome-headless-shell");
+  // Shared homes can retain an older release. Check the one the server launches first.
+  const release = PreviewBrowser.previewBrowserRelease("linux", yield* HostProcess.Architecture);
+  if (release) {
+    const current = path.join(root, release.platform, release.version, "chrome-headless-shell");
+    if (yield* fs.exists(current).pipe(Effect.orElseSucceed(() => false)))
+      return Option.some(current);
+  }
   for (const platform of yield* fs.readDirectoryEntries(root).pipe(
     Effect.map(directoryCandidateNames),
     Effect.orElseSucceed(() => []),
@@ -135,6 +157,32 @@ const fontAvailable = Effect.gen(function* () {
 }).pipe(Effect.withSpan("browserSetup.fontAvailable"));
 
 const FONT_PACKAGES = ["fontconfig", "fonts-liberation"];
+const SANDBOX_UNVERIFIED =
+  "Could not verify Chrome's sandbox. Try opening a browser tab as the T3 server user.";
+
+// A profile on disk (even one loaded in a guest) doesn't prove the host permits Chrome's sandbox.
+const checkSandbox = Effect.fn("browserSetup.checkSandbox")(function* (
+  executable: string,
+  sudoUser: string | undefined,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const args = ["--headless", "--dump-dom", "about:blank"];
+  const child = yield* spawner.spawn(
+    ChildProcess.make(
+      sudoUser ? "runuser" : executable,
+      sudoUser ? ["-u", sudoUser, "--", executable, ...args] : args,
+      { stdin: "ignore", forceKillAfter: "2 seconds" },
+    ),
+  );
+  const output = yield* child.all.pipe(Stream.decodeText(), Stream.mkString);
+  if (output.includes(PreviewBrowserHost.NO_SANDBOX_SIGNATURE)) {
+    return new PreviewBrowserHost.PreviewBrowserSandboxError({}).message;
+  }
+  const status = yield* child.exitStatus;
+  return status._tag === "Exited" && status.code === 0
+    ? "This host is ready for T3's browser."
+    : SANDBOX_UNVERIFIED;
+});
 
 const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe(
   Command.withDescription(
@@ -155,19 +203,13 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         Option.isSome(baseDir) || env.T3CODE_HOME !== undefined ? ["--base-dir", baseDirPath] : [],
       );
       // Root, unless sudo came from another user, is likely the server's own account.
-      const rootWarning =
-        isRoot && (env.SUDO_USER ?? "root") === "root" && !PreviewBrowserHost.sandboxDisabled(env)
-          ? new PreviewBrowserHost.PreviewBrowserRootError().message
-          : undefined;
-
-      const restricted = yield* PreviewBrowserHost.usernsRestricted;
+      const sudoUser = isRoot && env.SUDO_USER !== "root" ? env.SUDO_USER : undefined;
+      const sandboxDisabled = PreviewBrowserHost.sandboxDisabled(env);
       // The kernel can lack a profile that is on disk, as on a host restored from an image,
       // and only root can read the loaded list, so root reloads it on every run.
-      const needsProfile = isRoot ? restricted : yield* PreviewBrowserHost.sandboxBlocked;
-      const reloadHint =
-        restricted && !isRoot
-          ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
-          : "";
+      const needsProfile = yield* isRoot
+        ? PreviewBrowserHost.usernsRestricted
+        : PreviewBrowserHost.sandboxBlocked;
       const browser = yield* installedBrowser(baseDirPath);
       const missing = Option.isSome(browser)
         ? yield* PreviewBrowserHost.missingLibraries(browser.value)
@@ -175,17 +217,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       const needsFonts = !(yield* fontAvailable);
       const hasApt = yield* fs.exists("/usr/bin/apt-get").pipe(Effect.orElseSucceed(() => false));
 
-      if (!needsProfile && missing.length === 0 && !needsFonts) {
-        return yield* Console.log(
-          rootWarning ??
-            (Option.isSome(browser)
-              ? "This host is ready for T3's browser."
-              : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.") +
-              reloadHint,
-        );
-      }
-
-      if (!isRoot) {
+      if (!isRoot && (needsProfile || missing.length > 0 || needsFonts)) {
         if (needsProfile) {
           yield* Console.log(
             `This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows it.`,
@@ -228,9 +260,7 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
         ]);
         yield* Console.log(
-          profileOnDisk
-            ? `Reloaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`
-            : `Wrote and loaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`,
+          `${profileOnDisk ? "Reloaded" : "Wrote and loaded"} the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}.`,
         );
       }
 
@@ -252,8 +282,11 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if (missing.length > 0) {
-        const packages = yield* Effect.forEach(PreviewBrowserHost.DEBIAN_PACKAGES, (names) =>
-          Effect.findFirst(names, aptOffers).pipe(Effect.map(Option.getOrElse(() => names[0]!))),
+        const offered = yield* aptOffered(
+          PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1).flat(),
+        );
+        const packages = PreviewBrowserHost.DEBIAN_PACKAGES.map(
+          (names) => names.find((name) => offered.has(name)) ?? names[0]!,
         );
         yield* runStep("install the browser's libraries", "apt-get", [
           "install",
@@ -281,7 +314,23 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
         );
       }
 
-      yield* Console.log(rootWarning ?? "This host is ready for T3's browser.");
+      if (isRoot && !sudoUser && !sandboxDisabled) {
+        return yield* Console.log(new PreviewBrowserHost.PreviewBrowserRootError().message);
+      }
+      if (Option.isNone(browser)) {
+        return yield* Console.log(
+          "T3's browser installs on first use. If it then reports missing libraries, run this again.",
+        );
+      }
+      if (sandboxDisabled) {
+        return yield* Console.log("Chrome's sandbox is disabled in this environment.");
+      }
+      const result = yield* checkSandbox(browser.value, sudoUser).pipe(
+        Effect.scoped,
+        Effect.timeout("15 seconds"),
+        Effect.orElseSucceed(() => SANDBOX_UNVERIFIED),
+      );
+      yield* Console.log(result);
     }),
   ),
 );

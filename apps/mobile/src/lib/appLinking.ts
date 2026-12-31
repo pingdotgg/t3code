@@ -18,26 +18,30 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
 }
 
 /**
- * Reads the initial app URL and, on Android, clears the native launch intent once a
- * handled link is consumed so an in-process JS reload cannot reopen it.
+ * Reads the initial app URL and consumes a handled link natively, so an in-process JS reload
+ * cannot reopen it. Android clears the launch intent; iOS keeps returning the launch URL, so
+ * there an already consumed one is dropped.
  */
 export async function consumeInitialAppURL(input: {
   readonly getInitialURL: () => Promise<string | null>;
   readonly clearInitialURL?: () => void;
-  readonly consumeNativeLaunchIntent: () => Promise<boolean> | boolean;
+  readonly consumeNativeLaunchIntent: (url: string) => Promise<boolean> | boolean;
   readonly cloudConfigured: boolean;
   readonly isAndroid: boolean;
 }): Promise<string | null> {
   const url = await input.getInitialURL();
   if (!url) return null;
-  if (input.isAndroid && shouldHandleAppLink(url, input.cloudConfigured)) {
-    try {
-      input.clearInitialURL?.();
-    } catch (error) {
-      console.warn("[app-linking] failed to clear initial URL", error);
+  if (shouldHandleAppLink(url, input.cloudConfigured)) {
+    if (input.isAndroid) {
+      try {
+        input.clearInitialURL?.();
+      } catch (error) {
+        console.warn("[app-linking] failed to clear initial URL", error);
+      }
     }
     try {
-      await input.consumeNativeLaunchIntent();
+      const consumed = await input.consumeNativeLaunchIntent(url);
+      if (!consumed && !input.isAndroid) return null;
     } catch (error) {
       console.warn("[app-linking] failed to consume native launch intent", error);
     }
@@ -53,6 +57,24 @@ export async function consumeInitialAppURL(input: {
  */
 const CLOUD_ONLY_LINK_PATH =
   /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
+
+/** Converts the cached Android notification URL to an app-relative thread path. */
+export function takeCachedAndroidNotificationPath(
+  linking: { getLinkingURL(): string | null; clearInitialURL(): void },
+  receivedURL?: string,
+): string | undefined {
+  const url = linking.getLinkingURL();
+  if (!url || (receivedURL !== undefined && receivedURL !== url)) return undefined;
+  const path = /^t3code(?:-dev|-preview)?:\/\/(threads\/[^/?#]+\/[^/?#]+)$/.exec(url)?.[1];
+  if (!path) return undefined;
+  linking.clearInitialURL();
+  try {
+    decodeURI(path);
+    return `/${path}`;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * A file path param spanning every remaining segment. React Navigation 7 has no `:param*`

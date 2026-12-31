@@ -1,15 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
 import * as McpAppModelContext from "../src/mcpApps/McpAppModelContext.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 
 const messageText = (projection: OrchestrationV2ThreadProjection, id: string) =>
   projection.messages.find((message) => message.id === id)?.text;
@@ -161,6 +163,130 @@ describe("Spec: Run Execution", () => {
     },
   );
 
+  it.effect("[#38930] keeps a roster clear that arrives before a follow-up's turn starts", () => {
+    const t1 = Thread.ref("roster-clear-before-follow-up");
+    return story(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // The follow-up's run has claimed the provider thread; its turn has not started.
+      Story.whenBeforeEffects(
+        Thread.send(t1, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(t1, [])),
+      ),
+      Story.turnStarts(t1, "also check the migration"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
+      }),
+    );
+  });
+
+  it.effect("[#38930] starts a turn without work that ended while its thread loaded", () => {
+    const t1 = Thread.ref("roster-clear-during-load");
+    const instanceId = ProviderInstanceId.make("codex");
+    return Story.make({
+      name: "roster-clear-during-load",
+      providers: { codex: { driver: "codex", scriptResumeThread: true } },
+    })(
+      Story.runningTurn(t1, "start a build in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "running-build", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      // Another model makes the follow-up load the thread again, after it read the roster.
+      Story.when(
+        Thread.send(t1, "also check the migration", {
+          modelSelection: { instanceId, model: "another-model" },
+        }),
+      ),
+      Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.emit(Provider.backgroundTasks(t1, [])),
+      Story.succeed(Provider.resumeThread),
+      Story.call(Provider.startTurn, { threadId: t1, pendingBackgroundTaskIds: [] }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("[#38930] completes a delegated task whose work ends before a follow-up starts", () => {
+    const parent = Thread.ref("roster-clear-parent");
+    const child = Thread.ref("roster-clear-child");
+    return story(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(
+        Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+      ),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.whenBeforeEffects(
+        Thread.send(child, "also check the migration"),
+        Provider.noWait(Provider.backgroundTasks(child, [])),
+      ),
+      Story.turnStarts(child, "also check the migration"),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.subagents.map((task) => task.status),
+          ["completed"],
+        );
+      }),
+    );
+  });
+
+  it.effect("starts a turn beside background work without reading its subagents' records", () => {
+    const parent = Thread.ref("roster-read-parent");
+    const child = Thread.ref("roster-read-child");
+    const rowsRead: Array<number> = [];
+    return Story.make({
+      name: "roster-read",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          store.getThreadRecords(threadId, fields, filter).pipe(
+            Effect.tap((records) =>
+              Effect.sync(() => {
+                // The turn start's own read of the roster asks for nothing else.
+                if (threadId !== parent || fields.join() !== "providerThreads") return;
+                const { providerThreads } = records as {
+                  readonly providerThreads?: ReadonlyArray<unknown>;
+                };
+                rowsRead.push(providerThreads?.length ?? 0);
+              }),
+            ),
+          ),
+      }),
+    })(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.backgroundTasks(parent, [{ taskId: "watcher", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, () => {
+        rowsRead.length = 0;
+      }),
+
+      Story.when(Thread.send(parent, "also check the migration")),
+      Story.call(Provider.startTurn, { threadId: parent, pendingBackgroundTaskIds: ["watcher"] }),
+      Story.succeed(Provider.startTurn),
+      Story.projection(parent, () => {
+        assert.deepEqual(rowsRead, [1]);
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
@@ -228,6 +354,26 @@ describe("Spec: Run Execution", () => {
         assert.equal(p.subagents[0]?.status, "interrupted");
         assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
       }),
+    );
+  });
+
+  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-fixed-runtime-mode",
+      providers: {
+        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+      },
+    });
+    const t1 = Thread.ref("runtime-mode-mid-turn");
+    return fixedMode(
+      Story.runningTurn(t1, "long answer"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /Stop the current turn to change the runtime mode/,
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
     );
   });
 
@@ -300,11 +446,12 @@ describe("Spec: Run Execution", () => {
     });
 
     it.effect.each([
-      { name: "completed", fails: false },
-      { name: "failed with its children continuing", fails: true },
-    ])("flushes a continuing child's text without reopening a root that $name", ({ fails }) => {
-      const parent = Thread.ref(`idle-child-parent-${fails ? "failed" : "completed"}`);
-      const child = Thread.ref(`idle-child-${fails ? "failed" : "completed"}`);
+      { name: "completed", status: "completed" },
+      { name: "failed with its children continuing", status: "failed" },
+      { name: "was interrupted with its children continuing", status: "interrupted" },
+    ])("flushes a continuing child's text without reopening a root that $name", ({ status }) => {
+      const parent = Thread.ref(`idle-child-parent-${status}`);
+      const child = Thread.ref(`idle-child-${status}`);
       return paragraphs(
         Story.runningTurn(parent, "delegate natively"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
@@ -325,11 +472,12 @@ describe("Spec: Run Execution", () => {
           }),
         ),
         Story.emit(
-          fails
+          status === "failed"
             ? Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true })
-            : Provider.turnCompleted(parent),
+            : status === "interrupted"
+              ? Provider.turnInterrupted(parent, { childTurnsContinue: true })
+              : Provider.turnCompleted(parent),
         ),
-        // The child outlives its root either way.
         Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "running")),
         Story.advance("2 seconds"),
         Story.projection(child, (p) =>
@@ -376,6 +524,36 @@ describe("Spec: Turn Lifecycle & Runtime Requests", () => {
 
 const errorText = (projection: OrchestrationV2ThreadProjection) =>
   projection.turnItems.flatMap((item) => (item.type === "error" ? [item.failure.message] : []));
+
+// Fails run reads between `failNext(n)` and the next `recover`, as a locked database would.
+const unreadableRuns = (name: string, thread: ThreadId) => {
+  let remaining = 0;
+  const failNext = (reads: number) =>
+    Story.projection(thread, () => {
+      remaining = reads;
+    });
+  return {
+    failNext,
+    recover: failNext(0),
+    story: Story.make({
+      name,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getRun: (threadId, runId) =>
+          Effect.suspend(() => {
+            if (remaining === 0) return store.getRun(threadId, runId);
+            remaining -= 1;
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId,
+                cause: new Error("database is locked"),
+              }),
+            );
+          }),
+      }),
+    }),
+  };
+};
 
 /** High-consequence regression guards migrated from RunExecutionService. */
 describe("Regressions: Run Execution", () => {
@@ -433,6 +611,57 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect.each([true, false])(
+    "[#66243] one failed ownership read neither outruns Stop nor ends a live turn (stopped: %s)",
+    (stopped) => {
+      const t1 = Thread.ref(`ownership-read-once-${String(stopped)}`);
+      const runs = unreadableRuns("ownership-read-once", t1);
+      return runs.story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.succeed(Provider.startTurn),
+        // Stop lands before the provider reports the turn, so it finds none to interrupt.
+        ...(stopped ? [Story.when(Thread.stop(t1))] : []),
+        runs.failNext(1),
+        Story.emit(Provider.turnRunning(t1)),
+        ...(stopped
+          ? [...Story.turnInterrupts(t1), Story.runs(t1, ["interrupted"])]
+          : [Story.emit(Provider.turnCompleted(t1)), Story.runs(t1, ["completed"])]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66243] a send waits for the stopped turn to end when the ownership read keeps failing",
+    () => {
+      const t1 = Thread.ref("ownership-read-down");
+      const runs = unreadableRuns("ownership-read-down", t1);
+      const ingestion = Story.tag("ingestion", Provider.interruptTurn);
+      const followUp = Story.tag("follow-up", Provider.interruptTurn);
+      return runs.story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.succeed(Provider.startTurn),
+        Story.when(Thread.stop(t1)),
+        runs.failNext(Infinity),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1))),
+        Story.call(ingestion, { threadId: t1, requestRuntimeRestart: true }),
+        runs.recover,
+        // Sent while the provider is still stopping the first turn, so it must not start yet.
+        Story.when(Thread.send(t1, "follow-up")),
+        Story.call(followUp, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(ingestion),
+        Story.runs(t1, ["interrupted", "starting"]),
+        Story.succeed(followUp),
+        Story.turnStarts(t1, /follow-up$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["interrupted", "completed"]),
+      );
+    },
+  );
+
   it.effect("[#54037] a failed first turn keeps its checkpoint and the thread baseline", () => {
     const t1 = Thread.ref("failed-turn-checkpoint");
     return story(
@@ -477,6 +706,43 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect.each([
+    { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
+    { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
+  ])(
+    "[#58594] background compaction holds unwatched usage ticks $name",
+    ({ from, count, keeps }) => {
+      const t1 = Thread.ref(`bg-compaction-usage-${from}`);
+      const compactingStory = Story.make({
+        name: "bg-compaction-usage",
+        providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
+        defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+        settings: { backgroundCompactionEnabled: true },
+      });
+      const last = from + count - 1;
+      return compactingStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.events(t1, (events) => {
+          const stored = events.flatMap((event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.tokenUsage
+              ? [event.payload.tokenUsage.usedTokens]
+              : [],
+          );
+          // The first snapshot and the exact crossing stay immediate; the rest coalesce.
+          assert.deepStrictEqual(stored, [...keeps, last]);
+        }),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
+        }),
+      );
+    },
+  );
+
   it.effect(
     "[#37290] fails the run and ends its running command when the provider process exits",
     () => {
@@ -507,10 +773,33 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
-    return story(
+    const paragraphs = Story.make({ name: "stream-eof", responseStreamingMode: "paragraph" });
+    return paragraphs(
       Story.runningTurn(t1, "work"),
       Story.emit(Provider.turnRunning(t1, 100)),
       Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+      // Paragraph streaming shows the first paragraph and holds the rest back.
+      Story.emit(
+        Provider.assistantSnapshot(t1, {
+          id: "reply",
+          text: "Shown.\n\nHeld back",
+          streaming: true,
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "compaction",
+          type: "compaction",
+          driver: null,
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.messages.filter((message) => message.streaming).map((message) => message.text),
+          ["Shown.\n\n"],
+        );
+      }),
       Story.emit(Provider.streamEnded(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
@@ -520,6 +809,18 @@ describe("Regressions: Run Execution", () => {
         assert.equal(p.providerTurns[0]?.status, "interrupted");
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
+        );
+        assert.deepEqual(
+          p.messages
+            .filter((message) => message.role === "assistant")
+            .map((message) => [message.text, message.streaming]),
+          [["Shown.\n\n", false]],
+        );
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "assistant_message" || item.type === "compaction" ? [item.status] : [],
+          ),
+          ["interrupted", "interrupted"],
         );
       }),
     );
@@ -572,6 +873,270 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect(
+    "[#65778] a native child that outlived its root still settles after one failed write",
+    () => {
+      const parent = Thread.ref("failed-write-parent");
+      const child = Thread.ref("failed-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(
+          Provider.noWait(
+            Provider.nativeChildTurn(parent, { child, ordinal: 1, status: "running" }),
+          ),
+        ),
+        Story.failWrites(false),
+
+        Story.emit(Provider.noWait(Provider.nativeChild(parent, { child, status: "completed" }))),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#69048] a run that fails on a database write ends its open tool calls", () => {
+    const t1 = Thread.ref("failed-write-tools");
+    const openTools = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.filter(
+        (item) =>
+          (item.type === "command_execution" || item.type === "dynamic_tool") &&
+          item.status === "running",
+      );
+    return story(
+      Story.runningTurn(t1, "build and read"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "read",
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { path: "notes.txt" },
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(openTools(p), 2);
+      }),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          openTools(p).map((item) => item.id),
+          [],
+        );
+      }),
+      // That interrupt went unanswered, so the work stays listed and Stop asks the provider again.
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map((task) => task.taskId),
+          ["build", "read"],
+        );
+      }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#69048] a stopped turn whose write failed leaves nothing to wait for", () => {
+    const t1 = Thread.ref("failed-write-stopped");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Building"))),
+      Story.failWrites(false),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#65778] a native child's completion is stored once writes work again", () => {
+    const parent = Thread.ref("failed-completion-parent");
+    const child = Thread.ref("failed-completion-child");
+    return story(
+      Story.runningTurn(parent, "spawn and finish"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.nativeChild(parent, { child, status: "completed" }))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "completed");
+      }),
+    );
+  });
+
+  it.effect(
+    "[#65778] a held write does not reopen a native child that Stop ended meanwhile",
+    () => {
+      const parent = Thread.ref("held-write-parent");
+      const child = Thread.ref("held-write-child");
+      const running = Provider.noWait(Provider.nativeChild(parent, { child, status: "running" }));
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(running),
+        Story.failWrites(false),
+        Story.advance("100 millis"),
+        Story.when(Thread.stop(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+        Story.advance("30 seconds"),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a completed turn settles as completed and keeps tracking its child after a transient storage error",
+    () => {
+      const parent = Thread.ref("terminal-write-retry-parent");
+      const child = Thread.ref("terminal-write-retry-child");
+      let beforeOutageAt = 0;
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.projection(parent, (p) => {
+          beforeOutageAt = DateTime.toEpochMillis(p.runs[0]!.startedAt!);
+        }),
+        Story.failWrites(true),
+        // Adapters report the ended turn before its terminal, so the outage meets this write first.
+        Story.emit(Provider.noWait(Provider.turnCompletedSnapshot(parent))),
+        Story.emit(Provider.noWait(Provider.turnCompleted(parent))),
+        Story.advance("10 seconds"),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.providerTurns[0]?.status, "completed");
+          assert.equal(p.turnItems.filter((item) => item.type === "error").length, 0);
+          assert.isBelow(DateTime.toEpochMillis(p.runs[0]!.completedAt!) - beforeOutageAt, 5_000);
+          assert.isBelow(
+            DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!) - beforeOutageAt,
+            5_000,
+          );
+        }),
+        Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a completed turn survives a transient storage error during finalization and runs queued follow-ups",
+    () => {
+      const t1 = Thread.ref("finalize-write-retry-queue");
+      const child = Thread.ref("finalize-write-retry-child");
+      let snapshotCompletedAt = 0;
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
+        // With the provider_turn already stored as completed, ingestDelivered writes nothing and
+        // the first storage write is finalizeRootRun's writeIfRunCurrent.
+        Story.emit(Provider.turnCompletedSnapshot(t1)),
+        Story.projection(t1, (p) => {
+          snapshotCompletedAt = DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!);
+        }),
+        Story.failWrites(true),
+        Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+        Story.advance("10 seconds"),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.projection(t1, (p) => {
+          assert.equal(p.subagents[0]?.status, "running");
+        }),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+        Story.projection(t1, (p) => {
+          assert.isBelow(
+            DateTime.toEpochMillis(p.runs[0]!.completedAt!) - snapshotCompletedAt,
+            5_000,
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a child that outlives its failed root settles when a refused write ends the run's stream",
+    () => {
+      const parent = Thread.ref("refused-write-parent");
+      const child = Thread.ref("refused-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and fail"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.failWrites("refused"),
+        Story.emit(
+          Provider.noWait(
+            Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true }),
+          ),
+        ),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["failed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#66172] Stop still wins over a completed turn whose terminal write was held", () => {
+    const t1 = Thread.ref("terminal-write-held-stop");
+    return story(
+      Story.runningTurn(t1, "finish the task"),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("10 seconds"),
+      Story.failWrites(false),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.fail(
+        Provider.interruptTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterInterruptError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            cause: "Provider turn is not active.",
+          }),
+      ),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
+    );
+  });
 
   it.effect(
     "[PR #21615] a superseded attempt's late terminal cannot overwrite its replacement or cascade into its children",

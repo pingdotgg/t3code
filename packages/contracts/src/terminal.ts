@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const DEFAULT_TERMINAL_ID = "term-1";
@@ -159,7 +159,11 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
  * The final `maxBytes` of UTF-8 a client retains, starting at a code point boundary and
  * outside any control sequence the cut went through.
  */
-export function retainedTerminalHistory(history: string, maxBytes: number): string {
+export function retainedTerminalHistory(
+  history: string,
+  maxBytes: number,
+  initialState = TERMINAL_SEQUENCE_GROUND,
+): string {
   if (maxBytes <= 0) {
     return "";
   }
@@ -167,7 +171,11 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
   // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
   const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
   const encoded = historyEncoder.encode(suffix);
-  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
+  if (
+    initialState === TERMINAL_SEQUENCE_GROUND &&
+    suffix.length === history.length &&
+    encoded.byteLength <= maxBytes
+  ) {
     return history;
   }
 
@@ -182,7 +190,7 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 
   const retained = historyDecoder.decode(encoded.subarray(start));
   const state = terminalSequenceStateAfter(
-    TERMINAL_SEQUENCE_GROUND,
+    initialState,
     history,
     0,
     history.length - retained.length,
@@ -206,13 +214,16 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 }
 
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
-export function retainTerminalSnapshotHistory(history: string, maxBytes: number) {
-  const retained = retainedTerminalHistory(history, maxBytes);
+export function retainTerminalSnapshotHistory(
+  history: string,
+  maxBytes: number,
+  initialState = TERMINAL_SEQUENCE_GROUND,
+) {
+  const retained = retainedTerminalHistory(history, maxBytes, initialState);
   // The last ESC starts a sequence independently of the discarded prefix. Without one in
   // the retained text, a history ending outside ground was cut inside its final sequence.
-  const start = history.lastIndexOf("\u001b");
-  if (start < 0 || retained.includes("\u001b")) return { history: retained };
-  const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
+  if (retained.includes("\u001b")) return { history: retained };
+  const state = terminalSequenceStateAfter(initialState, history);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
   return { history: retained, historySequenceState: state };
 }
@@ -247,8 +258,8 @@ export type TerminalSessionInput = typeof TerminalSessionInput.Encoded;
 
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
-  cwd: TrimmedNonEmptyStringSchema,
-  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
+  cwd: NonBlankString,
+  worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -271,8 +282,8 @@ export type TerminalObserveInput = typeof TerminalObserveInput.Encoded;
 
 export const TerminalAttachInput = Schema.Struct({
   ...TerminalObserveInput.fields,
-  cwd: Schema.optional(TrimmedNonEmptyStringSchema),
-  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
+  cwd: Schema.optional(NonBlankString),
+  worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
@@ -353,7 +364,7 @@ export const TerminalSessionSnapshot = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
   cwd: Schema.String.check(Schema.isNonEmpty()),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  worktreePath: Schema.NullOr(NonBlankString),
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   supportsConditionalWrites: Schema.optional(Schema.Boolean),
@@ -383,7 +394,7 @@ export const TerminalSummary = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
   cwd: Schema.String.check(Schema.isNonEmpty()),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  worktreePath: Schema.NullOr(NonBlankString),
   status: TerminalSessionStatus,
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   exitCode: Schema.NullOr(Schema.Int),

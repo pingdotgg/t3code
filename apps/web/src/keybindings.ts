@@ -3,12 +3,12 @@ import {
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
-  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   type ResolvedKeybindingsConfig,
-  THREAD_JUMP_KEYBINDING_COMMANDS,
   type ModelPickerJumpKeybindingCommand,
   type ThreadJumpKeybindingCommand,
-} from "@t3tools/contracts";
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts/keybindings";
 import {
   createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
@@ -27,7 +27,7 @@ import {
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
-import { getKeyboardLayoutMap } from "./keyboardLayout";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
 export function shortcutKeyFromEvent(
@@ -683,6 +683,16 @@ export function findStepFromShortcut(
     : event.ctrlKey && !event.metaKey;
   if (!mod) return null;
   return event.shiftKey ? -1 : 1;
+}
+
+/** The step a key asks of a find bar: Enter in its input, or Mod+G anywhere in the bar. */
+export function findBarStepFromKey(
+  event: KeyboardEvent,
+  input: HTMLInputElement | null,
+): 1 | -1 | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.key === "Enter" && event.target === input) return event.shiftKey ? -1 : 1;
+  return findStepFromShortcut(event);
 }
 
 export function terminalDeleteShortcutData(
