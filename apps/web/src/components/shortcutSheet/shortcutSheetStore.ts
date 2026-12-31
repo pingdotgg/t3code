@@ -189,6 +189,8 @@ const isTextEditingKey = ({ key, altKey, shiftKey }: KeyboardEvent) =>
 export function runShortcutFromSheet(event: KeyboardEvent): boolean {
   const { open, input, opener } = useShortcutSheetStore.getState();
   if (!open || !input) return false;
+  // Mid-composition the key belongs to the input method.
+  if (event.isComposing || event.keyCode === 229) return false;
   // A key without a modifier is text for the search field, and Escape closes the sheet.
   if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) return false;
   if (isTextEditingKey(event)) return false;
