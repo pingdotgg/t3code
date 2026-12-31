@@ -538,6 +538,17 @@ describe("pull request detail decoding", () => {
     expect(detail.checksState).toBe("pending");
   });
 
+  it("keeps failures from distinct workflows sharing a display name and job name", () => {
+    const job = { name: "test", workflowName: "CI" };
+    const detail = detailOf([
+      inWorkflow({ ...job, workflowId: "W_1", conclusion: "FAILURE" }),
+      inWorkflow({ ...job, workflowId: "W_2", conclusion: "SUCCESS" }),
+    ]);
+    expect(detail.checksState).toBe("failing");
+    expect(detail.checks.map((check) => check.status)).toEqual(["failure", "success"]);
+    expect(new Set(detail.checks.map((check) => check.name)).size).toBe(2);
+  });
+
   it("keeps a check pending while another run of it on the same commit is still going", () => {
     const finished = {
       name: "check",

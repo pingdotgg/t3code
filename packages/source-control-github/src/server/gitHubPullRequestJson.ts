@@ -759,10 +759,12 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
   readonly check: PullRequestCheck;
   readonly workflowName: string | null;
+  readonly workflowId: string | undefined;
   readonly at: string | null;
 }> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
   const newestRunNumber = new Map<string, number>();
+  const workflowIds = new Map<string, Set<string>>();
   const note = (key: string, runNumber: number) => {
     if (runNumber > (newestRunNumber.get(key) ?? Number.NEGATIVE_INFINITY)) {
       newestRunNumber.set(key, runNumber);
@@ -770,7 +772,14 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
   };
   for (const check of raw ?? []) {
     const run = check.workflowRun;
-    if (run == null || !PULL_REQUEST_EVENTS.has(run.event)) continue;
+    if (run == null) continue;
+    const workflowName = trimmed(check.workflowName);
+    if (workflowName !== null) {
+      const ids = workflowIds.get(workflowName) ?? new Set<string>();
+      ids.add(run.workflow.id);
+      workflowIds.set(workflowName, ids);
+    }
+    if (!PULL_REQUEST_EVENTS.has(run.event)) continue;
     note(lineageOf(run), run.runNumber);
     note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
@@ -779,6 +788,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     if (name === null) return [];
     const status = toCheckStatus(check);
     const run = check.workflowRun;
+    const workflowName = trimmed(check.workflowName);
+    const ids = workflowName === null ? undefined : workflowIds.get(workflowName);
     if (status === "cancelled" && run != null) {
       // Branch protection names required checks, so only a newer same-name check replaces one.
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
@@ -799,7 +810,12 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           ...(check.placeholder ? { placeholder: true } : {}),
           ...(check.unreported ? { unreported: true } : {}),
         },
-        workflowName: trimmed(check.workflowName),
+        workflowId: run?.workflow.id,
+        // Distinct workflow files can share a name. Keep their job labels stable across page order.
+        workflowName:
+          run != null && ids !== undefined && ids.size > 1
+            ? `${workflowName} (${[...ids].sort().indexOf(run.workflow.id) + 1})`
+            : workflowName,
         at:
           status === "pending"
             ? STILL_RUNNING
