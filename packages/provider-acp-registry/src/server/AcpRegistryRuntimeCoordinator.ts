@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -91,6 +92,14 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       ) => Effect.Effect<void>,
       options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
+    /** A real session was refused for missing or rejected credentials. */
+    readonly reportAuthRejection: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    /** The instances of later rejections. */
+    readonly subscribeAuthRejections: Effect.Effect<
+      Stream.Stream<ProviderInstanceId>,
+      never,
+      Scope.Scope
+    >;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
       action: AcpRegistryUrlAuthAction,
@@ -138,6 +147,7 @@ const make = Effect.gen(function* () {
   const pendingUrlAuthActions = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
   >(new Map());
+  const authRejections = yield* PubSub.unbounded<ProviderInstanceId>();
   const sessionMutationPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
@@ -333,6 +343,14 @@ const make = Effect.gen(function* () {
     getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
+    reportAuthRejection: Effect.fn("AcpRegistryRuntimeCoordinator.reportAuthRejection")(
+      function* (instanceId) {
+        yield* PubSub.publish(authRejections, instanceId);
+      },
+    ),
+    subscribeAuthRejections: PubSub.subscribe(authRejections).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
     requestUrlAuthentication,
     acceptUrlAuthentication,
     getUrlAuthAction,

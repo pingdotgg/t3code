@@ -44,6 +44,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   acpRegistryLiveCatalogKey,
+  acpRegistryProbeFailure,
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
@@ -276,6 +277,13 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  const makeRuntime = options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog);
+  // The driver keeps a settled probe until something changes; only a real session sees a sign-out.
+  const reportAuthRejection = (error: EffectAcpErrors.AcpError) =>
+    runtimeCoordinator !== undefined &&
+    acpRegistryProbeFailure(error).reason === "authentication_failed"
+      ? runtimeCoordinator.reportAuthRejection(options.instanceId)
+      : Effect.void;
   const flavor: AcpAdapterFlavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -358,7 +366,21 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime: (input) =>
+      makeRuntime(input).pipe(
+        Effect.map((runtime) => ({
+          ...runtime,
+          start: () => runtime.start().pipe(Effect.tapError(reportAuthRejection)),
+          newSession: (activation) =>
+            runtime.newSession(activation).pipe(Effect.tapError(reportAuthRejection)),
+          loadSession: (sessionId, activation) =>
+            runtime.loadSession(sessionId, activation).pipe(Effect.tapError(reportAuthRejection)),
+          resumeSession: (sessionId, activation) =>
+            runtime.resumeSession(sessionId, activation).pipe(Effect.tapError(reportAuthRejection)),
+          prompt: (payload, promptOptions) =>
+            runtime.prompt(payload, promptOptions).pipe(Effect.tapError(reportAuthRejection)),
+        })),
+      ),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

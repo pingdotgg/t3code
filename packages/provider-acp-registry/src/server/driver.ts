@@ -7,6 +7,7 @@ import {
 import type { CustomModelSetting } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -23,6 +24,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -113,6 +115,8 @@ interface AcpRegistryEnrichmentCache {
     readonly expiresAt: number;
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
+    /** Set once a probe has read all it can: the driver's `outdatedBy` count when it started. */
+    readonly settledAt?: number;
   } | null;
 }
 
@@ -122,9 +126,11 @@ export function isAcpRegistryCacheValid(
   local: boolean,
   now: number,
   inspectedLaunchIdentity?: string,
+  outdatedBy = 0,
 ): boolean {
   return (
-    entry.expiresAt > now &&
+    // Starting an agent only to read an unchanged catalog again can cut off its sign-in refresh.
+    (entry.settledAt === outdatedBy || entry.expiresAt > now) &&
     ((local && inspectedVersion === null) || entry.provider.version === inspectedVersion) &&
     (inspectedLaunchIdentity === undefined || entry.launchIdentity === inspectedLaunchIdentity)
   );
@@ -154,12 +160,15 @@ export function updateAcpRegistryEnrichmentCache(input: {
   const provisionalProbes = hasProvisionalCatalog(provider)
     ? (cache.entry.provisionalProbes ?? 0)
     : 0;
+  const { settledAt, ...entry } = cache.entry;
   return {
     ...cache,
     // Advance the epoch and renew TTL only when the live session actually changed the model catalog.
     generation: catalogChanged ? cache.generation + 1 : cache.generation,
     entry: {
-      ...cache.entry,
+      ...entry,
+      // No probe has read the options of a catalog that a session changed.
+      ...(catalogChanged || settledAt === undefined ? {} : { settledAt }),
       provider,
       provisionalProbes,
       expiresAt: catalogChanged
@@ -599,6 +608,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
                     buildCheckedAcpRegistrySnapshot({ ...input, checkedAt, inspection, probe }),
                   ),
                 onDiscovered: modelDiscovery.onDiscovered,
+                onIncomplete: modelDiscovery.onIncomplete,
               },
             }),
       }),
@@ -859,26 +869,63 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
       Effect.flatMap(withLiveRuntimeState),
     );
+    // Counts what makes a settled probe worth repeating, so a check only compares two numbers.
+    const outdatedBy = yield* Ref.make(0);
+    const markOutdated = Ref.update(outdatedBy, (count) => count + 1);
+    const hiddenModelsIn = (settings: ServerSettings) =>
+      settings.providerModelPreferences?.[instanceId]?.hiddenModels ?? [];
+    // Discovery leaves hidden models out, so one shown again still has options to read.
+    const skippedModels = yield* Ref.make<ReadonlyArray<string>>([]);
+    const settingsChanges = yield* host.settings.subscribe;
+    yield* settingsChanges.pipe(
+      Stream.map(hiddenModelsIn),
+      Stream.changes,
+      Stream.runForEach(
+        Effect.fnUntraced(function* (hiddenModels) {
+          const learned = yield* learnedModelOptions.get;
+          const skipped = yield* Ref.get(skippedModels);
+          if (skipped.some((slug) => !hiddenModels.includes(slug) && !learned.has(slug))) {
+            yield* markOutdated;
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    if (Option.isSome(runtimeCoordinator)) {
+      const rejections = yield* runtimeCoordinator.value.subscribeAuthRejections;
+      yield* rejections.pipe(
+        Stream.filter((rejected) => rejected === instanceId),
+        Stream.runForEach(() => markOutdated),
+        Effect.forkScoped,
+      );
+    }
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
+      relearn: boolean,
     ) {
       yield* learnedModelOptions.setVersion(provider.version);
       const settings = yield* host.settings.get.pipe(Effect.option);
       // Without settings the hidden models are unknown, so nothing is opened.
-      if (Option.isNone(settings)) return [];
+      if (Option.isNone(settings)) {
+        yield* markOutdated;
+        return [];
+      }
+      yield* Ref.set(skippedModels, hiddenModelsIn(settings.value));
       return acpRegistryModelsToDiscover({
         provider,
         settings: settings.value,
-        learned: yield* learnedModelOptions.get,
+        learned: relearn ? new Map() : yield* learnedModelOptions.get,
       });
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
+      runtimeCleanup: Ref.Ref<boolean>,
       publishProbed: (
         provider: ServerProvider,
         modelsFromModelSelect: boolean,
       ) => Effect.Effect<void>,
     ) {
       const modelsFromSelectRef = yield* Ref.make(false);
+      const discoveryIncomplete = yield* Ref.make(false);
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
@@ -886,7 +933,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
-              modelsToDiscover(provider).pipe(
+              Ref.get(runtimeCleanup).pipe(
+                // Options learned from the old runtime are cleared by the publish below.
+                Effect.flatMap((relearn) => modelsToDiscover(provider, relearn)),
                 Effect.tap((modelIds) =>
                   modelIds.length === 0
                     ? Effect.void
@@ -901,6 +950,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 ? Effect.void
                 : learnedModelOptions.learn(discovered.modelId, discovered.options, "discovered");
             },
+            onIncomplete: Ref.set(discoveryIncomplete, true),
           },
         },
         (input) =>
@@ -918,7 +968,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
-      return { provider, modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef) };
+      return {
+        provider,
+        modelsFromModelSelect: yield* Ref.get(modelsFromSelectRef),
+        discoveryIncomplete: yield* Ref.get(discoveryIncomplete),
+      };
     });
     const hasRegistryAgent =
       effectiveConfig.enabled &&
@@ -962,6 +1016,11 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Option.isSome(currentInspection) && currentInspection.value.status === "ready"
           ? currentInspection.value.version
           : baseSnapshot.version;
+      // Local commands and overrides can be upgraded in place unnoticed, so their probes expire.
+      const tracksVersion =
+        Option.isSome(currentInspection) &&
+        currentInspection.value.status === "ready" &&
+        currentInspection.value.version !== null;
       const inspectedLaunchIdentity =
         Option.isSome(currentInspection) && currentInspection.value.status === "ready"
           ? currentInspection.value.launchIdentity
@@ -977,6 +1036,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           effectiveConfig.source === "local",
           now,
           inspectedLaunchIdentity,
+          yield* Ref.get(outdatedBy),
         )
       ) {
         return {
@@ -999,8 +1059,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         (inspectedVersion !== null &&
           baseSnapshot.version !== null &&
           inspectedVersion !== baseSnapshot.version);
+      const outdatedByAtStart = yield* Ref.get(outdatedBy);
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
+        complete: boolean,
       ) {
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
@@ -1024,6 +1086,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       ? {}
                       : { launchIdentity: inspectedLaunchIdentity }),
                     provisionalProbes,
+                    ...(complete && provisionalProbes === 0 && tracksVersion
+                      ? { settledAt: outdatedByAtStart }
+                      : {}),
                     expiresAt: completedAt + acpRegistryProbeTtlMs(enriched, provisionalProbes),
                   },
                 }
@@ -1031,29 +1096,36 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           );
         }
       });
-      const { provider: enriched, modelsFromModelSelect } = yield* enrichProvider(
-        (provider, fromSelect) =>
-          remember(provider).pipe(
-            Effect.andThen(
-              publish({
-                provider,
-                generation: cacheState.generation,
-                fresh: true,
-                probeStartLiveRevision,
-                modelsFromModelSelect: fromSelect,
-                runtimeChanged,
-              }),
-            ),
+      // Only the first publish clears the old runtime's state; a later one would clear what
+      // discovery has read from the new runtime since.
+      const runtimeCleanup = yield* Ref.make(runtimeChanged);
+      const {
+        provider: enriched,
+        modelsFromModelSelect,
+        discoveryIncomplete,
+      } = yield* enrichProvider(runtimeCleanup, (provider, fromSelect) =>
+        remember(provider, false).pipe(
+          Effect.andThen(Ref.getAndSet(runtimeCleanup, false)),
+          Effect.flatMap((clearsRuntime) =>
+            publish({
+              provider,
+              generation: cacheState.generation,
+              fresh: true,
+              probeStartLiveRevision,
+              modelsFromModelSelect: fromSelect,
+              runtimeChanged: clearsRuntime,
+            }),
           ),
+        ),
       );
-      yield* remember(enriched);
+      yield* remember(enriched, !discoveryIncomplete);
       return {
         provider: enriched,
         generation: cacheState.generation,
         fresh: true,
         probeStartLiveRevision,
         modelsFromModelSelect,
-        runtimeChanged,
+        runtimeChanged: yield* Ref.get(runtimeCleanup),
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
