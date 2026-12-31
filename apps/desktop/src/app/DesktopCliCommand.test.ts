@@ -321,6 +321,52 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("reports another t3 that runs first on the Windows PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const otherDir = path.join(home, "other-cli");
+      const other = path.join(otherDir, "t3.cmd");
+      yield* fs.makeDirectory(otherDir);
+      yield* fs.writeFileString(other, "@echo OTHER_T3\r\n", { mode: 0o755 });
+      const launcher = path.join(home, ".t3", "bin", "t3.cmd");
+      const env: NodeJS.ProcessEnv = { PATH: path.dirname(launcher), PATHEXT: ".EXE;.CMD" };
+      const { registry, spawner } = fakePowerShell("");
+      const command = yield* commandIn({ home, platform: "win32", env }, spawner);
+
+      expect(yield* command.install).toMatchObject({ installedPath: launcher, onPath: true });
+
+      registry.path = `${otherDir};${path.dirname(launcher)}`;
+      env.PATH = registry.path;
+      const shadowed = yield* command.state;
+      expect(shadowed).toMatchObject({ installedPath: launcher, onPath: false });
+      expect(shadowed.shadowedBy?.toLowerCase()).toBe(other.toLowerCase());
+      expect(yield* fs.readFileString(other)).toBe("@echo OTHER_T3\r\n");
+    }),
+  );
+
+  it.effect("does not add t3 to the Windows PATH behind another t3", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const otherDir = path.join(home, "other-cli");
+      const other = path.join(otherDir, "t3.cmd");
+      yield* fs.makeDirectory(otherDir);
+      yield* fs.writeFileString(other, "@echo OTHER_T3\r\n", { mode: 0o755 });
+      const env: NodeJS.ProcessEnv = { PATH: otherDir, PATHEXT: ".EXE;.CMD" };
+      const { registry, spawner } = fakePowerShell(otherDir);
+      const command = yield* commandIn({ home, platform: "win32", env }, spawner);
+
+      const before = yield* command.state;
+      expect(before).toMatchObject({ installedPath: null, onPath: false });
+      expect(before.shadowedBy?.toLowerCase()).toBe(other.toLowerCase());
+      expect((yield* Effect.flip(command.install)).message).toContain("runs first");
+      expect(registry).toMatchObject({ path: otherDir, writes: 0 });
+    }),
+  );
+
   it.effect("round-trips an unexpanded user PATH through the Win32 registry", () =>
     Effect.gen(function* () {
       if ((yield* HostProcess.Platform) !== "win32") return;
