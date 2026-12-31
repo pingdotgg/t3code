@@ -1,6 +1,8 @@
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
+// Keep the toolbar below Chromium's draggable touch handles.
+const TOUCH_HANDLE_HEIGHT = 32;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor sits across the toolbar: over its first action, past the border and padding.
 const RELEASE_INSET = 16;
@@ -27,6 +29,7 @@ export function resolveSelectionToolbarPosition(
     selection: { top: number; bottom: number };
     anchorLeft: number;
     releaseX?: number | null;
+    touchSelection?: boolean;
     size: { width: number; height: number };
   },
 ) {
@@ -36,7 +39,8 @@ export function resolveSelectionToolbarPosition(
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const left = releaseX == null ? anchorLeft : releaseX - RELEASE_INSET;
-  const below = Math.max(selection.bottom + SELECTION_TOOLBAR_GAP, minTop);
+  const handleHeight = options.touchSelection ? TOUCH_HANDLE_HEIGHT : 0;
+  const below = Math.max(selection.bottom + handleHeight + SELECTION_TOOLBAR_GAP, minTop);
   const above = Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop);
   return {
     x: Math.max(minLeft, Math.min(left, maxLeft)),
@@ -92,6 +96,7 @@ export function observeSelectionActions({
   getActionElement,
   restoreAfterScroll = false,
   immediateMultiClick = false,
+  canHandleTouchSelection,
   onSelection,
   onDismiss,
 }: {
@@ -103,8 +108,10 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
+  /** Only take over a touch context menu when this surface can act on the selection. */
+  canHandleTouchSelection?: (target: EventTarget | null) => boolean;
   /** `releaseX` is where a single-click mouse or pen drag let go; null for every other selection. */
-  onSelection: (releaseX: number | null) => void;
+  onSelection: (releaseX: number | null, touchSelection: boolean) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -118,6 +125,7 @@ export function observeSelectionActions({
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
+  let touchSelection = false;
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -129,17 +137,13 @@ export function observeSelectionActions({
   };
   const cancel = () => {
     cancelPending();
-    pointerDown = gestureActive = false;
+    pointerDown = gestureActive = touchSelection = false;
     dismissed = true;
     restorable = restoreOnFocus = false;
   };
   const dismiss = () => {
     cancel();
     onDismiss("cancel");
-  };
-  const onContextMenu = () => {
-    cancel();
-    onDismiss("interaction");
   };
   const schedule = (delay: number, x: number | null = null) => {
     restorable = true;
@@ -149,12 +153,28 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(x);
+        onSelection(x, touchSelection);
       });
     }, delay);
   };
+  const onContextMenu = (event: PointerEvent) => {
+    cancel();
+    onDismiss("interaction");
+    if (event.pointerType !== "touch" || !canHandleTouchSelection?.(event.target)) return;
+    // Keep Chromium's selection handles without opening Electron's edit menu over them.
+    event.preventDefault();
+    touchSelection = true;
+    dismissed = false;
+    schedule(0);
+  };
+  const onPointerCancel = (event: PointerEvent) => {
+    // Chromium takes the pointer for the handles. No mouseup follows.
+    if (touchSelection && event.pointerType === "touch") return;
+    dismiss();
+  };
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return;
+    touchSelection = false;
     if (isActionTarget(event.target)) {
       cancel();
       return;
@@ -203,7 +223,7 @@ export function observeSelectionActions({
       dismiss();
     } else if (!pointerDown) {
       cancelPending();
-      gestureActive = false;
+      gestureActive = touchSelection = false;
       dismissed = false;
     }
   };
@@ -252,7 +272,7 @@ export function observeSelectionActions({
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", onPointerCancel);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
@@ -271,6 +291,10 @@ export function observeSelectionActions({
       if (isActionTarget(document.activeElement)) return;
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
+      } else if (touchSelection && !dismissed) {
+        // Native handle drags only deliver selectionchange. Wait for the range to settle.
+        onDismiss("cancel");
+        schedule(SELECTION_SCROLL_SETTLE_MS);
       } else if (!dismissed && timer === null && frame === null) {
         schedule(0);
       }
@@ -281,7 +305,7 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", onPointerCancel);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
