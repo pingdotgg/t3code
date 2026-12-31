@@ -17,19 +17,20 @@ import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
-  OrchestrationV2ProviderTurnTokenUsage,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
+  type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -347,6 +348,10 @@ interface ActivePiTurn {
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
   >;
   readonly commandOutputBytes: Map<string, number>;
+  /** Calls that Stop caught before Pi ran them, while one of their batch waited for approval. */
+  stoppedAwaitingApproval?: Set<string>;
+  /** Calls another tool made, such as from a codemode script; they run outside the model's batch. */
+  nestedToolCalls?: Set<string>;
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
@@ -396,6 +401,8 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  /** The model-issued call a tool confirmation is for. */
+  readonly toolCallId: string | undefined;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -670,6 +677,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      // Pi's confirm dialog names no call. Pi starts a call right before it asks about it, and a
+      // nested call (ctx.executeTool) also starts before its own dialog.
+      let lastStartedTool:
+        | { readonly toolCallId: string; readonly toolName: string; readonly nested: boolean }
+        | undefined;
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
@@ -1569,6 +1581,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         if (phase === "start" || phase === "stream") {
           turn.toolArgs.set(toolCallId, event["args"]);
         }
+        if (phase === "start") {
+          lastStartedTool = { toolCallId, toolName, nested: parentToolCallId !== undefined };
+          if (parentToolCallId !== undefined) (turn.nestedToolCalls ??= new Set()).add(toolCallId);
+        }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
@@ -1598,6 +1614,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ...base,
           status,
           completedAt: completed ? emittedAt : null,
+          ...(status === "interrupted" && turn.stoppedAwaitingApproval?.has(toolCallId)
+            ? { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL }
+            : {}),
         } as const;
         if (toolName === "bash" || toolName === "powershell") {
           const exitCode =
@@ -2196,6 +2215,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method,
           questionId: nativeRequestId,
           approvalKey,
+          toolCallId:
+            method === "confirm" &&
+            lastStartedTool !== undefined &&
+            !lastStartedTool.nested &&
+            approvalTitle === `Allow ${lastStartedTool.toolName}?` &&
+            openTools.has(lastStartedTool.toolCallId)
+              ? lastStartedTool.toolCallId
+              : undefined,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -4704,6 +4731,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            for (const { toolCallId } of pendingPrompts.values()) {
+              if (toolCallId === undefined || openTools.get(toolCallId) !== turn) continue;
+              // Pi asks about every call of a batch before it runs the first one.
+              turn.stoppedAwaitingApproval = new Set(
+                Array.from(openTools).flatMap(([id, owner]) =>
+                  owner === turn && !turn.nestedToolCalls?.has(id) ? [id] : [],
+                ),
+              );
+              break;
+            }
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
@@ -4739,7 +4776,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             yield* clearNativeQueue(turn);
             yield* request({ type: "abort" }).pipe(
-              Effect.tapError(() => Effect.sync(() => (turn.interrupted = false))),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  turn.interrupted = false;
+                  delete turn.stoppedAwaitingApproval;
+                }),
+              ),
             );
           },
           (effect, interruptInput) =>

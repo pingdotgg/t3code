@@ -11,10 +11,11 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2TurnItem,
-  OrchestrationV2UserInputQuestion,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -4062,6 +4063,50 @@ describe("AcpAdapter", () => {
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.equal(acp.spawnCount(), 1);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([false, true])(
+    "marks a stopped edit as never run only while its permission is unanswered (approved: %s)",
+    (approved) =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          runtimeMode: "approval-required",
+          runtime: {
+            onPrompt: (_p, _o, ctrl) =>
+              ctrl
+                .emitSessionUpdate(
+                  u.tc("edit-1", "Edit a.ts", "edit", "pending", { locations: [{ path: "a.ts" }] }),
+                )
+                .pipe(Effect.andThen(Effect.never)),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("edit");
+        yield* acp.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "edit-1",
+        );
+        const permission = yield* acp
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: "edit-1", title: "Edit a.ts", kind: "edit" },
+            options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped);
+        const request = yield* turn.awaitRequest();
+        if (approved) {
+          yield* turn.respond({ requestId: request.id, decision: "accept" });
+          yield* Fiber.join(permission);
+        }
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const edit = acp.harness.turnItems(turn).find((item) => item.type === "file_change");
+        assert.equal(edit?.status, "interrupted");
+        assert.equal(
+          edit?.toolNonExecutionKind,
+          approved ? undefined : TOOL_STOPPED_AWAITING_APPROVAL,
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   // regression: #37368 open tool call must end as failed when agent exits or prompt RPC fails.
