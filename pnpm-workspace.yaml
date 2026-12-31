@@ -259,6 +259,9 @@ overrides:
   vite-plus: "catalog:"
   # Oxfmt 0.84 reformats every Astro page. Drop this to take it in a change of its own.
   "vite-plus>oxfmt": 0.81.0
+  # The diffs beta pins 0.5.1, which lacks lexers for about 60 languages. Drop this
+  # when diffs moves to a release that brings its own 0.7.
+  "@pierre/diffs>@pierre/highlights": 0.7.0
   yaml: "catalog:"
   # @vercel/routing-utils pins exactly 6.1.0, which has a ReDoS advisory (GHSA-9wv6-86v2-598j).
   "@vercel/routing-utils>path-to-regexp": 6.3.0
