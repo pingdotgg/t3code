@@ -10,7 +10,6 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.animation.PathInterpolator
 import android.widget.ProgressBar
 
@@ -46,44 +45,45 @@ private class SteppedSpinnerDrawable(
   private var tint: ColorStateList? = null
   private var elapsedMs = REST_MS
   private var running = false
+  private val onScaleChange = { schedule() }
 
   override fun start() {
     if (running) return
-    if (!animationsEnabled()) {
-      elapsedMs = REST_MS
-      invalidateSelf()
-      return
-    }
     running = true
-    scheduleSelf(this, SystemClock.uptimeMillis() + STEP_MS)
+    AnimatorScale.addListener(context, onScaleChange)
+    schedule()
   }
 
   override fun stop() {
     running = false
+    AnimatorScale.removeListener(onScaleChange)
     unscheduleSelf(this)
   }
 
   override fun isRunning() = running
 
   override fun run() {
-    elapsedMs += STEP_MS
+    elapsedMs += STEP_MS / AnimatorScale.value
     invalidateSelf()
-    running = false
-    start()
+    schedule()
   }
 
-  private fun animationsEnabled() =
-    Settings.Global.getFloat(
-      context.contentResolver,
-      Settings.Global.ANIMATOR_DURATION_SCALE,
-      1f,
-    ) != 0f
+  // The scale slows the motion, as in the platform's drawable, not the redraws.
+  private fun schedule() {
+    unscheduleSelf(this)
+    if (AnimatorScale.value > 0f) {
+      scheduleSelf(this, SystemClock.uptimeMillis() + STEP_MS)
+    } else {
+      elapsedMs = REST_MS
+      invalidateSelf()
+    }
+  }
 
   override fun draw(canvas: Canvas) {
-    val sweep = (elapsedMs % SWEEP_MS) / SWEEP_MS.toFloat()
+    val sweep = (elapsedMs % SWEEP_MS / SWEEP_MS).toFloat()
     val start = 0.75f * TRIM_START.getInterpolation(sweep)
     val end = 0.75f * TRIM_END.getInterpolation(sweep)
-    val rotation = 720f * (elapsedMs % ROTATION_MS) / ROTATION_MS
+    val rotation = 720f * (elapsedMs % ROTATION_MS / ROTATION_MS).toFloat()
     val saved = canvas.save()
     canvas.translate(bounds.exactCenterX(), bounds.exactCenterY())
     canvas.scale(bounds.width() / viewport, bounds.height() / viewport)
@@ -136,9 +136,9 @@ private class SteppedSpinnerDrawable(
   private companion object {
     const val STEP_MS = 130L
     // A visible arc: a sweep starts and ends empty.
-    const val REST_MS = 5 * STEP_MS
-    const val SWEEP_MS = 1333L
-    const val ROTATION_MS = 4444L
+    const val REST_MS = 5.0 * STEP_MS
+    const val SWEEP_MS = 1333.0
+    const val ROTATION_MS = 4444.0
 
     val TRIM_START =
       PathInterpolator(Path().apply { lineTo(0.5f, 0f); cubicTo(0.7f, 0f, 0.6f, 1f, 1f, 1f) })

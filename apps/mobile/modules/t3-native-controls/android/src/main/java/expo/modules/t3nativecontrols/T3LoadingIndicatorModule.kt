@@ -1,7 +1,6 @@
 package expo.modules.t3nativecontrols
 
 import android.content.Context
-import android.provider.Settings
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,12 +56,14 @@ class T3LoadingIndicatorView(
 
   private val clock = BroadcastFrameClock()
   private var scope: CoroutineScope? = null
+  private var shown = false
   private var running = false
+  private val onScaleChange = { updateRunning() }
 
   private val advance = object : Runnable {
     override fun run() {
       clock.sendFrame(System.nanoTime())
-      running = animationsEnabled() && postDelayed(this, STEP_MS)
+      postDelayed(this, STEP_MS)
     }
   }
 
@@ -90,15 +91,18 @@ class T3LoadingIndicatorView(
   // Runs before the ComposeView attaches, so its composition starts on this clock.
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    AnimatorScale.addListener(context, onScaleChange)
     val scope = MainScope().also { scope = it }
-    val recomposer = Recomposer(scope.coroutineContext)
+    val recomposer = Recomposer(scope.coroutineContext + AnimatorScale)
     scope.launch(clock) { recomposer.runRecomposeAndApplyChanges() }
     content.setParentCompositionContext(recomposer)
     requestLayout()
   }
 
   override fun onDetachedFromWindow() {
-    setRunning(false)
+    AnimatorScale.removeListener(onScaleChange)
+    shown = false
+    updateRunning()
     scope?.cancel()
     scope = null
     super.onDetachedFromWindow()
@@ -107,7 +111,8 @@ class T3LoadingIndicatorView(
   // False when the app is in the background or the screen is covered.
   override fun onVisibilityAggregated(isVisible: Boolean) {
     super.onVisibilityAggregated(isVisible)
-    setRunning(isVisible && animationsEnabled())
+    shown = isVisible
+    updateRunning()
   }
 
   // Fabric measures before attaching, when Compose has no recomposer yet.
@@ -133,19 +138,13 @@ class T3LoadingIndicatorView(
     clock.sendFrame(System.nanoTime())
   }
 
-  private fun setRunning(next: Boolean) {
+  private fun updateRunning() {
+    val next = shown && AnimatorScale.animationsEnabled
     if (next == running) return
     running = next
     removeCallbacks(advance)
     if (next) post(advance)
   }
-
-  private fun animationsEnabled() =
-    Settings.Global.getFloat(
-      context.contentResolver,
-      Settings.Global.ANIMATOR_DURATION_SCALE,
-      1f
-    ) != 0f
 
   private companion object {
     const val STEP_MS = 130L
