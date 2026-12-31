@@ -382,7 +382,7 @@ function AttachmentText(props: {
       {content === null ? (
         result._tag === "Failure" ? (
           isFilePreviewDecodeError(readError) ? (
-            <SystemFilePreview url={url} name={props.name} />
+            <SystemFilePreview url={props.url} name={props.name} />
           ) : (
             <ExternalFilePreview
               url={props.url}
