@@ -787,17 +787,35 @@ export interface StableMessagesTimelineRowsState {
   result: MessagesTimelineRow[];
 }
 
-// Rows between the selected ones are covered too, even if not mounted right now.
-export function timelineRowSpanIndices(
+export interface TimelineRowSpan {
+  readonly first: number;
+  readonly last: number;
+}
+
+/** The longest selection whose rows all stay mounted while it is only selected. */
+const TIMELINE_SELECTION_PIN_LIMIT = 200;
+
+export function timelineRowSpan(
   rows: ReadonlyArray<{ readonly id: string }>,
   rowIds: ReadonlyArray<string>,
-): number[] {
-  if (rowIds.length === 0) return [];
+): TimelineRowSpan | null {
+  if (rowIds.length === 0) return null;
   const selected = new Set(rowIds);
   const first = rows.findIndex((row) => selected.has(row.id));
-  const last = rows.findLastIndex((row) => selected.has(row.id));
-  if (first < 0) return [];
-  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  if (first < 0) return null;
+  return { first, last: rows.findLastIndex((row) => selected.has(row.id)) };
+}
+
+export function isLongTimelineRowSpan(span: TimelineRowSpan | null): boolean {
+  return span !== null && span.last - span.first + 1 > TIMELINE_SELECTION_PIN_LIMIT;
+}
+
+// Rows between the selected ones are covered too, even if not mounted right now. Mounting a
+// long span in one commit freezes the page, so it keeps only its ends until its text is needed.
+export function timelineRowSpanIndices(span: TimelineRowSpan | null, whole: boolean): number[] {
+  if (span === null) return [];
+  if (!whole && isLongTimelineRowSpan(span)) return [span.first, span.last];
+  return Array.from({ length: span.last - span.first + 1 }, (_, i) => span.first + i);
 }
 
 function workGroupId(timelineEntryId: string): string {
