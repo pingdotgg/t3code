@@ -960,8 +960,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const output = record(group.output);
         const data = record(output.data);
+        let oversizedImage = false;
         const image = notebookImage(data, base64ImageFits, () => {
-          throw new PreviewError({ code: "notebook-cell-too-large" });
+          oversizedImage = true;
         });
         if (image) {
           // This text is optional; when oversized, keep the image instead of failing the preview.
@@ -979,7 +980,10 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           .trim()
           .replaceAll(/\p{Cs}/gu, "\ufffd");
         const text = notebookOutputText(output, data);
-        return svgFits(svg)
+        const hasSvg = svgFits(svg);
+        if (oversizedImage && !hasSvg && !text.trim())
+          throw new PreviewError({ code: "notebook-cell-too-large" });
+        return hasSvg
           ? {
               kind: "image" as const,
               text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
