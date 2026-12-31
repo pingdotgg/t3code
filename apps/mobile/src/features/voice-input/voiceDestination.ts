@@ -19,6 +19,7 @@ import {
   prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
+  voiceDestinationDisconnected,
 } from "@t3tools/client-runtime/voice-input";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -34,6 +35,7 @@ import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -272,6 +274,21 @@ export const voiceSpeechModelsAtom = Atom.family((id: EnvironmentId) =>
 export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
   speechAtom(id, (prepared) => getEnvironmentSpeechModels(prepared, true)),
 );
+
+/** Names the granted environment while it is out of reach, so the mic stays and can say so. */
+export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)
+    return null;
+  const grant = get(voiceGrantAtom);
+  if (!grant || !hasEnvironmentVoiceCapture) return null;
+  const environment = get(
+    environmentPresentations.presentationAtom(grant.destination.environmentId),
+  );
+  return environment && voiceDestinationDisconnected(environment.connection.phase)
+    ? environment.entry.target.label
+    : null;
+});
 
 // null selects on-device; a grant with no usable transcriber must never fall back.
 export const voiceRouteAtom = Atom.make((get) => {
