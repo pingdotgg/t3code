@@ -358,20 +358,16 @@ function LinkedEnvironmentsRow(props: {
 }) {
   const gt = useGT();
   const { environmentId } = props;
-  const { data } = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }));
+  // The names, since a full list makes the environment ask every linked machine whether it answers.
+  const { data } = useEnvironmentQuery(peerLinkEnvironment.names({ environmentId, input: {} }));
   const count = data?.links.length;
   return (
     <ListRow
       icon="link"
       label={gt`Linked environments`}
       oneLine
-      detail={
-        count === undefined
-          ? ""
-          : count === 0
-            ? gt({ context: "no linked environments" })`None`
-            : String(count)
-      }
+      // Expired links have no name here, so without any name there can still be links to renew.
+      detail={count === undefined || count === 0 ? "" : String(count)}
       onPress={props.onOpen}
     />
   );

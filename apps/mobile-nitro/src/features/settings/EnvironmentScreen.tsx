@@ -537,19 +537,15 @@ function LinkedEnvironmentsRow({
   readonly onOpen: () => void;
 }) {
   const m = useMessages();
-  const result = useAtomValue(peerLinkEnvironment.list({ environmentId, input: {} }));
+  // The names, since a full list makes the environment ask every linked machine whether it answers.
+  const result = useAtomValue(peerLinkEnvironment.names({ environmentId, input: {} }));
   const links = AsyncResult.getOrElse(result, () => null)?.links ?? null;
   return (
     <GroupedRow
       icon="link"
       title={m(msg("Linked environments"))}
-      detail={
-        links === null
-          ? ""
-          : links.length === 0
-            ? m(msg({ context: "no linked environments" })`None`)
-            : String(links.length)
-      }
+      // Expired links have no name here, so without any name there can still be links to renew.
+      detail={links === null || links.length === 0 ? "" : String(links.length)}
       chevron
       onPress={onOpen}
     />
