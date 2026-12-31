@@ -85,21 +85,6 @@ export function usePullRequestDetail(
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
-  const registry = use(RegistryContext);
-  // The row this panel was opened from: an open panel's own poll follows the host from there.
-  const [opened, setOpened] = useState({ key: scopeKey, row: listEntry });
-  if (opened.key !== scopeKey) setOpened({ key: scopeKey, row: listEntry });
-  const openedRow = opened.key === scopeKey ? opened.row : listEntry;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the query runtime, outside React, which row this panel was opened from, so a detail older than that row is read again
-  useEffect(() => {
-    if (openedRow !== null) {
-      pullRequestEnvironment.openedFromRow(
-        registry,
-        { environmentId, input: reference },
-        openedRow,
-      );
-    }
-  }, [environmentId, openedRow, reference, registry]);
   const activityQuery = useEnvironmentQuery(
     loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
@@ -151,6 +136,23 @@ export function usePullRequestDetail(
   const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
     restoreDetail: true,
   });
+  const registry = use(RegistryContext);
+  // What this panel was opened from, a list row or the summary a thread shows: an open panel's
+  // own poll follows the host from there.
+  const openedWith = listEntry ?? observedSummary;
+  const [opened, setOpened] = useState({ key: scopeKey, summary: openedWith });
+  if (opened.key !== scopeKey) setOpened({ key: scopeKey, summary: openedWith });
+  const openedFrom = opened.key === scopeKey ? opened.summary : openedWith;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the query runtime, outside React, what this panel was opened from, so a detail older than that is read again
+  useEffect(() => {
+    if (openedFrom !== null) {
+      pullRequestEnvironment.openedFromRow(
+        registry,
+        { environmentId, input: reference },
+        openedFrom,
+      );
+    }
+  }, [environmentId, openedFrom, reference, registry]);
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
   // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
   const [retainedActivity, setRetainedActivity] = useState<{

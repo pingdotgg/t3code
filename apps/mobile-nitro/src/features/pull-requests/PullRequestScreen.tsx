@@ -798,11 +798,6 @@ export function PullRequestScreen() {
   const params = useRoute().params as DetailRoutes["PullRequest"];
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
-  const openedFrom = params.initialSummary;
-  // Tells the query runtime which row this screen was opened from: a detail older than it is read again.
-  useEffect(() => {
-    if (openedFrom !== undefined) pullRequests.openedFromRow(appAtomRegistry, target, openedFrom);
-  }, [openedFrom, target]);
   const activityResult = useAtomValue(pullRequests.activity(target));
   const baseDetail = AsyncResult.getOrElse(detailResult, () => null);
   const pullRequestChecksSupported = useAtomValue(
@@ -840,6 +835,11 @@ export function PullRequestScreen() {
       params.repository,
     ],
   );
+  // Tells the query runtime what this screen was opened from, a row or a thread's linked
+  // summary: a detail older than it is read again.
+  useEffect(() => {
+    if (summary !== null) pullRequests.openedFromRow(appAtomRegistry, target, summary);
+  }, [summary, target]);
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
   // A PR opened from a link may have no summary, so a failed load would leave nothing to link to.
