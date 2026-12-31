@@ -324,7 +324,7 @@ interface Replay {
   known: number;
 }
 
-/** Adds only what `text` is known to hold already, so text of unknown origin is never lost. */
+/** Adds every held delta that `text` is not known to contain, so new text is never lost. */
 const releasedText = ({ text, replay }: OpenBlock) =>
   replay === undefined ? text : text + replay.queued.slice(replay.known);
 

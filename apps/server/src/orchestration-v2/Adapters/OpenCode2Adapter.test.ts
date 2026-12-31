@@ -4476,7 +4476,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ordinal: 0,
           delta: d,
         });
-      const { harness, thread } = yield* openResumed([
+      const full = "f(g(x)); // ok now";
+      const gate = makeProviderReplayGate(["settled"]);
+      const entries = [
         ...promptSeq("<any>", PROMPT_ID),
         delta("f(g(x"),
         ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
@@ -4496,18 +4498,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         }),
         delta(" // ok"),
         delta(" now"),
-        execOk(),
-      ]);
+        ev("session.execution.succeeded", { sessionID: SESSION }, "settled"),
+      ];
+      const { harness, thread } = yield* openResumed(entries, { replayGate: gate });
       const turn = yield* thread.startTurn("hi");
       yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "reasoning");
       yield* TestClock.adjust("250 millis");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === full,
+      );
+      gate.release("settled");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       const streamed = harness
         .eventsOf("turn_item.updated")
         .flatMap((e) =>
           e.turnItem.type === "assistant_message" && e.turnItem.streaming ? [e.turnItem.text] : [],
         );
-      const full = "f(g(x)); // ok now";
       assert.deepEqual(
         streamed.filter((text) => !full.startsWith(text)),
         [],
