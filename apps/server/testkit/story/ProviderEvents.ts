@@ -189,6 +189,19 @@ export const ProviderEvents = {
       }),
     ),
 
+  turnCompletedSnapshot: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "turn completed snapshot",
+      Effect.fn("Story.Provider.turnCompletedSnapshot")(function* (turn) {
+        const now = yield* DateTime.now;
+        return {
+          events: [providerTurn(turn, "completed", now)],
+          ingested: providerTurnIs(turn, "completed"),
+        };
+      }),
+    ),
+
   /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
   usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
     builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
@@ -419,7 +432,14 @@ export const ProviderEvents = {
 
   userInputRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+    input: {
+      readonly id: string;
+      readonly responseMode?: "live" | "message";
+      readonly questions?: Extract<
+        OrchestrationV2TurnItem,
+        { type: "user_input_request" }
+      >["questions"];
+    },
   ) =>
     builder(
       threadId,
@@ -455,7 +475,7 @@ export const ProviderEvents = {
                 status: "waiting",
                 title: null,
                 requestId,
-                questions: [],
+                questions: input.questions ?? [],
                 responseMode: "message",
                 startedAt: now,
                 completedAt: null,

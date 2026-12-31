@@ -155,7 +155,7 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
+            <Text fontSize={12} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
