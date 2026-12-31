@@ -23,10 +23,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -5970,6 +5971,61 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["released", "kept by a persistent monitor"] as const)(
+    "ignores a cancelled command's late completion after its native thread closes (turn %s)",
+    (turn) =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, nativeThreadId, continuationRequests } =
+          yield* openCodexHarness({
+            scenario: "codex-bg-cancelled-thread-closed",
+            client: {
+              onTurnStart: ({ threadId, turnId, controller }) =>
+                Effect.gen(function* () {
+                  yield* controller.emitCommand({
+                    threadId,
+                    turnId,
+                    id: "bg-cmd",
+                    command: BG_COMMAND,
+                    processId: "4242",
+                    status: "inProgress",
+                  });
+                  if (turn === "kept by a persistent monitor") {
+                    yield* controller.emitItem({
+                      phase: "started",
+                      threadId,
+                      turnId,
+                      item: {
+                        type: "dynamicToolCall",
+                        id: "persistent-monitor",
+                        namespace: "grok",
+                        tool: "monitor",
+                        status: "inProgress",
+                        arguments: { persistent: true, command: "tail -f" },
+                      },
+                    });
+                  }
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                }),
+            },
+          });
+        yield* thread.turn("Start bg.");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "cancelled",
+        );
+        yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+        yield* controller.emitCommand({
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          id: "bg-cmd",
+          command: BG_COMMAND,
+          processId: "4242",
+          status: "completed",
+        });
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps commands interrupted after native thread closure and waits on awaitClosed", () =>
     Effect.gen(function* () {
       const releaseClose = yield* Deferred.make<void>();
@@ -8786,5 +8842,74 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks only tools that Stop caught before their approval as never run", () =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      let turnIndex = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "stopped-before-approval",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const itemId = `tool-${++turnIndex}`;
+              const kind = turnIndex === 2 ? "commandExecution" : "fileChange";
+              if (kind === "commandExecution") {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: itemId,
+                  command: "pnpm install",
+                  status: "inProgress",
+                });
+              } else {
+                yield* emitFileChange(controller, "started", threadId, turnId, itemId, [updateB]);
+              }
+              yield* controller
+                .sendServerRequest(`item/${kind}/requestApproval`, {
+                  threadId,
+                  turnId,
+                  itemId,
+                  startedAtMs: 2,
+                  ...(kind === "commandExecution" ? { command: "pnpm install", cwd: "/w" } : {}),
+                })
+                .pipe(Effect.forkIn(scope));
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      for (const approve of [false, false, true]) {
+        const turn = yield* thread.startTurn("Change it", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        if (approve) yield* turn.respond({ requestId: request.id, decision: "accept" });
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      }
+
+      const stopped = new Map(
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.status === "interrupted"
+              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        ["tool-1", "tool-2", "tool-3"].map((id) => [
+          stopped.get(id)?.type,
+          stopped.get(id)?.toolNonExecutionKind,
+        ]),
+        [
+          ["file_change", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["command_execution", TOOL_STOPPED_AWAITING_APPROVAL],
+          ["file_change", undefined],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

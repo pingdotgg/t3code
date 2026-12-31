@@ -13,7 +13,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
+import {
+  BranchLookup,
+  userFacingSourceControlDetail,
+} from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -169,6 +172,7 @@ function harness(input: {
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
+  const gitProcesses: Array<string | undefined> = [];
   const record =
     <A>(name: string, value: A) =>
     (args: unknown) =>
@@ -206,11 +210,12 @@ function harness(input: {
     git: hostGit,
     process: {
       run: (args) =>
-        Effect.succeed(
-          args.args[0] === "remote"
+        Effect.sync(() => {
+          gitProcesses.push(args.args[0]);
+          return args.args[0] === "remote"
             ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
-        ),
+            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1);
+        }),
     },
   });
   const graphql =
@@ -252,7 +257,7 @@ function harness(input: {
     Layer.succeed(HttpClient.HttpClient, graphQlHttp(graphql, graphqlCalls)),
     NodeServices.layer,
   );
-  return { layer, git, graphqlCalls };
+  return { layer, git, graphqlCalls, gitProcesses };
 }
 
 const makeProvider = (api: Partial<GitHubRest.GitHubRest["Service"]>) =>
@@ -384,6 +389,29 @@ const restNode = (number: number, mergedAt: string | null) => ({
 
 describe("GitHubSourceControlProvider change request lookups by head", () => {
   const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
+
+  it.effect("reuses a branch lookup's remotes for its first listing only", () => {
+    const { layer, gitProcesses } = harness({
+      remotes,
+      api: { rest: () => Effect.succeed(restResponse([])) },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* GitHubSourceControlProvider.make;
+      const input = { cwd: "/repo", context: githubContext("github.com") };
+      const list = provider.listChangeRequests({
+        ...input,
+        headSelector: "acme:feature",
+        state: "all",
+      });
+      yield* Effect.gen(function* () {
+        yield* provider.createsChangeRequestsIn!({ ...input, repository: "acme/web" });
+        yield* list;
+        assert.deepStrictEqual(gitProcesses, ["remote", "config"]);
+        yield* list;
+        assert.deepStrictEqual(gitProcesses, ["remote", "config", "remote", "config"]);
+      }).pipe(Effect.provideService(BranchLookup, {}));
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+  });
 
   it.effect("filters an owner:branch selector by owner through REST", () => {
     const paths: string[] = [];
