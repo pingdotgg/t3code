@@ -219,6 +219,7 @@
     ]
   ],
   "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
+  "b13c63b71d95f74c": "Zapisz lub anuluj bieżącą edycję, aby edytować inną wiadomość",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
   "84207cfdd492fd97": "Kontekst, bez kodu",
@@ -3483,6 +3484,8 @@
   "cd4d7b3556bc9fdf": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
   "61f63d3502263578": ["Nie udało się dodać ", ["name"], " do tej wiadomości"],
   "57a1ed5a183f619f": [["reason"], " Usuń kafelek albo załącz plik ponownie."],
+  "eab743bce3abce63": "Nie zapisano wersji roboczej",
+  "c0397fa1652367e5": "Pamięć może być pełna. Skopiuj tekst, zanim odświeżysz lub zamkniesz T3 Code.",
   "34534efadd0488e4": "Migawka nie powiodła się",
   "d1873219f29d35d7": "Spróbuj przechwycenia ponownie.",
   "06b27eebdd3f33be": "Nie udało się otworzyć wyboru folderu",
