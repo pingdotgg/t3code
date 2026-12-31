@@ -1372,10 +1372,12 @@ function ThreadDetailBody(
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      // An in-flow question shares the room above it with the floating control.
+      // A question shares the room above it with the floating control.
       composerOverlapHeight:
         composerBottomInset +
-        (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
+        (activeUserInputRequestId !== null && showFloatingStatus
+          ? FLOATING_WORKING_CONTROL_COVERAGE
+          : 0),
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
