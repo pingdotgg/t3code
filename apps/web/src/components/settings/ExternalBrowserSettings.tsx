@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentEndpointUrl } from "@t3tools/client-runtime/environment";
+import { resolveBrowserExtensionPairingUrl } from "@t3tools/client-runtime/environment-access";
 import {
   type BrowserEntry,
   type BrowserEnvironmentHosts,
@@ -59,7 +60,6 @@ import {
   type PairingEnvironment,
   usePairInstalledBrowser,
 } from "./PairBrowserDialog";
-import { resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";

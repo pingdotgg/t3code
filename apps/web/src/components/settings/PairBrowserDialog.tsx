@@ -1,4 +1,8 @@
 import {
+  addBrowserExtensionExtraLinks,
+  resolveBrowserExtensionPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
+import {
   type BrowserConnection,
   type BrowserEntry,
   isConnectedHost,
@@ -28,7 +32,6 @@ import {
 } from "../ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { toastManager } from "../ui/toast";
-import { addBrowserExtensionExtraLinks, resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 
 export const isSafariBrowser = (name: string) => /^safari\b/i.test(name);
 
