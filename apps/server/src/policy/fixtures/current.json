@@ -22,6 +22,7 @@
       "locked": true
     },
     "codexMcpToolApprovals": { "value": [], "locked": true },
+    "compactSnoozedThreads": { "value": false, "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
     "defaultAppearance": { "value": "", "locked": true },
     "defaultAppearanceSetAt": { "value": "", "locked": true },

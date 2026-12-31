@@ -426,8 +426,9 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "beforeCacheExpires", compactSnoozed: true, reads: 1 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured/$compactSnoozed",
     (scenario) => {
       const test = {
         override: "default",
@@ -447,6 +448,7 @@ describe("IdleCompactionService", () => {
             ...base.thread,
             providerInstanceId: selectedInstance,
             modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
+            snoozedUntil: "compactSnoozed" in test ? at(60 * MINUTE_MS) : null,
           },
           runs: base.runs.map((run) => ({
             ...run,
@@ -478,6 +480,7 @@ describe("IdleCompactionService", () => {
         const runtimeLayer = makeIdleCompactionRuntime({
           settings: {
             idleCompaction: test.mode,
+            compactSnoozedThreads: "compactSnoozed" in test,
             providerInstances:
               "unconfigured" in test
                 ? {}
@@ -894,14 +897,21 @@ describe("IdleCompactionService", () => {
     }),
   );
 
-  // A Snooze or Settle that commits after the service's snapshot must not be undone by the stale
-  // /compact. After a fresh-session schedule run, the /compact would hand the other provider's
-  // conversation to an empty session, where it fails and marks the thread failed.
+  // A Snooze or Settle that commits after the service's snapshot must not be undone by the /compact,
+  // whether it is dropped or, with `compactSnoozedThreads`, still runs. After a fresh-session
+  // schedule run, the /compact would hand the other provider's conversation to an empty session,
+  // where it fails and marks the thread failed.
   it.effect.each([
     {
       label: "the user snoozed",
       seed: records,
       command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+    },
+    {
+      label: "the user snoozed (snoozed included)",
+      seed: records,
+      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+      compactSnoozed: true,
     },
     { label: "the user settled", seed: records, command: { type: "thread.settle" } },
     {
@@ -918,7 +928,10 @@ describe("IdleCompactionService", () => {
   ] as const)("does not undo the state of a thread $label with an idle compaction", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
-      const settings = { idleCompaction: "beforeCacheExpires" } as const;
+      const settings = {
+        idleCompaction: "beforeCacheExpires",
+        compactSnoozedThreads: "compactSnoozed" in test,
+      } as const;
       const adapterFor = (driver: string) => ({
         instanceId: ProviderInstanceId.make(driver),
         driver: ProviderDriverKind.make(driver),
@@ -969,7 +982,11 @@ describe("IdleCompactionService", () => {
           expect(after.thread.settledOverride).toBe("active");
           return;
         }
-        expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
+        if ("compactSnoozed" in test) {
+          expect(after.runs).toHaveLength(data.runs.length + 1);
+        } else {
+          expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
+        }
         if (test.command?.type === "thread.snooze") {
           expect(after.thread.snoozedUntil).not.toBeNull();
         } else if (test.command?.type === "thread.settle") {

@@ -9629,14 +9629,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    // Eligibility came from an earlier snapshot, so a Snooze, Settle, selection change, cache expiry
-    // or new work since then drops the /compact. After a fresh-session schedule run it would
-    // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
-    // A restarted /compact has its own check in continueRestartedRun.
+    // Eligibility came from an earlier snapshot, so a Settle, selection change, cache expiry, new work
+    // or, unless snoozed threads compact too, a Snooze since then drops the /compact. After a
+    // fresh-session schedule run it would continue the thread's conversation instead: a cold session,
+    // or a handoff to an empty one. A restarted /compact has its own check in continueRestartedRun.
     if (
       command.restartContinuationOfRunId === undefined &&
       command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
+      (idleCompactionWindow(
+        projection,
+        DateTime.toEpochMillis(yield* DateTime.now),
+        (yield* serverSettings.getSettings.pipe(Effect.orDie)).compactSnoozedThreads,
+      ) === null ||
         conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
         projection.runs.some(
           (run) =>
@@ -9778,7 +9782,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.restartContinuationOfRunId !== undefined ||
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
-      command.scheduledTaskId !== undefined;
+      command.scheduledTaskId !== undefined ||
+      command.idleCompaction === "beforeCacheExpires";
     if (projection.thread.snoozedUntil != null && !automaticWake) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
