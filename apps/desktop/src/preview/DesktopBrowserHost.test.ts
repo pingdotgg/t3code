@@ -32,6 +32,7 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
     Schema.Struct({
       id: Schema.optional(Schema.Number),
       method: Schema.optional(Schema.String),
+      params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
       sessionId: Schema.optional(Schema.String),
     }),
   ),
@@ -203,6 +204,7 @@ const watchReplies = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   frames: Array<string | undefined> = [],
   downloads: string[] = [],
+  networkFailures: Array<unknown> = [],
 ) =>
   Effect.gen(function* () {
     const replies = yield* Queue.unbounded<number>();
@@ -210,10 +212,11 @@ const watchReplies = (
       Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
       Stream.runForEach((event) => {
         if (event.type !== "cdp") return Effect.void;
-        const { id, method, sessionId } = decodeCdpMessage(event.message);
+        const { id, method, params, sessionId } = decodeCdpMessage(event.message);
         if (id !== undefined) return Queue.offer(replies, id);
         if (method === "Page.screencastFrame") frames.push(sessionId);
         if (method === "Browser.downloadProgress") downloads.push(event.message);
+        if (method === "Network.loadingFailed") networkFailures.push(params?.["requestId"]);
         return Effect.void;
       }),
       Effect.forkScoped,
@@ -805,6 +808,135 @@ describe("DesktopBrowserHost", () => {
           "Network.disable",
         ]);
       }).pipe(Effect.scoped),
+  );
+
+  // regression: a backend reconnect drops relays without ending turns, so a hidden
+  // guest whose turn held recording must not keep it.
+  it.effect("turns recording off for a hidden guest when its relay drops", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* command(host, 1, "Network.enable");
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable"]);
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+
+      // A new backend subscribes: the old turns end and its relay drops, with no
+      // turn end of its own to take recording off.
+      yield* watchReplies(host);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: an enable queued behind a focus change must not land after the
+  // disable sent when its last hold ended while it waited.
+  it.effect("does not let a queued enable outlive the hold that ended behind it", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ deferFocus: true });
+      host.attach(key, debuggee.tab);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+
+      host.setShown(key, false);
+      yield* turn(true);
+      // The screencast puts the guest's focus emulation in flight, and the enable
+      // the client sends next queues behind it instead of reaching the debugger.
+      yield* command(host, 1, "Page.startScreencast");
+      yield* command(host, 2, "Network.enable");
+      yield* settle;
+      expect(debuggee.methods).toEqual([]);
+
+      yield* turn(false);
+      yield* command(host, 3, "Page.stopScreencast");
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.disable"]);
+      debuggee.release();
+
+      // The queued commands now reach the debugger, the enable among them.
+      debuggee.settleFocus();
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      expect(debuggee.methods.filter((method) => method.startsWith("Network."))).toEqual([
+        "Network.disable",
+        "Network.enable",
+        "Network.disable",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: Chromium sends no terminal event for a request still in flight
+  // when recording stops, so the client kept every such request for the guest's life.
+  it.effect("retires requests still in flight when recording is suspended", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const failed: Array<unknown> = [];
+      const replies = yield* watchReplies(host, [], [], failed);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+
+      host.setShown(key, false);
+      yield* turn(true);
+      // Playwright attaches the target before it enables Network or listens for events.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* command(host, 2, "Network.enable");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(2);
+
+      debuggee.emit("Network.requestWillBeSent", {
+        requestId: "still-running",
+        timestamp: 10,
+        type: "Fetch",
+      });
+      debuggee.emit("Network.requestWillBeSent", {
+        requestId: "also-running",
+        timestamp: 10,
+        type: "XHR",
+      });
+      debuggee.emit("Network.requestWillBeSent", {
+        requestId: "a-stream",
+        timestamp: 10,
+        type: "WebSocket",
+      });
+      debuggee.emit("Network.requestWillBeSent", {
+        requestId: "already-done",
+        timestamp: 10,
+        type: "Fetch",
+      });
+      debuggee.emit("Network.loadingFinished", { requestId: "already-done", timestamp: 11 });
+      yield* settle;
+
+      yield* turn(false);
+      yield* settle;
+      expect(failed).toEqual(["still-running", "also-running"]);
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps a streamed guest focused until its screencast ends", () =>

@@ -217,6 +217,16 @@ interface AttachedTab {
   /** Recording the client asked for that this host is holding off while nobody needs it. */
   networkSuspended: boolean;
   networkEnableParams: Record<string, unknown>;
+  /** Requests started while recording, keyed by id, so suspending can retire them. */
+  readonly networkRequests: Map<
+    string,
+    {
+      readonly sessionId: string;
+      readonly type: string;
+      readonly timestamp: number;
+      readonly startedAt: number;
+    }
+  >;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
   readonly onMessage: (
@@ -600,6 +610,9 @@ export const make = Effect.gen(function* () {
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
+    // The screencast hold is gone with the relay, so recording follows it out rather
+    // than staying on for a hidden guest the new backend has not asked about yet.
+    syncNetworkRecording(tab);
   };
 
   /** An owner that leaves without stopping would otherwise keep the screencast running unseen. */
@@ -638,6 +651,43 @@ export const make = Effect.gen(function* () {
     recordingTabs.has(keyOf(tab.key)) ||
     tab.screencasts.size > 0;
 
+  /**
+   * Requests in flight when recording stops get no terminal event from Chromium, so the
+   * client would keep them registered for the guest's life. Retire them with a failure
+   * that says recording stopped. Long-lived streams are never tracked, as they resume
+   * on the next enable.
+   */
+  const retireNetworkRequests = (tab: AttachedTab, notify: boolean) => {
+    const requests = [...tab.networkRequests];
+    tab.networkRequests.clear();
+    if (!notify || requests.length === 0) return;
+    const relay = tab.relay;
+    if (!relay) return;
+    const now = performance.now();
+    for (const [requestId, request] of requests) {
+      relay.event(
+        "Network.loadingFailed",
+        {
+          requestId,
+          timestamp: request.timestamp + (now - request.startedAt) / 1000,
+          type: request.type,
+          errorText: "Network recording suspended",
+        },
+        request.sessionId,
+      );
+    }
+  };
+
+  const sendNetworkDisable = (tab: AttachedTab, notify: boolean) => {
+    tab.networkSuspended = true;
+    tab.networkRecording = false;
+    retireNetworkRequests(tab, notify);
+    void tab.debuggee.debugger.sendCommand("Network.disable").catch(() => {
+      tab.networkSuspended = false;
+      tab.networkRecording = true;
+    });
+  };
+
   const syncNetworkRecording = (tab: AttachedTab) => {
     if (wantsNetworkRecording(tab)) {
       if (!tab.networkSuspended) return;
@@ -652,12 +702,7 @@ export const make = Effect.gen(function* () {
       return;
     }
     if (tab.networkSuspended || !tab.networkRecording) return;
-    tab.networkSuspended = true;
-    tab.networkRecording = false;
-    void tab.debuggee.debugger.sendCommand("Network.disable").catch(() => {
-      tab.networkSuspended = false;
-      tab.networkRecording = true;
-    });
+    sendNetworkDisable(tab, true);
   };
 
   /**
@@ -785,12 +830,19 @@ export const make = Effect.gen(function* () {
           // asks, then send the same enable straight to the shared debugger.
           if (sessionId === undefined && method === "Network.enable") {
             tab.networkEnableParams = params;
-            tab.networkRecording = true;
             if (!wantsNetworkRecording(tab)) {
-              tab.networkSuspended = true;
-              tab.networkRecording = false;
+              // A previous relay may have left recording on; holding this enable off
+              // does not turn that off, so take it down now and just clear the old
+              // client's requests, which are no longer anyone's to retire.
+              if (tab.networkRecording && !tab.networkSuspended) {
+                sendNetworkDisable(tab, false);
+              } else {
+                tab.networkSuspended = true;
+                tab.networkRecording = false;
+              }
               return Promise.resolve({});
             }
+            tab.networkRecording = true;
             tab.networkSuspended = false;
           } else if (sessionId === undefined && method === "Network.disable") {
             tab.networkRecording = false;
@@ -838,49 +890,94 @@ export const make = Effect.gen(function* () {
                 : paintUntilAnswered(tab, sendUnlessStale);
             return change === null ? run() : change.then(run);
           };
-          return method === "Page.captureScreenshot"
-            ? takeScreenshot(
-                tab,
-                relay,
-                () => owner === undefined || !detachedOwners.has(owner),
-                (current, held) =>
-                  held
-                    ? holdFocus(tab, owner, sessionId, () => forward(current))
-                    : forward(current),
-              ).then((result) => flattenScreenshot(result, params))
-            : method === "Page.startScreencast"
-              ? holdFocus(tab, owner, sessionId, forward).then(
-                  (result) => {
-                    if (stream) {
-                      stream.pending -= 1;
-                      stream.started = true;
-                      // A detach's stop can overtake a start still waiting on focus; nobody owns it now.
-                      if (tab.screencasts.get(owner) !== stream && tab.screencasts.size === 0) {
-                        void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
+          const dispatched =
+            method === "Page.captureScreenshot"
+              ? takeScreenshot(
+                  tab,
+                  relay,
+                  () => owner === undefined || !detachedOwners.has(owner),
+                  (current, held) =>
+                    held
+                      ? holdFocus(tab, owner, sessionId, () => forward(current))
+                      : forward(current),
+                ).then((result) => flattenScreenshot(result, params))
+              : method === "Page.startScreencast"
+                ? holdFocus(tab, owner, sessionId, forward).then(
+                    (result) => {
+                      if (stream) {
+                        stream.pending -= 1;
+                        stream.started = true;
+                        // A detach's stop can overtake a start still waiting on focus; nobody owns it now.
+                        if (tab.screencasts.get(owner) !== stream && tab.screencasts.size === 0) {
+                          void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
+                        }
                       }
-                    }
-                    return result;
-                  },
-                  (cause: unknown) => {
-                    if (stream) stream.pending -= 1;
-                    // A viewer can outlive a refused start; its running or pending stream still holds it.
-                    if (
-                      stream &&
-                      !stream.started &&
-                      stream.pending === 0 &&
-                      tab.relay === relay &&
-                      tab.screencasts.get(owner) === stream
-                    ) {
-                      leaveScreencast(tab, owner);
-                    }
-                    releaseFocusWhenIdle(tab);
-                    syncPainting(tab);
-                    throw cause;
-                  },
-                )
-              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
-                ? holdFocus(tab, owner, sessionId, forward)
-                : forward();
+                      return result;
+                    },
+                    (cause: unknown) => {
+                      if (stream) stream.pending -= 1;
+                      // A viewer can outlive a refused start; its running or pending stream still holds it.
+                      if (
+                        stream &&
+                        !stream.started &&
+                        stream.pending === 0 &&
+                        tab.relay === relay &&
+                        tab.screencasts.get(owner) === stream
+                      ) {
+                        leaveScreencast(tab, owner);
+                      }
+                      releaseFocusWhenIdle(tab);
+                      syncPainting(tab);
+                      throw cause;
+                    },
+                  )
+                : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+                  ? holdFocus(tab, owner, sessionId, forward)
+                  : forward();
+          // A queued enable can land after a disable sent while it waited on focus, so
+          // reconcile once it settles and the last command is the state the holds want.
+          if (
+            sessionId !== undefined ||
+            (method !== "Network.enable" && method !== "Network.disable")
+          ) {
+            return dispatched;
+          }
+          if (method === "Network.enable") {
+            return dispatched.then(
+              (result) => {
+                if (tabs.get(keyOf(tab.key)) === tab) {
+                  tab.networkRecording = true;
+                  tab.networkSuspended = false;
+                  syncNetworkRecording(tab);
+                }
+                return result;
+              },
+              (cause: unknown) => {
+                if (tab.relay === relay) {
+                  tab.networkRecording = false;
+                  tab.networkSuspended = true;
+                  syncNetworkRecording(tab);
+                }
+                throw cause;
+              },
+            );
+          }
+          return dispatched.then(
+            (result) => {
+              tab.networkRecording = false;
+              tab.networkSuspended = false;
+              tab.networkRequests.clear();
+              return result;
+            },
+            (cause: unknown) => {
+              if (tab.relay === relay) {
+                tab.networkRecording = true;
+                tab.networkSuspended = false;
+                syncNetworkRecording(tab);
+              }
+              throw cause;
+            },
+          );
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -1032,6 +1129,7 @@ export const make = Effect.gen(function* () {
       networkRecording: false,
       networkSuspended: false,
       networkEnableParams: {},
+      networkRequests: new Map(),
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
@@ -1066,6 +1164,38 @@ export const make = Effect.gen(function* () {
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
           if (typeof detached === "string") dropTargetHolds(tab, detached);
+        }
+        if (
+          method === "Network.requestWillBeSent" ||
+          method === "Network.loadingFinished" ||
+          method === "Network.loadingFailed"
+        ) {
+          const request = params as
+            | {
+                readonly requestId?: unknown;
+                readonly type?: unknown;
+                readonly timestamp?: unknown;
+              }
+            | undefined;
+          if (typeof request?.requestId === "string") {
+            if (method === "Network.requestWillBeSent") {
+              // Streams outlive a suspension and resume on the next enable, so they
+              // are left for the client to retire when they actually close.
+              if (request.type !== "WebSocket" && request.type !== "EventSource") {
+                tab.networkRequests.set(request.requestId, {
+                  sessionId,
+                  type: typeof request.type === "string" ? request.type : "",
+                  timestamp:
+                    typeof request.timestamp === "number"
+                      ? request.timestamp
+                      : performance.now() / 1000,
+                  startedAt: performance.now(),
+                });
+              }
+            } else {
+              tab.networkRequests.delete(request.requestId);
+            }
+          }
         }
         tab.relay?.event(method, params, sessionId);
       },
