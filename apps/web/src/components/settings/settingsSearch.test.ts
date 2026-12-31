@@ -211,6 +211,23 @@ describe("searchSettings", () => {
         },
       },
     ];
+    expect(
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasThreadTitleGenerationEnvironment: false,
+      }).some((item) => item.id === "generate-thread-titles"),
+    ).toBe(false);
+    expect(
+      getThreadTitleGenerationSearchAvailability(environments.slice(0, 1), {
+        kind: "environment",
+        environmentIds: [oldEnvironmentId],
+      }),
+    ).toEqual({ eligibleEnvironmentIds: [], isTargetAvailable: false });
     const mixedSelection = getThreadTitleGenerationSearchAvailability(environments, {
       kind: "all",
       environmentIds: [oldEnvironmentId, newEnvironmentId],

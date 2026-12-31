@@ -16,6 +16,7 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  titleGenerationSupported: true,
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
@@ -61,7 +62,7 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
-  readEnvironmentSupportsThreadTitleGeneration: () => true,
+  readEnvironmentSupportsThreadTitleGeneration: () => state.titleGenerationSupported,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -189,10 +190,30 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
+  state.titleGenerationSupported = true;
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
+});
+
+describe("thread menu title generation", () => {
+  it.each([
+    [true, true],
+    [false, false],
+  ] as const)(
+    "shows regeneration only when the environment supports it (%s)",
+    async (supported, expectedVisible) => {
+      state.titleGenerationSupported = supported;
+      createMenu().openMenu(position);
+      await vi.waitFor(() => expect(state.show).toHaveBeenCalled());
+      const items = state.show.mock.calls[0]?.[0] ?? [];
+      const hasRegenerateTitle = items.some(
+        (item) => "id" in item && item.id === "regenerate-title",
+      );
+      expect(hasRegenerateTitle).toBe(expectedVisible);
+    },
+  );
 });
 
 describe("thread menu permissions", () => {
