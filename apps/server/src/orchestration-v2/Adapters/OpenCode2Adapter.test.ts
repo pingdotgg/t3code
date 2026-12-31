@@ -174,25 +174,32 @@ const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   location: { directory: WORK },
   ...ov,
 });
+const bigPickleEntry = {
+  id: "big-pickle",
+  modelID: "big-pickle",
+  providerID: "opencode",
+  family: "big-pickle",
+  name: "Big Pickle",
+  compatibility: { reasoningField: "reasoning_content" },
+  package: "@opencode/ai/providers/openai-compatible",
+  settings: { apiKey: "public", baseURL: "https://opencode.ai/zen/v1", provider: "opencode" },
+  capabilities: { tools: true, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 1760659200000 },
+  cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+  status: "active",
+  enabled: true,
+  limit: { context: 200000, input: 160000, output: 32000 },
+};
 const modelCatalog = {
   location: { directory: WORK },
   data: [
+    bigPickleEntry,
     {
-      id: "big-pickle",
-      modelID: "big-pickle",
-      providerID: "opencode",
-      family: "big-pickle",
-      name: "Big Pickle",
-      compatibility: { reasoningField: "reasoning_content" },
-      package: "@opencode/ai/providers/openai-compatible",
-      settings: { apiKey: "public", baseURL: "https://opencode.ai/zen/v1", provider: "opencode" },
-      capabilities: { tools: true, input: ["text"], output: ["text"] },
-      variants: [],
-      time: { released: 1760659200000 },
-      cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
-      status: "active",
-      enabled: true,
-      limit: { context: 200000, input: 160000, output: 32000 },
+      ...bigPickleEntry,
+      id: "deepseek/deepseek-v4-flash",
+      providerID: "openrouter",
+      variants: [{ id: "high" }],
     },
   ],
 };
@@ -2948,6 +2955,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("stops waiting for a background script the agent cancelled itself", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_script";
+      const { thread, session } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...toolOk(
+          "call-script",
+          "execute",
+          { code: "work()" },
+          [{ type: "text", text: "Running" }],
+          { jobID },
+        ),
+        ...toolOk("call-cancel", "cancel", { ids: [jobID] }, [
+          { type: "text", text: `Cancelled ${jobID}.` },
+        ]),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
@@ -3536,6 +3567,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
@@ -3580,7 +3612,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...(server === "exited" ? activeSeq() : []),
+            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -3633,22 +3665,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("keeps a thread loaded until its lost background command is reported", () =>
+  it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
+      const runId = RunId.make("run:build");
+      const info = shellInfo(id);
       const attempts = yield* Queue.unbounded<void>();
       const { harness, thread, session } = yield* openResumed(
         [
           ...promptSeq(),
-          execStart(),
-          ...toolOk(
-            "call-shell",
-            "shell",
-            { command: "sleep 600", background: true },
-            [{ type: "text", text: "Launched" }],
-            { shellID: id },
-          ),
-          ...shellOut("", 0),
           execOk(),
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
@@ -3663,6 +3688,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ],
         {
           version: "2.2.1",
+          lastRunOrdinal: 4,
+          pendingBackgroundTasks: [{ taskId: id, kind: "command", runId, awaited: true }],
+          shellRecovery: [
+            ...req("shell.list", "<any>", dirResp([info])),
+            ...req("shell.get", { id }, dirResp(info)),
+            ...shellOut("", 0),
+          ],
           beforeResponse: (p) =>
             p === "/api/session/active"
               ? Queue.offer(attempts, undefined).pipe(Effect.asVoid)
@@ -3679,9 +3711,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* TestClock.adjust("30 seconds");
       const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
       assert.deepEqual(
-        lost.tasks.map((task) => task.taskId),
-        [id],
+        lost.tasks.map((task) => [task.taskId, task.runId, task.awaited]),
+        [[id, runId, true]],
       );
+      const interrupted = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "command_execution" && event.turnItem.status === "interrupted",
+      );
+      assert.equal(interrupted.turnItem.runId, runId);
       assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
     }),
   );
@@ -5662,8 +5700,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["model.updated", "turn-settlement"] as const)(
-    "refreshes unknown context window after cold start via %s",
+  // regression: #69424
+  it.effect.each(["model.updated", "stop", "turn-settlement"] as const)(
+    "holds a prompt only while its model may still be discovered: %s",
     (trigger) =>
       Effect.gen(function* () {
         const partial = dirResp([
@@ -5687,28 +5726,54 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               data: {},
             },
           },
+          ...(dir === WORK ? { label: "discovered" } : {}),
         });
-        const harness = yield* openHarness([
+        const gate = makeProviderReplayGate(["discovered"]);
+        const listed = yield* Queue.unbounded<void>();
+        const entries = [
           out("event.subscribe"),
-          ...req("model.list", "<any>", trigger === "model.updated" ? partial : dirResp([])),
+          ...req("model.list", "<any>", trigger === "turn-settlement" ? dirResp([]) : partial),
           ...(trigger === "turn-settlement"
             ? req("model.list", { "location[directory]": WORK }, partial)
             : []),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
           ...activeSeq(),
-          ...withInstructions([
-            ...promptSeq(),
-            ...(trigger === "model.updated"
-              ? [mu(WORK), ...dirModels(WORK), mu("/work/unrelated"), step]
-              : [step, ...dirModels(WORK)]),
-            execOk(),
-          ]),
-        ]);
+          ...(trigger === "turn-settlement"
+            ? [...instructionsPut(SESSION), ...promptSeq(), step, ...dirModels(WORK), execOk()]
+            : req("model.list", { "location[directory]": WORK }, partial)),
+          ...(trigger === "model.updated"
+            ? [
+                mu(WORK),
+                ...dirModels(WORK),
+                mu("/work/unrelated"),
+                ...instructionsPut(SESSION),
+                ...promptSeq(),
+                step,
+                execOk(),
+              ]
+            : []),
+        ];
+        const harness = yield* openHarness(entries, {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path === "/api/model" ? Queue.offer(listed, undefined) : Effect.void,
+        });
         const thread = yield* harness.ensureThread({
           existingProviderThread: baseProviderThread(yield* DateTime.now),
         });
-        yield* thread.turn("hi");
+        yield* Queue.takeN(listed, trigger === "turn-settlement" ? 2 : 1);
+        if (trigger === "turn-settlement") yield* TestClock.adjust("20 seconds");
+        const turn = yield* thread.turn("hi").pipe(Effect.forkScoped);
+        if (trigger !== "turn-settlement") {
+          yield* TestClock.adjust("1 second");
+          yield* Queue.take(listed);
+          // The orchestrator cancels a start on Stop only while no provider turn is announced.
+          assert.lengthOf(harness.providerTurns(), 0);
+          if (trigger === "stop") return yield* Fiber.interrupt(turn);
+          gate.release("discovered");
+        }
+        yield* Fiber.join(turn);
         assert.equal(
           harness.providerTurns().findLast((t) => t.completedAt !== null)?.tokenUsage?.maxTokens,
           160_000,
@@ -6300,6 +6365,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             // One inventory for the thread, then one for its subagent.
             [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
           ),
+          ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
