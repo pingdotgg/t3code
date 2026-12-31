@@ -1,9 +1,10 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
+import { flushSync } from "react-dom";
 import { create } from "zustand";
 
 import { isCommandPaletteMounted, isCommandPalettePopupMounted } from "../../commandPaletteStore";
-import type { ShortcutMatchContext } from "../../keybindings";
+import { resolveShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { projectScriptIdFromCommand } from "../../projectScripts";
 import {
@@ -17,7 +18,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { threadShortcutContext } from "../Sidebar.logic";
 import { isAppModalPage } from "../sidebar/mainAppLocation";
-import type { ShortcutSheetInput } from "./shortcutSheet.logic";
+import { buildShortcutSheet, type ShortcutSheetInput } from "./shortcutSheet.logic";
 
 interface ChatShortcutSource {
   readonly context: Partial<ShortcutMatchContext>;
@@ -122,12 +123,15 @@ interface ShortcutSheetState {
   readonly mode: "held" | "kept" | "pinned";
   /** Read once, when the sheet opens: the dialog moves focus. */
   readonly input: ShortcutSheetInput | null;
+  /** What had focus when the sheet opened. */
+  readonly opener: Element | null;
 }
 
 export const useShortcutSheetStore = create<ShortcutSheetState>(() => ({
   open: false,
   mode: "held",
   input: null,
+  opener: null,
 }));
 
 export function closeShortcutSheet(): void {
@@ -151,7 +155,12 @@ export function holdShortcutSheet(router: AnyRouter): boolean {
     document.activeElement?.closest("[data-keybinding-capture]")
   )
     return false;
-  useShortcutSheetStore.setState({ open: true, mode: "held", input: readSheetInput(router) });
+  useShortcutSheetStore.setState({
+    open: true,
+    mode: "held",
+    input: readSheetInput(router),
+    opener: document.activeElement,
+  });
   return true;
 }
 
@@ -161,5 +170,38 @@ export function pinShortcutSheet(router: AnyRouter): void {
     requestAnimationFrame(() => pinShortcutSheet(router));
     return;
   }
-  useShortcutSheetStore.setState({ open: true, mode: "pinned", input: readSheetInput(router) });
+  useShortcutSheetStore.setState({
+    open: true,
+    mode: "pinned",
+    input: readSheetInput(router),
+    opener: document.activeElement,
+  });
+}
+
+/**
+ * Runs a listed shortcut pressed in the search field: closes the sheet, gives focus back, and
+ * presses the key again there. Most shortcuts depend on focus, or do nothing behind a dialog.
+ */
+export function runShortcutFromSheet(event: KeyboardEvent): boolean {
+  const { open, input, opener } = useShortcutSheetStore.getState();
+  if (!open || !input) return false;
+  // A key without a modifier is text for the search field, and Escape closes the sheet.
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) return false;
+  const command = resolveShortcutCommand(event, input.keybindings, {
+    // Leaves out what does not work in a text field, so Cmd+Z undoes typing.
+    context: { ...input.context, editableFocus: true },
+  });
+  const works = buildShortcutSheet(input).here.some(
+    (row) =>
+      row.command === command ||
+      (row.jumpRange && command?.startsWith(row.command.replace(/\d$/, ""))),
+  );
+  if (!works) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  // "held" removes the dialog without its closing animation, which would still block shortcuts.
+  flushSync(() => useShortcutSheetStore.setState({ open: false, mode: "held" }));
+  if (opener instanceof HTMLElement) opener.focus();
+  (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", event));
+  return true;
 }

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import {
   commandLabel,
   shortcutMatchesQuery,
@@ -21,7 +22,11 @@ import {
   type ShortcutSheetInput,
   type ShortcutSheetRow,
 } from "./shortcutSheet.logic";
-import { closeShortcutSheet, useShortcutSheetStore } from "./shortcutSheetStore";
+import {
+  closeShortcutSheet,
+  runShortcutFromSheet,
+  useShortcutSheetStore,
+} from "./shortcutSheetStore";
 
 const PLACE_LABELS: Record<ShortcutPlace, string> = {
   thread: msg("In a thread"),
@@ -225,7 +230,9 @@ function SheetContent({ input }: { readonly input: ShortcutSheetInput }) {
   const searchRef = useRef<HTMLInputElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focus moves when the modifier is let go, a window event outside React.
   useEffect(() => {
-    if (mode !== "held") searchRef.current?.focus();
+    if (mode === "held") return;
+    searchRef.current?.focus();
+    return registerCommands({}, { capture: true, onKeyDown: runShortcutFromSheet });
   }, [mode]);
   return (
     <div
@@ -277,6 +284,11 @@ export function ShortcutSheet({ input }: { readonly input: ShortcutSheetInput })
         // While the modifier is down, focus stays put, so the key that completes a shortcut
         // reaches the place it was meant for.
         initialFocus={mode === "held" ? false : undefined}
+        // A shortcut that closed the sheet may have moved focus already, so it is left alone.
+        finalFocus={() => {
+          const { mode: closedFrom, opener } = useShortcutSheetStore.getState();
+          return closedFrom !== "held" && opener instanceof HTMLElement ? opener : false;
+        }}
         // A fixed height, so the search field stays put while the list shrinks.
         className="h-[min(54rem,calc(100dvh-2rem))] max-h-full w-full max-w-7xl overflow-hidden"
         data-testid="shortcut-sheet-dialog"
