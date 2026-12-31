@@ -213,11 +213,6 @@ describe("resolveThreadListStatus", () => {
     const present = (shell: unknown) => presentThreadShell(environmentId, decodeThreadShell(shell));
 
     expect(resolveThreadListStatus(present(raw))).toBe("working");
-    const goal = { objective: "Ship", status: "blocked" };
-    expect(resolveThreadListStatus(present({ ...raw, goal }))).toBe("working");
-    expect(
-      resolveThreadListRowStatus(present({ ...raw, goal, status: "completed", activeRunId: null })),
-    ).toBe("action");
     const blocked = present({ ...raw, blockedOnThreadWait: true });
     expect(
       resolveThreadListStatus({

@@ -659,6 +659,7 @@ describe("v2 thread shell lists", () => {
       ...thread,
       settledOverride: "settled",
       settledAt: before,
+      pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
     });
     expect(settled.settledOverride).toBeNull();
     expect(resolveThreadListRowStatus(settled)).toBe("action");
