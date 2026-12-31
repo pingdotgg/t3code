@@ -401,9 +401,9 @@ describe("gitHubViewerPermissions", () => {
                 },
                 { name: "build", status: "success", description: null, url: null },
               ],
-              workflowRuns: { awaitingApproval: true, unfinished: [] },
+              workflowRuns: { awaitingApproval: true, supplemental: [] },
             }),
-          listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+          listSupplementalWorkflowRuns: () => Effect.succeed([]),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
               {
@@ -506,11 +506,11 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             ...openDetail,
             isCrossRepository: false,
             checks: sameRepositoryChecks,
-            workflowRuns: { awaitingApproval: false, unfinished: [] },
+            workflowRuns: { awaitingApproval: false, supplemental: [] },
           }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
         // 203 has a job held by its environment.
-        listUnfinishedWorkflowRuns: () =>
+        listSupplementalWorkflowRuns: () =>
           Effect.succeed([
             {
               pullRequestNumbers: [],
@@ -548,6 +548,61 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
     ),
   ),
 );
+
+describe("dispatched workflow outcomes", () => {
+  const run = (id: number, status: "failure" | "success") => ({
+    pullRequestNumbers: [],
+    id,
+    name: "CI",
+    url: `https://github.com/acme/web/actions/runs/${id}`,
+    status,
+  });
+  const review = { name: "CodeRabbit", status: "success" as const, description: null, url: null };
+  const job = {
+    name: "test",
+    status: "success" as const,
+    description: null,
+    url: "https://github.com/acme/web/actions/runs/30/job/1",
+  };
+  const read = (checks: ReadonlyArray<typeof job | typeof review>) =>
+    Effect.gen(function* () {
+      const provider = yield* make;
+      const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+      return (yield* provider.getChangeRequestChecks!(input)).checks;
+    }).pipe(
+      Effect.provide(
+        mockApi({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestChecks: () =>
+            Effect.succeed({
+              ...openDetail,
+              isCrossRepository: false,
+              checks,
+              workflowRuns: { awaitingApproval: false, supplemental: [] },
+            }),
+          listSupplementalWorkflowRuns: () =>
+            Effect.succeed([run(10, "failure"), run(20, "success")]),
+        }),
+      ),
+    );
+
+  it.effect("stand in for the Actions jobs the rollup lacks", () =>
+    Effect.gen(function* () {
+      expect(yield* read([review])).toEqual([
+        review,
+        { name: "CI", status: "failure", description: null, url: run(10, "failure").url },
+        { name: "CI", status: "success", description: null, url: run(20, "success").url },
+      ]);
+    }),
+  );
+
+  // The job may belong to a later run of the workflow that replaced the dispatched one.
+  it.effect("yield to a rollup that lists an Actions job", () =>
+    Effect.gen(function* () {
+      expect(yield* read([review, job])).toEqual([review, job]);
+    }),
+  );
+});
 
 describe("getViewerPermissions", () => {
   const layerWithDetail = (

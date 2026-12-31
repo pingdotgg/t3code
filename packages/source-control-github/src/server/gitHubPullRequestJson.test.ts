@@ -19,6 +19,7 @@ import {
   toReviewThreadCommentsPage,
   toReviewThreadPage,
   toViewerPermissions,
+  decodeSupplementalWorkflowRunsJson,
   toHeadWorkflowRuns,
 } from "./gitHubPullRequestJson.ts";
 import { PullRequestWatchFingerprint } from "./pullRequestBatches.graphql.ts";
@@ -1347,11 +1348,88 @@ describe("head workflow runs", () => {
     const queued = { ...suite, status: "QUEUED", conclusion: null };
     expect(read([suite, queued])).toEqual({
       awaitingApproval: false,
-      unfinished: [{ pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" }],
+      supplemental: [
+        { pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" },
+      ],
     });
     expect(read([{ ...suite, conclusion: "ACTION_REQUIRED" }])).toEqual({
       awaitingApproval: true,
-      unfinished: [],
+      supplemental: [],
     });
+  });
+
+  const dispatched = (id: number, status: string, conclusion: string | null) => ({
+    status,
+    conclusion,
+    workflowRun: {
+      ...run,
+      event: "workflow_dispatch",
+      url: `https://github.com/acme/web/actions/runs/${id}`,
+    },
+  });
+  const statuses = (suites: ReadonlyArray<Record<string, unknown>>) =>
+    read(suites)?.supplemental.map(({ id, status }) => [id, status]);
+
+  it("keeps the outcome of every dispatched run, and of no other", () => {
+    const pushed = { ...suite, conclusion: "FAILURE", workflowRun: { ...run, event: "push" } };
+    expect(read([pushed])?.supplemental).toEqual([]);
+    expect(read([dispatched(1, "COMPLETED", "TIMED_OUT")])?.supplemental).toEqual([
+      {
+        pullRequestNumbers: [],
+        id: 1,
+        name: "CI",
+        url: "https://github.com/acme/web/actions/runs/1",
+        status: "failure",
+      },
+    ]);
+    // One workflow dispatched twice with different inputs: neither run speaks for the other.
+    const failed = dispatched(1, "COMPLETED", "FAILURE");
+    expect(statuses([failed, dispatched(2, "IN_PROGRESS", null)])).toEqual([
+      [1, "failure"],
+      [2, "pending"],
+    ]);
+    expect(statuses([failed, dispatched(2, "COMPLETED", "SUCCESS")])).toEqual([
+      [1, "failure"],
+      [2, "success"],
+    ]);
+    expect(statuses([dispatched(1, "COMPLETED", null)])).toEqual([]);
+  });
+
+  it("drops a dispatched outcome while GitHub runs the workflow again by itself", () => {
+    const rerun = {
+      status: "QUEUED",
+      conclusion: null,
+      workflowRun: { ...run, event: "pull_request" },
+    };
+    expect(statuses([dispatched(1, "COMPLETED", "FAILURE"), rerun])).toEqual([
+      [51531903326, "pending"],
+    ]);
+  });
+});
+
+describe("decodeSupplementalWorkflowRunsJson", () => {
+  it("reads the same runs from the Actions listing", () => {
+    const listed = (id: number, event: string, status: string, conclusion: string | null) => ({
+      id,
+      name: "CI",
+      event,
+      status,
+      conclusion,
+    });
+    const decoded = decodeSupplementalWorkflowRunsJson(
+      JSON.stringify({
+        workflow_runs: [
+          listed(1, "workflow_dispatch", "completed", "failure"),
+          listed(2, "workflow_dispatch", "completed", "success"),
+          listed(3, "push", "completed", "failure"),
+          listed(4, "workflow_dispatch", "queued", null),
+        ],
+      }),
+    );
+    expect(expectSuccess(decoded).map(({ id, status }) => [id, status])).toEqual([
+      [1, "failure"],
+      [2, "success"],
+      [4, "pending"],
+    ]);
   });
 });

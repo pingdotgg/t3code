@@ -32,7 +32,7 @@ import type {
   GitHubPullRequestChecksRead,
   GitHubPullRequestCore,
   GitHubPullRequestListItem,
-  GitHubUnfinishedWorkflowRun,
+  GitHubSupplementalWorkflowRun,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
 } from "./gitHubPullRequestJson.ts";
@@ -205,28 +205,37 @@ function withWorkflowApprovals(
   ];
 }
 
-// GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet.
-function withUnfinishedWorkflowRuns(
+// GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet. A
+// dispatched run can stay out of the rollup for good; its outcome stands in only while the rollup
+// shows no Actions job, since a job there may be a later run that replaced it.
+function withSupplementalWorkflowRuns(
   checks: ReadonlyArray<PullRequestCheck>,
-  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun>,
+  runs: ReadonlyArray<GitHubSupplementalWorkflowRun>,
 ): ReadonlyArray<PullRequestCheck> {
+  const unfinished = (status: PullRequestCheck["status"]) =>
+    status === "pending" || status === "action-required";
   const runningRunIds = new Set<number>();
   for (const check of checks) {
-    if (check.status !== "pending" && check.status !== "action-required") continue;
+    if (!unfinished(check.status)) continue;
     const id = workflowRunIdOf(check.url);
     if (id !== null) runningRunIds.add(Number(id));
   }
+  const outcomesStandIn =
+    runs.some((run) => !unfinished(run.status)) &&
+    !checks.some((check) => workflowRunIdOf(check.url) !== null);
   return [
     ...checks,
     ...runs
-      .filter((run) => !runningRunIds.has(run.id))
+      .filter((run) => (unfinished(run.status) ? !runningRunIds.has(run.id) : outcomesStandIn))
       .map((run): PullRequestCheck => ({
         name: run.name,
         status: run.status,
         description:
           run.status === "action-required"
             ? "This job is waiting for its environment's reviewers."
-            : "This workflow run has not finished.",
+            : run.status === "pending"
+              ? "This workflow run has not finished."
+              : null,
         url: run.url,
       })),
   ];
@@ -411,17 +420,17 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  const readUnfinishedRuns = (
+  const readSupplementalRuns = (
     input: NumberedRef,
     pullRequest: Pick<GitHubPullRequestCore, "state" | "headSha" | "workflowRuns">,
   ) =>
     pullRequest.state !== "open" || pullRequest.headSha == null
       ? Effect.succeed([])
       : cli
-          .listUnfinishedWorkflowRuns({
+          .listSupplementalWorkflowRuns({
             ...input,
             headSha: pullRequest.headSha,
-            runs: pullRequest.workflowRuns?.unfinished,
+            runs: pullRequest.workflowRuns?.supplemental,
           })
           .pipe(
             Effect.catchIf(
@@ -433,15 +442,15 @@ export const make = Effect.gen(function* () {
   const withWorkflowRuns = Effect.fn("GitHubPullRequestProvider.withWorkflowRuns")(function* <
     A extends GitHubPullRequestChecksRead,
   >(input: NumberedRef, pullRequest: A) {
-    const [approvals, unfinishedRuns] = yield* Effect.zip(
+    const [approvals, supplementalRuns] = yield* Effect.zip(
       readApprovals(input, pullRequest),
-      readUnfinishedRuns(input, pullRequest),
+      readSupplementalRuns(input, pullRequest),
       { concurrent: true },
     );
     return {
       ...pullRequest,
       checks: withWorkflowApprovals(
-        withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
+        withSupplementalWorkflowRuns(pullRequest.checks, supplementalRuns),
         approvals.runs,
         approvals.unavailable,
       ),

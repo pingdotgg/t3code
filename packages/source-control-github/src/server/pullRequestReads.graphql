@@ -510,6 +510,7 @@ fragment HeadChecks on PullRequest {
             conclusion
             workflowRun {
               id
+              event
               url
               workflow {
                 name
