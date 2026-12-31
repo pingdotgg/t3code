@@ -35,6 +35,9 @@ import { GetPullRequestDetail } from "../pullRequest/pullRequestWrites.ts";
 import { Link } from "lucide";
 import { makeInEnvironment } from "./paletteEnvironment.ts";
 
+/** The field's validation message, which a screen reader reads again when the field regains focus. */
+const LINK_PULL_REQUEST_VALIDATION_ID = "link-pull-request-validation";
+
 export const LinkPullRequestDialogProps = Schema.Struct({
   thread: ScopedThreadRef,
   repositoryIdentity: Schema.NullOr(RepositoryIdentity),
@@ -279,6 +282,11 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
                     .attr("data-slot", "input-group-control")
                     .attr("type", "text")
                     .attr("placeholder", m(msg("Pull request URL or #42")))
+                    .attr("aria-invalid", validation === null ? undefined : "true")
+                    .attr(
+                      "aria-describedby",
+                      validation === null ? undefined : LINK_PULL_REQUEST_VALIDATION_ID,
+                    )
                     .attr("readonly", model.pending ? "" : undefined)
                     .class(InputGroup.CONTROL, "font-mono")
                     .value(model.reference)
@@ -295,6 +303,7 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
                     ),
                 ),
                 h.p
+                  .attr("id", LINK_PULL_REQUEST_VALIDATION_ID)
                   .attr("aria-live", "polite")
                   .attr("aria-atomic", "true")
                   .class(validation === null ? "sr-only" : "mt-4 text-xs text-destructive")
