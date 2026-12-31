@@ -1632,6 +1632,37 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("settles a running command when an abort ends the session first", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push } = yield* openHarness({ suffix: "abort-running-tool" });
+      const turn = yield* thread.startTurn("hello");
+      const command = (state: ToolPart["state"]) =>
+        ev.tool("call-sleep", "bash", state, "root", "asst", "part-sleep");
+      const input = { command: "sleep 60" };
+      yield* push(
+        command({ status: "running", input, time: { start: 1 } }),
+        ev.error("MessageAbortedError", { message: "Aborted" }),
+        ev.status("idle"),
+        ev.idle(),
+        command({
+          status: "completed",
+          input,
+          output: "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>",
+          title: "sleep 60",
+          metadata: { exit: null },
+          time: { start: 1, end: 2 },
+        }),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      const item = harness.turnItems().findLast((i) => i.type === "command_execution");
+      assert.equal(item?.status, "interrupted");
+      assert.equal(
+        harness.eventsOf("node.updated").findLast((e) => e.node.id === item?.nodeId)?.node.status,
+        "interrupted",
+      );
+    }),
+  );
+
   describe("root background wake routing (OpenCode 1.19.5)", () => {
     it.effect(
       "keeps active wakes quiet, ignores pre-busy terminals, handles retry and cancelled wakes",
