@@ -1574,13 +1574,15 @@ export const make = Effect.gen(function* () {
           ),
           Stream.filter((event) => path.basename(event.path) === name && event._tag !== "Remove"),
           Stream.runForEach(() => Queue.offer(pushes, undefined)),
-          Effect.ignore({ log: "Warn", message: "VCS tracking ref watch failed" }),
           Effect.ensuring(
             Effect.sync(() => {
               if (watchedRef === ref) watchedRef = null;
               Deferred.doneUnsafe(registered, Exit.void);
             }),
           ),
+          // `git pack-refs` deletes the directory, so this watches its parent for the next push.
+          Effect.andThen(Queue.offer(pushes, undefined)),
+          Effect.ignore({ log: "Warn", message: "VCS tracking ref watch failed" }),
           FiberHandle.run(pushWatch),
         );
       yield* Deferred.await(registered);

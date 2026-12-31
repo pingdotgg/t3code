@@ -493,11 +493,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         .pipe(
           Effect.map(({ stdout }) => {
             // Without an upstream Git fails on the last argument, after printing the others.
-            const [remotes, head, upstream] = stdout.split(/\r?\n/);
-            if (!remotes || !head?.startsWith("refs/heads/")) return null;
-            return upstream?.startsWith("refs/remotes/")
-              ? `${remotes}/${upstream.slice("refs/remotes/".length)}`
-              : `${remotes}/origin/${head.slice("refs/heads/".length)}`;
+            const match = /^([^]+)\nrefs\/heads\/(.+)\n(?:refs\/remotes\/(.+))?/.exec(stdout);
+            return match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`;
           }),
           Effect.orElseSucceed(() => null),
         );
