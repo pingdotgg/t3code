@@ -147,8 +147,8 @@ export function AttachmentFilePreview(props: {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
-  const [isTemplate, setIsTemplate] = useState(true);
-  const templateKind = isTemplate ? openDocumentTemplateKind(props) : null;
+  const [isBinary, setIsBinary] = useState(false);
+  const templateKind = isBinary ? openDocumentTemplateKind(props) : null;
   const kind = templateKind ?? filePreviewKind(props);
   const officeKind = templateKind ?? officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
@@ -311,13 +311,14 @@ export function AttachmentFilePreview(props: {
           );
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
-      if (!controller.signal.aborted)
-        setContentError(
-          isFilePreviewDecodeError(cause)
-            ? cause
-            : (thrownErrorMessage(cause, readMessages()) ??
-                readMessages()(msg("Could not load this file."))),
-        );
+      if (controller.signal.aborted) return;
+      if (isFilePreviewDecodeError(cause) && cause.code === "text-binary") setIsBinary(true);
+      setContentError(
+        isFilePreviewDecodeError(cause)
+          ? cause
+          : (thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("Could not load this file."))),
+      );
     });
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file]);
@@ -440,6 +441,7 @@ export function AttachmentFilePreview(props: {
       isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
       onLoad={handleViewerLoad}
+      onBinary={() => setIsBinary(true)}
       onDownloadError={() => {
         if (retriedDownload.current) return;
         retriedDownload.current = true;
@@ -503,7 +505,6 @@ export function AttachmentFilePreview(props: {
       sizeBytes={props.sizeBytes}
       isLocalFile={isLocalFile}
       onLoad={handleViewerLoad}
-      onNotArchive={templateKind ? () => setIsTemplate(false) : undefined}
     />
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame

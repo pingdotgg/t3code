@@ -90,6 +90,7 @@ export default function LargeTextViewer(props: {
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
   readonly onDownloadError?: () => void;
+  readonly onBinary?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
   readonly revealLine?: number | null;
@@ -105,6 +106,7 @@ export default function LargeTextViewer(props: {
   const readMessages = useEffectEvent(() => messages);
   const handleLoad = useEffectEvent(() => props.onLoad?.());
   const handleDownloadError = useEffectEvent(() => props.onDownloadError?.());
+  const handleBinary = useEffectEvent(() => props.onBinary?.());
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
@@ -162,6 +164,7 @@ export default function LargeTextViewer(props: {
           copyPending.current?.reject(new Error(previewFailureText(result, readMessages())));
           copyPending.current = null;
           if (result.operation !== "copy") setError(result);
+          if (result.operation === "open" && result.code === "text-binary") handleBinary();
           if (
             result.operation === "open" &&
             (result.code === undefined ||

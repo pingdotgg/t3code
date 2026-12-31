@@ -792,16 +792,18 @@ it("opens an OpenDocument template as a document and a text file with its extens
     '<office:document><office:spreadsheet><table:table table:name="Budget"><table:table-row><table:table-cell><text:p>Rent</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:document>',
   );
   const template = await archive.generateAsync({ type: "blob" });
-  for (const [file, text] of [
-    [template, "Rent"],
-    [new Blob(["plain seed list"]), "plain seed list"],
+  const config = "PKG_CONFIG_PATH=/opt/lib/pkgconfig";
+  for (const [file, text, sizeBytes] of [
+    [template, "Rent", template.size],
+    [template, "Rent", 2_000_000],
+    [new Blob([config]), config, config.length],
   ] as const) {
     await using screen = await render(
       <div className="flex h-96">
         <AttachmentFilePreview
           name="budget.ots"
           mimeType="application/octet-stream"
-          sizeBytes={file.size}
+          sizeBytes={sizeBytes}
           file={file}
         />
       </div>,

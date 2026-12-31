@@ -15,8 +15,6 @@ export interface OfficeFileSource {
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
   readonly onLoad?: () => void;
-  /** Called instead of showing an error when the file is not the ZIP archive its kind needs. */
-  readonly onNotArchive?: (() => void) | undefined;
 }
 export const OFFICE_PREVIEW_MAX_ROWS = 250_000;
 export const OFFICE_PREVIEW_MAX_COLUMNS = 1024;
