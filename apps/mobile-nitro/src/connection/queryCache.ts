@@ -78,9 +78,8 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
       if (raw === undefined) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();
-      if ((generations.get(environmentId) ?? 0) === generation) {
-        remember(fullKey, decoded.value.payload);
-      }
+      if ((generations.get(environmentId) ?? 0) !== generation) return Option.none<string>();
+      remember(fullKey, decoded.value.payload);
       return Option.some(decoded.value.payload);
     }),
     save: Effect.fn("NitroQueryCache.save")(function* (

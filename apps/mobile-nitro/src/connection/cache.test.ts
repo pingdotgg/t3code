@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
@@ -68,6 +69,27 @@ describe("createEnvironmentQueryStore", () => {
         JSON.stringify({ key: "different-key", payload: "wrong" }),
       );
       expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("does not resurrect a disk payload after the environment is cleared", () =>
+    Effect.gen(function* () {
+      const readStarted = Promise.withResolvers<void>();
+      const releaseRead = Promise.withResolvers<string | undefined>();
+      const queryStore = createEnvironmentQueryStore({
+        readFile: async () => {
+          readStarted.resolve();
+          return releaseRead.promise;
+        },
+        writeFile: async () => {},
+      });
+
+      const loading = yield* Effect.forkChild(queryStore.store.load(envA, "key"));
+      yield* Effect.promise(() => readStarted.promise);
+      queryStore.clearEnvironment(envA);
+      releaseRead.resolve(JSON.stringify({ key: "key", payload: "stale" }));
+
+      expect(yield* Fiber.join(loading)).toEqual(Option.none());
     }),
   );
 });
