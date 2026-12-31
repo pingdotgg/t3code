@@ -1630,11 +1630,20 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     { earlier: "a resume", later: "answered", reloads: 1 },
     { earlier: "a tool request", later: "answered", reloads: 1 },
     { earlier: "a resume", later: "answered after an unload", reloads: 0 },
+    { earlier: "a resume", later: "answered after a close and the deadline", reloads: 1 },
+    { earlier: "a tool request", later: "refused as archived twice", reloads: 1 },
+    { earlier: "a tool request", later: "refused as archived for good", reloads: 1 },
   ] as const)(
     "keeps the settings of $earlier without an answer when a later resume is $later",
     ({ earlier, later, reloads }) =>
       Effect.gen(function* () {
         const sent = yield* Deferred.make<void>();
+        const refusedUntil =
+          later === "refused as archived twice"
+            ? 3
+            : later === "refused as archived for good"
+              ? 2
+              : 0;
         let compaction = false;
         let unloaded = false;
         let resumes = 0;
@@ -1643,6 +1652,11 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           backgroundCompaction: Effect.sync(() => compaction),
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/unarchive") {
+                return later === "refused as archived twice"
+                  ? Effect.succeed({})
+                  : Effect.fail(codexRpcError(method, -32603, "refused"));
+              }
               if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
               if (method === "mcpServerStatus/list" && unloaded) {
                 unloaded = false;
@@ -1653,7 +1667,9 @@ describe("CodexAdapter session lifecycle & initialize", () => {
               if (resumes === 1) {
                 return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
               }
-              return fallback();
+              return resumes <= refusedUntil
+                ? Effect.fail(codexRpcError(method, -32600, "session x is archived"))
+                : fallback();
             },
           },
         });
@@ -1669,16 +1685,57 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           : thread.resume().pipe(Effect.asVoid);
         yield* waiting.pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
         yield* Deferred.await(sent);
+        if (later === "answered after a close and the deadline") {
+          yield* controller.emitNotification("thread/closed", {
+            threadId: providerThread.nativeThreadRef!.nativeId!,
+          });
+          yield* TestClock.adjust("121 seconds");
+        }
         compaction = true;
         if (later === "answered after an unload") {
           yield* harness.session.unloadThread!({ providerThread });
         }
-        yield* thread.resume();
+        yield* refusedUntil > 0 ? Effect.flip(thread.resume()) : Effect.asVoid(thread.resume());
         yield* TestClock.adjust("121 seconds");
         const before = unloads();
         assert.equal((yield* thread.turn("Hello")).terminal.status, "completed");
         assert.equal(unloads() - before, reloads);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("forgets the settings of a resume that is refused after an unarchive", () =>
+    Effect.gen(function* () {
+      let compaction = false;
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "refused-resend-settings",
+        backgroundCompaction: Effect.sync(() => compaction),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/unarchive") return Effect.succeed({});
+            if (method !== "thread/resume") return fallback();
+            resumes += 1;
+            if (resumes > 2) return fallback();
+            return Effect.fail(
+              resumes === 1
+                ? codexRpcError(method, -32600, "session x is archived")
+                : codexRpcError(method, -32001, "Server overloaded; retry later."),
+            );
+          },
+        },
+      });
+      const unloads = () =>
+        controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      yield* Effect.flip(thread.resume());
+      assert.equal(resumes, 2);
+      compaction = true;
+      yield* thread.resume();
+      compaction = false;
+      const before = unloads();
+      assert.equal((yield* thread.turn("Hello")).terminal.status, "completed");
+      assert.equal(unloads() - before, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // Another process can archive a thread Codex has loaded, and Codex refuses it then too.

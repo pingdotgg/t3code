@@ -9687,13 +9687,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...withListenerOwner(params, sent.loadId),
                 })
                 .pipe(
-                  // Codex's refusal shows that the earlier ones ended, whatever its recovery does.
                   Effect.tapError((cause) =>
                     Effect.sync(() => {
-                      if (!isCodexAppServerRequestError(cause) || isCodexOverloadedError(cause))
-                        return;
+                      if (!isCodexAppServerRequestError(cause)) return;
+                      const overloaded = isCodexOverloadedError(cause);
+                      // Codex refuses an archived thread before loading it, and never sees a request
+                      // its transport refuses, so this one loaded nothing.
+                      if (sent.lost === undefined || overloaded || isCodexArchivedError(cause)) {
+                        threadLoads.get(threadId)?.delete(sent);
+                      }
+                      if (overloaded) return;
+                      // Codex's refusal shows that the earlier ones ended, whatever its recovery does.
                       for (const other of others()) {
-                        if (other.order < sent.order) other.inFlight = false;
+                        if (other.order > sent.order) continue;
+                        other.inFlight = false;
+                        // They also loaded nothing, unless the thread is archived: Codex refuses
+                        // that one loaded or not.
+                        if (other.lost === undefined && !isCodexArchivedError(cause)) {
+                          threadLoads.get(threadId)?.delete(other);
+                        }
                       }
                     }),
                   ),
@@ -9710,15 +9722,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const loading = resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
-                // Codex refuses an archived thread before loading it, and never sees a request its
-                // transport refuses, so this one loaded nothing.
-                if (
-                  sent.lost === undefined ||
-                  isCodexArchivedError(cause) ||
-                  isCodexOverloadedError(cause)
-                ) {
-                  threadLoads.get(threadId)?.delete(sent);
-                }
                 if (sent.lost !== undefined) return Effect.fail(cause);
                 if (isCodexArchivedError(cause)) {
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
@@ -9750,13 +9753,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : [sent, ...others().filter(({ order }) => order < sent.order)];
                 const loads = ending.flatMap(({ startedLoad }) => startedLoad ?? []);
                 for (const load of loads) load.ended = true;
-                // It also shows that the ones still waiting loaded nothing, unless the thread is
-                // archived: Codex refuses that one loaded or not.
-                if (!overloaded && !isCodexArchivedError(cause)) {
-                  for (const other of ending) {
-                    if (other.lost === undefined) threadLoads.get(threadId)?.delete(other);
-                  }
-                }
                 // A later one can still load the thread and report its own servers.
                 const later = others().find((other) => other.inFlight && other.order > sent.order);
                 const next =
