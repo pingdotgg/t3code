@@ -31,8 +31,9 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
     worktreePath: Schema.String,
     /** Null when only the commit Git held for this folder could come back. */
     branch: Schema.NullOr(Schema.String),
-    /** Has to be moved away before the next try: a failed restore's copy, or files put there. */
+    /** Has to be moved away before the next try: a failed restore's copy, files or a link. */
     keptFolder: Schema.optional(Schema.String),
+    hasFiles: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
@@ -41,7 +42,7 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
     const failed = `Could not recreate the worktree${branch} at ${this.worktreePath}.`;
     if (this.keptFolder === undefined) return failed;
     // Windows cannot move a folder a program works in, only what is in it.
-    const inside = this.keptFolder === this.worktreePath ? ", or everything in it," : "";
+    const inside = this.hasFiles === true ? ", or everything in it," : "";
     return `${failed} Move ${this.keptFolder}${inside} somewhere else, then send a message to try again.`;
   }
 }
@@ -472,7 +473,15 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       );
       return project === undefined ? undefined : { project, worktreePath };
     }
-    const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    // Windows says a broken link exists.
+    const exists = yield* (
+      branch === null
+        ? fileSystem.realPath(worktreePath).pipe(
+            Effect.as(true),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          )
+        : fileSystem.exists(worktreePath)
+    ).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     const interrupted = exists && !leftover ? yield* findInterrupted(worktreePath) : null;
     if (interrupted?.removal) {
@@ -508,13 +517,14 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         worktreePath,
         branch,
         keptFolder: worktreePath,
+        hasFiles: true,
         cause,
       });
     }
     if (branch === null) {
       const parent = path.dirname(worktreePath);
       const stagedPrefix = worktreePath + GitVcsDriver.STAGED_RESTORE;
-      const findKeptFolder = fileSystem.readDirectory(parent).pipe(
+      const findKeptCopy = fileSystem.readDirectory(parent).pipe(
         Effect.map((names) => names.map((name) => path.join(parent, name))),
         Effect.map((all) =>
           all.find(
@@ -524,9 +534,18 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         ),
         Effect.orElseSucceed(() => undefined),
       );
-      const restored = yield* findKeptFolder.pipe(
+      // A link counts as missing when it is broken, and as empty when its folder is.
+      const findKeptFolder = fileSystem.readLink(worktreePath).pipe(
+        Effect.as(worktreePath),
+        Effect.catch(() => findKeptCopy),
+      );
+      const restore = findKeptFolder.pipe(
         Effect.filterOrFail((kept) => kept === undefined),
+        Effect.andThen(leftover ? clearLeftovers(worktreePath) : Effect.void),
         Effect.andThen(gitWorkflow.restoreDeletedWorktree(target)),
+      );
+      const restored = yield* gitWorkflow.holdsDeletedWorktreeHead(target).pipe(
+        Effect.flatMap((held) => (held ? restore : Effect.succeed(false))),
         Effect.tapError(() => markRetainedCheckout(worktreePath)),
         Effect.catch(
           Effect.fnUntraced(function* (cause) {

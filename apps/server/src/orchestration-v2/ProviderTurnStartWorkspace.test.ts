@@ -633,7 +633,22 @@ it.effect("brings a branchless worktree deleted by hand back on the commit Git h
     assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
     assert.isFalse(yield* fs.exists(worktreePath));
     yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
+
+    // Someone's link in its place is neither followed nor replaced.
+    const linked = path.join(parent, "linked");
+    yield* fs.symlink(linked, worktreePath);
+    for (const prepare of [Effect.void, fs.makeDirectory(linked)]) {
+      yield* prepare;
+      const blocked = yield* Effect.flip(restore.restore(moved));
+      assert.include(blocked.message, `Move ${worktreePath} somewhere else`);
+    }
+    assert.deepEqual(yield* fs.readDirectory(linked), []);
+    yield* fs.remove(worktreePath);
+    assert.lengthOf(yield* fs.readDirectory(parent), 2);
+
+    yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
     yield* restore.restore(moved);
+    assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
     yield* deleteFolder;
     yield* git(workspaceRoot, ["worktree", "prune"]);
     assert.isTrue(Option.isNone(yield* findRemovedWorktree(moved)));

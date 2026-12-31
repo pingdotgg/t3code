@@ -12444,16 +12444,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           appendTruncationMarker: true,
         };
         yield* executeGitWithStableDiagnostics(operation, staged, [...quiet, "checkout"], checkout);
-        const removeEmpty = (folder: string) =>
-          Effect.tryPromise({
-            try: () => NodeFS.promises.rmdir(folder),
-            catch: (cause) => new Cause.UnknownError(cause),
-          });
+        const { link, lstat, mkdir, readdir, readlink, rmdir, stat, symlink, unlink } =
+          NodeFS.promises;
+        const attempt = <A>(run: () => Promise<A>) =>
+          Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause) });
+        const inPlace = Effect.promise(() => lstat(worktreePath).catch(() => null));
+        const taken = new Cause.UnknownError(null, `${worktreePath} is a link or has files.`);
+        const before = yield* inPlace;
+        // Its folder is somebody else's, and Windows would remove the link itself.
+        if (before?.isSymbolicLink()) return yield* taken;
         // Windows cannot rename onto a folder, nor remove one a program works in, often the
         // thread's own agent. That one is filled instead. This fails when it has files by now.
         const fillsFolder =
-          (yield* fileSystem.exists(worktreePath)) &&
-          (yield* removeEmpty(worktreePath).pipe(
+          before !== null &&
+          (yield* attempt(() => rmdir(worktreePath)).pipe(
             Effect.as(false),
             Effect.catch((error) =>
               fileSystem.readDirectory(worktreePath).pipe(
@@ -12476,20 +12480,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.ignore({ log: true }),
           );
         if (fillsFolder) {
+          // A rename can replace what somebody put there meanwhile, these fail on a taken name.
+          const move = async (from: string, to: string): Promise<void> => {
+            const entry = await lstat(from);
+            if (entry.isDirectory()) {
+              await mkdir(to);
+              for (const name of await readdir(from))
+                await move(path.join(from, name), path.join(to, name));
+              return rmdir(from);
+            }
+            if (entry.isSymbolicLink()) {
+              const target = await readlink(from);
+              const isFolder = (at: string) =>
+                stat(at).then(
+                  (info) => info.isDirectory(),
+                  () => false,
+                );
+              // Windows needs the type, and what it points to can have moved already.
+              const folder =
+                (await isFolder(from)) || (await isFolder(path.resolve(path.dirname(to), target)));
+              await symlink(target, to, folder ? "dir" : "file");
+            } else await link(from, to);
+            await unlink(from);
+          };
           // `.git` goes last: no message runs in a folder with files but without it.
-          const names = (yield* fileSystem.readDirectory(staged)).filter((name) => name !== ".git");
-          yield* Effect.forEach(
-            [...names, ".git"],
-            Effect.fnUntraced(function* (name) {
-              const target = path.join(worktreePath, name);
-              if (yield* fileSystem.exists(target))
-                return yield* new Cause.UnknownError(null, `${target} already exists.`);
-              yield* fileSystem.rename(path.join(staged, name), target);
-            }),
-            { discard: true },
-          ).pipe(Effect.uninterruptible);
-          yield* removeEmpty(staged).pipe(Effect.ignore({ log: true }));
-        } else yield* fileSystem.rename(staged, worktreePath);
+          yield* attempt(async () => {
+            const names = (await readdir(staged)).filter((name) => name !== ".git");
+            for (const name of [...names, ".git"])
+              await move(path.join(staged, name), path.join(worktreePath, name));
+          }).pipe(Effect.uninterruptible);
+          yield* attempt(() => rmdir(staged)).pipe(Effect.ignore({ log: true }));
+        } else {
+          // Windows also renames a folder over a file.
+          if ((yield* inPlace) !== null) return yield* taken;
+          yield* fileSystem.rename(staged, worktreePath);
+        }
         yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
         // With the files in place this only runs the post-checkout hook.
         yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);
