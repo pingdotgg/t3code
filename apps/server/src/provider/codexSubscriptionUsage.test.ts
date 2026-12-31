@@ -185,7 +185,7 @@ it.layer(NodeServices.layer)("codexSubscriptionUsage", (it) => {
               managedDirectory: "unused-managed-installation",
             }),
           ),
-          Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({})),
+          Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({ directory: "" })),
           Layer.provideMerge(
             Layer.mock(CodexManagedTokenBroker.CodexManagedTokenBroker)({
               endpoint: Effect.succeed("unused-private-pipe"),
