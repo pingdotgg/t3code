@@ -73,7 +73,10 @@ export function ChildThreadApprovals({
   maxHeight: DerivedValue<number>;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
+  const heightStyle = useAnimatedStyle(() => ({
+    // Half of the limit's default ceiling; a pending question can raise the limit past it.
+    maxHeight: Math.min(280, maxHeight.value / 2),
+  }));
   if (approvals.length === 0) return null;
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">

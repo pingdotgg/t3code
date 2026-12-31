@@ -1376,6 +1376,13 @@ function ThreadDetailBody(
       composerOverlapHeight:
         composerBottomInset +
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
+      // The iOS card overlays the feed, so its extra height stops below the floating row.
+      growthReserve:
+        activeUserInputRequestId === null
+          ? undefined
+          : questionInFlow
+            ? 0
+            : FLOATING_WORKING_CONTROL_COVERAGE,
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
