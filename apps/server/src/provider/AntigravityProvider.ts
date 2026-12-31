@@ -227,12 +227,13 @@ const omitsKnownModels = (
 function keepKnownModels(
   known: ReadonlyArray<ServerProviderModel>,
   listed: ReadonlyArray<ServerProviderModel>,
+  supportsAudioInput: boolean,
 ): ReadonlyArray<ServerProviderModel> {
   if (!omitsKnownModels(known, listed)) return listed;
   return [
     ...known.map((model) => {
       const entry = listed.find((candidate) => candidate.slug === model.slug);
-      return entry ? { ...model, capabilities: entry.capabilities } : model;
+      return { ...model, supportsAudioInput, capabilities: (entry ?? model).capabilities };
     }),
     ...listed
       .filter((entry) => !known.some((model) => model.slug === entry.slug))
@@ -699,8 +700,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
       // Compare with the stored list, not `before`: another session or a sign-out can land first.
-      const replacesCatalog =
-        session === undefined || isKnownOtherAccount(draft.auth.email, email);
+      const replacesCatalog = session === undefined || isKnownOtherAccount(draft.auth.email, email);
       if (
         fresh &&
         modelSlug &&
@@ -739,7 +739,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-          models: replacesCatalog ? listed : keepKnownModels(draft.models, listed),
+          models: replacesCatalog
+            ? listed
+            : keepKnownModels(draft.models, listed, supportsAudioInput),
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
@@ -808,7 +810,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
-      const models = authoritative ? listed : keepKnownModels(state.draft.models, listed);
+      const models = authoritative
+        ? listed
+        : keepKnownModels(state.draft.models, listed, state.supportsAudioInput);
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
