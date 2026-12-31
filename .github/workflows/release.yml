@@ -1,5 +1,7 @@
 # Push a tag such as v1.2.0 to publish a release. The server archives are what `dume update`, the
 # install scripts and SSH setup download; the desktop files are what the app's updater reads.
+# Linux and Windows publish together. The Mac files join the release when their build finishes, since
+# GitHub's Mac runners are often unavailable.
 # A manual run builds the same files as workflow artifacts and publishes nothing.
 name: Release
 
@@ -35,17 +37,9 @@ jobs:
               key: linux-arm64,
               target: "",
             }
-          - {
-              name: macOS arm64,
-              runner: macos-15,
-              platform: mac,
-              arch: arm64,
-              key: darwin-arm64,
-              target: dmg,
-            }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-ci-deps
       - name: Install build libraries
@@ -91,11 +85,26 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  mac:
+    name: Build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - {
+              name: macOS arm64,
+              runner: macos-15,
+              platform: mac,
+              arch: arm64,
+              key: darwin-arm64,
+              target: dmg,
+            }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps: *build-steps
+
   windows:
     name: Build Windows x64
     needs: build
-    # It only needs the Linux x64 files, so a failed or unavailable Mac runner must not skip it.
-    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -133,7 +142,7 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-*
+          pattern: release-{linux,win32}-*
           merge-multiple: true
           path: out
       # A draft first, so nobody's updater sees a release that is still uploading.
@@ -145,3 +154,29 @@ jobs:
           (cd out && sha256sum dume-*.tar.gz dume-*.zip > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --generate-notes
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  publish-mac:
+    name: Add Mac files
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-darwin-arm64
+          path: out
+      # The updater file and checksums go last, so nothing points at a file that is still uploading.
+      - name: Add to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --output published
+          grep -v -e '-darwin-' published > SHA256SUMS
+          (cd out && sha256sum dume-*.tar.gz) >> SHA256SUMS
+          mv out/latest-mac.yml .
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          gh release upload "$GITHUB_REF_NAME" latest-mac.yml SHA256SUMS --clobber
