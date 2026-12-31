@@ -338,6 +338,7 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
   // An import argument the box is too old to know.
   unknownImportArgument?: string,
+  imported?: Ref.Ref<ReadonlyArray<unknown>>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -357,7 +358,9 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined && unknownImportArgument === undefined
+      lostImportReplies === undefined &&
+      unknownImportArgument === undefined &&
+      imported === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -378,6 +381,11 @@ const makeLaptop = (
                     : peer.call(scope, tool, environmentId, input)
                   ).pipe(
                     Effect.result,
+                    Effect.tap(() =>
+                      tool.name === "t3_thread_import" && imported !== undefined
+                        ? Ref.update(imported, (values) => [...values, input])
+                        : Effect.void,
+                    ),
                     Effect.tap(() =>
                       tool.name === "t3_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
@@ -542,8 +550,20 @@ it.live.each([
         const path = yield* Path.Path;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const imported = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(laptopRepo, turns);
+        const a = yield* makeLaptop(
+          laptopRepo,
+          turns,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          imported,
+        );
         yield* linkTo(a.links, b, linkAccess);
         yield* createThread(
           a,
@@ -551,7 +571,10 @@ it.live.each([
           threadId,
           {
             ...modelSelection,
-            options: [{ id: "_t3/session-mode", value: "build" }],
+            options: [
+              { id: "_t3/session-mode", value: "build" },
+              { id: "effort", value: "high" },
+            ],
           },
           runtimeMode,
         );
@@ -559,9 +582,23 @@ it.live.each([
         const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
         expect(moved.state).toBe("departed");
         if (moved.state !== "departed") return yield* Effect.die("not departed");
+        const sent = yield* Ref.get(imported);
+        expect((sent[0] as { modelSelection: ModelSelection }).modelSelection.options).toEqual(
+          dropsMode
+            ? [{ id: "effort", value: "high" }]
+            : [
+                { id: "_t3/session-mode", value: "build" },
+                { id: "effort", value: "high" },
+              ],
+        );
         const arrived = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
         expect(arrived.modelSelection.options).toEqual(
-          dropsMode ? [] : [{ id: "_t3/session-mode", value: "build" }],
+          dropsMode
+            ? [{ id: "effort", value: "high" }]
+            : [
+                { id: "_t3/session-mode", value: "build" },
+                { id: "effort", value: "high" },
+              ],
         );
         expect(arrived.runtimeMode).toBe(runtimeMode === "full-access" ? linkAccess : runtimeMode);
       }),

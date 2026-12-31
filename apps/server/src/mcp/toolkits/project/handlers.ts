@@ -823,19 +823,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const descriptors = providerOptionDescriptors(provider);
         const filteredOptions =
-          runtimeMode === "full-access"
-            ? undefined
-            : withoutAgentModePicks(input.modelSelection.options, descriptors);
+          runtimeMode === "full-access" ? undefined : withoutAgentModePicks(options, descriptors);
         const modelSelection =
           filteredOptions === undefined
             ? input.modelSelection
             : { ...input.modelSelection, options: filteredOptions };
-        yield* refuseAgentModePick({
-          callerRuntimeMode: runtimeMode,
-          picked: modelSelection.options,
-          descriptors,
-          held: undefined,
-        });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
           modelSelection: input.modelSelection,

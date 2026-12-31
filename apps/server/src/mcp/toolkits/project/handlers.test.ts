@@ -1184,6 +1184,12 @@ it.effect("a limited handoff import drops the destination agent mode pick", () =
                   options: [{ id: "yolo", label: "Yolo" }],
                   role: "mode",
                 },
+                {
+                  id: "effort",
+                  label: "Effort",
+                  type: "select",
+                  options: [{ id: "high", label: "High" }],
+                },
               ],
             },
           },
@@ -1218,13 +1224,16 @@ it.effect("a limited handoff import drops the destination agent mode pick", () =
         title: "Moved",
         modelSelection: {
           ...modelSelection,
-          options: [{ id: "mode", value: "yolo" }],
+          options: [
+            { id: "mode", value: "yolo" },
+            { id: "effort", value: "high" },
+          ],
         },
         messages: [],
       });
 
       expect(result.at(-1)?.result).toMatchObject({ created: true });
-      expect(imported[0]?.modelSelection.options).toEqual([]);
+      expect(imported[0]?.modelSelection.options).toEqual([{ id: "effort", value: "high" }]);
     }),
   ),
 );
