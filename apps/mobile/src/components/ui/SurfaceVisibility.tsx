@@ -20,6 +20,28 @@ export function SurfaceVisibility(props: {
   );
 }
 
+function useWorkspaceRouteCovered(): boolean {
+  const inSidebar = usePaneRole() === "sidebar";
+  const routeKey = use(NavigationRouteContext)?.key;
+  const visibleRouteKey = use(WorkspaceVisibleRouteContext);
+  return (
+    !inSidebar && routeKey !== undefined && visibleRouteKey !== null && routeKey !== visibleRouteKey
+  );
+}
+
+/**
+ * Isolates an independent navigator from the enclosing workspace's route-key comparison while
+ * carrying forward whether the enclosing route itself is covered.
+ */
+export function IndependentNavigationSurfaceScope(props: { readonly children: ReactNode }) {
+  const covered = useWorkspaceRouteCovered();
+  return (
+    <SurfaceVisibility visible={!covered}>
+      <WorkspaceVisibleRouteContext value={null}>{props.children}</WorkspaceVisibleRouteContext>
+    </SurfaceVisibility>
+  );
+}
+
 // Longer than any route, tab or pane transition, so nothing stops while it is still sliding away.
 const HIDE_DELAY_MS = 1_000;
 
@@ -30,14 +52,7 @@ const HIDE_DELAY_MS = 1_000;
 export function useSurfaceVisible(): boolean {
   const surfaceVisible = use(SurfaceVisibleContext);
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const inSidebar = usePaneRole() === "sidebar";
-  const routeKey = use(NavigationRouteContext)?.key;
-  const visibleRouteKey = use(WorkspaceVisibleRouteContext);
-  const covered =
-    !inSidebar &&
-    routeKey !== undefined &&
-    visibleRouteKey !== null &&
-    routeKey !== visibleRouteKey;
+  const covered = useWorkspaceRouteCovered();
   const visible = surfaceVisible && tabActive && !covered;
 
   const [hidden, setHidden] = useState(!visible);
