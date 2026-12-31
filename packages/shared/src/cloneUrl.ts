@@ -5,13 +5,14 @@ export type CloneProtocol = "ssh" | "https";
 
 const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/;
 // Userinfo may contain `@`; the last one before the first slash separates the host.
-const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
-const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
+const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(?::(\d+))?\/(.+)$/i;
+const HTTPS_URL = /^(https?):\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(?::(\d+))?\/(.+)$/i;
 
-// GitHub.com and GitLab.com serve SSH on port 443 from these hosts, so HTTPS fails there.
+// GitHub.com, GitLab.com, and Bitbucket Cloud serve SSH on port 443 from these hosts, so HTTPS fails there.
 const SSH_ONLY_HOSTS = new Map([
   ["ssh.github.com", "github.com"],
   ["altssh.gitlab.com", "gitlab.com"],
+  ["altssh.bitbucket.org", "bitbucket.org"],
 ]);
 
 function parseCloneUrl(url: string): {
@@ -24,15 +25,22 @@ function parseCloneUrl(url: string): {
   const trimmed = decodeGitRemotePathSeparators(url.trim());
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-  if (ssh)
-    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
+  if (ssh) {
+    const port = ssh[2];
+    const customPort =
+      port !== undefined &&
+      port !== "22" &&
+      !(port === "443" && SSH_ONLY_HOSTS.has(ssh[1]!.toLowerCase()));
+    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort, scp: false };
+  }
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
       protocol: "https",
-      host: https[1]!,
-      path: https[3]!,
-      customPort: !!https[2],
+      host: https[2]!,
+      path: https[4]!,
+      customPort:
+        https[3] !== undefined && https[3] !== (https[1]!.toLowerCase() === "http" ? "80" : "443"),
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
