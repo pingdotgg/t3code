@@ -10,6 +10,7 @@
 #
 # Keep entries sorted alphabetically.
 github:0x4bs3nt
+github:7macedo
 github:Adamulek123
 github:adityavardhansharma
 github:AksharP5
