@@ -20,7 +20,7 @@ import {
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { encodeOAuthScope, parseOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -177,7 +177,12 @@ export class McpOAuthPageError extends Schema.TaggedError<McpOAuthPageError>()(
 export class McpOAuthRedirectError extends Schema.TaggedError<McpOAuthRedirectError>()(
   "McpOAuthRedirectError",
   {
-    error: Schema.Literals(["invalid_request", "unsupported_response_type", "invalid_target"]),
+    error: Schema.Literals([
+      "invalid_request",
+      "invalid_scope",
+      "unsupported_response_type",
+      "invalid_target",
+    ]),
     description: Schema.String,
     redirectUri: Schema.String,
     state: Schema.optional(Schema.RedactedFromValue(Schema.String)),
@@ -424,8 +429,11 @@ const make = Effect.gen(function* () {
     if (!sameResource(urls, request.resource)) {
       return yield* fail("invalid_target", `This server only issues tokens for ${urls.resource}.`);
     }
-    // Agents may send an empty scope or ones this server does not know; neither ends the sign-in.
-    const requestedScopes = request.scope?.split(" ") ?? [];
+    // Empty or unknown scopes are allowed, but malformed scopes cannot bypass access classification.
+    const requestedScopes = request.scope ? parseOAuthScope(request.scope) : [];
+    if (requestedScopes === null) {
+      return yield* fail("invalid_scope", "The requested scope has invalid syntax.");
+    }
     return {
       client,
       redirectUri,
@@ -518,7 +526,9 @@ const make = Effect.gen(function* () {
       if (
         session === undefined ||
         !timingSafeEqualBase64Url(decision.csrfToken, session.csrfToken) ||
-        !mcpClientScopes(decision.access).every((scope) => session.scopes.includes(scope))
+        !mcpClientScopes(input.authorization.readOnly ? "read-only" : decision.access).every(
+          (scope) => session.scopes.includes(scope),
+        )
       ) {
         return yield* new McpOAuthPageError({
           description: "Your session cannot approve this request. Enter a pairing code instead.",

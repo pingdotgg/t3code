@@ -315,6 +315,19 @@ it.effect("registers loopback and https clients and never redirects for an unver
         expect(location.searchParams.get("error"), resource).toBe("invalid_target");
       }
 
+      const malformedScope = yield* handler(
+        at(
+          `/oauth/mcp/authorize?${new URLSearchParams({
+            ...authorizeParams(clientId),
+            scope: "orchestration:read\t",
+          })}`,
+        ),
+      );
+      expect(malformedScope.status).toBe(302);
+      expect(
+        new URL(malformedScope.headers.get("location")!, ORIGIN).searchParams.get("error"),
+      ).toBe("invalid_scope");
+
       const query = new URLSearchParams(authorizeParams(clientId)).toString();
       const handoff = yield* handler(at(`/oauth/mcp/authorize?${query}`));
       expect(handoff.status).toBe(302);
@@ -434,8 +447,8 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
       const clientId = yield* registeredClientId(handler);
       const params = { ...authorizeParams(clientId), scope: "orchestration:read offline_access" };
       const owner = `Bearer ${(yield* auth.issueSession({ scopes: [...AuthStandardClientScopes] })).token}`;
-      const detailsFor = (request: Record<string, string>) =>
-        handler(postJson("/oauth/mcp/approval", request, owner)).pipe(
+      const detailsFor = (request: Record<string, string>, approver = owner) =>
+        handler(postJson("/oauth/mcp/approval", request, approver)).pipe(
           Effect.flatMap(
             json<{
               requestedAccess?: string;
@@ -448,6 +461,12 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
       const details = yield* detailsFor(params);
       expect(details.requestedAccess).toBe("read-only");
       expect(details.oneClickAccess).toEqual(["read-only"]);
+
+      const reader = `Bearer ${
+        (yield* auth.issueSession({ scopes: ["access:write", "orchestration:read"] })).token
+      }`;
+      const readerDetails = yield* detailsFor(params, reader);
+      expect(readerDetails.oneClickAccess).toEqual(["read-only"]);
 
       const plainFull = yield* auth.issuePairingCredential();
       const levelAuto = yield* auth.issuePairingCredential({ access: "auto" });
@@ -467,6 +486,12 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
           params,
           { _tag: "browser-session", access: "full-access", csrfToken: details.csrfToken! },
           owner,
+        ),
+        yield* decide(
+          handler,
+          params,
+          { _tag: "browser-session", access: "full-access", csrfToken: readerDetails.csrfToken! },
+          reader,
         ),
       ];
       for (const approved of approvals) {
