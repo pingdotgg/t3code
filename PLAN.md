@@ -13,33 +13,148 @@ Detailed plan: [rename to Dum-E](docs/superpowers/plans/2026-12-30-rename-to-dum
 
 Still to do: restore the macOS 26 icon catalog (`Assets.car`), which needs Icon Composer and Xcode.
 
-## 3. Overnight work and orchestration
+## 3. Agent controls, overnight work and orchestration
 
 **Status:** planned, not started.
 
-**Goal:** approve a short list of tasks in the evening and wake up to checked, reviewable changes.
-Expect several small changes per night, or a rough first version of a new app, not a finished product.
+**Goal:** approve a short list of tasks in the evening and wake up to checked, reviewable changes, with agents
+you can limit, stop and explain. Expect several small changes per night, or a rough first version of a new
+app, not a finished product.
 
-**Already built, so do not rebuild:** durable workflows, scheduled tasks and webhooks, delegation to
-other models, worktrees, linked machines, usage limits, keep-awake, restart recovery, and pull request
-watching that wakes the agent.
+**Already built, so do not rebuild:** durable workflows, scheduled tasks and webhooks, delegation to other
+models, one prompt to several models, forks and side chats, worktrees, linked machines, permission modes,
+managed policy, checkpoints and revert, secret storage, the MCP gateway, usage limits, keep-awake, restart
+recovery, inline diff comments, review guides, and pull request watching that wakes the agent.
 
 **Depends on:** workflows, scheduled tasks and milestones. They stay while this section is planned.
 
-Build in this order. Prototype in `~/.dume/workflows/` first, and change the app only where a workflow
-file is not enough. Server paths below are relative to `apps/server/src`.
+### Order of work
 
-| #   | Feature                                | Workflow file only? | Size              |
-| --- | -------------------------------------- | ------------------- | ----------------- |
-| 3.1 | Usage-limit recovery and quota gates   | Partial workaround  | Medium            |
-| 3.2 | Overnight build, check and review loop | Yes                 | Medium            |
-| 3.3 | Telegram alerts and replies            | Rough version       | Medium            |
-| 3.4 | Evening planning and morning report    | Yes, page later     | Small then medium |
-| 3.5 | Attention board                        | No                  | Medium            |
-| 3.6 | Approved rules                         | Yes, screen later   | Small then medium |
-| 3.7 | More task sources                      | Partial             | Small to medium   |
+Work from top to bottom. Safety comes first, then what overnight runs need, then daily comfort. Within a
+stage, short items that unblock others come first. Finish a stage's check before starting the next.
 
-### 3.1 Usage-limit recovery and quota gates
+Times are rough estimates of an agent's working time to build and test each item. They are not measured, and
+leave out your review and the trial nights.
+
+**Stage 0: today, no code (you)**
+
+- Change the default permission mode from Full access to Auto. OpenCode has no Auto and asks instead.
+- Move API keys out of project folders and their parent folders.
+- Set a spending cap at every provider that offers one, and protect `main` on GitHub.
+
+**Stage 1: make agents safe to leave**
+
+| #   | Feature                         | Importance | Build and test |
+| --- | ------------------------------- | ---------- | -------------- |
+| 3.1 | Supervised mode fix for Codex   | High       | 15-30 min      |
+| 3.2 | Deny list and enforcement panel | High       | 1-2 hours      |
+| 3.3 | Run limits and Stop everything  | High       | 1-2 hours      |
+
+Move on when: a blocked command stays blocked for each agent through Dum-E, and Stop everything works from a
+remote client.
+
+**Stage 2: make a night work**
+
+| #   | Feature                                | Importance | Build and test |
+| --- | -------------------------------------- | ---------- | -------------- |
+| 3.4 | Usage-limit recovery and quota gates   | High       | 1-2 hours      |
+| 3.5 | Worktree ports                         | High       | 15-30 min      |
+| 3.6 | Secret scan and commit links           | High       | 30-60 min      |
+| 3.7 | Overnight build, check and review loop | High       | 1-2 hours      |
+
+Move on when: two or three trial nights on low-risk tasks finish without help, and nothing reaches `main`.
+
+**Stage 3: see and steer the night**
+
+| #    | Feature                             | Importance | Build and test |
+| ---- | ----------------------------------- | ---------- | -------------- |
+| 3.8  | Evening planning and morning report | High       | 1-2 hours      |
+| 3.9  | Decision log                        | Medium     | 45-90 min      |
+| 3.10 | Telegram remote control             | High       | 3-5.5 hours    |
+
+Move on when: for a week, you can decide what to merge from the report and answer questions from your phone.
+
+**Stage 4: better days**
+
+| #    | Feature                              | Importance | Build and test |
+| ---- | ------------------------------------ | ---------- | -------------- |
+| 3.11 | Plan mode in the web app             | Medium     | 45-90 min      |
+| 3.12 | Cost per thread and project          | Medium     | 30-60 min      |
+| 3.13 | Approved rules and personal settings | Medium     | 30-90 min      |
+| 3.14 | More task sources                    | Low        | 30-90 min      |
+
+Move on when: each item is used in normal work before the next starts.
+
+**Stage 5: only if still missed**
+
+| #    | Feature          | Importance | Build and test |
+| ---- | ---------------- | ---------- | -------------- |
+| 3.15 | Compare attempts | Low        | 1-2 hours      |
+| 3.16 | Overlap warnings | Low        | 45-90 min      |
+| 3.17 | Attention board  | Low        | 1-2 hours      |
+
+Plan mode (3.11) depends on nothing else, so it can move up if you want a quick visible gain.
+
+For overnight features (3.4, 3.7, 3.8), prototype in `~/.dume/workflows/` first, and change the app only where
+a workflow file is not enough. Server paths below are relative to `apps/server/src`.
+
+### 3.1 Supervised mode fix for Codex
+
+**Problem:** Supervised mode sends Codex `approvalPolicy: "untrusted"`
+(`orchestration-v2/Adapters/CodexAdapter.ts`). Codex's docs say that value is no longer supported and can stop
+Codex starting. Not reproduced. Fix it before the next Codex upgrade.
+
+**How to build it:** try `on-request` with the read-only sandbox, which the docs suggest. Check that Supervised
+still asks before commands and edits.
+
+**Done when:** a Supervised Codex thread starts and asks, on the installed version and the newest one.
+
+### 3.2 Deny list and enforcement panel
+
+**Problem:** new threads default to Full access, where Claude, Codex and OpenCode normally act without
+asking Dum-E.
+
+**What it does:** blocks a short list in every mode: force push, pushing to protected branches, destroying
+infrastructure, reading credential files, and editing agent rules or hooks. A panel shows what is really
+enforced for each agent, and says "not enforced" where that is true.
+
+**How to build it:** keep one list outside the worktree and translate it in each adapter.
+
+- **Claude:** deny rules plus an SDK `PreToolUse` callback. Both apply in Full access. `canUseTool` is not
+  enough, because it never sees calls that a rule or mode already approved.
+- **Codex:** a rules file outside the project, for commands. These held in Full access in our test. Blocking
+  file reads makes Codex refuse Full access, so promise that part only below it.
+- **OpenCode:** deny rules placed last. Custom subagents use their own permissions, so cover them too.
+- **Antigravity:** decline when its request reaches Dum-E, plus its own deny rules.
+
+**Tested on 2026-12-31:** one blocked command held in Full access for Claude 2.1.352, Codex 0.147.0 and
+OpenCode 2.0.28, including from a subagent. The agents were run directly, not through Dum-E. Antigravity is
+untested because it is not installed.
+
+**Watch for:** text rules miss variants, such as `git -C . push`. This prevents accidents, not a hijacked
+agent, so the separate VM is still needed. Only deny or ask. Automatic approval would break the rule in
+[provider internals](docs/internals/03_providers.md) against faking permission modes.
+
+**Done when:** a harmless forbidden command is blocked for each agent in each mode offered, including from
+a subagent, or the panel says it is not enforced.
+
+### 3.3 Run limits and Stop everything
+
+**What it does:** caps time, turns, tokens and agents running at once. Reaching a cap stops the run and
+records why. One button and one `dume` command stop all turns, pause schedules, workflows and queued
+messages, and block new starts until released.
+
+**How to build it:** check limits where turns are already gated, starting with
+`orchestration-v2/RuntimePolicy.ts` and `DispatchModeLimit.ts`. Reuse `thread.stop`. Share limits with the
+quota gates in 3.4 instead of adding a second system. Never fall back to a paid API key by itself.
+
+**Watch for:** tokens are counted per turn, so a run can go past its cap. A process the agent detached may
+keep running after a stop. Dum-E cannot see spending by a script that uses its own API key.
+
+**Done when:** Stop everything works from web, desktop and a remote client, and still holds after a server
+restart.
+
+### 3.4 Usage-limit recovery and quota gates
 
 **Problem:** when a workflow's agent hits a usage limit, the run pauses until a person resumes it.
 Auto-resume covers ordinary threads only. Found by reading the code, so reproduce it first.
@@ -64,7 +179,31 @@ sleeping inside `within` keeps its place in the pool and can block other tasks.
 
 **Done when:** a run that hits a limit finishes without help, including after a server restart.
 
-### 3.2 Overnight build, check and review loop
+### 3.5 Worktree ports
+
+**What it does:** gives each worktree a stable port, so parallel tasks do not clash.
+
+**How to build it:** add a port variable beside `DUME_WORKTREE_PATH` in `packages/shared/src/projectScripts.ts`,
+and pass it to agents too.
+
+**Watch for:** ports do not separate databases or `.env` files.
+
+**Done when:** two worktrees of one project run their dev servers at the same time.
+
+### 3.6 Secret scan and commit links
+
+**What it does:** scans changes for secrets before Dum-E pushes, and stops on a match. Optionally adds a
+commit line with the thread ID, agent and model, so you can go from a commit to its conversation.
+
+**How to build it:** add both to `git/GitManager.ts`, beside the existing check for local Git hooks. Keep the
+full link in the local database.
+
+**Watch for:** never put prompt text in a commit, because the repo is public. Pushes from the agent's own
+shell skip this, so turn on GitHub push protection as well.
+
+**Done when:** a test key is caught before a pull request opens, and a commit opens its thread.
+
+### 3.7 Overnight build, check and review loop
 
 **What it does:** takes approved tasks one at a time and leaves tested work on a branch other than `main`.
 
@@ -84,31 +223,12 @@ sleeping inside `within` keeps its place in the pool and can block other tasks.
    the checks again. Use one merge commit per task, so any task can be dropped.
 
 **Watch for:** worktrees do not separate ports, databases or `.env` files. Give each task its own.
+3.5 covers ports.
 
 **Done when:** a night of two or three low-risk tasks survives a restart, a failed check and an unanswered
 question, and nothing reaches `main` without a person.
 
-### 3.3 Telegram alerts and replies
-
-**What it does:** tells you when something needs you or a run ends, and lets you answer from your phone.
-The server asks Telegram for new messages, so nothing needs a public address.
-
-**How to build it:**
-
-- Add a server service that subscribes to `milestones/MilestoneHub.ts` and sends `thread.needs_input`,
-  `workflow.needs_input`, `workflow.run_paused` and `workflow.run_ended`.
-- Route replies through the services behind `dume thread send` and `dume workflow signal`.
-- `thread.needs_input` carries only a request ID, so look up the question before sending it.
-- Accept one Telegram user ID. Put a short one-use ID in each button (64-byte limit).
-- Keep the bot token in secret storage. Stay quiet while the user is active in Dum-E.
-- Add settings, a test message and a way to turn it off, on web and desktop.
-
-**Watch for:** Telegram can read bot messages, so send titles and links, not code or secrets. The hub keeps
-recent events in memory only, so look for open questions again after a restart. Silence is never approval.
-
-**Done when:** a question asked with no client open can be answered from a phone and the run continues.
-
-### 3.4 Evening planning and morning report
+### 3.8 Evening planning and morning report
 
 **What it does:** turns a rough idea into approved tasks, then reports what happened.
 
@@ -124,18 +244,129 @@ used, and what to review first. Attach a screenshot or recording for interface w
 
 **Done when:** you can decide what to merge from the report without opening every thread.
 
-### 3.5 Attention board
+### 3.9 Decision log
 
-**What it does:** shows threads, workflow runs, pull requests and parked tasks in one view, with what needs
-you first.
+**What it does:** keeps a lasting record of approvals, denials, automatic approvals, mode changes, limits
+reached and stops, with the exact action, the rule, the thread, and who or what decided. Exports as JSONL.
 
-**How to build it:** put the sorting logic in `packages/client-runtime` and the view in `apps/web`, so
-desktop gets it too. Work out each status from existing data. Do not store a separate board status.
+**How to build it:** a separate table that thread deletion and step cleanup leave alone. Existing events are
+pruned after about a day, and approvals do not store who approved. Remove known secret values before saving.
+The morning report in 3.8 reads from it.
 
-**Watch for:** it could become a second sidebar. Build it only if the morning report is not enough. It must
-stay fast over remote connections.
+**Watch for:** it records only what reaches Dum-E, so most Full access calls will be missing. Say so in the
+screen. Decide how long to keep entries.
 
-### 3.6 Approved rules and personal settings
+**Done when:** you can answer "who allowed this, and when" after its thread is deleted.
+
+### 3.10 Telegram remote control
+
+**What it does:** lets you start tasks, check and steer overnight runs, and answer agents from your phone. The
+server asks Telegram for new messages, so nothing needs a public address.
+
+Build it in three parts. Each one is useful alone:
+
+| Part | What you get                                             | Needs    | Build and test |
+| ---- | -------------------------------------------------------- | -------- | -------------- |
+| A    | Setup, settings, alerts, answers, `/status` and stopping | 3.3, 3.7 | 1-2 hours      |
+| B    | Starting tasks from a message                            | 3.7      | 1-2 hours      |
+| C    | Steering runs and opening pull requests                  | 3.6, 3.7 | 45-90 min      |
+
+**Starting a task:** send `project: idea`. The bot replies with the project, agent and permission mode, and
+three buttons:
+
+- **Start now:** a new thread in its own worktree.
+- **Plan first:** the agent sends a short plan. You choose Build it, Change it or Cancel.
+- **Tonight:** adds it to the overnight queue. Add its checks and approve it in the evening (3.8).
+
+**Checking a run:** `/status` shows each task's state, open questions and the quota used.
+
+**Steering:** answer, stop one task or everything, retry, skip, send new instructions, continue a parked task,
+and open a pull request. It never merges.
+
+**Settings, on web and desktop:**
+
+| Setting          | Choices                               | Starts as                 |
+| ---------------- | ------------------------------------- | ------------------------- |
+| Alert level      | Only when stuck, Balanced, Everything | Balanced                  |
+| Quiet hours      | On or off, start, end, time zone      | 11 pm to 7 am, local time |
+| Projects allowed | Any of your projects                  | None                      |
+| Screenshots      | On or off for each project            | Off                       |
+| Connection       | Bot token, test message, disconnect   | Not connected             |
+
+| Event                       | Only when stuck | Balanced       | Everything |
+| --------------------------- | --------------- | -------------- | ---------- |
+| An agent needs an answer    | Alert           | Alert          | Alert      |
+| The whole run stopped early | Alert           | Alert          | Alert      |
+| A task you started finished | -               | Alert          | Alert      |
+| Morning summary             | -               | Silent message | Alert      |
+| Task finished or parked     | -               | In the summary | Alert      |
+| Quota is running low        | -               | In the summary | Alert      |
+
+Nothing is sent during quiet hours. The affected task is parked, the run moves on, and open questions come
+first when quiet hours end. `/status` still works at any time.
+
+**Limits:**
+
+- One Telegram account, in a private chat. Ignore everyone else.
+- Send words, not code: questions, plans, summaries, check results and counts of changed files. Remove known
+  secrets first.
+- The exception is a permission request. Show the exact command with known secrets removed, and offer only
+  **Allow once** or **Deny**. If the command is too long to show in full, answer it in the app.
+- It cannot turn on Full access, change settings, edit the deny list or merge.
+
+**How to build it:**
+
+- Add a server service that calls the same services as the app: `orchestration-v2/ThreadLaunchService.ts`,
+  `ThreadManagementService.ts` and `RuntimeRequestService.ts`, and the workflow and pull request services.
+- Do not reuse the agents' `dume_pending_request` tool for permission requests. It refuses them on purpose.
+- Subscribe to `milestones/MilestoneHub.ts`. `thread.needs_input` carries only a request ID, so look up the
+  question before sending it.
+- Use buttons and simple commands. Do not have a model interpret each message, because it costs usage and can
+  misread you.
+- Put a short one-use ID in each button, because Telegram allows 64 bytes. Reject expired and repeated taps.
+- Keep the bot token in secret storage. Record every Telegram action in the decision log (3.9).
+- Run the bot on the machine that stays on. Reach other machines through linked environments. Only one server
+  can read a bot's messages at a time.
+
+**Watch for:**
+
+- Bot chats are not end-to-end encrypted, and filtering cannot catch every secret or quoted line of code.
+- Anyone with your unlocked phone can start agents. Disconnecting in the app must work at once.
+- Telegram holds messages while the server is off. Ask again before acting on an old one.
+- Milestones keep recent events in memory only, so look for open questions again after a restart.
+- Skip alerts while you are active in Dum-E. Silence is never approval.
+- Offer Plan first only for agents that produce plan cards (3.11).
+
+**Done when:** with no client open, you can start a planned task, answer a question and open its pull request
+from a phone, and a message from another account does nothing.
+
+**Later:** voice messages, group chats and creating projects.
+
+### 3.11 Plan mode in the web app
+
+**What it does:** a "plan first" switch in the composer, then **Implement**, optionally in a new thread or
+with another model. In one vendor study, people approved 97% of permission prompts but rejected 39% of
+plans, so plans are where attention pays off.
+
+**How to build it:** the server already accepts plan mode and `sourcePlanRef`. `useComposerSend.ts` always
+sends the default mode, so connect it, and add Implement to `ProposedPlanCard.tsx`. Add a command palette
+entry and a keybinding.
+
+**Watch for:** show it only for agents that produce plan cards. Check whether each agent really blocks edits
+while planning, and label it "requested" where it does not.
+
+**Done when:** you can plan with one model and build with another without copying text.
+
+### 3.12 Cost per thread and project
+
+**What it does:** shows estimated cost beside the thread's context meter, with totals by project.
+
+**How to build it:** model and tokens are already stored for each turn, and a pricing table exists.
+Calculate it on the server.
+
+**Watch for:** label it an estimate. It is not what a subscription bills.
+
+### 3.13 Approved rules and personal settings
 
 **What it does:** learns your preferences one rule at a time, with your approval. Research found that
 automatic memory often does not help coding agents.
@@ -153,24 +384,65 @@ automatic memory often does not help coding agents.
 **Watch for:** rules pile up. Set a size limit, and prefer a test or lint rule where one can enforce it.
 Overnight agents must not edit their own rules. Changing instructions Dum-E sends to models needs evals.
 
-### 3.7 More task sources
+### 3.14 More task sources
 
-- **GitHub Issues:** approved tasks by label. Works today through `issues.list`, so 3.2 uses it first.
+- **GitHub Issues:** approved tasks by label. Works today through `issues.list`, so 3.7 uses it first.
 - **Markdown or Obsidian folder:** a `step` reads quick ideas from a folder. They still need approval.
 - **Sentry:** turns real errors into proposed fixes through workflow webhooks. Sentry needs an address it can
   reach and an answer within one second. Decide on opening one separately, because access is Tailscale only.
+
+### 3.15 Compare attempts
+
+**What it does:** shows several attempts at one task side by side, with checks passed, size of the change,
+time and cost. Keep one and archive the rest. You choose, not a model.
+
+**How to build it:** sending one prompt to several models already works. Put the comparison logic in
+`packages/client-runtime`, and send summaries instead of full diffs so it stays fast on remote connections.
+
+**Watch for:** each attempt multiplies the cost, and evidence that people value this is thin.
+
+### 3.16 Overlap warnings
+
+**What it does:** warns when two active worktrees would conflict, before you try to merge them.
+
+**How to build it:** run a read-only `git merge-tree` when a turn ends, for active worktrees only.
+
+**Watch for:** uncommitted edits need a temporary snapshot. Warn, do not block.
+
+### 3.17 Attention board
+
+**What it does:** shows threads, workflow runs, pull requests and parked tasks in one view, with what needs
+you first.
+
+**How to build it:** put the sorting logic in `packages/client-runtime` and the view in `apps/web`, so
+desktop gets it too. Work out each status from existing data. Do not store a separate board status.
+
+**Watch for:** it could become a second sidebar. Build it only if the morning report is not enough. It must
+stay fast over remote connections.
 
 ### Safety rules for every overnight run
 
 - Run on a separate Linux VM, not the Mac. Limit it to model services, package registries and GitHub, and
   block it from other Tailscale machines.
 - Choose a permission mode explicitly. New threads default to Full access.
+- Have the deny list (3.2), run limits and Stop everything (3.3) working first.
 - Keep cloud, production and personal secrets off the VM. Use a GitHub token for one repository and protect
   `main`.
 - Freeze the approved text of each task, because an issue can change after it is approved.
 - Start with two hours per task, eight hours per night and two fix rounds.
 - Record why each task stopped, and keep parked work.
 - Do not run it on Dum-E itself at first.
+
+### Later, when there is a need
+
+- **MCP tool allow list** at the gateway, once third-party servers are in use.
+- **Approvals that expire**, such as "for this thread" or "for 15 minutes".
+- **Pull request event modes:** wake the agent, keep as context, or ignore, set separately for CI, people,
+  conflicts and review bots. This extends the existing watcher.
+- **Usage-limit card:** wait for the reset or switch model, after 3.4.
+- **Review findings with a status:** open, fixed, or dismissed with a reason, after 3.7.
+- **Warning when a secret is pasted** into the composer, reusing the patterns from 3.6.
+- **Merge checklist, project setup recipe,** and testing a worktree in the main checkout.
 
 ### Still to decide
 
@@ -184,6 +456,9 @@ Overnight agents must not edit their own rules. Changing instructions Dum-E send
 
 Agents that chat with each other, agents that invent their own work, a second pull request feedback
 router, automatic memory, and more than three tasks at once.
+
+A Capy-style "Captain" agent that manages other agents, cloud machines, automatic pull request approval,
+deleting worktrees by count, team roles and single sign-on, and compliance certification.
 
 ## 4. Rust server
 
