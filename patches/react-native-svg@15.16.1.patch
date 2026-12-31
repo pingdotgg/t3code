@@ -422,8 +422,35 @@ index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb6
        } catch (IllegalArgumentException e) {
          mAlignmentBaseline = AlignmentBaseline.baseline;
        }
+diff --git a/apple/Filters/RNSVGFilter.mm b/apple/Filters/RNSVGFilter.mm
+index 105065508d660f845c15b293c67abdd949a863af..a81db8a9dbc50cb22ca74ddf3fbc5cfbe90b5c06 100644
+--- a/apple/Filters/RNSVGFilter.mm
++++ b/apple/Filters/RNSVGFilter.mm
+@@ -107,6 +107,9 @@ - (CIImage *)applyFilter:(CIImage *)img
+   [cropFilter setDefaults];
+   [cropFilter setValue:nil forKey:@"inputBackgroundImage"];
+   CGContext *cropContext = [self openContext:canvasBounds.size];
++  if (!cropContext) {
++    return nil;
++  }
+   CIImage *mask;
+ 
+   CGRect filterRegionRect = [self.filterRegion getCropRect:self units:self.filterUnits bounds:renderableBounds];
+@@ -146,7 +149,11 @@ - (CIImage *)applyFilter:(CIImage *)img
+ 
+ - (CGContext *)openContext:(CGSize)size
+ {
+-  RNSVGUIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
++  @try {
++    RNSVGUIGraphicsBeginImageContextWithOptions(size, NO, 1.0);
++  } @catch (NSException *exception) {
++    return NULL;
++  }
+   CGContextRef cropContext = UIGraphicsGetCurrentContext();
+ #if TARGET_OS_OSX
+   CGFloat scale = [RNSVGRenderUtils getScreenScale];
 diff --git a/apple/RNSVGRenderable.mm b/apple/RNSVGRenderable.mm
-index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..c77611f1d30e6abb916e1eec1f8d13b434608558 100644
+index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..d69fc8685c0ea15bbde1329ef45b21dba9e49b02 100644
 --- a/apple/RNSVGRenderable.mm
 +++ b/apple/RNSVGRenderable.mm
 @@ -286,7 +286,7 @@ UInt32 saturate(CGFloat value)
@@ -444,6 +471,28 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..c77611f1d30e6abb916e1eec1f8d13b4
        // https://www.w3.org/TR/SVG11/masking.html#MaskElement
  
        // Allocate pixel buffer and bitmap context for mask
+@@ -327,8 +327,10 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+       CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+       UInt32 *pixels = (UInt32 *)calloc(npixels, sizeof(UInt32));
+       CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+-      CGContextRef bcontext = CGBitmapContextCreate(
+-          pixels, scaledWidth, scaledHeight, bitsPerComponent, bytesPerRow, colorSpace, bitmapInfo);
++      CGContextRef bcontext = pixels
++          ? CGBitmapContextCreate(
++                pixels, scaledWidth, scaledHeight, bitsPerComponent, bytesPerRow, colorSpace, bitmapInfo)
++          : NULL;
+ #if TARGET_OS_OSX // [macOS]
+       // on macOS currentCTM is not scaled properly with screen scale so we need to scale it manually
+       CGContextConcatCTM(bcontext, screenScaleCTM);
+@@ -356,7 +358,7 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+       // Apply luminanceToAlpha filter primitive
+       // https://www.w3.org/TR/SVG11/filters.html#feColorMatrixElement
+       UInt32 *currentPixel = pixels;
+-      if (maskNode.maskType == kRNSVGMaskTypeLuminance) {
++      if (pixels && maskNode.maskType == kRNSVGMaskTypeLuminance) {
+         for (NSUInteger i = 0; i < npixels; i++) {
+           UInt32 color = *currentPixel;
+ 
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
