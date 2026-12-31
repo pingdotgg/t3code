@@ -7155,9 +7155,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return true;
     },
     Effect.catch((cause) =>
-      Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
-        Effect.as(false),
-      ),
+      Effect.logWarning("could not record the branch upstream", { cause }).pipe(Effect.as(false)),
     ),
   );
 
@@ -7208,6 +7206,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return {
         remoteName,
         branchName,
+        viaBranchRemote: remoteName === branchRemote,
         publishes: true,
         upstream: goneBaseUpstream,
         pushRemote: null,
@@ -7334,6 +7333,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    // The local ref can be stale when a branch was deleted or rewound elsewhere.
+    const refreshAndCheck = (remoteName: string, remoteBranch: string) =>
+      fetchRemoteTrackingBranch({ cwd, remoteName, remoteBranch }).pipe(
+        Effect.andThen(remoteRefContainsHead(cwd, `${remoteName}/${remoteBranch}`, source)),
+        Effect.orElseSucceed(() => null),
+      );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
@@ -7354,17 +7359,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       } else {
         const { pushRemote, branchName } = destination;
         const pushRemoteRef = `${pushRemote}/${branchName}`;
-        // The local ref can be stale when the branch was deleted or rewound elsewhere.
         const pushRemoteHasHead =
           (yield* pushesOnlyToFetchUrl(cwd, pushRemote)) &&
-          (yield* fetchRemoteTrackingBranch({
-            cwd,
-            remoteName: pushRemote,
-            remoteBranch: branchName,
-          }).pipe(
-            Effect.andThen(remoteRefContainsHead(cwd, pushRemoteRef, source)),
-            Effect.orElseSucceed(() => false),
-          ));
+          (yield* refreshAndCheck(pushRemote, branchName));
         if (pushRemoteHasHead) {
           return {
             status: "skipped_up_to_date" as const,
@@ -7387,19 +7384,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
 
         // The configured diff base can contain HEAD while the publish branch is still behind.
+        const { remoteName, branchName } = destination;
+        const remoteRef = `${remoteName}/${branchName}`;
         if (
-          (yield* remoteRefContainsHead(
-            cwd,
-            `${destination.remoteName}/${destination.branchName}`,
-            source,
-          )) &&
-          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-          !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))
+          (yield* remoteRefContainsHead(cwd, remoteRef, source)) &&
+          (yield* pushesOnlyToFetchUrl(cwd, remoteName))
         ) {
-          return {
-            status: "skipped_up_to_date" as const,
-            branch,
-          };
+          const confirmed = destination.viaBranchRemote
+            ? yield* refreshAndCheck(remoteName, branchName)
+            : null;
+          if (confirmed) {
+            return {
+              status: "skipped_up_to_date" as const,
+              branch,
+              upstreamBranch: remoteRef,
+              setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, branchName),
+            };
+          }
+          // If the fetch failed, keep the existing skip without writing unverified tracking.
+          if (confirmed === null && !(yield* remoteBranchGone(cwd, remoteName, branchName))) {
+            return { status: "skipped_up_to_date" as const, branch };
+          }
         }
       }
     }

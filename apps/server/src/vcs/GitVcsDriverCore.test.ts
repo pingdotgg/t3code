@@ -12918,6 +12918,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const origin = yield* makeTmpDir("git-origin-");
         const fork = yield* makeTmpDir("git-fork-");
         yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
         yield* git(origin, ["init", "--bare"]);
         yield* git(fork, ["init", "--bare"]);
         yield* git(cwd, ["remote", "add", "origin", origin]);
@@ -12937,6 +12938,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         assert.equal(yield* git(fork, ["--git-dir=.", "rev-parse", "refs/heads/main"]), base);
         assert.equal(yield* git(origin, ["--git-dir=.", "branch", "--list"]), "");
+
+        // A branch already on the fork still needs an upstream for Pull.
+        yield* git(cwd, ["checkout", "--no-track", "-b", "topic", base]);
+        yield* git(cwd, ["push", "fork", "topic"]);
+        yield* git(cwd, ["config", "branch.topic.remote", "fork"]);
+        const skipped = yield* driver.pushCurrentBranch(cwd, null);
+        assert.equal(skipped.status, "skipped_up_to_date");
+        assert.equal(yield* driver.readConfigValue(cwd, "branch.topic.merge"), "refs/heads/topic");
+        assert.equal(yield* git(cwd, ["rev-parse", "--abbrev-ref", "@{upstream}"]), "fork/topic");
       }),
     );
 
