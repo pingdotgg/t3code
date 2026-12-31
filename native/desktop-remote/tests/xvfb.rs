@@ -20,6 +20,7 @@ use x11rb::wrapper::ConnectionExt as _;
 const SCREEN: (u32, u32) = (320, 240);
 const SHIFT_LEFT: u32 = 0xffe1;
 const CONTROL_LEFT: u32 = 0xffe3;
+const ALT_LEFT: u32 = 0xffe9;
 const VOID_SYMBOL: u32 = 0x00ff_ffff;
 /// Far longer than anything here takes; only a hung helper waits this long.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -622,6 +623,56 @@ fn keeps_a_shortcut_queued_behind_text_whole() {
     heard.until(
         "Control comes up",
         |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
+    );
+}
+
+#[test]
+fn types_what_option_composed_and_presses_its_shortcut_where_the_key_is() {
+    let Some(xvfb) = Xvfb::start() else { return };
+    let connection = xvfb.connect();
+    let keys = Keys::read(&connection);
+    // A German host: ß has a key of its own, where a US layout has the minus.
+    let eszett = keys.keycode(u32::from('-'));
+    connection
+        .change_keyboard_mapping(1, eszett, 1, &[0xdf])
+        .unwrap();
+    connection.sync().unwrap();
+    let heard = Heard::start(&xvfb);
+    let mut helper = xvfb.helper();
+
+    // What an Apple viewer sends for a German layout's Option+L, which types an @, and for a
+    // US layout's Option+S, which says ß and means Alt+S.
+    helper.send(&[
+        &mouse("move", 20, 20, "none", 0),
+        &key("down", "@", "KeyL", 0),
+        &key("up", "@", "KeyL", 0),
+        &key("down", "Alt", "AltLeft", 1),
+        &key("down", "Unidentified", "KeyS", 1),
+        &key("up", "ß", "KeyS", 1),
+        &key("up", "Alt", "AltLeft", 0),
+    ]);
+    let s = keys.keycode(u32::from('s'));
+    let pressed = RefCell::new(Vec::new());
+    heard.until("the shortcut's key goes down", |event| {
+        let Event::KeyPress(key) = event else {
+            return false;
+        };
+        let level = usize::from(key.state.contains(xproto::KeyButMask::SHIFT));
+        let alt = key.state.contains(xproto::KeyButMask::MOD1);
+        pressed.borrow_mut().push((key.detail, level, alt));
+        key.detail == s
+    });
+    let pressed = pressed.into_inner();
+    let at = pressed
+        .iter()
+        .find(|(keycode, level, _)| keys.symbol(*keycode, *level) == u32::from('@'));
+    assert!(matches!(at, Some((.., false))), "{pressed:?}");
+    assert_eq!(pressed.last(), Some(&(s, 0, true)));
+    assert!(pressed.iter().all(|(keycode, ..)| *keycode != eszett));
+    let alt = keys.keycode(ALT_LEFT);
+    heard.until(
+        "Alt comes up",
+        |event| matches!(event, Event::KeyRelease(key) if key.detail == alt),
     );
 }
 
