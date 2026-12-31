@@ -82,9 +82,14 @@ export function HtmlRenderDialog(props: {
                   onContentHeight={(height) => {
                     setContentHeight(height);
                     // Focus given to a frame before its page arrives stays with the blank document
-                    // the page replaces, so the popup holds it until the first height.
+                    // the page replaces, so the popup holds it until the first height. A fast page
+                    // sends that before the popup has taken focus.
                     const popup = popupRef.current;
-                    if (contentHeight === undefined && popup?.ownerDocument.activeElement === popup)
+                    const active = popup?.ownerDocument.activeElement ?? null;
+                    if (
+                      contentHeight === undefined &&
+                      (active === popup || !popup?.contains(active))
+                    )
                       previewRef.current?.focus({ preventScroll: true });
                   }}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
