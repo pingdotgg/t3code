@@ -105,6 +105,9 @@ export interface PairedExternalBrowser extends ExternalBrowserHost {
   readonly lastSeenAt: string;
 }
 
+// Only the in-process browser can report its resolved tab separately from page data.
+export const onEvaluationTarget = Symbol("onEvaluationTarget");
+
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
   readonly operation: PreviewAutomationOperation;
@@ -983,7 +986,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
     const { connection, requestId, requestContext, requestSequence } = route;
     const { timeoutMs } = requestContext;
-    input.onTargetTab?.(requestContext.tabId);
+    let targetTabId = requestContext.tabId;
+    const resolveEvaluationTarget =
+      input.operation === "evaluate" &&
+      targetTabId === undefined &&
+      connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID;
+    if (!resolveEvaluationTarget) input.onTargetTab?.(targetTabId);
     const removePending = SynchronizedRef.update(state, (next) => {
       if (!next.pending.has(requestId)) return next;
       const pending = new Map(next.pending);
@@ -1006,6 +1014,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             requestId,
             threadId: input.scope.thread.threadId,
             tabId: requestContext.tabId,
+            ...(resolveEvaluationTarget
+              ? {
+                  [onEvaluationTarget]: (tabId: PreviewTabId) => {
+                    targetTabId = tabId;
+                  },
+                }
+              : {}),
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
             ...(connection.external === undefined
@@ -1100,8 +1115,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         }),
       }),
     );
+    if (resolveEvaluationTarget) input.onTargetTab?.(targetTabId);
     if (input.updateCurrentTab === false) return result;
-    const responseTabId = readResultTabId(result);
+    // Evaluation returns arbitrary page data, including objects with their own tabId.
+    const responseTabId = input.operation === "evaluate" ? targetTabId : readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (
       requestContext.tabId !== undefined &&

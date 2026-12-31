@@ -39,6 +39,7 @@ import {
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
 
 /** Settings → Sharing & access: who can reach the environments the Settings filter shows. */
 export function AccessScreen() {
@@ -65,6 +66,7 @@ export function AccessScreen() {
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
+          <SharedThreadsSection environments={environments} />
           <AccessSettingsSection environments={online}>
             <MatrixListRow
               leading={<Icon name="person.crop.circle" size={22} color={theme.icon} />}

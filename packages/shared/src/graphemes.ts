@@ -69,6 +69,7 @@ export function graphemePrefix(text: string, limit: number): string {
 
 /** `graphemePrefix` for limits that count code points instead of UTF-16 units. */
 export function graphemePrefixByCodePoints(text: string, limit: number): string {
+  if (text.length <= limit) return text;
   let units = 0;
   let count = 0;
   for (const character of text) {

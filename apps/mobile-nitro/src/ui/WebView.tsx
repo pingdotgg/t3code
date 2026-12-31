@@ -12,6 +12,7 @@ interface NativeProps extends SharedViewProps {
   scrollEnabled?: boolean;
   injectedScript?: string;
   mediaPlaybackRequiresUserAction?: boolean;
+  allowsFullscreenVideo?: boolean;
 }
 
 declare module "nitro-ui-renderer" {
@@ -49,6 +50,9 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
   mediaPlaybackRequiresUserAction: (view, value) => {
     view.mediaPlaybackRequiresUserAction = value ?? true;
   },
+  allowsFullscreenVideo: (view, value) => {
+    view.allowsFullscreenVideo = value ?? false;
+  },
 });
 
 /** Sends a JSON value to the page's top frame as a `message` event. */
@@ -72,6 +76,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly injectedScript?: string;
   /** False lets media play without a tap. Read on the first load only. */
   readonly mediaPlaybackRequiresUserAction?: boolean;
+  /** Lets a page's video go full screen on Android. */
+  readonly allowsFullscreenVideo?: boolean;
   readonly onMessage?: (data: string) => void;
   readonly onLoadEnd?: (url: string) => void;
   readonly onLoadError?: (status: number, description: string) => void;
@@ -125,6 +131,7 @@ export function WebView(props: WebViewProps) {
       scrollEnabled={props.scrollEnabled ?? true}
       injectedScript={props.injectedScript ?? ""}
       mediaPlaybackRequiresUserAction={props.mediaPlaybackRequiresUserAction ?? true}
+      allowsFullscreenVideo={props.allowsFullscreenVideo ?? false}
       ref={attach}
     />
   );
