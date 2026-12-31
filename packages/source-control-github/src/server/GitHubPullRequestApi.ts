@@ -777,12 +777,16 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** Head runs the rollup may lack: `runs` when already read, or from the latest 100. */
+    /**
+     * Head runs the rollup may lack: `runs` when already read, or from the latest 100. A finished
+     * dispatched run counts only on `headBranch`.
+     */
     readonly listSupplementalWorkflowRuns: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
+      readonly headBranch?: string | null | undefined;
       readonly runs?: ReadonlyArray<SupplementalWorkflowRunRead> | undefined;
     }) => Effect.Effect<ReadonlyArray<GitHubSupplementalWorkflowRun>, GitHubPullRequestApiError>;
 
@@ -3062,7 +3066,7 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "listSupplementalWorkflowRuns";
         // Hosts whose checks do not bring the runs ask with every detail, so revalidate.
-        const runs =
+        const listed =
           input.runs ??
           (yield* revalidatedRestRead({
             cwd: input.cwd,
@@ -3071,6 +3075,11 @@ export const make = Effect.gen(function* () {
             path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
             decode: decodeSupplementalWorkflowRunsJson,
           }));
+        // The listing is cached by commit, which two pull requests can share, so filter it here.
+        const elsewhere = (run: SupplementalWorkflowRunRead) =>
+          run.dispatchedOn !== undefined &&
+          (input.headBranch == null || run.dispatchedOn !== input.headBranch);
+        const runs = listed.some(elsewhere) ? listed.filter((run) => !elsewhere(run)) : listed;
         const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
         if (ids.length === 0) return runs;
         const heldJobs = isCloud(input.host)
@@ -3087,7 +3096,11 @@ export const make = Effect.gen(function* () {
           : undefined;
         // Name the held jobs as the check rollup does, so a hold reads the same from either.
         return runs.flatMap(
-          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubSupplementalWorkflowRun> =>
+          ({
+            waitingNodeId,
+            dispatchedOn: _,
+            ...run
+          }): ReadonlyArray<GitHubSupplementalWorkflowRun> =>
             heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
               ...run,
               name: job.name,

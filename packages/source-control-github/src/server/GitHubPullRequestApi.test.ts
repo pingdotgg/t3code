@@ -1518,6 +1518,39 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("counts a finished dispatch only for the branch it ran on", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      // feature and release point at one commit; Deploy was dispatched on release alone.
+      const dispatched = (id: number, name: string, head_branch: string) => ({
+        id,
+        name,
+        event: "workflow_dispatch",
+        status: "completed",
+        conclusion: "failure",
+        head_branch,
+      });
+      const listing = encodeJson({
+        workflow_runs: [dispatched(1, "CI", "feature"), dispatched(2, "Deploy", "release")],
+      });
+      const read = (headBranch: string | null) => {
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(listing)));
+        return cli
+          .listSupplementalWorkflowRuns({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            headSha: "b".repeat(40),
+            headBranch,
+          })
+          .pipe(Effect.map((runs) => runs.map(({ name, status }) => [name, status])));
+      };
+      expect(yield* read("feature")).toEqual([["CI", "failure"]]);
+      expect(yield* read("release")).toEqual([["Deploy", "failure"]]);
+      expect(yield* read(null)).toEqual([]);
+    }),
+  );
+
   it.effect("answers a 304 with the value it already decoded instead of decoding again", () =>
     Effect.gen(function* () {
       const runs = encodeJson({

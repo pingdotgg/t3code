@@ -30,7 +30,6 @@ import { reviewBody, toMergeability, workflowRunIdOf } from "./gitHubPullRequest
 import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestChecksRead,
-  GitHubPullRequestCore,
   GitHubPullRequestListItem,
   GitHubSupplementalWorkflowRun,
   GitHubViewerAccess,
@@ -205,6 +204,9 @@ function withWorkflowApprovals(
   ];
 }
 
+const listsActionsJob = (checks: ReadonlyArray<PullRequestCheck>) =>
+  checks.some((check) => workflowRunIdOf(check.url) !== null);
+
 // GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet. A
 // dispatched run can stay out of the rollup for good; its outcome stands in only while the rollup
 // shows no Actions job, since a job there may be a later run that replaced it.
@@ -220,9 +222,7 @@ function withSupplementalWorkflowRuns(
     const id = workflowRunIdOf(check.url);
     if (id !== null) runningRunIds.add(Number(id));
   }
-  const outcomesStandIn =
-    runs.some((run) => !unfinished(run.status)) &&
-    !checks.some((check) => workflowRunIdOf(check.url) !== null);
+  const outcomesStandIn = runs.some((run) => !unfinished(run.status)) && !listsActionsJob(checks);
   return [
     ...checks,
     ...runs
@@ -420,24 +420,27 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  const readSupplementalRuns = (
-    input: NumberedRef,
-    pullRequest: Pick<GitHubPullRequestCore, "state" | "headSha" | "workflowRuns">,
-  ) =>
-    pullRequest.state !== "open" || pullRequest.headSha == null
-      ? Effect.succeed([])
-      : cli
-          .listSupplementalWorkflowRuns({
-            ...input,
-            headSha: pullRequest.headSha,
-            runs: pullRequest.workflowRuns?.supplemental,
-          })
-          .pipe(
-            Effect.catchIf(
-              (error) => !isRateLimited(error),
-              () => Effect.succeed([]),
-            ),
-          );
+  const readSupplementalRuns = (input: NumberedRef, pullRequest: GitHubPullRequestChecksRead) => {
+    if (pullRequest.state !== "open" || pullRequest.headSha == null) return Effect.succeed([]);
+    const known = pullRequest.workflowRuns;
+    // The suites do not say which finished run was dispatched, or on which ref. A rollup without
+    // an Actions job beside a finished run is the one case where the listing is worth a request.
+    const listed = known?.finished === true && !listsActionsJob(pullRequest.checks);
+    return cli
+      .listSupplementalWorkflowRuns({
+        ...input,
+        headSha: pullRequest.headSha,
+        // A fork's branch has no runs here; a branch of this repository can share its name.
+        headBranch: pullRequest.isCrossRepository === true ? null : pullRequest.headBranch,
+        runs: listed ? undefined : known?.supplemental,
+      })
+      .pipe(
+        Effect.catchIf(
+          (error) => !isRateLimited(error),
+          () => Effect.succeed(listed ? (known?.supplemental ?? []) : []),
+        ),
+      );
+  };
 
   const withWorkflowRuns = Effect.fn("GitHubPullRequestProvider.withWorkflowRuns")(function* <
     A extends GitHubPullRequestChecksRead,

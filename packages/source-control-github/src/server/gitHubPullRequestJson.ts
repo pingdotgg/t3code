@@ -289,6 +289,7 @@ const RawWorkflowRunsSchema = Schema.Struct({
       node_id: Schema.optional(Schema.String),
       event: Schema.optional(Schema.String),
       conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+      head_branch: Schema.optional(Schema.NullOr(Schema.String)),
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -474,9 +475,13 @@ export type GitHubSupplementalWorkflowRun = GitHubWorkflowRunApproval & {
   readonly status: PullRequestCheckStatus;
 };
 
-/** `waitingNodeId` names a run that may only wait for an environment's reviewers. */
+/**
+ * `waitingNodeId` names a run that may only wait for an environment's reviewers. `dispatchedOn` is
+ * the ref of a finished dispatched run: a commit's runs cover every ref that points at it.
+ */
 export type SupplementalWorkflowRunRead = GitHubSupplementalWorkflowRun & {
   readonly waitingNodeId?: string;
+  readonly dispatchedOn?: string | null;
 };
 
 export interface GitHubPullRequestHead {
@@ -1315,6 +1320,8 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
 export interface GitHubHeadWorkflowRuns {
   readonly awaitingApproval: boolean;
   readonly supplemental: ReadonlyArray<SupplementalWorkflowRunRead>;
+  /** Some run finished. Only the runs API tells whether it was dispatched, and on which ref. */
+  readonly finished: boolean;
 }
 
 type CoreResult = PullRequestCore.Result | PullRequestCoreLegacy.Result;
@@ -1488,68 +1495,57 @@ export const workflowRunIdOf = (url: string | null) =>
   url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
 
 /**
- * Null for a run the rollup already speaks for. GitHub can leave a dispatched run out of the rollup
- * for good, so its outcome is kept; an approval hold is read separately.
+ * Head workflow runs the rollup may lack. An unfinished run can have no check runs yet, and GitHub
+ * can leave a dispatched run out of the rollup for good, so each keeps its outcome: dispatch inputs
+ * can run one commit in different scopes. A run GitHub started itself reaches the rollup, so while
+ * one is unfinished it speaks for its workflow.
  */
-function supplementalStatus(
-  status: string,
-  event: string | undefined,
-  conclusion: string | null | undefined,
-): PullRequestCheckStatus | null {
-  if (UNFINISHED_WORKFLOW_RUN_STATUSES.has(status)) return "pending";
-  if (event !== "workflow_dispatch" || status !== "completed" || conclusion == null) return null;
-  const outcome = toCheckStatus({ conclusion });
-  return outcome === "pending" || outcome === "action-required" ? null : outcome;
-}
-
-type HeadWorkflowRun = SupplementalWorkflowRunRead & { readonly event: string | undefined };
-
-/**
- * Dispatch inputs can run one commit in different scopes, so dispatched runs keep their outcomes
- * side by side. A run GitHub started itself reaches the rollup, and speaks for its workflow there.
- */
-function toSupplementalRuns(
-  runs: ReadonlyArray<HeadWorkflowRun>,
-): ReadonlyArray<SupplementalWorkflowRunRead> {
-  const rerunning = new Set<string>();
-  for (const run of runs) {
-    if (run.status === "pending" && run.event !== "workflow_dispatch") rerunning.add(run.name);
-  }
-  return runs.flatMap(({ event: _, ...run }) =>
-    run.status === "pending" || !rerunning.has(run.name) ? [run] : [],
-  );
-}
-
-/** Head workflow runs the rollup may lack, which can have no check runs on the head. */
 export function decodeSupplementalWorkflowRunsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<SupplementalWorkflowRunRead>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const listed = decoded.success.workflow_runs;
+  const unfinished = (run: (typeof listed)[number]) =>
+    UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
+  let rerunning: Set<string | null | undefined> | undefined;
   return Result.succeed(
-    toSupplementalRuns(
-      decoded.success.workflow_runs.flatMap((run): ReadonlyArray<HeadWorkflowRun> => {
-        const status = supplementalStatus(run.status ?? "", run.event, run.conclusion);
-        if (status === null) return [];
+    listed.flatMap((run): ReadonlyArray<SupplementalWorkflowRunRead> => {
+      const base = {
+        pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
+        id: run.id,
+        name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+        url: trimmed(run.html_url),
+      };
+      if (unfinished(run)) {
         return [
           {
-            pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-            id: run.id,
-            name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-            url: trimmed(run.html_url),
-            status,
-            event: run.event,
+            ...base,
+            status: "pending",
             ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
           },
         ];
-      }),
-    ),
+      }
+      if (run.event !== "workflow_dispatch" || run.status !== "completed" || run.conclusion == null)
+        return [];
+      const status = toCheckStatus({ conclusion: run.conclusion });
+      // An approval hold is read separately.
+      if (status === "pending" || status === "action-required") return [];
+      rerunning ??= new Set(
+        listed
+          .filter((other) => unfinished(other) && other.event !== "workflow_dispatch")
+          .map((other) => other.name),
+      );
+      return rerunning.has(run.name)
+        ? []
+        : [{ ...base, status, dispatchedOn: run.head_branch ?? null }];
+    }),
   );
 }
 
 /**
- * The same runs from the check suites of the head commit. Undefined unless the suites are complete
- * and name every run: GitHub withholds a run from a credential that cannot read Actions.
+ * The unfinished runs from the check suites of the head commit. Undefined unless the suites are
+ * complete and name every run: GitHub withholds a run from a credential that cannot read Actions.
  */
 export function toHeadWorkflowRuns(
   result: PullRequestCheckContexts.Result,
@@ -1557,26 +1553,26 @@ export function toHeadWorkflowRuns(
   const suites = nodesOf(result.repository?.pullRequest?.commits)[0]?.commit.checkSuites;
   const nodes = nodesOf(suites);
   if (suites == null || nodes.length !== suites.totalCount) return undefined;
-  const runs: HeadWorkflowRun[] = [];
+  const supplemental: SupplementalWorkflowRunRead[] = [];
   let awaitingApproval = false;
+  let finished = false;
   for (const { status, conclusion, workflowRun: run } of nodes) {
     if (run === null) return undefined;
     awaitingApproval ||= conclusion === "ACTION_REQUIRED";
-    const outcome = supplementalStatus(status.toLowerCase(), run.event, conclusion);
-    if (outcome === null) continue;
+    finished ||= status === "COMPLETED";
+    if (!UNFINISHED_WORKFLOW_RUN_STATUSES.has(status.toLowerCase())) continue;
     const id = Number(workflowRunIdOf(run.url));
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
-    runs.push({
+    supplemental.push({
       pullRequestNumbers: [],
       id,
       name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
       url: run.url,
-      status: outcome,
-      event: run.event,
+      status: "pending",
       ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
     });
   }
-  return { awaitingApproval, supplemental: toSupplementalRuns(runs) };
+  return { awaitingApproval, supplemental, finished };
 }
 
 export interface GitHubPullRequestChecksRead extends Pick<
