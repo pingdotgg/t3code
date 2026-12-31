@@ -24,6 +24,16 @@ export type ThreadInspectorPreviewTarget =
       readonly url: string;
     };
 
+export type ThreadInspectorMode =
+  | "files"
+  | "git"
+  | "review"
+  | "terminal"
+  | "agents"
+  | "browser"
+  | "device"
+  | "preview";
+
 /**
  * Provided by ThreadScreen on expanded split views so subagents, side chats, linked threads, and
  * localhost links open directly in the native 3rd Inspector column instead of pushing full screen.

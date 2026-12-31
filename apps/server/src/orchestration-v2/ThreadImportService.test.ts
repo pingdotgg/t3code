@@ -8,7 +8,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
+import {
+  isThreadMoveMessage,
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadImportInput,
+  threadMoveMessageId,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
@@ -225,6 +230,37 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+      // It still records the move, after the history, as the entry clients draw as the move.
+      const idle = (yield* projections.getThreadProjection(again.threadId)).messages;
+      assert.equal(idle.length, history.length + 1);
+      const entry = idle.at(-1)!;
+      assert.isTrue(isThreadMoveMessage(entry));
+      assert.isNull(entry.runId);
+      assert.deepEqual(entry.linkedSender, {
+        environmentId: source.environmentId,
+        threadId: source.threadId,
+        title: request.title,
+      });
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a thread Auto placed stays Auto-placed where it lands; a pinned one stays pinned", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+      const auto = yield* imports.importThread({ ...request, autoPlaced: true });
+      assert.isTrue((yield* projections.getThreadProjection(auto.threadId)).thread.autoPlaced);
+      assert.isTrue((yield* projections.getThreadShell(auto.threadId))?.autoPlaced);
+
+      const pinned = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-pinned" },
+      });
+      assert.isUndefined((yield* projections.getThreadShell(pinned.threadId))?.autoPlaced);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );
@@ -267,6 +303,9 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
       const cutThenRetry = Effect.fnUntraced(function* (
         handoffId: string,
         checkout: Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>,
+        work: Pick<OrchestratorMcpThreadImportInput, "bundle" | "scratch"> = {
+          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+        },
       ) {
         const started = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
@@ -274,7 +313,7 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
         const move = {
           ...request,
           source: { ...source, handoffId },
-          bundle: { attachmentId: `pending-${handoffId}`, branch: null, tip: "a", snapshot: "b" },
+          ...work,
           workspace: () =>
             Ref.update(checkouts, (count) => count + 1).pipe(
               Effect.andThen(Deferred.succeed(started, undefined)),
@@ -310,11 +349,20 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
         code: "invalid_request",
         message: "Checking out submodule lib took too long.",
       });
-      const failed = yield* cutThenRetry("cut-fails", Effect.fail(failure));
-      assert.deepEqual(
-        failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
-        [failure.message, failure.message],
-      );
+      const folder = {
+        name: "login",
+        files: { attachmentId: "pending-files", commit: "a" },
+        checkouts: [],
+      };
+      for (const failed of [
+        yield* cutThenRetry("cut-fails", Effect.fail(failure)),
+        yield* cutThenRetry("cut-folder-fails", Effect.fail(failure), { scratch: { folder } }),
+      ]) {
+        assert.deepEqual(
+          failed.map((outcome) => outcome._tag === "Failure" && outcome.failure.message),
+          [failure.message, failure.message],
+        );
+      }
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

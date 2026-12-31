@@ -29,6 +29,7 @@ import {
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_MINIMUM_FAILURE_CODE } from "@t3tools/contracts/placement";
 import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
@@ -74,6 +75,8 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { PlacementBookRef, placementMinimumHold } from "../placement/PlacementBook.ts";
+import { placementProfileOfTags } from "@t3tools/shared/placement";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -505,6 +508,13 @@ const startFailureMessage = (error: Error): string => {
   );
 };
 
+/** A usage limit that ends a run before its provider hears of it. */
+interface StartLimit {
+  readonly code: string;
+  readonly message: string;
+  readonly resetAt?: string;
+}
+
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;
@@ -518,7 +528,6 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
-    readonly resetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -4428,6 +4437,133 @@ export const layer: Layer.Layer<
       },
     );
 
+    const failStartingRun = Effect.fn("ProviderTurnStartService.failStartingRun")(
+      function* ({
+        threadId,
+        runId,
+        attemptId,
+        rootNodeId,
+        message,
+        unreleasedProviderThread,
+        limit,
+      }: Parameters<ProviderTurnStartServiceV2Shape["failStartingRun"]>[0] & {
+        readonly limit?: StartLimit;
+      }) {
+        const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+        const run = projection.runs.find((candidate) => candidate.id === runId);
+        if (
+          run === undefined ||
+          run.status !== "starting" ||
+          run.activeAttemptId !== attemptId ||
+          run.rootNodeId !== rootNodeId
+        )
+          return;
+        const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+        const attempt = projection.attempts.find(
+          (candidate) => candidate.id === run.activeAttemptId,
+        );
+        if (rootNode === undefined || attempt === undefined) {
+          return yield* new ProviderTurnStartRunStateMissingError({ runId });
+        }
+        const now = yield* DateTime.now;
+        const providerThread =
+          unreleasedProviderThread === undefined
+            ? undefined
+            : projection.providerThreads.find(
+                (candidate) => candidate.id === unreleasedProviderThread.id,
+              );
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "provider-turn-start-failure",
+          status: "failed",
+          now,
+          ...(unreleasedProviderThread === undefined || providerThread === undefined
+            ? {}
+            : {
+                providerThreadUpdate: {
+                  ...providerThread,
+                  providerInstanceId: unreleasedProviderThread.providerInstanceId,
+                  providerSessionId: unreleasedProviderThread.providerSessionId,
+                  updatedAt: now,
+                },
+              }),
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: run.providerThreadId,
+          item:
+            limit === undefined
+              ? {
+                  type: "error",
+                  title: "Turn failed to start",
+                  failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+                }
+              : {
+                  type: "error",
+                  title:
+                    limit.code === PLACEMENT_MINIMUM_FAILURE_CODE
+                      ? "Account minimum reached"
+                      : "Usage limit reached",
+                  failure: makeProviderFailure({ class: "usage_limit", ...limit }),
+                },
+        });
+      },
+      (effect, { runId }) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProviderTurnStartRunStateMissingError(cause)
+              ? cause
+              : new ProviderTurnStartError({ runId, cause }),
+          ),
+        ),
+    );
+
+    /** Ends a profile thread's turn before it starts on an account at the minimum its rule keeps. */
+    const heldAtMinimum = Effect.fn("ProviderTurnStartService.heldAtMinimum")(function* (
+      thread: OrchestrationV2ThreadProjection["thread"],
+      runId: RunId,
+    ) {
+      const profileId = placementProfileOfTags(thread.tags);
+      if (profileId === null || Option.isNone(providerRegistry)) return false;
+      const settings = yield* serverSettings.getSettings;
+      if (Object.keys(settings.placementRules).length === 0) return false;
+      const { runs, messages } = yield* projectionStore.getThreadRecords(
+        thread.id,
+        ["runs", "messages"],
+        { runIds: [runId], messageRunIds: [runId], messageRoles: ["user"] },
+      );
+      const run = runs[0];
+      if (run?.status !== "starting" || run.activeAttemptId === null || run.rootNodeId === null) {
+        return false;
+      }
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      // Compacting is how a thread leaves an account at its minimum, or waits there cheaply.
+      if (message !== undefined && isCompactionCommandMessage(message)) return false;
+      const hold = placementMinimumHold(yield* PlacementBookRef, {
+        profileId,
+        settings,
+        providers: yield* providerRegistry.value.getProviders,
+        now: DateTime.toEpochMillis(yield* DateTime.now),
+        projectId: thread.projectId,
+        arriving: thread.id,
+        selection: run.modelSelection,
+      });
+      if (hold === undefined) return false;
+      yield* failStartingRun({
+        threadId: thread.id,
+        runId,
+        attemptId: run.activeAttemptId,
+        rootNodeId: run.rootNodeId,
+        limit: {
+          code: PLACEMENT_MINIMUM_FAILURE_CODE,
+          message: `${run.modelSelection.model} is at the minimum its rule keeps: ${hold.reason} Pick the model outside its profile to use it anyway.`,
+          ...(hold.resetsAt === undefined ? {} : { resetAt: hold.resetsAt }),
+        },
+      });
+      return true;
+    });
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -4440,6 +4576,7 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          if (yield* heldAtMinimum(thread, input.runId)) return;
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -4564,12 +4701,16 @@ export const layer: Layer.Layer<
                 return Effect.fail(
                   new ProviderTurnStartRunStateMissingError({ runId: input.runId }),
                 );
-              return service.failStartingRun({
+              return failStartingRun({
                 threadId: input.threadId,
                 runId: input.runId,
                 attemptId: startingRun.activeAttemptId,
                 rootNodeId: startingRun.rootNodeId,
-                resetAt,
+                limit: {
+                  code: DelegateLaunches.DELEGATE_LAUNCH_HELD_CODE,
+                  message: `${startingRun.modelSelection.model} is at its usage limit, so this delegate did not start. Try again at ${resetAt}.`,
+                  resetAt,
+                },
               });
             },
           }),
@@ -4600,84 +4741,9 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    const service: ProviderTurnStartServiceV2Shape = ProviderTurnStartServiceV2.of({
+    return ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
-      failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({
-          threadId,
-          runId,
-          attemptId,
-          rootNodeId,
-          message,
-          resetAt,
-          unreleasedProviderThread,
-        }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-          const run = projection.runs.find((candidate) => candidate.id === runId);
-          if (
-            run === undefined ||
-            run.status !== "starting" ||
-            run.activeAttemptId !== attemptId ||
-            run.rootNodeId !== rootNodeId
-          )
-            return;
-          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-          const attempt = projection.attempts.find(
-            (candidate) => candidate.id === run.activeAttemptId,
-          );
-          if (rootNode === undefined || attempt === undefined) {
-            return yield* new ProviderTurnStartRunStateMissingError({ runId });
-          }
-          const now = yield* DateTime.now;
-          const providerThread =
-            unreleasedProviderThread === undefined
-              ? undefined
-              : projection.providerThreads.find(
-                  (candidate) => candidate.id === unreleasedProviderThread.id,
-                );
-          yield* writeBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: "provider-turn-start-failure",
-            status: "failed",
-            now,
-            ...(unreleasedProviderThread === undefined || providerThread === undefined
-              ? {}
-              : {
-                  providerThreadUpdate: {
-                    ...providerThread,
-                    providerInstanceId: unreleasedProviderThread.providerInstanceId,
-                    providerSessionId: unreleasedProviderThread.providerSessionId,
-                    updatedAt: now,
-                  },
-                }),
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
-              title: "Turn failed to start",
-              failure: resetAt
-                ? makeProviderFailure({
-                    class: "usage_limit",
-                    message: `Provider usage limit reached. Try again at ${resetAt}.`,
-                    resetAt,
-                  })
-                : makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
-            },
-          });
-        },
-        (effect, { runId }) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isProviderTurnStartRunStateMissingError(cause)
-                ? cause
-                : new ProviderTurnStartError({ runId, cause }),
-            ),
-          ),
-      ),
+      failStartingRun,
     });
-    return service;
   }),
 );

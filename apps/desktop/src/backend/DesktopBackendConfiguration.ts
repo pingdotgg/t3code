@@ -621,8 +621,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const fileSystem = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
 
-  // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
-  const wslBindHost = "0.0.0.0";
+  // Local-only policies require both ends to use WSL localhost forwarding.
+  const loopbackOnly = env.T3CODE_WSL_LOOPBACK_ONLY === "1";
+  const wslBindHost = loopbackOnly ? "127.0.0.1" : "0.0.0.0";
 
   const bootstrap = {
     mode: "desktop" as const,
@@ -686,9 +687,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
   const distroForConfig = runningDistro ?? input.distro;
 
-  const distroIp = wslAvailable
-    ? yield* wslEnvironment.getDistroIp(distroForConfig)
-    : Option.none<string>();
+  const distroIp =
+    wslAvailable && !loopbackOnly
+      ? yield* wslEnvironment.getDistroIp(distroForConfig)
+      : Option.none<string>();
   const usesSharedNetworkStack = Option.match(distroIp, {
     onNone: () => false,
     onSome: (ip) => isLocalHostIpv4(ip),

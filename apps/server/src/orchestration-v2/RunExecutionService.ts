@@ -66,6 +66,7 @@ import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMed
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
@@ -922,6 +923,32 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    // A machine administrator can supply local facts. Never run a project hook
+    // or promote its git subjects and notes to developer instructions.
+    const hostSnapshot = Effect.fn("RunExecutionService.hostSnapshot")(
+      function* (policy: ProviderAdapter.ProviderAdapterRuntimePolicy, driver: string) {
+        const command = "/etc/t3/thread-context";
+        if (
+          policy.runtimeMode !== "full-access" ||
+          !policy.cwd ||
+          !(yield* fileSystem.exists(command))
+        ) {
+          return [];
+        }
+        const text = (yield* spawner.string(
+          ChildProcess.make(command, [driver], {
+            cwd: policy.cwd,
+            stdin: "ignore",
+            stderr: "ignore",
+          }),
+        )).trim();
+        return text && Buffer.byteLength(text, "utf8") <= 4000
+          ? [{ key: "host_snapshot", text }]
+          : [];
+      },
+      Effect.timeout("1200 millis"),
+      Effect.orElseSucceed(() => []),
+    );
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readWithinDeadline = <A, E>(
       read: Effect.Effect<
@@ -3049,10 +3076,17 @@ export const layer: Layer.Layer<
           (providerEventFiber) =>
             Effect.gen(function* () {
               yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
+              const notes = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,
                 input.run.threadId,
               );
+              const appContext =
+                input.run.ordinal === 1 && !input.nativeThreadHasTurns
+                  ? [
+                      ...notes,
+                      ...(yield* hostSnapshot(input.runtimePolicy, input.providerThread.driver)),
+                    ]
+                  : notes;
               // Ingestion can settle the run during the context read. A failed
               // ownership read fails the start below.
               const shouldStart =

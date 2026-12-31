@@ -15,6 +15,7 @@ import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
 import type { ShellCacheOrigin } from "./orchestrationCache.ts";
+import type { CatalogAdoption } from "./storageDocument.ts";
 
 export type { ShellCacheOrigin };
 
@@ -62,6 +63,8 @@ export class ConnectionTargetStore extends Context.Service<
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     /** Environments dropped with `connectOnly` and not registered again since. */
     readonly listUnlisted: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /** `knownEnvironmentIds` as stored now, which another tab may have changed. */
+    readonly listKnown: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listLastConnectedRoutes: Effect.Effect<
       ReadonlyMap<EnvironmentId, string>,
@@ -75,12 +78,14 @@ export class ConnectionRegistrationStore extends Context.Service<
   {
     /**
      * Records of routes missing from `routes` are dropped.
+     * Succeeds with `false` and saves nothing for a `linked` adoption that `listKnown` has.
      */
     readonly register: (
       registration: ConnectionRegistration,
       routes: ReadonlyArray<PersistedConnectionTarget>,
       sshTunnelClaim?: string,
-    ) => Effect.Effect<void, ConnectionPersistenceError>;
+      adoption?: CatalogAdoption,
+    ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     /**
      * `routes` must not be empty.
      */
@@ -94,7 +99,11 @@ export class ConnectionRegistrationStore extends Context.Service<
      */
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
+      options?: {
+        readonly preservePin?: boolean;
+        readonly connectOnly?: boolean;
+        readonly signedOut?: boolean;
+      },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,

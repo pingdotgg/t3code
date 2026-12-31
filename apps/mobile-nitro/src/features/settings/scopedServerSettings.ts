@@ -8,8 +8,6 @@ import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktre
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
@@ -59,14 +57,6 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
 ]);
-
-export function clampAutoSettleDays(value: number): number {
-  if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  return Math.min(
-    MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-    Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
-  );
-}
 
 export function toggleSettingsEnvironment(
   selected: ReadonlySet<EnvironmentId> | null,

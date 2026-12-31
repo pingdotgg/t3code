@@ -144,6 +144,7 @@ vi.mock("../../components/ui/ScopedSwitchRow", () => ({
     </button>
   ),
 }));
+vi.mock("./components/PlacementRulesSections", () => ({ PlacementRulesSections: () => null }));
 vi.mock("./ModelSetting", () => ({ ModelSettingRow: () => null }));
 vi.mock("./TextSetting", () => ({ TextSettingRow: () => null, TextSettingSheet: () => null }));
 vi.mock("./WorktreeSettings", () => ({

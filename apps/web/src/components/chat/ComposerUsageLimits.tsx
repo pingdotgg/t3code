@@ -86,6 +86,7 @@ export function usageLimitsBannerItem(
 export function modelFallbackBannerItem(
   {
     fallbackModelName,
+    fallbackProviderName,
     defaultProviderName,
     defaultModelName,
     resetsAt,
@@ -94,6 +95,7 @@ export function modelFallbackBannerItem(
     onDismiss,
   }: {
     readonly fallbackModelName: string;
+    readonly fallbackProviderName: string;
     readonly defaultProviderName: string;
     readonly defaultModelName: string;
     readonly resetsAt: string | null;
@@ -107,7 +109,9 @@ export function modelFallbackBannerItem(
     id: "fallback-model",
     variant: "info",
     icon: <GaugeIcon />,
-    title: resolve(msg`Using ${{ model: fallbackModelName }}`),
+    title: resolve(
+      msg`Using ${{ model: fallbackModelName }} on ${{ provider: fallbackProviderName }}`,
+    ),
     description: resetsAt
       ? resolve(
           msg`${{ provider: defaultProviderName }} is out of usage · resets ${{

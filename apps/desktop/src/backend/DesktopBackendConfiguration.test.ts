@@ -423,6 +423,8 @@ describe("DesktopBackendConfiguration", () => {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
           const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
+          assert.equal(config.bootstrap.host, "127.0.0.1");
+          assert.equal(config.httpBaseUrl.href, "http://127.0.0.1:5000/");
           assert.deepEqual(observedArchives, [
             {
               windowsArchivePath: archivePath,
@@ -457,7 +459,7 @@ describe("DesktopBackendConfiguration", () => {
           assert.equal(legacyCleanupCount, 1);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }),
-    );
+    ).pipe(Effect.provideService(HostProcess.Environment, { T3CODE_WSL_LOOPBACK_ONLY: "1" }));
   });
 
   it.effect("resolveWsl changes the cache id when the packaged archive changes", () => {

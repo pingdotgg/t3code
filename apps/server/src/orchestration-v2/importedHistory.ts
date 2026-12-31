@@ -3,6 +3,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
+  OrchestrationV2LinkedSender,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpImportedSender } from "@t3tools/contracts/orchestratorMcp";
@@ -16,6 +17,9 @@ export interface ImportedHistoryMessage {
   readonly context?: OrchestrationMessageContext | undefined;
   /** Set on a prompt the user did not type. */
   readonly sender?: OrchestratorMcpImportedSender | undefined;
+  readonly phase?: "final_answer" | undefined;
+  /** An agent on a linked environment sent it, not the user. */
+  readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
 }
 
 /**
@@ -50,10 +54,11 @@ export function importedMessageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
   readonly message: ImportedHistoryMessage;
+  readonly messageId?: MessageId | undefined;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
-  const messageId = MessageId.make(`${input.threadId}:${suffix}`);
+  const messageId = input.messageId ?? MessageId.make(`${input.threadId}:${suffix}`);
   const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
   const at = DateTime.makeUnsafe(input.message.createdAt);
   const common = {
@@ -86,10 +91,16 @@ export function importedMessageEvents(input: {
   }
   const context =
     input.message.role === "user" ? importableContext(input.message.context) : undefined;
+  const { linkedSender } = input.message;
   const sender =
-    input.message.role === "user"
-      ? (input.message.sender ?? { createdBy: "user" as const, creationSource: "server" as const })
-      : { createdBy: "agent" as const, creationSource: "server" as const };
+    linkedSender !== undefined
+      ? { createdBy: "agent" as const, creationSource: "mcp" as const, linkedSender }
+      : input.message.role === "user"
+        ? (input.message.sender ?? {
+            createdBy: "user" as const,
+            creationSource: "server" as const,
+          })
+        : { createdBy: "agent" as const, creationSource: "server" as const };
   const message: OrchestrationV2ConversationMessage = {
     ...sender,
     id: messageId,
@@ -122,6 +133,7 @@ export function importedMessageEvents(input: {
           messageId,
           text: input.message.text,
           streaming: false,
+          ...(input.message.phase === undefined ? {} : { phase: input.message.phase }),
         };
   return [
     {

@@ -23,8 +23,15 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+const hubWeeklyGrant = {
+  creditId: "weekly-grant",
+  label: "Weekly reset",
+  description: "Refills your weekly limit.",
+  availableCount: 2,
+};
 
 const window = {
   id: "five_hour",
@@ -167,6 +174,9 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "claude-opus-5-5", false, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "antigravity-default", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -430,6 +440,63 @@ describe("pools", () => {
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "claude" } });
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
+  });
+
+  it.each([false, true])("uses hub credits with named grants: %s", (named) => {
+    const native = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude"),
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...window, usedPercent: 40 }],
+        resetCredits: { availableCount: 3, nextCreditId: "native-credit" },
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [native],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [
+                  {
+                    id: "claude-same@example.com.json",
+                    driver: claude,
+                    email: "same@example.com",
+                    usageLimits: {
+                      checkedAt,
+                      windows: [{ ...window, usedPercent: 55 }],
+                      resetCredits: {
+                        availableCount: 2,
+                        nextCreditId: "hub-credit",
+                        ...(named ? { options: [hubWeeklyGrant] } : {}),
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const [account] = collectLimitAccounts(input);
+    expect(account?.redeem).toEqual({
+      environmentId: "env-a",
+      input: { sourceId: "hub", accountId: "claude-same@example.com.json", creditId: "hub-credit" },
+    });
+    expect(account?.limits.resetCredits?.availableCount).toBe(named ? 2 : 3);
+    if (named) {
+      const choices = resetCreditChoices(account!.limits.resetCredits!, account!.redeem!.input, 0);
+      expect(choices.map((choice) => choice.input)).toEqual([
+        { sourceId: "hub", accountId: "claude-same@example.com.json", creditId: "weekly-grant" },
+      ]);
+    }
   });
 
   it("redeems on the environment whose snapshot supplied the credits on show", () => {
@@ -696,6 +763,52 @@ describe("pools", () => {
       ]),
     );
     expect([...failed.values()]).toEqual(["failed@example.com"]);
+  });
+
+  it("joins a hub read without a workspace to the same account's only known workspace", () => {
+    const seat = { id: "claude-1", driver: claude };
+    const credits = { availableCount: 1, nextCreditId: "weekly-grant" };
+    const freshReadAt = "2026-09-03T11:30:00.000Z";
+    const collect = (secondWorkspace?: string) =>
+      collectLimitAccounts(
+        new Map(
+          [
+            {
+              ...seat,
+              workspaceId: "org-a",
+              usageLimits: { checkedAt, windows: [window], resetCredits: credits },
+            },
+            {
+              ...seat,
+              ...(secondWorkspace ? { workspaceId: secondWorkspace } : {}),
+              usageLimits: { checkedAt: freshReadAt, windows: [window] },
+            },
+          ].map((account, index) => [
+            EnvironmentId.make(`env-${index}`),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  { ...source, endpoint: "https://hub.test/usage", accounts: [account] },
+                ],
+              },
+            },
+          ]),
+        ),
+      );
+
+    expect(collect()).toMatchObject([
+      {
+        displayName: "claude-1",
+        limits: { checkedAt: freshReadAt, resetCredits: credits },
+        redeem: {
+          environmentId: "env-0",
+          input: { sourceId: "hub", accountId: "claude-1", creditId: "weekly-grant" },
+        },
+      },
+    ]);
+    expect(collect("org-b")).toHaveLength(2);
   });
 
   it("pools Codex windows by kind, whichever slot reported them", () => {
@@ -1009,6 +1122,44 @@ describe("pooled account columns", () => {
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
 
+  it("counts prepaid credit once in monthly spend while keeping the individual limits", () => {
+    const prepaid = {
+      id: "api_credit_without_claude_code",
+      kind: "monthly",
+      label: "Credit · $160.00 of $200.00 · not for Claude Code",
+      usedPercent: 20,
+      spendLimitUsd: 200,
+      resetsAt: "2026-10-01T00:00:00.000Z",
+    } as const;
+    const cap = {
+      id: "monthly_spend",
+      kind: "monthly",
+      label: "Monthly spend",
+      usedPercent: 60,
+      spendLimitUsd: 100,
+    } as const;
+    const [pool] = collectLimitPools([account("api", [prepaid]), account("plan", [cap])], now);
+    expect(pool?.windows).toMatchObject([
+      {
+        id: "monthly_spend",
+        kind: "monthly",
+        label: "Monthly spend",
+        usedPercent: 33,
+        remainingPercent: 67,
+        members: [{ window: prepaid }, { window: cap }],
+      },
+    ]);
+    // Older servers sent neither a monthly kind nor a dollar limit.
+    const legacy = {
+      ...prepaid,
+      kind: "other" as const,
+      id: "api_credit",
+      spendLimitUsd: undefined,
+    };
+    const [mixed] = collectLimitPools([account("api", [legacy]), account("plan", [cap])], now);
+    expect(mixed?.windows).toMatchObject([{ id: "monthly_spend", usedPercent: 40 }]);
+  });
+
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],
@@ -1192,6 +1343,68 @@ describe("/usage-limits", () => {
     });
   });
 
+  it.each([false, true])("uses composer hub credits with named grants: %s", (named) => {
+    const fresher = provider({
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [window],
+        resetCredits: { availableCount: 3, nextCreditId: "native-credit" },
+      },
+      auth: { status: "authenticated", email: "same@example.com" },
+    });
+    const stale = [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy" as const,
+        label: "Accounts",
+        checkedAt: limits.checkedAt,
+        accounts: [
+          {
+            id: "duplicate",
+            driver: fresher.driver,
+            email: "SAME@example.com",
+            usageLimits: {
+              ...limits,
+              resetCredits: {
+                availableCount: 2,
+                nextCreditId: "hub-credit",
+                ...(named ? { options: [hubWeeklyGrant] } : {}),
+              },
+            },
+          },
+        ],
+      },
+    ];
+    const report = collectProviderUsageLimits(fresher.instanceId, [fresher], stale, now);
+    expect(report?.accounts[0]?.resetCreditInput).toEqual({
+      sourceId: "hub",
+      accountId: "duplicate",
+      creditId: "hub-credit",
+    });
+    expect(report?.accounts[0]?.limits.resetCredits?.availableCount).toBe(named ? 2 : 3);
+  });
+
+  it("labels hub rows by account id without .json", () => {
+    const hub = [
+      {
+        ...sources[0]!,
+        label: "CLIProxyAPI",
+        accounts: [
+          {
+            id: "claude-b@example.com.json",
+            driver: selected.driver,
+            email: "b@example.com",
+            usageLimits: limits,
+          },
+          { id: "team-seat.json", driver: selected.driver, usageLimits: limits },
+        ],
+      },
+    ];
+    const report = collectProviderUsageLimits(selected.instanceId, [selected], hub, now);
+    expect(
+      report?.accounts.filter((account) => account.sourceLabel).map((account) => account.label),
+    ).toEqual(["CLIProxyAPI · claude-b@example.com", "CLIProxyAPI · team-seat"]);
+  });
   it("keeps unidentified custom instances separate, filtering by driver", () => {
     const report = collectProviderUsageLimits(
       selected.instanceId,

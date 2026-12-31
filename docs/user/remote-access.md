@@ -45,7 +45,11 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 ### Balance new threads across machines
 
-On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
+On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads. If that machine lacks the project, T3 Code clones it there over SSH first, with its `.env` files. A project without a Git remote stays on its machine, and work that names iOS, macOS or Xcode goes to a Mac if one can take it. A machine with less than 2 GB of free memory gets new work only when every machine is full; then the least crowded one takes the thread. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
+
+Auto also picks the machine for a thread an agent starts in a new worktree from a remote branch, and for a subagent that gets its own worktree, even while no app is open. The subagent starts from the same commit, and when it finishes, its work comes back to the first machine as a branch. This needs [machines linked](#link-another-environment) with full access. If the least busy one lacks the project, Auto clones it there, without its `.env` files, and later subagents can use that machine. A review or research subagent can go too, in a copy of the checkout with its uncommitted edits. Only its answer comes back, not what it changes in the copy. Files outside a repository that the task or its brief names go along as copies, up to 20 MB. A subagent stays on its machine if it has to ask for approvals, or if its task names another checkout, hidden files, or an address such as `localhost`.
+
+While the app is open, Auto also moves a working thread off a machine that has been overloaded for several minutes, if another one has clear room. It stops the turn between two tool calls, and the agent carries on there. It moves one thread at a time and rarely the same one twice, and leaves threads you placed yourself and threads with running subagents or background commands where they are. A thread Auto placed for an agent moves too, unless the agent waits for it to finish or the task needs a Mac. The machines must be [linked](#link-another-environment). If the other one lacks the project, Auto first clones it there over SSH, into that machine's folder for new projects, with its `.env` files. If the clone fails, you see why and the thread stays. Other files Git ignores stay behind, as in any [move](#continue-a-thread-on-another-machine).
 
 ## Desktop-managed SSH
 
@@ -68,20 +72,27 @@ To let agents work across machines, open **Settings → Environments → Linked 
 
 The link and thread permissions both limit access. Below Full access, agents can modify only threads they start and skip project setup scripts. Prefer HTTPS or Tailscale. For a private LAN IP over plain HTTP, put the exact IP in `NO_PROXY` to keep credentials out of proxies. An encrypted link won't fall back to plain HTTP.
 
+**Your apps**: An app connected to a machine also connects to the machines that one links to with Full access, if you can manage access there. It goes on from those to the machines they link to. Remove a machine from the app and it stays removed until you add it again.
+
 ### Read a linked machine's threads
 
 Open a remote thread link to follow it read-only. Choose **Connect to interact** for files or actions.
 
 ### Continue a thread on another machine
 
-Update both machines. Finish or stop subagents. On an idle thread choose **Continue on another machine** from the menu (long-press on mobile), select the destination and confirm. Choose **Add project and move** to clone a missing project.
+Update both machines. Choose **Continue on another machine** from the thread's menu (long-press on mobile) or pick the machine in the composer's machine picker. Choose **Add project and move** to clone a missing project over SSH, into that machine's folder for new projects.
+
+It arrives idle: nothing runs there until you send the next message. Its linked pull requests come along, and so do their watches, which carry on where they left off: a check that failed during the move still wakes the agent there. A machine on an older T3 Code keeps them behind instead, and its agent starts them again there. Picked while a turn runs, the move waits for that turn to end, the way a model change applies from the next turn. It also waits for background subagents and the commands the agent is waiting on, and for the turn they wake. Stop the turn to move sooner. Messages you queue meanwhile go with it, attachments included, and run there. If you stopped the turn, they arrive paused, as Stop leaves them, until you resume them there.
 
 The original becomes read-only. Recent messages travel with the thread. Recreate scheduled tasks on the destination.
 
 - **Git** needs a commit. A new worktree receives unpushed commits, edits and new files. Ignored files stay behind. Push first for transfers over 50 MB. An already checked-out branch gives you a detached checkout. A divergent destination branch can block the move.
 - Commit and push submodule edits and changed Git LFS content first. Commit parent gitlink changes or avoid **Skip** on the destination. Stage LFS renames, copies and deletions. LFS files arrive as pointers and need Git LFS and a trusted endpoint. LFS inside submodules can't move.
-- **No project** allows 10,000 entries and 50 MiB. Ignored files, `.env` variants and `node_modules` stay behind. Links, nested repositories, special files and incompatible names can block transfer.
+- A **No project** thread continues in its own new folder under **No project** on the other machine: its files, and any Git repositories in it with their unpushed commits and uncommitted edits. The repositories are set up there from their remotes, and one without a commit is refused until you commit in it or remove it. Ignored files and local environments such as `.venv` and `node_modules` stay behind. A folder larger than 50 MB packed is refused. Update T3 Code on both machines first.
+- A thread in a placement profile stays in it when the other machine has a profile with the same name, and runs on the account that profile picks there. Otherwise it keeps its model. If its agent asked to archive or settle the thread when it finishes, that happens on the other machine. Scheduled tasks that send to the thread stay behind and turn off.
 - Subagent threads stay behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
+
+An app that has the thread open follows it, and its side panel comes along: files, the diff, pull requests and browser tabs. The web and desktop apps also keep your place in the conversation. In the desktop app, web pages stay loaded, with what you typed and your sign-ins, until you restart the app. A `localhost` page opens again at the same address on the other machine, so start the dev server there. Terminals, devices, side chats and files outside the project stay on the original machine.
 
 ## Manage or revoke access
 

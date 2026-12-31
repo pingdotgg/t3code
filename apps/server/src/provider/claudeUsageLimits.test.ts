@@ -146,6 +146,7 @@ describe("claudeUsageResponseToLimits", () => {
     id: "monthly_spend",
     kind: "monthly",
     label: "Monthly spend",
+    spendLimitUsd: 500,
     usedPercent: expect.closeTo(9.262, 10),
   };
 

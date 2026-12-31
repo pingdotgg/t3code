@@ -101,6 +101,7 @@ function settingsSections(input: {
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
   readonly hiddenSettings: boolean;
+  readonly hasPlacementRules: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -374,6 +375,24 @@ function settingsSections(input: {
           ],
           open: openPage("Providers"),
         },
+        ...(input.hasPlacementRules
+          ? [
+              {
+                id: "profile-rules",
+                icon: "slider.horizontal.3",
+                title: m(msg("Profile rules")),
+                disabled: noServer,
+                terms: [
+                  msg({ context: "settings search keyword" })`placement profile`,
+                  msg({ context: "settings search keyword" })`usage limits`,
+                  msg({ context: "settings search keyword" })`account minimum`,
+                  msg({ context: "settings search keyword" })`weekly limit`,
+                  msg({ context: "settings search keyword" })`banked reset`,
+                ],
+                open: serverPage("profile-rules"),
+              },
+            ]
+          : []),
         {
           id: "threads",
           icon: "text.bubble",
@@ -623,7 +642,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasPlacementRules } = environmentMenu;
   const hiddenSettings = hiddenSettingsVisible(preferences);
   const allSections = useMemo(
     () =>
@@ -635,6 +654,7 @@ export function SettingsScreen() {
         noServerTargets,
         hasAgentFeedback,
         hiddenSettings,
+        hasPlacementRules,
         m,
       }),
     [
@@ -645,6 +665,7 @@ export function SettingsScreen() {
       noServerTargets,
       hasAgentFeedback,
       hiddenSettings,
+      hasPlacementRules,
       m,
     ],
   );

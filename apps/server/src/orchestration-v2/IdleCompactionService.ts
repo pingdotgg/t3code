@@ -5,6 +5,7 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import { defaultPromptCacheTtlMs } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -34,8 +35,9 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
- * away after a scheduled run when the next task to continue it runs after expiry (Codex's cache
- * never expires). Timers live in memory, so a restart skips compactions still waiting.
+ * away after a scheduled run when the next task to continue it runs after expiry. A thread waiting
+ * on background work or a delegate also compacts before expiry on any provider with a known cache
+ * TTL. Timers live in memory, so a restart skips compactions still waiting.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -77,12 +79,12 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
+        const driver = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
+          ? current.providerInstances[thread.providerInstanceId]?.driver
+          : thread.providerInstanceId;
         const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
-          !claudeInstance ||
+          defaultPromptCacheTtlMs(driver) === undefined ||
           mode === "off" ||
           !resolveProjectProviderInstanceEnabled(
             current,
@@ -94,7 +96,6 @@ export const make = Effect.gen(function* () {
         const scheduled = run.freshContext
           ? null
           : yield* scheduledContinuation(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && scheduled === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -127,7 +128,6 @@ export const make = Effect.gen(function* () {
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
           recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && scheduled === null) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -161,7 +161,7 @@ export const make = Effect.gen(function* () {
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
           compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
-        if (!compactNow && recordsMode !== "beforeCacheExpires") return;
+        if (!compactNow && !window.keepAlive && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;

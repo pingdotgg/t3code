@@ -6,7 +6,7 @@ import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
@@ -34,64 +34,69 @@ describe("load balancing shared project machines", () => {
   };
 
   it("compares three machines using free capacity and preference", () => {
-    const laptop = {
-      environmentId: "laptop",
-      resources: { ...resources, availableMemoryBytes: 6 * gib },
-      weight: 50,
-    };
-    const large = {
-      ...resources,
-      cpuCount: 16,
-      availableMemoryBytes: 10 * gib,
-      totalMemoryBytes: 128 * gib,
-    };
-    const server = { environmentId: "server", resources: large, weight: 50 };
-    const busy = {
-      environmentId: "busy",
-      resources: { ...large, cpuUtilization: 0.9, availableMemoryBytes: 120 * gib },
-      weight: 50,
-    };
-    const preferred = { ...laptop, weight: 100 };
-    const busyPreferred = {
-      ...preferred,
-      resources: { ...laptop.resources, cpuUtilization: 0.9 },
-    };
-    expect(chooseLoadBalancedEnvironment([laptop, server, busy], now)).toBe("server");
-    expect(chooseLoadBalancedEnvironment([laptop, busy], now)).toBe("laptop");
-    expect(chooseLoadBalancedEnvironment([preferred, server, busy], now)).toBe("laptop");
-    expect(chooseLoadBalancedEnvironment([busyPreferred, server], now)).toBe("server");
+    const candidates = [
+      { environmentId: "busy", resources: { ...resources, cpuUtilization: 0.9 }, weight: 1 },
+      { environmentId: "idle", resources, weight: 1 },
+      { environmentId: "preferred", resources: { ...resources, cpuCount: 4 }, weight: 3 },
+    ];
+    expect(chooseLoadBalancedEnvironment(candidates, now)).toBe("preferred");
+    expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
   });
 
-  it("rejects stale, unknown, excluded and saturated machines", () => {
-    expect(
-      chooseLoadBalancedEnvironment(
+  it("spreads threads by capacity instead of always picking the biggest idle machine", () => {
+    const GB = 1e9;
+    const big = {
+      ...resources,
+      cpuUtilization: 0.02,
+      cpuCount: 12,
+      availableMemoryBytes: 10.8 * GB,
+      totalMemoryBytes: 12.5 * GB,
+    };
+    const small = {
+      ...resources,
+      cpuUtilization: 0,
+      cpuCount: 6,
+      availableMemoryBytes: 6.1 * GB,
+      totalMemoryBytes: 7.5 * GB,
+    };
+    const working = { big: 0, small: 0 };
+    const picks: string[] = [];
+    // Agent threads leave CPU and memory near idle while they wait on their model.
+    for (let i = 0; i < 6; i++) {
+      const picked = chooseLoadBalancedEnvironment(
         [
-          {
-            environmentId: "stale",
-            resources: { ...resources, sampledAt: now - 15_001 },
-            weight: 1,
-          },
-          { environmentId: "unknown", resources: null, weight: 1 },
-          {
-            environmentId: "no-cpu-sample",
-            resources: { ...resources, cpuUtilization: null },
-            weight: 1,
-          },
-          { environmentId: "excluded", resources, weight: 0 },
-          {
-            environmentId: "cpu-full",
-            resources: { ...resources, cpuUtilization: 0.95 },
-            weight: 1,
-          },
-          {
-            environmentId: "memory-full",
-            resources: { ...resources, availableMemoryBytes: 100 },
-            weight: 1,
-          },
+          { environmentId: "big", resources: big, weight: 50, workingThreads: working.big },
+          { environmentId: "small", resources: small, weight: 50, workingThreads: working.small },
         ],
         now,
-      ),
-    ).toBeNull();
+      ) as keyof typeof working;
+      working[picked] += 1;
+      picks.push(picked);
+    }
+    expect(picks).toEqual(["big", "small", "big", "big", "small", "big"]);
+  });
+
+  it("always finds new work a machine, the least crowded one when all are full", () => {
+    const on = (environmentId: string, load: Partial<typeof resources> | null, weight = 1) => ({
+      environmentId,
+      resources: load && { ...resources, ...load },
+      weight,
+    });
+    const unknown = [on("stale", { sampledAt: now - 15_001 }), on("unread", null, 2)];
+    const cpuFull = { ...on("cpu-full", { cpuUtilization: 1 }), workingThreads: 1 };
+    const crowded = { ...on("crowded", { cpuUtilization: 0.95 }), workingThreads: 9 };
+    const memoryFull = on("memory-full", { availableMemoryBytes: 1.9e9 });
+    const excluded = on("excluded", {}, 0);
+    const full = [...unknown, crowded, cpuFull, memoryFull, excluded];
+
+    const choose = (candidates: Parameters<typeof chooseLoadBalancedEnvironment>[0]) =>
+      chooseLoadBalancedEnvironment(candidates, now);
+    expect(choose([...full, on("roomy", { cpuUtilization: 0.94 }, 0.01)])).toBe("roomy");
+    expect(choose(full)).toBe("cpu-full");
+    expect(choose([...unknown, excluded])).toBe("unread");
+    expect(choose([excluded])).toBeNull();
+    // A clone would only make a full machine fuller, and the send waits for it.
+    expect(choose([{ ...cpuFull, needsClone: true }, crowded])).toBe("crowded");
   });
 });
 const repositoryIdentity = {

@@ -47,6 +47,7 @@ import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerList } from "./components/IssueTrackerList";
+import { PlacementRulesSections } from "./components/PlacementRulesSections";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
 import { SettingSwitch } from "./components/SettingSwitch";
@@ -86,10 +87,11 @@ import {
   revokeToolApprovalWrites,
 } from "@t3tools/client-runtime/state/shared-settings";
 
-type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+type SettingsPage = "threads" | "profile-rules" | "source-control" | "worktrees" | "maintenance";
 
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
+  "profile-rules": msg("Profile rules"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -117,6 +119,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "removeAgentCreditsOnMerge",
     "defaultAutoPull",
   ],
+  "profile-rules": [],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -199,6 +202,10 @@ const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
 
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
+}
+
+export function SettingsProfileRulesRouteScreen() {
+  return <ServerSettingsDetail page="profile-rules" />;
 }
 
 export function SettingsEnvironmentSourceControlRouteScreen() {
@@ -468,7 +475,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         ) : (
           <>
             <ManagedPolicyNotice targets={targets} />
-            {projectSelected ? (
+            {projectSelected && props.page !== "profile-rules" ? (
               <SettingsProjectOverridesSection
                 projectLabel={selectedProject?.label ?? gt`Unavailable project`}
                 hasOverrides={targets.some((target) =>
@@ -688,6 +695,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   </SettingsSection>
                 ) : null}
               </>
+            ) : null}
+
+            {props.page === "profile-rules" ? (
+              projectSelected ? (
+                <Text className="px-2 text-base text-foreground-muted">
+                  {gt`Environment-wide setting. Select All projects to change it.`}
+                </Text>
+              ) : (
+                <PlacementRulesSections
+                  targets={targets}
+                  writable={writableEnvironments}
+                  save={async (environmentId, patch) => {
+                    await writeSettings(targets, () => [{ environmentId, patch }]);
+                  }}
+                />
+              )
             ) : null}
 
             {props.page === "source-control" ? (

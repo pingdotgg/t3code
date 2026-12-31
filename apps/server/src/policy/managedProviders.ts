@@ -3,6 +3,7 @@ import type {
   ManagedProviderLimits,
   ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
+import { isPlacementPick } from "@t3tools/contracts/placement";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -385,6 +386,7 @@ export function makeManagedProviders(
     selection: { readonly instanceId: ProviderInstanceId } | null | undefined,
   ) =>
     selection == null ||
+    isPlacementPick(selection) ||
     isDriverAllowed(
       settings.providerInstances[selection.instanceId]?.driver ??
         ProviderDriverKind.make(selection.instanceId),

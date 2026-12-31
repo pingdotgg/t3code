@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
-import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+import { CLAUDE_MONTHLY_SPEND, claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -78,7 +78,14 @@ function percentFromAmounts(used: number | null | undefined, limit: number | nul
   return Number.isFinite(percent) ? clampPercent(percent) : undefined;
 }
 
-function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>) {
+function spendCapacity(currency: string | null | undefined, minor: number | null, exponent = 2) {
+  const limit = (minor ?? 0) / 10 ** exponent;
+  return currency?.trim().toUpperCase() === "USD" && Number.isFinite(limit) && limit > 0
+    ? { spendLimitUsd: limit }
+    : {};
+}
+
+function readSpend(rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>) {
   const spend = Option.getOrUndefined(
     decodeSpendBudget((rateLimits as { readonly spend?: unknown }).spend),
   );
@@ -89,16 +96,23 @@ function readSpendPercent(rateLimits: NonNullable<SDKControlGetUsageResponse["ra
     spend.used.currency.trim() === spend.limit.currency.trim() &&
     spend.used.exponent === spend.limit.exponent
   ) {
-    const percent = percentFromAmounts(spend.used.amount_minor, spend.limit.amount_minor);
-    if (percent !== undefined) return percent;
+    const usedPercent = percentFromAmounts(spend.used.amount_minor, spend.limit.amount_minor);
+    if (usedPercent !== undefined) {
+      return {
+        usedPercent,
+        ...spendCapacity(spend.limit.currency, spend.limit.amount_minor, spend.limit.exponent),
+      };
+    }
   }
 
   const extra = rateLimits.extra_usage;
   if (extra?.is_enabled !== true) return undefined;
   const percent = percentFromAmounts(extra.used_credits, extra.monthly_limit) ?? extra.utilization;
-  return typeof percent === "number" && Number.isFinite(percent) && percent >= 0
-    ? clampPercent(percent)
-    : undefined;
+  if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0) return undefined;
+  return {
+    usedPercent: clampPercent(percent),
+    ...spendCapacity(extra.currency, extra.monthly_limit),
+  };
 }
 
 /**
@@ -217,16 +231,9 @@ export function claudeUsageResponseToLimits(input: {
     );
     overageIncluded ??= entry.display_name;
   }
-  const spendPercent = readSpendPercent(response.rate_limits);
+  const spend = readSpend(response.rate_limits);
   const extra = response.rate_limits.extra_usage;
-  if (spendPercent !== undefined) {
-    windows.push({
-      id: "monthly_spend",
-      kind: "monthly",
-      label: "Monthly spend",
-      usedPercent: spendPercent,
-    });
-  }
+  if (spend) windows.push({ ...CLAUDE_MONTHLY_SPEND, ...spend });
   return {
     limits: {
       ...makeUsageLimits({ checkedAt, windows }),

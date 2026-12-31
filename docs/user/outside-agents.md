@@ -32,6 +32,8 @@ Call `t3_thread_launch` with a `title`, a `message` and either `projectId` or `s
 
 If a launch reply is lost, call `t3_thread_list` in the same session and environment before retrying. Pass the original `clientRequestId` and `projectId`. For Scratch, replace `projectId` with `allProjects: true`.
 
+`t3_thread_place` says which machine [Auto](./remote-access.md#balance-new-threads-across-machines) would start a thread on now. Launch it there with `autoPlaced: true`, and Auto can move it later as it does its own. After a move, `t3_thread_read` on the old thread names the new one in `movedTo`.
+
 ## Host scripts (`t3 thread`)
 
 On the server machine itself, drive threads directly without OAuth:

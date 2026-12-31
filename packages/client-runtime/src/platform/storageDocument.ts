@@ -42,6 +42,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   // Environments the T3 Connect account stopped listing. Their data stays for when it lists them
   // again, and goes with a sign-out.
   unlistedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
+  // The same, but a T3 Connect sign-out does not reset it: linked environments stay removed.
+  // Missing in a document from before linked environments were added by themselves.
+  dismissedEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
   pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
@@ -150,14 +153,42 @@ export function setRoutesInCatalog(
   };
 }
 
+const dismissedEnvironmentIds = (document: ConnectionCatalogDocument) =>
+  document.dismissedEnvironmentIds ?? document.removedEnvironmentIds ?? [];
+
+/** Environments saved on this device, or removed by its user and not saved again since. */
+export const knownEnvironmentIds = (
+  document: ConnectionCatalogDocument,
+): ReadonlyArray<EnvironmentId> => [
+  ...document.targets.map((target) => target.environmentId),
+  ...dismissedEnvironmentIds(document),
+];
+
+/**
+ * Who saved an environment nobody asked for. A `linked` one is left out when it is known, which
+ * returns `document` itself; one from the `account` keeps the record that the user removed it.
+ */
+export type CatalogAdoption = "linked" | "account";
+
 export function registerConnectionInCatalog(
   document: ConnectionCatalogDocument,
   registration: ConnectionRegistration,
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
+  adoption?: CatalogAdoption,
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
+  if (adoption === "linked" && knownEnvironmentIds(document).includes(environmentId))
+    return document;
   const routed = setRoutesInCatalog(document, environmentId, routes);
   const next = { ...routed };
+  if (
+    routed.removedEnvironmentIds?.includes(environmentId) === true ||
+    routed.dismissedEnvironmentIds?.includes(environmentId) === true
+  ) {
+    const dismissed = dismissedEnvironmentIds(routed);
+    next.dismissedEnvironmentIds =
+      adoption === "account" ? dismissed : dismissed.filter((id) => id !== environmentId);
+  }
   for (const key of ["removedEnvironmentIds", "unlistedEnvironmentIds"] as const) {
     const ids = routed[key];
     if (ids?.includes(environmentId)) next[key] = ids.filter((id) => id !== environmentId);
@@ -202,7 +233,11 @@ export function routesWithoutConnect(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
+  options?: {
+    readonly preservePin?: boolean;
+    readonly connectOnly?: boolean;
+    readonly signedOut?: boolean;
+  },
 ): ConnectionCatalogDocument {
   if (options?.connectOnly === true) {
     const kept = routesWithoutConnect(catalogRoutes(document, environmentId), (connectionId) =>
@@ -227,6 +262,10 @@ export function removeConnectionFromCatalog(
       ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
       environmentId,
     ],
+    dismissedEnvironmentIds:
+      options?.signedOut === true
+        ? dismissedEnvironmentIds(next)
+        : [...dismissedEnvironmentIds(next).filter((id) => id !== environmentId), environmentId],
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,
@@ -270,8 +309,10 @@ export function setConnectionEnabledInCatalog(
 export function forgetRemovedConnectionsInCatalog(
   document: ConnectionCatalogDocument,
 ): ConnectionCatalogDocument {
-  const { removedEnvironmentIds: _removed, unlistedEnvironmentIds: _unlisted, ...rest } = document;
-  return rest;
+  const { removedEnvironmentIds: removed, unlistedEnvironmentIds: _unlisted, ...rest } = document;
+  return removed === undefined || removed.length === 0
+    ? rest
+    : { ...rest, dismissedEnvironmentIds: dismissedEnvironmentIds(document) };
 }
 
 export function setConnectionPinnedInCatalog(

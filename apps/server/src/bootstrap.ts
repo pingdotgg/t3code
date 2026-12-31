@@ -95,7 +95,7 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
     });
 
     const cleanup = () => {
-      stream.removeListener("error", handleError);
+      input.removeListener("error", handleError);
       input.removeListener("line", handleLine);
       input.removeListener("close", handleClose);
       input.close();
@@ -103,6 +103,7 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
     };
 
     const handleError = (error: Error) => {
+      cleanup();
       if (isUnavailableBootstrapFdError(error)) {
         resume(Effect.succeedNone);
         return;
@@ -118,6 +119,7 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
     };
 
     const handleLine = (line: string) => {
+      cleanup();
       const parsed = decodeJsonResult(schema)(line);
       if (Result.isSuccess(parsed)) {
         resume(Effect.succeedSome(parsed.success));
@@ -137,7 +139,7 @@ export const readBootstrapEnvelope = Effect.fn("readBootstrapEnvelope")(function
       resume(Effect.succeedNone);
     };
 
-    stream.once("error", handleError);
+    input.once("error", handleError);
     input.once("line", handleLine);
     input.once("close", handleClose);
 
@@ -173,6 +175,8 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
   const fdPath = resolveFdPath(fd, platform);
   return yield* Effect.try<NodeStream.Readable, BootstrapInputStreamOpenError>({
     try: () => {
+      // WSL forwards a nonblocking stdin. Node's stdin waits for readiness and owns any buffered bytes.
+      if (fd === 0) return process.stdin;
       if (fdPath === undefined) {
         return makeDirectBootstrapStream(fd);
       }
@@ -223,8 +227,6 @@ const makeDirectBootstrapStream = (fd: number): NodeStream.Readable => {
   }
 };
 
-// WSL-inherited stdin pipes cannot be reopened via /proc/self/fd/0 (EACCES),
-// so they must be read directly.
 const isBootstrapFdPathDuplicationError = Predicate.compose(
   Predicate.hasProperty("code"),
   (_) => _.code === "ENXIO" || _.code === "EINVAL" || _.code === "EPERM" || _.code === "EACCES",

@@ -58,6 +58,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesAfterSignOut,
+  survivesSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -102,6 +103,8 @@ interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
+  /** Skips one in `listKnown`, and any whose source here a T3 Connect sign-out would remove. */
+  readonly linkedFrom?: EnvironmentId;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
@@ -766,6 +769,12 @@ export const make = Effect.gen(function* () {
           // Another tab saved it first, maybe with a direct pairing. Use it as it is.
           if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
         }
+        if (options?.linkedFrom !== undefined) {
+          const source = (yield* SubscriptionRef.get(entries)).get(options.linkedFrom);
+          if (previous !== undefined || source === undefined || !survivesSignOut(source)) {
+            return false;
+          }
+        }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
         const pairing = options?.directPairing;
@@ -796,11 +805,17 @@ export const make = Effect.gen(function* () {
           }
           entry = entryWithLabel(next.entry, reported);
         }
-        yield* registrations.register(
+        const saved = yield* registrations.register(
           registration,
           persistedRoutes(entry),
           options?.sshTunnelClaim,
+          options?.linkedFrom !== undefined
+            ? "linked"
+            : options?.adopt !== undefined
+              ? "account"
+              : undefined,
         );
+        if (!saved) return false;
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
@@ -1108,6 +1123,7 @@ export const make = Effect.gen(function* () {
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
+    options?: { readonly signedOut?: boolean },
   ) {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new PlatformEnvironmentRemovalError({
@@ -1117,7 +1133,7 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* registrations.remove(environmentId, options);
     yield* uninstallLocked(environmentId);
     yield* clearData(environmentId);
 
@@ -1366,7 +1382,9 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const entry = yield* userEntry(environmentId);
               const remaining = routesAfterSignOut(connectionRoutes(entry));
-              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              if (remaining.length === 0) {
+                return yield* removeLocked(environmentId, { signedOut: true });
+              }
               yield* replaceRoutesLocked(entry, remaining);
             }),
           ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),

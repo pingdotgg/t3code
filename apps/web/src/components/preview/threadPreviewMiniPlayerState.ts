@@ -71,9 +71,7 @@ export function useBrowserMiniPlayerSource(
   const previewState = useThreadPreviewState(threadRef);
   const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
   const runtimeTabId =
-    threadRef && tabId !== null
-      ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
-      : null;
+    threadRef && tabId !== null ? previewRuntimeTabId(threadRef, previewState, tabId) : null;
   const desktopOverlay = tabId === null ? null : (previewState.desktopByTabId[tabId] ?? null);
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const fittedSourceContent = useBrowserSurfaceStore((state) =>
@@ -102,7 +100,7 @@ export function useBrowserMiniPlayerSource(
           layoutZoomFactor,
         );
   const sourceSize: PreviewMiniPlayerSourceSize = { ...pageSize, barHeight };
-  return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
+  return { previewState, snapshot, desktopOverlay, serverTab, sourceSize };
 }
 
 /** The mini player as the chat canvas lays it out; null when no player renders. */

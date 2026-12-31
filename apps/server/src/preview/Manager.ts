@@ -78,9 +78,11 @@ export class PreviewManager extends Context.Service<
 interface ManagerState {
   readonly sessions: ReadonlyMap<string, PreviewSessionSnapshot>;
   readonly revision: number;
+  /** The session key opened for each tab that came along with a moved thread. */
+  readonly continued: ReadonlyMap<string, string>;
 }
 
-const initialState: ManagerState = { sessions: new Map(), revision: 0 };
+const initialState: ManagerState = { sessions: new Map(), revision: 0, continued: new Map() };
 
 type PreviewEventDraft = PreviewEvent extends infer Event
   ? Event extends { readonly revision: number }
@@ -187,7 +189,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             }
             const sessions = new Map(state.sessions);
             sessions.set(compositeKey(threadId, tabId), next);
-            return [result, { sessions, revision }] as const;
+            return [result, { ...state, sessions, revision }] as const;
           }),
         ),
       );
@@ -219,11 +221,22 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
         updatedAt,
       };
-      yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
+      const continuedKey =
+        input.continues === undefined ? null : compositeKey(input.threadId, input.continues);
+      return yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
         Effect.gen(function* () {
+          const existing =
+            continuedKey === null
+              ? undefined
+              : state.sessions.get(state.continued.get(continuedKey) ?? "");
+          if (existing) return [existing, state] as const;
           const revision = state.revision + 1;
           const sessions = new Map(state.sessions);
           sessions.set(compositeKey(input.threadId, tabId), snapshot);
+          const continued =
+            continuedKey === null
+              ? state.continued
+              : new Map(state.continued).set(continuedKey, compositeKey(input.threadId, tabId));
           input.beforePublish?.(snapshot);
           yield* PubSub.publish(eventsPubSub, {
             type: "opened",
@@ -234,10 +247,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             revision,
             snapshot,
           });
-          return [snapshot, { sessions, revision }] as const;
+          return [snapshot, { sessions, revision, continued }] as const;
         }),
       );
-      return snapshot;
     },
   );
 
@@ -431,9 +443,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
         const eventsToEmit: PreviewEvent[] = [];
         const sessions = new Map(state.sessions);
+        const continued = new Map(state.continued);
         let revision = state.revision;
         for (const target of targets) {
-          if (!sessions.delete(compositeKey(target.threadId, target.tabId))) continue;
+          const closedKey = compositeKey(target.threadId, target.tabId);
+          if (!sessions.delete(closedKey)) continue;
+          for (const [key, sessionKey] of continued) {
+            if (sessionKey === closedKey) continued.delete(key);
+          }
           revision += 1;
           eventsToEmit.push({
             type: "closed",
@@ -451,7 +468,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           Effect.forEach(eventsToEmit, (event) => PubSub.publish(eventsPubSub, event), {
             discard: true,
           }),
-          [undefined, { sessions, revision }] as const,
+          [undefined, { sessions, revision, continued }] as const,
         );
       });
     },

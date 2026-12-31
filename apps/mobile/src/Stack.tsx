@@ -144,6 +144,7 @@ import { SettingsLinkEnvironmentRouteScreen } from "./features/settings/Settings
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
+  SettingsProfileRulesRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -240,6 +241,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderModels: msg("Models"),
   SettingsProviderSessions: msg("Native sessions"),
   SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
+  SettingsProfileRules: msg("Profile rules"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -431,6 +433,11 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProviderModels: createNativeStackScreen({
     screen: SettingsProviderModelsRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProfileRules: createNativeStackScreen({
+    screen: SettingsProfileRulesRouteScreen,
+    linking: "settings/profile-rules",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

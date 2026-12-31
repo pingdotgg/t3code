@@ -453,6 +453,8 @@ const layerTerminalManagerTest = Layer.effect(
     }),
   ),
 ).pipe(Layer.provide(ProcessRunner.layer));
+// "spare" starts shut down, so a thread that opens it boots it.
+let spareBooted = false;
 const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
   nodePath: process.execPath,
   hub: { origin: "http://device.test" },
@@ -461,7 +463,7 @@ const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
   run: () => Effect.die("Thread cleanup must not run host commands"),
   releaseAgentSession: () => Effect.void,
   devices: {
-    list: Effect.succeed({
+    list: Effect.sync(() => ({
       devices: [
         {
           id: "phone",
@@ -471,12 +473,31 @@ const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
           booted: true,
           physical: false,
         },
+        {
+          id: "spare",
+          name: "iPhone spare",
+          platform: "ios",
+          version: "26",
+          booted: spareBooted,
+          physical: false,
+        },
       ],
       detail: undefined,
-    }),
-    boot: () => Effect.die("The simulator is already booted"),
+    })),
+    boot: (device) =>
+      device.id === "spare"
+        ? Effect.sync(() => {
+            spareBooted = true;
+            return device.id;
+          })
+        : Effect.die("The simulator is already booted"),
     attach: () => Effect.void,
-    shutdown: () => Effect.die("Thread cleanup must keep the simulator booted"),
+    shutdown: (device) =>
+      device.id === "spare"
+        ? Effect.sync(() => {
+            spareBooted = false;
+          })
+        : Effect.die("Thread cleanup must keep the simulator booted"),
     screenshot: () => Effect.die("unused screenshot"),
   },
 };
@@ -762,6 +783,68 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
         assert.isTrue((yield* devices.state).devices[0]?.booted);
+      }),
+  );
+
+  it.effect(
+    "settling a thread shuts down the simulator it booted and keeps one it found running",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const devices = yield* DeviceService.DeviceService;
+        yield* devices.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("device-settle-thread");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("device-settle-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("device-settle-project"),
+          title: "Device settle",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* devices.open({ threadId, deviceId: "phone", platform: "ios" });
+        yield* devices.open({ threadId, deviceId: "spare", platform: "ios" });
+        assert.isTrue(spareBooted);
+
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("device-settle"),
+          threadId,
+        });
+        yield* worker.drain();
+
+        assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
+        assert.isFalse(spareBooted);
+        assert.isTrue(
+          (yield* devices.state).devices.find((device) => device.id === "phone")?.booted,
+        );
+
+        // Cleanup that runs after the thread resumed leaves its devices open.
+        yield* devices.open({ threadId, deviceId: "spare", platform: "ios" });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("device-settle-again"),
+          threadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("device-unsettle"),
+          reason: "user",
+          threadId,
+        });
+        yield* worker.drain();
+        assert.isTrue(spareBooted);
+        assert.deepEqual(
+          (yield* devices.sessionsForThread(threadId)).map((session) => session.deviceId),
+          ["spare"],
+        );
       }),
   );
 
@@ -4048,19 +4131,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
+  it.effect.each([
+    "after its run's checkpoint",
+    "before its run's checkpoint",
+    "before the checkpoint of the run another account went on in",
+    "before the request sees its run complete",
+  ] as const)("archives an agent's own thread when Stop ends its last subagent %s", (stopped) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const now = yield* DateTime.now;
-      const threadId = ThreadId.make("archive-after-stop");
-      const run = makeRun(threadId, RunId.make("archive-after-stop"), now, { status: "running" });
-      const item = makeTurnItem(threadId, TurnItemId.make("archive-after-stop"), now, {
+      const key = `archive-after-stop:${stopped}`;
+      const threadId = ThreadId.make(key);
+      const asked = makeRun(threadId, RunId.make(key), now, { status: "running" });
+      const switched = stopped.includes("another account");
+      const run = switched
+        ? makeRun(threadId, RunId.make(`${key}-continued`), now, {
+            ordinal: 2,
+            status: "running",
+            usageLimitContinuationOfRunId: asked.id,
+          })
+        : asked;
+      const item = makeTurnItem(threadId, TurnItemId.make(key), now, {
         type: "subagent",
         runId: run.id,
         status: "running",
-        subagentId: NodeId.make("archive-after-stop"),
+        subagentId: NodeId.make(key),
         origin: "provider_native",
         driver,
         providerInstanceId: run.providerInstanceId,
@@ -4070,12 +4167,39 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* eventSink.write({
         events: [
-          threadCreatedEvent("archive-thread", makeThread(threadId, now)),
-          runEvent("archive-run", "run.created", run),
-          turnItemUpdatedEvent("archive-subagent", item),
+          threadCreatedEvent(`${key}-thread`, makeThread(threadId, now)),
+          runEvent(`${key}-run`, "run.created", asked),
+          ...(switched ? [] : [turnItemUpdatedEvent(`${key}-subagent`, item)]),
         ],
       });
 
+      const early = stopped === "before the request sees its run complete";
+      const stop = [
+        turnItemUpdatedEvent(
+          `${key}-stop-request`,
+          makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
+            type: "run_interrupt_request",
+            runId: run.id,
+            message: "Stopped by user",
+          }),
+        ),
+        ...(stopped.startsWith("before")
+          ? [
+              runEvent(`${key}-checkpoint`, "run.updated", {
+                ...run,
+                status: "interrupted" as const,
+                completedAt: now,
+              }),
+            ]
+          : []),
+      ];
+      const requested = yield* Deferred.make<void>();
+      const readSequence = orchestrator.getThreadEventSequence;
+      using _requested = vi
+        .spyOn(orchestrator, "getThreadEventSequence")
+        .mockImplementationOnce((id) =>
+          readSequence(id).pipe(Effect.ensuring(Deferred.succeed(requested, undefined))),
+        );
       const attempted = yield* Deferred.make<void>();
       const close = orchestrator.closeThreadIfUnchanged;
       using _close = vi
@@ -4086,17 +4210,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const result = yield* threadManagement.closeThread({
         action: "archive",
         threadId,
-        commandId: CommandId.make("archive-after-stop"),
+        commandId: CommandId.make(key),
         byOwnAgent: true,
       });
       assert.deepEqual(result, { archivesWhenTurnEnds: true });
+      yield* Deferred.await(requested);
       yield* eventSink.write({
         events: [
-          runEvent("archive-completed", "run.updated", {
+          ...(switched
+            ? [
+                runEvent(`${key}-failed`, "run.updated", {
+                  ...asked,
+                  status: "failed" as const,
+                  completedAt: now,
+                }),
+                runEvent(`${key}-continued`, "run.created", run),
+                turnItemUpdatedEvent(`${key}-subagent`, item),
+              ]
+            : []),
+          runEvent(`${key}-completed`, "run.updated", {
             ...run,
             status: "completed",
             completedAt: now,
           }),
+          ...(early ? stop : []),
         ],
       });
       yield* Deferred.await(attempted);
@@ -4104,15 +4241,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* eventSink.write({
         events: [
-          turnItemUpdatedEvent(
-            "archive-stop-request",
-            makeTurnItem(threadId, TurnItemId.make("archive-stop-request"), now, {
-              type: "run_interrupt_request",
-              runId: run.id,
-              message: "Stopped by user",
-            }),
-          ),
-          turnItemUpdatedEvent("archive-stop", {
+          ...(early ? [] : stop),
+          turnItemUpdatedEvent(`${key}-stop`, {
             ...item,
             status: "interrupted",
             completedAt: now,
@@ -4123,6 +4253,55 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
         .pipe(Stream.runHead);
       assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+    }),
+  );
+
+  it.effect("keeps a thread its agent archives open when Stop comes before its run completes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const key = "stop-before-completion";
+      const threadId = ThreadId.make(key);
+      const thread = makeThread(threadId, now);
+      const run = makeRun(threadId, RunId.make(key), now, { status: "running" });
+      yield* eventSink.write({
+        events: [
+          threadCreatedEvent(`${key}-thread`, thread),
+          runEvent(`${key}-run`, "run.created", run),
+        ],
+      });
+      const requested = yield* Deferred.make<void>();
+      const readSequence = orchestrator.getThreadEventSequence;
+      using _requested = vi
+        .spyOn(orchestrator, "getThreadEventSequence")
+        .mockImplementationOnce((id) =>
+          readSequence(id).pipe(Effect.ensuring(Deferred.succeed(requested, undefined))),
+        );
+      const request = yield* threadManagement
+        .closeAfterRun({ action: "archive", projectId: thread.projectId, threadId, runId: run.id })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(requested);
+      yield* eventSink.write({
+        events: [
+          turnItemUpdatedEvent(
+            `${key}-stop-request`,
+            makeTurnItem(threadId, TurnItemId.make(`${key}-stop-request`), now, {
+              type: "run_interrupt_request",
+              runId: run.id,
+              message: "Stopped by user",
+            }),
+          ),
+          runEvent(`${key}-completed`, "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* Fiber.join(request);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
     }),
   );
 

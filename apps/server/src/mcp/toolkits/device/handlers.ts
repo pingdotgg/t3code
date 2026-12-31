@@ -94,6 +94,7 @@ function agentDeviceQuickStart(
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
     "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.",
+    "For stale or rejected selectors recheck and try another bound approach. After two ineffective inputs report it and move on. For other failures quote the error and try its advice once. If that fails report and stop unless the user explicitly requests another route. Never reuse or close another session unasked.",
     "Each device_open returns its own command; opening another device does not retarget this one.",
     ...(target === ""
       ? [

@@ -147,9 +147,10 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isCompactionCommandMessage,
   parseGoalCommand,
-  OrchestrationV2ProviderGoal,
   TOOL_STOPPED_AWAITING_APPROVAL,
   isDelegatedAppThread,
+  OrchestrationV2ProviderGoal,
+  PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
@@ -6288,7 +6289,11 @@ function providerFailureFromResult(
   const creditsRequired = isClaudeCreditsRequiredResult(message);
   const failureClass =
     !creditsRequired &&
-    ((message.subtype === "success" && message.api_error_status === 429) || usageLimited)
+    ((message.subtype === "success" &&
+      (message.api_error_status === 429 ||
+        // An API key without prepaid credit is refused with a 400.
+        (message.is_error && /credit balance is too low/i.test(message.result)))) ||
+      usageLimited)
       ? "usage_limit"
       : "provider_error";
   const listedError = resultUserFacingError(message);
@@ -15918,7 +15923,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             message.type === "assistant" &&
             "local_command_source" in message &&
-            isCompactionCommandMessage({ role: "user", ...context.input.message })
+            isClaudeCompactCommand(context.input.message.text)
           ) {
             return;
           }
@@ -18100,11 +18105,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
-          function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
+          function* (requested: ProviderAdapter.ProviderAdapterTurnInput) {
             const turnCatalog = yield* loadModelCatalog;
             modelCatalog = turnCatalog;
             const startedAt = yield* DateTime.now;
-            const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            const nativeThreadId = yield* getNativeThreadId(requested.providerThread);
+            const { resume, ...prompted } = requested;
+            const live = resume === true ? yield* Ref.get(queryContext) : null;
+            // Resuming reopens the session, which would end the process's background work. A process
+            // that has some is asked to continue instead, as a typed message would.
+            const turnInput: ProviderAdapter.ProviderAdapterTurnInput =
+              live !== null &&
+              live.nativeThreadId === nativeThreadId &&
+              !live.stopping &&
+              (yield* liveProcessRunsBackgroundWork(live))
+                ? { ...prompted, message: { ...prompted.message, text: CLAUDE_RESUME_PROMPT } }
+                : requested;
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)
@@ -19957,7 +19973,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           compactThread: (turnInput) =>
             startTurn({
               ...turnInput,
-              message: { ...turnInput.message, text: "/compact" },
+              message: {
+                ...turnInput.message,
+                text: claudeCompactCommand(turnInput.message.messageId),
+              },
             }),
           compactionRequiresUnpinnedHead: true,
           prepareCompaction,
@@ -20807,3 +20826,19 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       ),
     ),
 );
+
+// Claude Code answers a tool call cut off by an interrupt with "The user doesn't want to proceed
+// ... STOP what you are doing and wait for the user", even when T3 Code interrupted it. A summary
+// of a placement compaction would carry that on as the user's instruction, and the next model would wait.
+const PLACEMENT_COMPACT_INSTRUCTIONS =
+  "The last interruption came from T3 Code compacting this thread before a usage limit, and possibly moving it to another model, not from the user. Claude Code words every interrupted tool call as a user rejection asking you to stop and wait; that text does not apply here. Do not record an instruction to stop or wait unless the user wrote one in their own message. Describe the unfinished work as still in progress, including the step that was cut off.";
+
+export const claudeCompactCommand = (messageId: string) =>
+  messageId.startsWith(PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX)
+    ? `/compact ${PLACEMENT_COMPACT_INSTRUCTIONS}`
+    : "/compact";
+
+const isClaudeCompactCommand = (text: string) => {
+  const command = text.trim().toLowerCase();
+  return command === "/compact" || command.startsWith("/compact ");
+};

@@ -45,6 +45,7 @@ vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: {} }));
 vi.mock("../state/projects", () => ({
   projectEnvironment: { readFile: vi.fn(), writeFile: "writeFile" },
 }));
+vi.mock("../state/environments", () => ({ readEnvironment: () => undefined }));
 vi.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: vi.fn(() => startHandled.resolve()),
 }));
@@ -95,6 +96,7 @@ describe("addProjectToMachine", () => {
         projectId: ProjectId.make("project-requested"),
         title: "repo",
         remoteUrl: "https://github.com/acme/repo.git",
+        ssh: false,
         destinationPath: "/work/repo",
         files: [],
         base64: true,
@@ -126,6 +128,7 @@ describe("addProjectToMachine", () => {
         remoteUrl: "https://github.com/acme/repo.git",
         destinationPath: "/work/repo",
         files: [".env"],
+        ssh: false,
         base64: false,
       },
       { waitUntilReady: true },

@@ -1,11 +1,14 @@
 import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS,
   COMPACTION_SUGGESTION_MIN_TOKENS,
+  defaultPromptCacheTtlMs,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -35,6 +38,9 @@ function blocksIdleCompaction(
     (task.kind === "command" && task.taskId.startsWith(CLAUDE_SESSION_CRON_TASK_PREFIX))
   );
 }
+// When a thread is waiting for background work or a delegated child, compact
+// 5 minutes before the prompt cache expires to keep the context warm/small.
+const KEEP_ALIVE_LEAD_MS = 5 * 60_000;
 
 function latestTokenUsage(
   providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
@@ -98,6 +104,7 @@ export function idleCompactionWindow(
   readonly runId: (typeof runs)[number]["id"];
   readonly startMs: number;
   readonly endMs: number;
+  readonly keepAlive: boolean;
   readonly hasNativeBackgroundWork: boolean;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
@@ -138,12 +145,19 @@ export function idleCompactionWindow(
     pendingNativeBackgroundWork.some(blocksIdleCompaction)
   )
     return null;
+  const hasNativeBackgroundWork = pendingNativeBackgroundWork.length > 0;
+  const hasRunningDelegate = turnItems.some(
+    (item) =>
+      item.type === "subagent" &&
+      item.origin === "app_owned" &&
+      (item.status === "pending" || item.status === "running" || item.status === "waiting"),
+  );
+  const keepAlive = hasNativeBackgroundWork || hasRunningDelegate;
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
-  // The thread's current selection receives the /compact, so it must still be this Claude session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    providerThread === undefined ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId ||
@@ -151,23 +165,36 @@ export function idleCompactionWindow(
     latestRun.modelSelection.model !== thread.modelSelection.model
   )
     return null;
+  // Normal idle compaction only runs on Claude; keep-alive compaction runs on any
+  // provider with a known prompt cache TTL.
+  const defaultTtlMs = defaultPromptCacheTtlMs(providerThread.driver);
+  if (!keepAlive && providerThread.driver !== "claudeAgent") return null;
+  if (keepAlive && defaultTtlMs === undefined) return null;
   const usage = latestTokenUsage(providerTurns, providerThread.id);
-  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  const endMs = promptCacheEndMs(usage);
+  const minContextTokens = keepAlive ? COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS : MIN_CONTEXT_TOKENS;
+  if ((usage?.usedTokens ?? 0) < minContextTokens) return null;
+  let endMs = promptCacheEndMs(usage);
+  // Keep-alive compaction counts an unknown expiry from the last usage instead.
+  if (endMs === null && keepAlive && usage !== undefined && defaultTtlMs !== undefined) {
+    const updatedAtMs = Date.parse(usage.updatedAt);
+    if (Number.isFinite(updatedAtMs)) endMs = updatedAtMs + defaultTtlMs;
+  }
   if (endMs === null || nowMs >= endMs) return null;
+  const leadMs = keepAlive ? KEEP_ALIVE_LEAD_MS : LEAD_MS;
   return {
     runId: latestRun.id,
-    startMs: endMs - LEAD_MS,
+    startMs: endMs - leadMs,
     endMs,
-    hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
+    keepAlive,
+    hasNativeBackgroundWork,
   };
 }
 
 /**
- * Whether a client's "When you return" compaction came from a copy of the thread that is behind:
- * the thread is busy, or the run that ended last left a conversation that is small or still
- * cached, so an up-to-date client would have sent the message as is. Reads only that run, which a
- * dispatch always loads; a run without usage, such as a failed compaction, proves nothing.
+ * Whether a client's "When you return" compaction came from a stale copy of the thread: it is busy,
+ * or its last run left a conversation that is small or still cached. A run without usage proves
+ * nothing. `nextInstanceId` is null for another account placement picked: that account cannot read
+ * the old one's cache, so only the size counts.
  */
 export function isStaleReturnCompaction(
   {
@@ -177,6 +204,7 @@ export function isStaleReturnCompaction(
     providerTurns,
   }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts" | "providerTurns">,
   nowMs: number,
+  nextInstanceId: ProviderInstanceId | null,
 ): boolean {
   if (runs.some((run) => run.status === "queued" || isActiveRun(run))) return true;
   const latestRun = runs
@@ -206,6 +234,9 @@ export function isStaleReturnCompaction(
       undefined,
     );
   if (usage === undefined) return false;
+  if (nextInstanceId !== latestRun.providerInstanceId) {
+    return usage.usedTokens < COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS;
+  }
   if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
   const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
   return availableAt !== null && nowMs < availableAt;

@@ -4924,6 +4924,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedMessage: "Usage settings",
     },
     {
+      name: "api-key-without-credit",
+      error: {
+        message:
+          '{"error":{"message":"Your credit balance is too low to access the Anthropic API. Please go to Plans \\u0026 Billing to upgrade or purchase credits.","type":"invalid_request_error"}}',
+        codexErrorInfo: "other",
+      },
+      expectedClass: "usage_limit" as const,
+      expectedCode: "api_credit_exhausted",
+    },
+    {
       name: "invalid-encrypted-history",
       error: {
         message:
