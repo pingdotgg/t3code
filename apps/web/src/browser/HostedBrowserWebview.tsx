@@ -13,7 +13,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
@@ -58,6 +58,25 @@ declare global {
   interface HTMLElementTagNameMap {
     webview: ElectronWebview;
   }
+}
+
+/**
+ * Chromium keeps macOS Secure Event Input on, which blocks other apps' shortcuts, when a focused
+ * password field's page goes away, until a text field takes focus: https://crbug.com/567613584.
+ * Focus one and go back in the same task, so no key can land in it.
+ */
+function releaseSecureInput(): void {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || focused.matches("input, textarea, [contenteditable]")) {
+    return;
+  }
+  const focusVisible = focused.matches(":focus-visible");
+  const field = document.createElement("input");
+  field.className = "fixed top-0 left-0 size-px opacity-0";
+  document.body.append(field);
+  field.focus({ preventScroll: true });
+  focused.focus({ preventScroll: true, focusVisible } as FocusOptions);
+  field.remove();
 }
 
 export function HostedBrowserWebview(props: {
@@ -211,15 +230,21 @@ export function HostedBrowserWebview(props: {
     };
     let secureInputHeld = false;
     // The channels mirror apps/desktop/src/preview/GuestProtocol.ts.
-    const guestMessage = (event: Event) => {
-      const { channel, args } = event as Event & { channel?: string; args?: readonly unknown[] };
-      if (channel === "preview:pointer-down") dismissHostPopups();
-      if (channel === "preview:secure-input-held") secureInputHeld = args?.[0] === true;
+    const sendToGuest = (message: "check" | "released") => {
+      void webview.send(`preview:secure-input-${message}`).catch(() => undefined);
     };
-    const releaseGuestSecureInput = () => {
-      if (!secureInputHeld || !isMacPlatform(navigator.platform)) return;
-      if (document.activeElement !== webview) return;
-      void webview.send("preview:release-secure-input").catch(() => undefined);
+    const guestMessage = (event: Event) => {
+      const { channel } = event as Event & { channel?: string };
+      if (channel === "preview:pointer-down") dismissHostPopups();
+      if (channel === "preview:secure-input-held") secureInputHeld = true;
+      if (channel === "preview:secure-input-stale" && document.activeElement === webview) {
+        secureInputHeld = false;
+        releaseSecureInput();
+        sendToGuest("released");
+      }
+    };
+    const checkSecureInput = () => {
+      if (secureInputHeld && document.activeElement === webview) sendToGuest("check");
     };
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
@@ -255,7 +280,7 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestMessage);
-    webview.addEventListener("dom-ready", releaseGuestSecureInput);
+    webview.addEventListener("dom-ready", checkSecureInput);
     register();
     return () => {
       disposed = true;
@@ -267,7 +292,8 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestMessage);
-      webview.removeEventListener("dom-ready", releaseGuestSecureInput);
+      webview.removeEventListener("dom-ready", checkSecureInput);
+      if (secureInputHeld && !webview.isConnected) releaseSecureInput();
     };
   }, [
     clientSettingsHydrated,

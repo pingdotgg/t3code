@@ -6,9 +6,11 @@ export const ANNOTATION_THEME_CHANNEL = "preview:annotation-theme";
 export const ANNOTATION_SEND_ENABLED_CHANNEL = "preview:annotation-send-enabled";
 export const HUMAN_INPUT_CHANNEL = "preview:human-input";
 export const REPORT_FOCUS_CHANNEL = "preview:report-focus";
-// Between a guest and its hosting <webview> element. HostedBrowserWebview mirrors both literals.
+// Between a guest and its hosting <webview> element. HostedBrowserWebview mirrors these literals.
 export const SECURE_INPUT_HELD_CHANNEL = "preview:secure-input-held";
-export const RELEASE_SECURE_INPUT_CHANNEL = "preview:release-secure-input";
+export const SECURE_INPUT_CHECK_CHANNEL = "preview:secure-input-check";
+export const SECURE_INPUT_STALE_CHANNEL = "preview:secure-input-stale";
+export const SECURE_INPUT_RELEASED_CHANNEL = "preview:secure-input-released";
 // Sent to the hosting <webview> element (ipc-message). The web app mirrors this
 // literal in HostedBrowserWebview because it cannot import from the desktop app.
 export const POINTER_DOWN_HOST_CHANNEL = "preview:pointer-down";

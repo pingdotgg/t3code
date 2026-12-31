@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  resolveEventKeys,
+} from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -43,9 +47,11 @@ import {
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
-  RELEASE_SECURE_INPUT_CHANNEL,
   REPORT_FOCUS_CHANNEL,
+  SECURE_INPUT_CHECK_CHANNEL,
   SECURE_INPUT_HELD_CHANNEL,
+  SECURE_INPUT_RELEASED_CHANNEL,
+  SECURE_INPUT_STALE_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -251,39 +257,41 @@ const reportFrameFocus = (): void => {
 };
 ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
 
-/**
- * Chromium keeps macOS Secure Event Input on when a focused password field's page goes away, until
- * a text field takes focus: https://crbug.com/567613584. The host remembers across pages that one
- * was focused, and the next page decides, so it never turns it off under its own password field.
- */
-const reportSecureInput = (event: FocusEvent): void => {
-  const target = event.composedPath()[0];
+// See releaseSecureInput in HostedBrowserWebview. The host remembers across pages that a password
+// field was focused, and the next page says whether it has focused anything itself.
+const reportPasswordFocus = (event: FocusEvent): void => {
+  let target = event.target;
+  if (target instanceof Element && target.shadowRoot) target = event.composedPath()[0] ?? null;
   if (target instanceof HTMLInputElement && target.type === "password") {
-    ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL, true);
+    ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL);
   }
 };
-const releaseSecureInput = (): void => {
-  // Chromium applies `autofocus` before frame callbacks, and skips it once anything has focus.
+if (isMacPlatform(navigator.platform)) {
+  window.addEventListener("focusin", reportPasswordFocus, true);
+}
+ipcRenderer.on(SECURE_INPUT_CHECK_CHANNEL, () => {
+  // Chromium applies `autofocus` before frame callbacks.
   requestAnimationFrame(() => {
-    if (document.activeElement !== document.body) return;
-    const host = document.createElement("div");
-    const field = document.createElement("input");
-    host.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
-    host.attachShadow({ mode: "closed" }).append(field);
-    document.documentElement.append(host);
-    field.focus({ preventScroll: true });
-    // A new renderer reports the field only once a frame has been drawn with it.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const released = document.activeElement === host;
-        host.remove();
-        if (released) ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL, false);
-      }),
-    );
+    if (document.activeElement?.matches("body, a, button")) {
+      ipcRenderer.sendToHost(SECURE_INPUT_STALE_CHANNEL);
+    }
   });
-};
-window.addEventListener("focusin", reportSecureInput, true);
-ipcRenderer.on(RELEASE_SECURE_INPUT_CHANNEL, releaseSecureInput);
+});
+/** A field focused while the host released it has to report itself again, which needs a change. */
+ipcRenderer.on(SECURE_INPUT_RELEASED_CHANNEL, () => {
+  let field = document.activeElement;
+  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+  const input = field;
+  const inputMode = input.getAttribute("inputmode");
+  input.inputMode = inputMode === "none" ? "text" : "none";
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (inputMode === null) input.removeAttribute("inputmode");
+      else input.setAttribute("inputmode", inputMode);
+    }),
+  );
+});
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
