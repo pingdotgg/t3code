@@ -286,10 +286,10 @@ const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group && item.hidden === true;
 
 /**
- * Where a drag over `overId` puts the dragged row. A thread dropped under a group's heading or
- * between its members joins the group; dropped anywhere else in Pinned or Active, it leaves its
- * group. A heading moves with its members, within its section and never into another group.
- * In Active, groups list above ungrouped threads, so a drop across that line returns null.
+ * Where a drag over `overId` puts the dragged row. A thread joins a group under its heading or
+ * between its members, and leaves it elsewhere. A heading moves with its members, in its section.
+ * In Active, groups list above ungrouped threads: a drop across that line returns null. With no
+ * ungrouped thread there, `active-placeholder` stands for the place below the last group.
  */
 export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
@@ -307,8 +307,19 @@ export function resolveSidebarDropTarget(
   const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
   const down = overIndex > activeIndex;
   let at = down ? Math.max(activeIndex, overIndex - block.length + 1) : overIndex;
+  const leavesLastGroup =
+    active.kind === "thread" &&
+    active.section === "active" &&
+    active.group !== undefined &&
+    over.kind === "marker" &&
+    over.marker === "active-placeholder" &&
+    !items.some(
+      (item) => item.kind === "thread" && item.section === "active" && item.group === undefined,
+    );
   const prior = rest[at - 1];
-  if (active.kind === "group") {
+  if (leavesLastGroup) {
+    at = rest.findLastIndex((item) => item.kind !== "marker" && item.section === "active") + 1;
+  } else if (active.kind === "group") {
     const host = prior?.kind === "marker" ? undefined : prior?.group;
     if (host !== undefined && inGroup(rest[at], host)) {
       if (down) while (inGroup(rest[at], host)) at += 1;
@@ -356,13 +367,15 @@ export function resolveSidebarDropTarget(
   const group =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own
-      : before?.kind === "group"
-        ? before.group
-        : before?.kind === "thread" &&
-            before.group !== undefined &&
-            (inGroup(after, before.group) || before.group === own)
+      : leavesLastGroup
+        ? null
+        : before?.kind === "group"
           ? before.group
-          : null;
+          : before?.kind === "thread" &&
+              before.group !== undefined &&
+              (inGroup(after, before.group) || before.group === own)
+            ? before.group
+            : null;
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
   const below = moved

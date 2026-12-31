@@ -26,6 +26,7 @@ import {
   useSensors,
   type AutoScrollOptions,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
   type Modifier,
@@ -243,6 +244,7 @@ import {
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
+  isRefusedSidebarDrop,
   restrictBelowSidebarLabel,
   restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
@@ -1205,6 +1207,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly targetSection: SidebarSection | null;
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
+    /** The row is over a place that takes no drop, so it would go back to its own. */
+    readonly refused: boolean;
     readonly contextDrag: boolean;
     /** The pointer is on a project folder the thread can move to. */
     readonly overFolder: boolean;
@@ -2158,6 +2162,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The section labels stay, or the folder would move away from the pointer.
   const rowsAtRest = isContextDrag || dragState?.overFolder === true;
   const dragTargetSection = rowsAtRest ? null : (dragState?.targetSection ?? null);
+  const highlightedSection = dragState?.refused ? null : dragTargetSection;
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
@@ -2544,6 +2549,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      refused: false,
       contextDrag: false,
       overFolder: false,
       // Two labels, the hints, and a slim row turning into a card, less the space above the shelves
@@ -2724,6 +2730,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfLayoutKey]);
+  // `over` stays on the row itself when a drop is refused, so onDragOver does not report it.
+  const handleThreadDragMove = (event: DragMoveEvent) => {
+    const refused = isRefusedSidebarDrop(event.collisions);
+    if (dragState === null || dragState.refused === refused) return;
+    setDragState((current) => (current === null ? current : { ...current, refused }));
+  };
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -4113,6 +4125,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               collisionDetection={dndCollisionDetection}
               modifiers={dndModifiers}
               onDragStart={handleThreadDragStart}
+              onDragMove={handleThreadDragMove}
               onDragOver={handleThreadDragOver}
               onDragEnd={handleThreadDragEnd}
             >
@@ -4459,7 +4472,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="pinned-header"
                               label={gt({ context: "sidebar section" })`Pinned`}
                               visible={from !== null}
-                              isDropTarget={dragTargetSection === "pinned"}
+                              isDropTarget={highlightedSection === "pinned"}
                             />,
                           );
                           break;
@@ -4470,7 +4483,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="pinned-divider"
                               label={gt({ context: "sidebar section" })`Active`}
                               visible={from !== null}
-                              isDropTarget={dragTargetSection === "active"}
+                              isDropTarget={highlightedSection === "active"}
                             />,
                           );
                           break;
@@ -4488,7 +4501,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     dragTargetSection !== null &&
                                     dragTargetSection !== "active"))
                               }
-                              isDropTarget={dragTargetSection === "active"}
+                              isDropTarget={highlightedSection === "active"}
                             />,
                           );
                           break;
@@ -4533,7 +4546,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
                               dragging={from !== null && projectFolders === null}
-                              isDropTarget={dragTargetSection === "settled"}
+                              isDropTarget={highlightedSection === "settled"}
                               toggle={{
                                 expanded: settledShelfExpanded,
                                 onToggle: toggleSettledShelf,
@@ -4556,7 +4569,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     dragTargetSection !== null &&
                                     dragTargetSection !== "settled"))
                               }
-                              isDropTarget={dragTargetSection === "settled"}
+                              isDropTarget={highlightedSection === "settled"}
                             />,
                           );
                           break;

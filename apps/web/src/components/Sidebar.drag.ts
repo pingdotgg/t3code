@@ -1,4 +1,9 @@
-import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
+import {
+  closestCenter,
+  type Collision,
+  type CollisionDetection,
+  type Modifier,
+} from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
   resolveSidebarDropTarget,
@@ -32,6 +37,12 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
 
 const endsSection = (item: SidebarListItem) =>
   item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
+
+// A drop that is not allowed falls back to the row's own place, which `over` cannot tell apart
+// from a drag that never left it.
+const refusedDrop = (id: string | number): Collision => ({ id, data: { refused: true } });
+export const isRefusedSidebarDrop = (collisions: readonly Collision[] | null) =>
+  collisions?.[0]?.data?.refused === true;
 
 /**
  * The row a dragged group is over. A heading and its member rows move as one block, which can be
@@ -116,6 +127,10 @@ export function createSidebarCollisionDetection(
   const shelf = items?.findIndex(isShelfHeader) ?? -1;
   const shelfId = items && shelf >= 0 ? sidebarListItemId(items[shelf]!) : null;
   const settledId = sidebarMarkerId("settled-header");
+  const placeholderId = sidebarMarkerId("active-placeholder");
+  const activeRows =
+    items?.filter((item): item is Row => item.kind !== "marker" && item.section === "active") ?? [];
+  const onlyGroups = activeRows.every((row) => row.group !== undefined);
   let previousY = activationY;
   let previousTop: number | undefined;
   let section: "pinned" | "active" | undefined;
@@ -172,6 +187,23 @@ export function createSidebarCollisionDetection(
     }
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
+    if (onlyGroups && source?.kind === "thread" && source.section === "active") {
+      const last = activeRows.findLast((row) => rects.has(row.key));
+      const bottom = last && rects.get(last.key)?.bottom;
+      if (
+        nearest === last?.key &&
+        bottom !== undefined &&
+        collisionRect.top + collisionRect.height / 2 > bottom
+      ) {
+        nearest = placeholderId;
+      } else if (
+        // The placeholder's own spot is above the groups, where no thread can go.
+        nearest === placeholderId &&
+        activeRows.some((row) => row.kind === "thread" && row !== source)
+      ) {
+        return [refusedDrop(active.id)];
+      }
+    }
     if (nearest === active.id || valid(String(nearest))) return [{ id: nearest }];
     // In a short list the card stops at the list's end with its middle still nearer to the shelf
     // above Settled, which takes no drops. The pointer reaches Settled where the card cannot.
@@ -183,7 +215,10 @@ export function createSidebarCollisionDetection(
       if (settledTop !== undefined && pointer.y >= settledTop && !atHome)
         return [{ id: settledId }];
     }
-    return [{ id: active.id }];
+    // A target can also be invalid because the drop changes nothing. That one is not refused.
+    const refused =
+      items && resolveSidebarDropTarget(items, String(active.id), String(nearest)) === null;
+    return [refused ? refusedDrop(active.id) : { id: active.id }];
   };
 }
 
