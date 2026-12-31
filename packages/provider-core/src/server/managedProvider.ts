@@ -357,9 +357,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
     );
     const latest = yield* Ref.get(snapshotStateRef);
-    // A usage read switched accounts during this check, so the models it kept are the old account's.
+    const differs = (a: string | undefined, b: string | undefined) =>
+      a !== undefined && b !== undefined && a !== b;
+    const { auth: latestAuth } = latest.snapshot;
+    // A usage read switched accounts during this check, so its result can be the old account's.
     const outdated =
-      probedSnapshot.modelsRetained && latest.enrichmentGeneration !== enrichmentGeneration;
+      latest.enrichmentGeneration !== enrichmentGeneration &&
+      (probedSnapshot.modelsRetained ||
+        differs(probedSnapshot.auth.email?.toLowerCase(), latestAuth.email?.toLowerCase()) ||
+        differs(probedSnapshot.auth.workspaceId, latestAuth.workspaceId));
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
       outdated ||
@@ -393,8 +399,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : state.enrichmentGeneration;
           // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
-          const differs = (a: string | undefined, b: string | undefined) =>
-            a !== undefined && b !== undefined && a !== b;
           const switchedAccount =
             usageCredentialKeys.get(probedSnapshot.auth) !== usageCredentialKeys.get(previous) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
