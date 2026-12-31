@@ -216,8 +216,6 @@ export type DetailRoutes = AddProjectRoutes & {
       readonly sizeBytes: number;
     } & (
       | { readonly id: string }
-      /** A viewed image, whose resource also finds the file when its copy is missing. */
-      | { readonly resource: AssetResource }
       | { readonly messageId: MessageId; readonly recordingIndex: number }
     );
   };

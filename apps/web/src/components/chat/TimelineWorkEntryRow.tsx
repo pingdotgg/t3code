@@ -21,7 +21,8 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-  workEntryViewedImage,
+  workEntryViewedImageDimensions,
+  workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -381,20 +382,20 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map((image) => {
-        const asset = resolveViewedImageAsset(image, {
+      {row.images.map(({ path, pending, dimensions }) => {
+        const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
         });
-        return asset ? (
+        return image ? (
           <ChatMarkdownAssetImage
-            key={image.key}
+            key={path}
             environmentId={threadRef.environmentId}
-            resource={asset.resource}
-            pending={image.pending}
-            alt={asset.alt}
-            srcFragment={asset.srcFragment}
-            knownSize={image.dimensions}
+            resource={image.resource}
+            pending={pending}
+            alt={image.alt}
+            srcFragment={image.srcFragment}
+            knownSize={dimensions}
             workspaceRoot={workspaceRoot}
             maxHeightRem={10}
             onImageExpand={onImageExpand}
@@ -608,7 +609,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         m,
       ).preview
     : null;
-  const openedImage = workEntryViewedImage(workEntry);
+  const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
     payload?.type === "system_notice" &&
@@ -633,8 +634,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? (skill.args ?? null)
       : undefined;
   const viewedImage =
-    openedImage && threadRef
-      ? resolveViewedImageAsset(openedImage, {
+    viewedImagePath && threadRef
+      ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,
         })
@@ -642,9 +643,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const groupViewedImages = groupView?.viewedImages;
   // Images in this entry's expanded body page through the group's viewed images, like its strip.
   const expandImage =
-    openedImage && viewedImage && groupViewedImages
+    viewedImage && groupViewedImages
       ? (preview: ExpandedImagePreview) =>
-          onImageExpand(workGroupImageGallery(groupViewedImages, openedImage.key, preview))
+          onImageExpand(workGroupImageGallery(groupViewedImages, viewedImagePath, preview))
       : onImageExpand;
   const canExpand =
     previewText.trim().length > 0 ||
@@ -664,7 +665,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             workEntry,
             workspaceRoot,
             previewText,
-            viewedImage && openedImage ? openedImage.path : null,
+            viewedImage ? viewedImagePath : null,
             m,
           )
       : null;
@@ -924,7 +925,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             resource={viewedImage.resource}
             alt={viewedImage.alt}
             srcFragment={viewedImage.srcFragment}
-            knownSize={openedImage?.dimensions}
+            knownSize={workEntryViewedImageDimensions(workEntry)}
             workspaceRoot={workspaceRoot}
             maxHeightRem={16}
             onImageExpand={expandImage}

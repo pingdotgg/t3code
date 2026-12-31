@@ -48,6 +48,7 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import type { AssetImageDimensions } from "@t3tools/contracts/assets";
 import {
   type EnvironmentId,
   type RunId,
@@ -110,8 +111,8 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
-  type ViewedImage,
-  workEntryViewedImage,
+  workEntryViewedImageDimensions,
+  workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -521,7 +522,8 @@ export function joinedWorkGroupHeight(
 }
 
 export type ViewedImageRenderer = (
-  image: ViewedImage,
+  path: string,
+  storedSize: AssetImageDimensions | undefined,
   /** Defaults to the feed's content width, which an expanded row spans. */
   availableWidth?: number,
 ) => ReactNode;
@@ -1412,7 +1414,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
-  const viewedImage = workEntryViewedImage(row.workEntry);
+  const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
       ? null
@@ -1422,7 +1424,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ? (turnItemOutputText(fetchedItem) ??
             (fetchedItem.type === "notification"
               ? fetchedItem.summary
-              : fullDetail || outputImages.length > 0 || viewedImage
+              : fullDetail || outputImages.length > 0 || viewedImagePath
                 ? null
                 : gt`No output.`))
           : fetchedDetail.error
@@ -1689,7 +1691,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         fullDetail ||
         call ||
         fetchedOutput ||
-        viewedImage ||
+        viewedImagePath ||
         outputImages.length > 0 ||
         row.workEntry.questionAnswer) ? (
         <Animated.View
@@ -1703,7 +1705,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           {history ? (
             <QuestionAnswerHistory environmentId={props.environmentId} entries={history.entries} />
           ) : null}
-          {viewedImage ? <View className="pb-1.5">{props.renderImage(viewedImage)}</View> : null}
+          {viewedImagePath ? (
+            <View className="pb-1.5">
+              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
+            </View>
+          ) : null}
           <FilePreviewGallery
             value={outputImages.map((resource) => ({
               kind: "image",

@@ -84,10 +84,9 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const { path, snapshotId } = props.asset.resource;
-  const svg = /\.svg$/i.test(path);
+  const svg = /\.svg$/i.test(props.asset.resource.path);
   const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
-  const cacheKey = `${props.environmentId}:${snapshotId ?? path}`;
+  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -141,7 +140,7 @@ export function ViewedImages(props: {
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
   const resolved = props.images.map((entry) => ({
     ...entry,
-    asset: entry.pending ? null : resolveViewedImageAsset(entry, { threadId, workspaceRoot }),
+    asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
   }));
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
     entry.asset !== null && !/\.svg$/i.test(entry.path)
@@ -159,33 +158,24 @@ export function ViewedImages(props: {
         paddingBottom: 8,
       }}
     >
-      {resolved.map(({ key, path, snapshotId, pending, asset, dimensions }) => {
+      {resolved.map(({ path, pending, asset, dimensions }) => {
         const galleryIndex =
           asset === null
             ? -1
             : galleryItems.findIndex(
-                (item) => "resource" in item && item.resource === asset.resource,
+                (item) =>
+                  "resource" in item &&
+                  item.resource._tag === asset.resource._tag &&
+                  "path" in item.resource &&
+                  item.resource.path === asset.resource.path,
               );
         return (
-          <View key={key} layout={{ width }}>
+          <View key={path} layout={{ width }}>
             {asset !== null ? (
               <Pressable
                 onPress={() => {
                   if (/\.svg$/i.test(path)) {
-                    if (snapshotId === undefined) {
-                      navigation.push("ThreadFile", { environmentId, threadId, path });
-                      return;
-                    }
-                    navigation.push("ThreadAttachment", {
-                      environmentId,
-                      threadId,
-                      attachment: {
-                        resource: asset.resource,
-                        name: fileBasename(path),
-                        mimeType: "image/svg+xml",
-                        sizeBytes: 0,
-                      },
-                    });
+                    navigation.push("ThreadFile", { environmentId, threadId, path });
                   } else if (galleryItems.length > 1 && galleryIndex >= 0) {
                     openImagePreview(navigation, {
                       environmentId,

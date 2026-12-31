@@ -1,6 +1,5 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as ViewedImageSnapshots from "../assets/ViewedImageSnapshots.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -543,7 +542,6 @@ const layerProjectDeletionTest = Layer.mergeAll(
       Layer.provide(layerTerminalManagerTest),
     ),
   ),
-  Layer.provideMerge(ViewedImageSnapshots.layer),
   Layer.provideMerge(
     Layer.effect(
       DeviceService.DeviceService,
@@ -583,34 +581,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* cleanup.cleanupAttachments([attachmentId]);
         assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
       }),
-  );
-
-  it.effect("cleanupAttachments leaves no viewed image behind while its copy is being made", () =>
-    Effect.gen(function* () {
-      const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
-      const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped();
-      yield* fileSystem.writeFile(`${workspaceRoot}/shot.png`, new Uint8Array(4_000_000).fill(1));
-      const kept = yield* snapshots.keep({
-        threadId: ThreadId.make("thread:viewed-image-cleanup"),
-        itemId: TurnItemId.make("item:viewed-image-cleanup"),
-        viewedPath: "shot.png",
-        output: null,
-        startedAt: null,
-        workspaceRoot,
-      });
-      const snapshotId = kept!.snapshotId!;
-      yield* cleanup.cleanupAttachments([snapshotId]);
-      // Waits for a copy in progress, as a client's request for the picture does.
-      assert.isNull(yield* snapshots.resolve(snapshotId, "shot.png"));
-      const files = yield* fileSystem.readDirectory(attachmentsDir);
-      assert.deepEqual(
-        files.filter((file) => file.startsWith(snapshotId)),
-        [],
-      );
-    }),
   );
 
   it.effect.each(["thread"] as const)(
@@ -1072,46 +1042,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
-  it.effect("deleting a thread removes files its agent added before it was disconnected", () =>
-    Effect.gen(function* () {
-      const projects = yield* ProjectService.ProjectService;
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const projectId = ProjectId.make("late-file-project");
-      const threadId = ThreadId.make("late-file-thread");
-      yield* projects.create({
-        commandId: CommandId.make("late-file-project"),
-        projectId,
-        title: "Late file",
-        workspaceRoot: "/work/late-file",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("late-file-create"),
-        threadId,
-        projectId,
-        title: "Late file",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make("late-file-delete"),
-        threadId,
-      });
-      // The deletion is saved, and the effects that disconnect the agent have yet to run.
-      const late = yield* writeHtmlRenderRun({ threadId, key: "late-file", ordinal: 1 });
-      yield* worker.drain();
-      assert.isFalse(yield* fileSystem.exists(late.pagePath));
-    }),
-  );
-
   it.effect("deleted sources keep the html_render pages any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
@@ -1189,7 +1119,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       });
       yield* deleteThread(forkThreadId);
       yield* deleteThread(sourceThreadId);
+      // Its agent reads one more image before the effects that disconnect it have run.
+      const late = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "late",
+        ordinal: 3,
+        viewedImage: true,
+      });
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
+      assert.isFalse(yield* fileSystem.exists(late.pagePath));
 
       // `first` still shows the deleted source's inherited response, but nothing shows its later one.
       yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
@@ -3151,16 +3089,21 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   readonly threadId: ThreadId;
   readonly key: string;
   readonly ordinal: number;
+  readonly viewedImage?: boolean;
 }) {
   const eventSink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
   const runId = RunId.make(`html-fork-run:${input.key}`);
   const messageId = MessageId.make(`html-fork-message:${input.key}`);
-  const attachmentId = createAttachmentId(input.threadId, "html")!;
+  const attachmentId = createAttachmentId(input.threadId, input.viewedImage ? undefined : "html")!;
   const fileSystem = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const pagePath = (yield* Path.Path).join(attachmentsDir, `${attachmentId}.html`);
-  yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+  const path = yield* Path.Path;
+  const pagePath = path.join(
+    attachmentsDir,
+    `${attachmentId}${input.viewedImage ? "/shot.png" : ".html"}`,
+  );
+  yield* fileSystem.makeDirectory(path.dirname(pagePath), { recursive: true });
   yield* fileSystem.writeFileString(pagePath, "<p>Page</p>");
   yield* eventSink.write({
     events: [
@@ -3233,7 +3176,8 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           updatedAt: now,
           toolName: "mcp__t3-code__html_render",
           input: {},
-          output: [
+          ...(input.viewedImage ? { viewedImagePath: pagePath } : {}),
+          output: !input.viewedImage && [
             {
               type: "text",
               text: JSON.stringify({ htmlRender: { attachmentId, title: "Page", height: 300 } }),

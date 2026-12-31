@@ -143,7 +143,7 @@ export interface WorkGroupViewState {
 
 /** One image the group's agent viewed; `item` is null until its URL resolves. */
 export interface WorkGroupViewedImage {
-  readonly key: string;
+  readonly path: string;
   readonly item: ExpandedImageItem | null;
 }
 

@@ -7,7 +7,6 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
-import * as ViewedImageSnapshots from "../assets/ViewedImageSnapshots.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -174,7 +173,6 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       DelegateLaunches.layer,
       McpAppModelContext.layer,
       PreviewAgentActivity.layer,
-      ViewedImageSnapshots.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
       ThreadViewers.layer,
@@ -467,11 +465,7 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
-  Layer.provide(
-    ResourceCleanupService.layer.pipe(
-      Layer.provide(Layer.merge(layerScheduledTaskProvided, ViewedImageSnapshots.layer)),
-    ),
-  ),
+  Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

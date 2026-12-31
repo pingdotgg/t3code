@@ -1,20 +1,22 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyMarkdownImageSource,
   markdownImageSizeKey,
   viewedImageMarkdownSource,
 } from "@t3tools/shared/markdownLinks";
+import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { chatAttachmentStableKey, createDeterministicAttachmentId } from "../attachmentStore.ts";
+import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as ServerConfig from "../config.ts";
+import { inferImageExtension } from "../imageMime.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import {
-  HEADER_IMAGE_EXTENSIONS,
-  openMediaFile,
-  readImageDimensionsFromHeader,
-  readImageDimensionsFromOpenFile,
-} from "./MediaFile.ts";
+import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaFile.ts";
 
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
 const MESSAGE_MEDIA_SIZES_MAX = 32;
@@ -32,26 +34,58 @@ const readHostImageSize = Effect.fn("MessageMediaSizes.readHostImageSize")(funct
   );
 });
 
-/**
- * The image a tool opened, from the path the tool reported: its pixel size, and its file kept open
- * for the caller's scope, null when it cannot be opened.
- */
-export const openViewedImage = Effect.fn("MessageMediaSizes.openViewedImage")(function* (
+/** The pixel size of the image a tool opened, from the path the tool reported. */
+export const readViewedImageSize = Effect.fn("MessageMediaSizes.readViewedImageSize")(function* (
   viewedPath: string,
   workspaceRoot: string,
 ) {
   // The clients' own rule. It refuses network paths, which Windows would sign in to.
   const source = classifyMarkdownImageSource(viewedImageMarkdownSource(viewedPath), workspaceRoot);
-  if (source._tag !== "WorkspaceFile") return null;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const hostPath = yield* toHostDrivePath(source.path);
-  const canonicalPath = yield* fileSystem
-    .realPath(hostPath)
-    .pipe(Effect.orElseSucceed(() => hostPath));
-  const file = yield* openMediaFile(canonicalPath).pipe(Effect.orElseSucceed(() => null));
-  const dimensions = file && (yield* readImageDimensionsFromOpenFile(canonicalPath, file));
-  return { canonicalPath, file, dimensions };
+  return source._tag === "WorkspaceFile" ? yield* readHostImageSize(source.path) : null;
 });
+
+/**
+ * Copies the picture a tool opened, because agents rewrite and delete the files they look at.
+ * Returns the copy's path, or null when the file itself has to do.
+ */
+export const keepViewedImage = Effect.fn("MessageMediaSizes.keepViewedImage")(
+  function* (item: { threadId: ThreadId; viewedImagePath: string; output?: unknown }, cwd: string) {
+    const source = classifyMarkdownImageSource(
+      viewedImageMarkdownSource(item.viewedImagePath),
+      cwd,
+    );
+    if (source._tag !== "WorkspaceFile") return null;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const file = path.parse(yield* toHostDrivePath(source.path));
+    const filePath = path.format(file);
+    // The asset route refuses these files, so nothing read from them is kept either.
+    if (yield* (yield* makeIsServerInternalPath)(filePath)) return null;
+    // The file may already hold the next picture, so prefer the one the provider returned.
+    const received = toolOutputImages(item.output).find((image) => image.data);
+    if (!received) {
+      const { type, size } = yield* fileSystem.stat(filePath);
+      if (type !== "File" || size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) return null;
+    }
+    const bytes = received
+      ? Buffer.from(received.data!, "base64")
+      : yield* fileSystem.readFile(filePath);
+    const key = chatAttachmentStableKey("viewed-image", 0, bytes);
+    // Clients show the file's name, so the copy keeps it and its folder carries the id.
+    const folder = path.join(attachmentsDir, createDeterministicAttachmentId(item.threadId, key)!);
+    const copy = path.join(
+      folder,
+      file.name + (received ? inferImageExtension(received) : file.ext),
+    );
+    if (yield* fileSystem.exists(copy)) return copy;
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* fileSystem.writeFile(`${copy}.part`, bytes);
+    yield* fileSystem.rename(`${copy}.part`, copy);
+    return copy;
+  },
+  Effect.orElseSucceed(() => null),
+);
 
 /**
  * Reads the pixel sizes of the local images a finished message embeds, resolving relative paths
