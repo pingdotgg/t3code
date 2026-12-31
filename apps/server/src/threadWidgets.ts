@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/mcpAppHostApi";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -96,6 +97,12 @@ const encodeData = Schema.encodeEffect(Schema.fromJsonString(ThreadWidgetData));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isWidgetError = Schema.is(ThreadWidgetError);
 
+const readRetry = Schedule.exponential("100 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(10))),
+  ),
+);
+
 const fail = (message: string, cause?: unknown) =>
   new ThreadWidgetError({ message, ...(cause === undefined ? {} : { cause }) });
 
@@ -173,9 +180,6 @@ const make = Effect.gen(function* () {
         names.filter((name) => name.endsWith(".json")),
         (name) =>
           fileSystem.readFileString(path.join(directory, name)).pipe(
-            // Windows can lock a file for a moment, and a header that is told of a failure stays
-            // empty. After that the load fails without being kept, so the next call tries again.
-            Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
             Effect.flatMap((json) =>
               decodeStored(json).pipe(
                 Effect.filterOrFail(
@@ -446,7 +450,13 @@ const make = Effect.gen(function* () {
           // Subscribe before reading so a change between the two is not lost.
           const subscription = yield* PubSub.subscribe(changes);
           return Stream.concat(
-            Stream.fromEffect(all(threadId)),
+            Stream.fromEffect(
+              all(threadId).pipe(
+                Effect.tapError((error) => Effect.logWarning(error.message, { cause: error })),
+                // oxlint-disable-next-line t3code/no-unbounded-retry -- clients do not subscribe again after a failure, so this waits out a locked file
+                Effect.retry(readRetry),
+              ),
+            ),
             // All that changed while a slow reader was busy arrives together, each widget once.
             Stream.fromEffectRepeat(PubSub.takeAll(subscription)).pipe(
               Stream.map((batch) => [
