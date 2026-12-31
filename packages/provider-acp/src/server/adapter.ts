@@ -120,8 +120,8 @@ import {
   acpContentBlockFullText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
+  extractDevinT3ToolCall,
   extractMcpToolCallIdentity,
-  type AcpKnownMcpToolCall,
   findModelConfigOption,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
@@ -129,7 +129,6 @@ import {
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
   toolCallVisibleOutputChanged,
-  trackMcpToolCallIdentity,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
   withUnknownChangedPaths,
@@ -2160,7 +2159,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
-  readonly mcpCalls: Map<string, AcpKnownMcpToolCall>;
+  /** Calls whose tool or arguments changed, so a Devin title no longer says what ran. */
+  readonly changedToolCallIds: Set<string>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -7104,13 +7104,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next;
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
-          // Also for updates that are not persisted: they can change the arguments.
-          const mcpIdentity = trackMcpToolCallIdentity(context.mcpCalls, toolCall, {
-            embeddedTerminalCommands: embeddedTerminalCommands(
-              context.nativeThreadId,
-              toolCall.toolCallId,
-            ),
-          });
+          if (
+            previous?.data.rawInput !== undefined &&
+            (extractDevinT3ToolCall(previous) === undefined ||
+              !Equal.equals(previous.data.rawInput, toolCall.data.rawInput))
+          ) {
+            context.changedToolCallIds.add(toolCall.toolCallId);
+          }
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -7241,6 +7241,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
+          const mcpIdentity =
+            extractMcpToolCallIdentity(toolCall, {
+              embeddedTerminalCommands: embeddedTerminalCommands(
+                context.nativeThreadId,
+                toolCall.toolCallId,
+              ),
+            }) ??
+            // The end of a turn completes calls Devin never finished, which is no result.
+            (projectedStatus === "completed" || context.changedToolCallIds.has(toolCall.toolCallId)
+              ? undefined
+              : extractDevinT3ToolCall(toolCall));
           let turnItem: OrchestrationV2TurnItem;
           if (toolCall.toolCallId.startsWith("acp-compaction:")) {
             const summary =
@@ -13155,7 +13166,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
-              mcpCalls: new Map(),
+              changedToolCallIds: new Set(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),

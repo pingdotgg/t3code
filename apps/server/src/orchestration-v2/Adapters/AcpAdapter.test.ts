@@ -2251,10 +2251,17 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps a call's T3 tool and a command's exit code when Devin reports neither", () =>
+  it.effect("reads Devin's T3 calls and exit codes, but never a merge it did not report", () =>
     Effect.gen(function* () {
-      const auto = { number: 7, auto: true };
-      const proxied = { arguments: { name: "pull_request_merge", arguments: auto } };
+      const input = { number: 7, auto: true };
+      const proxied = {
+        server_name: "t3-code",
+        tool_name: "tool_call",
+        arguments: { name: "pull_request_merge", arguments: input },
+      };
+      const start = (id: string, rawInput: unknown = proxied) =>
+        u.tc(id, "Calling tool_call from t3-code", "other", "in_progress", { rawInput });
+      const called = { title: "Called pull_request_merge from t3-code" };
       const acp = yield* openAcpHarness({
         clientTerminals: { shellCommands: true },
         flavor: devinFlavor,
@@ -2267,48 +2274,21 @@ describe("AcpAdapter", () => {
             yield* ctrl.terminalWaitForExit({ sessionId: SESSION_ID, terminalId });
             yield* emit(
               ctrl,
-              u.tc("merge", "Calling tool_call from t3-code", "other", "in_progress", {
-                rawInput: {
-                  arguments: { name: "pull_request_merge", arguments: { number: 7 } },
-                },
+              start("retitled"),
+              u.done("retitled", called),
+              start("repeated"),
+              u.done("repeated", { ...called, rawInput: structuredClone(proxied) }),
+              start("changed"),
+              u.tcu("changed", {
+                status: "in_progress",
+                rawInput: { ...proxied, arguments: { number: 7 } },
               }),
-              u.done("merge", { title: "Merged pull request", rawInput: {} }),
-              ...[{}, { rawInput: structuredClone(proxied) }, { rawInput: null }].flatMap(
-                (fields, index) => [
-                  u.tc(`auto ${index}`, "Calling tool_call from t3-code", "other", "in_progress", {
-                    rawInput: proxied,
-                  }),
-                  u.done(`auto ${index}`, {
-                    title: "Called pull_request_merge from t3-code",
-                    ...fields,
-                  }),
-                ],
-              ),
-              u.tc("auto direct", "t3-code_pull_request_merge", "other", "in_progress", {
-                rawInput: auto,
-              }),
-              u.done("auto direct", { title: "Merged pull request", rawInput: null }),
-              u.tc("changed", "t3-code_pull_request_merge", "other", "in_progress", {
-                rawInput: { number: 7 },
-              }),
-              u.tcu("changed", { status: "in_progress", rawInput: auto }),
-              u.done("changed", { title: "Merged pull request", rawInput: null }),
-              u.tc("named proxy", "t3-code_tool_call", "other", "in_progress", {
-                name: "t3-code_tool_call",
-                rawInput: proxied.arguments,
-              }),
-              u.done("named proxy", { title: "mcp__other__pull_request_merge", rawInput: null }),
-              u.tc("meta", "t3-code_pull_request_merge", "other", "in_progress"),
-              u.done("meta", { _meta: { serverId: "other" } }),
-              u.tc("field", "Calling pull_request_merge from t3-code", "other", "completed", {
-                rawInput: { server_name: "other", tool_name: "pull_request_merge", arguments: {} },
-              }),
-              u.tc("title", "Calling pull_request_merge from t3-code", "other", "in_progress"),
-              u.done("title", { title: "Called pull_request_merge from other" }),
-              ...["pull_request_merge", "tool_call"].flatMap((name) => [
-                u.tc(`qualified ${name}`, "t3-code_pull_request_merge", "other", "in_progress"),
-                u.done(`qualified ${name}`, { title: `mcp__other__${name}`, rawInput: null }),
-              ]),
+              u.done("changed", called),
+              start("cleared"),
+              u.done("cleared", { ...called, rawInput: null }),
+              start("foreign", { ...proxied, server_name: "other" }),
+              u.done("foreign", called),
+              start("unfinished"),
               u.tc("sh", "Ran command", "execute", "completed", {
                 content: [{ type: "terminal", terminalId }],
               }),
@@ -2322,29 +2302,15 @@ describe("AcpAdapter", () => {
         const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
         return row?.type === "dynamic_tool" ? row : undefined;
       };
-      assert.equal(tool("merge")?.toolName, "t3-code.pull_request_merge");
-      assert.deepEqual(tool("merge")?.input, { number: 7 });
-      for (const id of ["auto 0", "auto 2", "auto direct"]) {
+      for (const id of ["retitled", "repeated"]) {
         assert.equal(tool(id)?.toolName, "t3-code.pull_request_merge");
-        assert.deepEqual(tool(id)?.input, auto);
+        assert.deepEqual(tool(id)?.input, input);
       }
-      // Arguments sent again may be partial, so the call is read as if it had just started.
-      assert.equal(tool("auto 1")?.toolName, "Called pull_request_merge from t3-code");
-      assert.equal(tool("changed")?.toolName, "Merged pull request");
-      assert.equal(tool("named proxy")?.toolName, "t3-code.tool_call");
-      // A server the call names beats both its title and what the call was known as.
-      assert.deepEqual(
-        ["meta", "field", "title", "qualified pull_request_merge", "qualified tool_call"].map(
-          (id) => tool(id)?.toolName,
-        ),
-        [
-          "other.pull_request_merge",
-          "Calling pull_request_merge from t3-code",
-          "Called pull_request_merge from other",
-          "other.pull_request_merge",
-          "other.tool_call",
-        ],
-      );
+      for (const id of ["changed", "cleared", "foreign"]) {
+        assert.equal(tool(id)?.toolName, called.title);
+      }
+      assert.equal(tool("unfinished")?.status, "completed");
+      assert.equal(tool("unfinished")?.toolName, "Calling tool_call from t3-code");
       const command = acp.items().findLast((item) => item.type === "command_execution");
       assert.equal(command?.exitCode, 3);
     }).pipe(Effect.provide(layerTest)),
