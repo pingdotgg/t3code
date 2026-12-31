@@ -285,6 +285,13 @@ it("saves the side command and context only until dispatch, separate from newer 
   olderSent();
   expect(await saved()).toMatchObject({ text, context: { records: [record] } });
   expect((await saved()).remaining).toBeUndefined();
+  setComposerDraftText(key, text);
+  expect(await saved()).toEqual({ text, context: { version: 1, records: [record] } });
+  setComposerDraftText(key, "/side Different question");
+  expect(await saved()).toEqual({
+    text: "/side Different question",
+    remaining: [{ text, records: [record] }],
+  });
   setComposerDraftText(key, "Next question");
   expect(await saved()).toEqual({
     text: "Next question",

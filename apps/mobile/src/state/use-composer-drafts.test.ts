@@ -1159,6 +1159,20 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(`${environmentId}:edited`, "Keep this too");
     const restoring = start("restoring");
     const restored = start("restored");
+    const uploadKey = `${environmentId}:upload`;
+    const image = {
+      id: "photo",
+      type: "image" as const,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      dataUrl: "data:image/png;base64,YWJj",
+      previewUri: "file:///photo.png",
+    };
+    appendComposerDraftAttachments(uploadKey, [image]);
+    const upload = start("upload");
+    const retyped = start("retyped");
+    const replacement = start("replacement");
     setComposerDraftText(`${environmentId}:newer`, "Keep this instead");
     await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
     await clearComposerDraftsEnvironment(environmentId);
@@ -1186,8 +1200,31 @@ describe("mobile composer drafts", () => {
     await restoreCloudComposerDrafts("account-a");
     expect(getComposerDraftSnapshot(`${environmentId}:failed`).text).toBe("/side Why?");
     expect(getComposerDraftSnapshot(`${environmentId}:restoring`).text).toBe("");
+    const restoredKey = `${environmentId}:restored`;
+    updateComposerDraftSettings(restoredKey, { runtimeMode: "approval-required" });
+    expect(
+      setComposerDraftAttachmentUpload(uploadKey, {
+        ...image,
+        uploadedAttachmentId: "pending-photo",
+        uploadEnvironmentId: environmentId,
+      }),
+    ).toBe(true);
+    upload.onSent();
+    expect(getComposerDraftSnapshot(uploadKey)).toMatchObject({ text: "", attachments: [] });
+    setComposerDraftText(`${environmentId}:replacement`, "/side New question");
+    setComposerDraftText(`${environmentId}:retyped`, "Different draft");
+    setComposerDraftText(`${environmentId}:retyped`, "/side Why?");
+    replacement.onSent();
+    retyped.onSent();
     restored.onSent();
-    expect(getComposerDraftSnapshot(`${environmentId}:restored`).text).toBe("");
+    expect(getComposerDraftSnapshot(`${environmentId}:replacement`).text).toBe(
+      "/side New question",
+    );
+    expect(getComposerDraftSnapshot(`${environmentId}:retyped`).text).toBe("/side Why?");
+    expect(getComposerDraftSnapshot(restoredKey)).toMatchObject({
+      text: "",
+      runtimeMode: "approval-required",
+    });
     await clearComposerDraftsEnvironment(environmentId);
   });
 

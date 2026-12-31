@@ -864,6 +864,12 @@ function withComposerDraft(
     delete next[draftKey];
     return next;
   }
+  // A settings edit replaces the draft object but keeps the same pending question.
+  // Once its content changes, even retyping the same text is a new draft.
+  const previous = current[draftKey];
+  if (previous && sameComposerDraftContent(previous, draft)) {
+    carryArchivedSideChat(previous, draft);
+  }
   return { ...current, [draftKey]: draft };
 }
 
@@ -1033,9 +1039,20 @@ async function loadPersistedComposerState(): Promise<
 
 // Side chats bypass the outbox. Keep the command on disk while the fork is pending,
 // without putting it back in the editor or combining it with a new message.
+interface ArchivedSideChat {
+  readonly owner: string;
+}
+const archivedSideChats = new WeakMap<ComposerDraft, ArchivedSideChat>();
+
+function carryArchivedSideChat(previous: ComposerDraft, next: ComposerDraft): ComposerDraft {
+  const archived = archivedSideChats.get(previous);
+  if (archived) archivedSideChats.set(next, archived);
+  return next;
+}
+
 interface UnsentSideChat {
   readonly draft: ComposerDraft;
-  archived?: { readonly owner: string; readonly copy: ComposerDraft | undefined };
+  archived?: ArchivedSideChat;
 }
 const unsentSideChats = new Map<string, UnsentSideChat>();
 
@@ -1044,15 +1061,16 @@ export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
   unsentSideChats.set(key, pending);
   const settle = (sent: boolean) => {
     if (pending.archived) {
-      const { owner, copy } = pending.archived;
+      const { owner } = pending.archived;
       const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
       const saved = cloud.signedOut[owner];
       const drafts = saved?.drafts ?? appAtomRegistry.get(composerDraftsAtom);
       const current = drafts[key];
       // A replacement can have the same text. Only clear the snapshot we archived.
       // Dispatch can still be rejected, in which case the owner gets the question back.
-      if (sent && (!copy || current !== copy)) return;
-      if (!sent && copy && current === copy) return;
+      const matches = current !== undefined && archivedSideChats.get(current) === pending.archived;
+      if (sent && !matches) return;
+      if (!sent && matches) return;
       const next = sent
         ? clearComposerDraftContentState(drafts, key)
         : { ...drafts, [key]: current ? mergeSavedComposerDraft(current, draft) : draft };
@@ -1508,7 +1526,8 @@ export async function archiveCloudComposerDrafts(
       savedDrafts[key] = draft;
       const pending = unsentSideChats.get(key);
       if (pending) {
-        pending.archived = { owner, copy: draft === current[key] ? undefined : draft };
+        pending.archived = { owner };
+        if (draft !== current[key]) archivedSideChats.set(draft, pending.archived);
       }
       unsentSideChats.delete(key);
       delete remaining[key];
@@ -1950,7 +1969,7 @@ export function setComposerDraftAttachmentUpload(
       return current;
     return {
       ...current,
-      [draftKey]: {
+      [draftKey]: carryArchivedSideChat(draft, {
         ...draft,
         attachments: draft.attachments.map((candidate) =>
           candidate.id === attachment.id
@@ -1961,7 +1980,7 @@ export function setComposerDraftAttachmentUpload(
               }
             : candidate,
         ),
-      },
+      }),
     };
   });
   if (previous) scheduleUnusedComposerAttachmentCleanup([previous]);
@@ -2280,12 +2299,18 @@ export async function mergeComposerDraftContent(
   return { skippedAttachmentCount };
 }
 
-export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
+function sameComposerDraftContent(a: ComposerDraft, b: ComposerDraft): boolean {
   return (
     a.text === b.text &&
     a.attachments === b.attachments &&
     a.context === b.context &&
-    a.importedShareIds === b.importedShareIds &&
+    a.importedShareIds === b.importedShareIds
+  );
+}
+
+export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
+  return (
+    sameComposerDraftContent(a, b) &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&

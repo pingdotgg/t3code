@@ -434,6 +434,7 @@ function putAhead(
   // Either order can occur when a thread reopens during dispatch. Keep the
   // newer text in the editor and the other message with its own mention records.
   if (
+    draft.text !== text &&
     !isEmptyComposerDraft(draft) &&
     text.trim() &&
     (parseSideChatCommand(draft.text) || parseSideChatCommand(text))
