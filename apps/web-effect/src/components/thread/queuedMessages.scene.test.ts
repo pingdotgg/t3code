@@ -28,6 +28,7 @@ const meta = {
       editable: true,
       send: "steer" as const,
       targetRunId: RunId.make("run-1"),
+      targetAttemptId: null,
     },
   ],
 };

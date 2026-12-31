@@ -125,6 +125,7 @@ import {
   ThreadId,
   CheckpointScopeId,
   RunId,
+  RunAttemptId,
   RuntimeRequestId,
   ScheduledTaskId,
   TurnItemId,
@@ -873,6 +874,8 @@ export const QueuedMessage = Schema.Struct({
    */
   send: Schema.NullOr(Schema.Literals(["start", "skip-compaction", "move-command", "steer"])),
   targetRunId: Schema.NullOr(RunId),
+  /** The active turn's running attempt, which a skill it cannot steer in may stop to start. */
+  targetAttemptId: Schema.NullOr(RunAttemptId),
 });
 export type QueuedMessage = typeof QueuedMessage.Type;
 
@@ -4518,6 +4521,7 @@ function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<Queu
               ? "move-command"
               : "steer",
       targetRunId: workflow.canSendNow ? null : activeRunId,
+      targetAttemptId: workflow.canSendNow ? null : (workflow.activeRun?.activeAttemptId ?? null),
     };
   });
 }
