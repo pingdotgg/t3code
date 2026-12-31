@@ -30,7 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
  * This document's own link variants, tried before the style's: `[{url, color, fontFamily,
  * icon, iconTint, pill: {label, radius, paddingHorizontal, paddingVertical}}]`. A pill entry
  * shows `pill.label` and `icon` in place of the link's text; any other entry puts `icon` before it.
- * Icons are paths relative to the module's bundled `icons` folder.
+ * Icons are signed HTTP(S) URLs or paths relative to the module's bundled `icons` folder.
  */
 - (void)applyLinksJSON:(NSString *)json NS_SWIFT_NAME(applyLinksJSON(_:));
 /** Links' own long-press menus: `[{ url, items: [{ id, label, icon?, disabled? }] }]`. */
