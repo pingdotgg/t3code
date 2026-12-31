@@ -11124,6 +11124,62 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69772 a tools setting change must not block messages until a scheduled job fires
+  it.effect.each(["wakeup", "recurring cron"] as const)(
+    "a message runs in the live process after an agent MCP server is turned off while only a scheduled job is pending (%s)",
+    (job) =>
+      Effect.gen(function* () {
+        let changed = false;
+        const h = yield* makeClaudeHarness();
+        const session = makeMcpSession(h.threadId);
+        const before = { ...session, tools: agentTools([], []) };
+        const after = { ...session, tools: agentTools([], [], ["plugin-server"]) };
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          ...before,
+          refreshGatewayTools: () => Effect.succeed(changed ? after : before),
+        });
+        if (job === "wakeup") {
+          yield* startScheduleWakeupTurn(h);
+        } else {
+          yield* h.startTurn("Check the build every three hours.");
+          const cron: SessionCronSummary = {
+            id: "35f28405",
+            schedule: "7 */3 * * *",
+            recurring: true,
+            prompt: "Check the build.",
+          };
+          yield* Effect.forEach(
+            (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+            (hook) =>
+              Effect.promise((signal) =>
+                hook(
+                  {
+                    hook_event_name: "Stop",
+                    session_id: NATIVE_SESSION,
+                    transcript_path: "/tmp/transcript.jsonl",
+                    cwd: "/tmp",
+                    stop_hook_active: false,
+                    session_crons: [cron],
+                  },
+                  undefined,
+                  { signal },
+                ),
+              ),
+            { discard: true },
+          );
+          yield* h.finishTurn("Scheduled.");
+        }
+        assert.lengthOf(h.publishedRoster(), 1);
+
+        changed = true;
+        yield* h.startTurn("Still there?", { providerTurnOrdinal: 2 });
+        yield* h.finishTurn("Yes.");
+        assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "early ScheduleWakeup after an idle task notification + empty 0-turn result releases its hold",
     () =>
