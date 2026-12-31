@@ -4426,6 +4426,27 @@ describe("PiRpc teardown", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  posixTest("stops what a Pi that finished late left running", () =>
+    Effect.gen(function* () {
+      // Outlives Pi: it ignores the group's first SIGTERM and exits on the second.
+      const tool =
+        'let n=0;process.on("SIGTERM",()=>{if(n++){console.log("tool stopped");process.exit()}});' +
+        'setInterval(()=>{},1e3);console.log("tool running")';
+      const pi = yield* openChild(
+        `require("child_process").spawn(process.execPath,["-e",${JSON.stringify(tool)}],{stdio:"inherit"});` +
+          finishingPi("process.exit(0)"),
+      );
+      assert.equal(yield* Queue.take(pi.lines), "tool running");
+      const terminating = yield* pi.connection.terminate.pipe(Effect.forkChild);
+      assert.equal(yield* Queue.take(pi.lines), "finishing");
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(terminating);
+      process.kill(pi.pid, "SIGUSR2");
+      assert.equal(yield* Queue.take(pi.lines), "tool stopped");
+      yield* Scope.close(pi.scope, Exit.void);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   posixTest("kills a hung Pi after 20 seconds and only then runs afterExit", () =>
     Effect.gen(function* () {
       const pi = yield* openChild(finishingPi('console.log("alive")'));

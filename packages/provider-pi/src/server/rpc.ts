@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -267,32 +268,31 @@ function parsePiRecord(line: string): PiRpcRecord | undefined {
 }
 
 /**
- * `hasExited` is consulted before each signal. Once the original child is
- * gone its pid/pgid can be recycled by the OS, so escalating blindly could
- * deliver SIGKILL to an unrelated process.
- *
- * Returns the fiber that waits for a Pi still finishing after the grace.
+ * `hasExited` guards each signal, since the OS can give a gone child's pid/pgid to another process.
+ * `release` has the spawner signal Pi's group again, and Pi exits at once on a second SIGTERM, so it
+ * runs only after Pi has exited. Returns the fiber that waits for a Pi still finishing after the grace.
  */
 const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
   child: ChildProcessSpawner.ChildProcessHandle,
+  release: Effect.Effect<void>,
   kill: (signal: NodeJS.Signals) => boolean,
   hasExited: () => boolean,
   groupGone: () => boolean,
 ) {
-  if (hasExited()) return;
-  if (!kill("SIGTERM")) return;
+  if (hasExited() || !kill("SIGTERM")) return yield* release;
   yield* Effect.sleep(TERMINATION_POLL_INTERVAL).pipe(
     Effect.repeat({ until: groupGone }),
     Effect.timeoutOption(TERMINATION_GRACE),
   );
-  if (hasExited()) return;
+  if (hasExited()) return yield* release;
   const forceKill = () => {
     if (!hasExited()) kill("SIGKILL");
   };
   // Pi itself is gone and left children behind.
-  if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) return forceKill();
-  // Pi exits at once on a second SIGTERM, which the spawner's own cleanup would send.
-  yield* child.unref.pipe(Effect.ignore);
+  if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+    forceKill();
+    return yield* release;
+  }
   // A hung Pi must not outlive the server.
   process.once("exit", forceKill);
   return yield* child.exitCode.pipe(
@@ -304,6 +304,7 @@ const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
         forceKill();
       }),
     ),
+    Effect.andThen(release),
     Effect.forkDetach,
   );
 });
@@ -316,6 +317,15 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
   }).pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+  // Apart from `scope`, whose close must not signal a Pi that is still finishing.
+  const childScope = yield* Scope.make();
+  const release = Scope.close(childScope, Exit.void);
+  let terminateProcess: Effect.Effect<Fiber.Fiber<void> | void> = release;
+  // Register teardown before the spawn so interrupted setup cannot leak a detached process.
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.suspend(() => terminateProcess).pipe(Effect.ignore, Effect.uninterruptible),
+  );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -326,9 +336,13 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         detached: platform !== "win32",
         // On stdin EOF Pi quits without its SIGTERM handler, so the later SIGTERM kills it mid-cleanup.
         stdin: { stream: "pipe", endOnDone: false },
+        forceKillAfter: TERMINATION_GRACE,
       }),
     )
-    .pipe(Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })));
+    .pipe(
+      Scope.provide(childScope),
+      Effect.mapError((cause) => new PiRpcError({ operation: "spawn", cause })),
+    );
 
   let childExited = false;
   let diagnosingStdoutClose = false;
@@ -382,14 +396,11 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   }).pipe(Effect.scoped, Effect.ignore);
 
   // Once: this scope's finalizer follows `terminate`, and a second SIGTERM would cut Pi off.
-  const terminateProcess = yield* Effect.cached(
+  terminateProcess = yield* Effect.cached(
     platform === "win32"
-      ? terminateWindowsTree
-      : terminatePiProcess(child, killProcessGroup, hasExited, processGroupGone),
+      ? terminateWindowsTree.pipe(Effect.andThen(release))
+      : terminatePiProcess(child, release, killProcessGroup, hasExited, processGroupGone),
   );
-
-  // Register teardown immediately after spawn so interrupted setup cannot leak a detached process.
-  yield* Scope.addFinalizer(scope, terminateProcess.pipe(Effect.ignore, Effect.uninterruptible));
   if (options.hold !== undefined) yield* options.hold(Number(child.pid));
 
   const pendingRequests = new Map<string, PendingPiRequest>();
