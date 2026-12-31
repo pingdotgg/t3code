@@ -208,7 +208,7 @@ export interface ClaudeAgentSdkQuerySession {
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
-  /** True when Claude confirms or refuses, and all it sent before that is handled. */
+  /** True when Claude confirms, or refuses and all it sent before that is handled. */
   readonly withdrawPrompt?: (
     uuid: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;

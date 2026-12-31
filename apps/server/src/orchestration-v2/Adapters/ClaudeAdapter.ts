@@ -2631,6 +2631,8 @@ export const makeClaudeQueryRunner = (
                 subtype: "cancel_async_message",
                 message_uuid: uuid,
               });
+              const cancelled = Predicate.isObject(reply) ? reply.cancelled : undefined;
+              if (cancelled !== false) return cancelled === true;
               // Claude reports a start before it refuses, but the SDK queues that report and not
               // the reply. A marker in the same queue comes out after it is handled.
               const marker = {};
@@ -2638,7 +2640,7 @@ export const makeClaudeQueryRunner = (
               const queue: object = Reflect.get(queryRuntime, "inputStream");
               Reflect.apply(Reflect.get(queue, "enqueue"), queue, [marker]);
               await caughtUp;
-              return Predicate.isObject(reply) && typeof reply.cancelled === "boolean";
+              return true;
             },
             catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
           }),
