@@ -107,7 +107,8 @@ export function PreviewChromeRow({
                 variant="ghost"
                 size="icon-xs"
                 onClick={canGoBack ? onBack : NOOP}
-                disabled={!canGoBack}
+                // Keeps focus here at the end of the history instead of moving it to the address bar.
+                aria-disabled={!canGoBack || undefined}
                 aria-label={gt({ context: "browser navigation" })`Back`}
                 type="button"
               />
@@ -126,7 +127,7 @@ export function PreviewChromeRow({
                 variant="ghost"
                 size="icon-xs"
                 onClick={canGoForward ? onForward : NOOP}
-                disabled={!canGoForward}
+                aria-disabled={!canGoForward || undefined}
                 aria-label={gt({ context: "browser navigation" })`Forward`}
                 type="button"
               />
