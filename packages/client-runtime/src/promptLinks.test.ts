@@ -1,5 +1,6 @@
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
@@ -406,6 +407,22 @@ describe("findPromptLinkProjects", () => {
     expect(findPromptLinkProjects(projects, repository).map((project) => project.id)).toEqual([
       "ssh",
     ]);
+  });
+});
+
+describe("promptLinkRepositoryOf", () => {
+  it("names a Forgejo project's repository when its hostname does not say Forgejo", () => {
+    expect(
+      promptLinkRepositoryOf({
+        ...identity("git.example.com/acme/web"),
+        provider: SourceControlProviderKind.make("forgejo"),
+        webUrl: "https://git.example.com/acme/web",
+      }),
+    ).toEqual({
+      host: "git.example.com",
+      path: "acme/web",
+      url: "https://git.example.com/acme/web",
+    });
   });
 });
 
