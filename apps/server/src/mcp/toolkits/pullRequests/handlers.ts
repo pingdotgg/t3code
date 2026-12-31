@@ -1835,20 +1835,34 @@ const make = Effect.gen(function* () {
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
-        // Settlement keys the branch's PR by its URL, which a moved repository's name is not in.
+        // After a repository moves, settlement keys the branch's PR by its URL, but a link saved
+        // before the move by the old name. Save the choice under each.
+        const names: Array<{ readonly host: string; readonly repository: string }> = [target];
         const branch = thread.branchPullRequest;
-        const { host, repository } =
-          branch?.number === target.number &&
-          branch.repository.toLowerCase() === target.repository.toLowerCase()
-            ? legacyThreadPullRequestKey(branch)
-            : target;
+        if (branch?.number === target.number) {
+          const oldName = branch.repository.toLowerCase();
+          const current = legacyThreadPullRequestKey(branch);
+          if (target.repository === oldName || target.repository === current.repository) {
+            const oldLinks = threadPullRequestsOf(thread).filter(
+              (link) =>
+                link.repository.toLowerCase() === oldName &&
+                layers.some(({ number }) => number === link.number),
+            );
+            names.push(current, ...oldLinks);
+          }
+        }
+        const keys = new Map(
+          names.map(({ host, repository }) => [`${host}/${repository}`, { host, repository }]),
+        );
         const saved = yield* commandId("merge-settlement", thread.id).pipe(
           Effect.flatMap((id) =>
             engine.dispatch({
               type: "thread.pull-request.merge-settlement",
               commandId: id,
               threadId: thread.id,
-              pullRequests: layers.map(({ number }) => ({ host, repository, number })),
+              pullRequests: layers.flatMap(({ number }) =>
+                [...keys.values()].map((key) => ({ ...key, number })),
+              ),
               settleThread: settleThread ?? null,
             }),
           ),
