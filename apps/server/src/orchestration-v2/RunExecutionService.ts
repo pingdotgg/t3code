@@ -1608,7 +1608,7 @@ export const layer: Layer.Layer<
         >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
-        const openRootToolCalls = new Set<TurnItemId>();
+        const openRootToolCalls = new Map<TurnItemId, NodeId | null>();
         // The last stored root snapshot still reports background work, by flag or task roster.
         let rootSnapshotPendingWork = false;
         // Owned child threads whose last snapshot reported pending work, such as a queued native
@@ -2603,7 +2603,7 @@ export const layer: Layer.Layer<
               processBoundToolCallTypes.has(event.turnItem.type) &&
               !isSettledTurnItemStatus(event.turnItem.status)
             ) {
-              openRootToolCalls.add(event.turnItem.id);
+              openRootToolCalls.set(event.turnItem.id, event.turnItem.nodeId);
             }
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
           } else if (
@@ -3152,20 +3152,23 @@ export const layer: Layer.Layer<
         const toolCallEnds =
           input.session.subscribeEvents === undefined
             ? { events: Stream.empty, close: Effect.void }
-            : yield* input.session.subscribeEvents(
-                (event) =>
-                  event.type === "turn_item.updated" &&
-                  processBoundToolCallTypes.has(event.turnItem.type) &&
-                  isSettledTurnItemStatus(event.turnItem.status),
+            : yield* input.session.subscribeEvents((event) =>
+                event.type === "node.updated"
+                  ? !isOpenExecutionNodeStatus(event.node.status)
+                  : event.type === "turn_item.updated" &&
+                    processBoundToolCallTypes.has(event.turnItem.type) &&
+                    isSettledTurnItemStatus(event.turnItem.status),
               );
         const storeToolCallEnds = Effect.suspend(() =>
           openRootToolCalls.size === 0
             ? Effect.void
             : toolCallEnds.events.pipe(
-                Stream.filter(
-                  (event) =>
-                    event.type === "turn_item.updated" &&
-                    openRootToolCalls.delete(event.turnItem.id),
+                // Adapters send an item's node before the item, whose end closes this listener.
+                Stream.filter((event) =>
+                  event.type === "node.updated"
+                    ? openRootToolCalls.values().some((nodeId) => nodeId === event.node.id)
+                    : event.type === "turn_item.updated" &&
+                      openRootToolCalls.delete(event.turnItem.id),
                 ),
                 Stream.mapEffect((event) => ingestDelivered(event, event)),
                 Stream.takeUntil(() => openRootToolCalls.size === 0),
