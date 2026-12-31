@@ -20,7 +20,7 @@ import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
 import { ServerFindMatch } from "./messages.ts";
 import { FindNear } from "../sidebar/messageFind.ts";
-import { findStepFromShortcut } from "../../lib/keybindings.ts";
+import { findBarStep, findStepFromShortcut } from "../../lib/keybindings.ts";
 import type { ScrollRequest } from "./ThreadTimeline.ts";
 
 export interface ThreadFindMatch {
@@ -791,8 +791,7 @@ export const FindBar = <Msg>(
                 "keydown",
                 (press) => {
                   if (press.composing) return undefined;
-                  const step =
-                    press.key === "Enter" ? (press.shift ? -1 : 1) : findStepFromShortcut(press);
+                  const step = findBarStep(press);
                   if (step !== null) return step === -1 ? on.previous : on.next;
                   const { key } = press;
                   if (key === "Escape") return on.escape;

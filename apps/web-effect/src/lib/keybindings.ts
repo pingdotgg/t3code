@@ -139,6 +139,19 @@ export const findStepFromShortcut = (
   return mod ? (press.shift ? -1 : 1) : null;
 };
 
+/**
+ * apps/web's findBarStepFromKey for the find field: Enter steps forward, Shift+Enter back, and
+ * Mod+(Shift+)G as anywhere in the bar. Enter with Alt, Ctrl or Cmd is left to other shortcuts.
+ */
+export const findBarStep = (
+  press: Parameters<typeof findStepFromShortcut>[0],
+  platform = currentPlatform(),
+): 1 | -1 | null => {
+  if (press.key !== "Enter") return findStepFromShortcut(press, platform);
+  if (press.alt || press.ctrl || press.meta) return null;
+  return press.shift ? -1 : 1;
+};
+
 export function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }
