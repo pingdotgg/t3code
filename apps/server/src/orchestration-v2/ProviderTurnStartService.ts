@@ -939,9 +939,6 @@ export const layer: Layer.Layer<
           completedAt: now,
           updatedAt: now,
           ...input.item,
-          ...(input.item.type === "error" && status === "failed" && run.startedAt === null
-            ? { neverStarted: true as const }
-            : {}),
         };
         const eventPayloads = [
           { type: "turn-item.updated", payload: item },

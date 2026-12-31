@@ -974,7 +974,7 @@ export const layer: Layer.Layer<
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
-        readonly neverStarted?: boolean;
+        readonly promptRefused?: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
@@ -1106,6 +1106,7 @@ export const layer: Layer.Layer<
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
             ? { permissionDenied: true as const }
             : {}),
+          ...(input.promptRefused ? { promptRefused: true as const } : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
           ...input.rootNode,
@@ -1281,23 +1282,20 @@ export const layer: Layer.Layer<
                     nodeId: input.rootNode.id,
                     providerInstanceId: input.run.providerInstanceId,
                     occurredAt: completedAt,
-                    payload: {
-                      ...makeProviderFailureTurnItem({
-                        ...(input.terminal.failureItemId === undefined
-                          ? {}
-                          : { id: input.terminal.failureItemId }),
-                        driver: input.terminal.driver,
-                        threadId: input.run.threadId,
-                        runId: input.run.id,
-                        nodeId: input.rootNode.id,
-                        providerThreadId: input.terminal.providerThreadId,
-                        providerTurnId: input.terminal.providerTurnId,
-                        itemOrdinal: input.terminal.failureItemOrdinal,
-                        failure: input.terminal.failure,
-                        occurredAt: completedAt,
-                      }),
-                      ...(input.neverStarted ? { neverStarted: true as const } : {}),
-                    },
+                    payload: makeProviderFailureTurnItem({
+                      ...(input.terminal.failureItemId === undefined
+                        ? {}
+                        : { id: input.terminal.failureItemId }),
+                      driver: input.terminal.driver,
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      nodeId: input.rootNode.id,
+                      providerThreadId: input.terminal.providerThreadId,
+                      providerTurnId: input.terminal.providerTurnId,
+                      itemOrdinal: input.terminal.failureItemOrdinal,
+                      failure: input.terminal.failure,
+                      occurredAt: completedAt,
+                    }),
                   },
                 ]
               : []),
@@ -3201,7 +3199,7 @@ export const layer: Layer.Layer<
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
-                          neverStarted: input.promptRefused?.(Cause.squash(cause)) === true,
+                          promptRefused: input.promptRefused?.(Cause.squash(cause)) === true,
                           refreshAfterTurn,
                         }),
                       ),

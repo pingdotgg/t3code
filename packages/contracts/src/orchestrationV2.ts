@@ -1018,6 +1018,8 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  /** The provider refused the turn before it read the prompt, so the run did no work. */
+  promptRefused: Schema.optionalKey(Schema.Literal(true)),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
@@ -2485,8 +2487,6 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("error"),
       failure: OrchestrationV2ProviderFailure,
       retry: Schema.optional(OrchestrationV2ProviderRetry),
-      /** The run failed before its provider read the prompt, so it did no work. */
-      neverStarted: Schema.optionalKey(Schema.Literal(true)),
     }),
     Schema.Struct({
       ...base,
