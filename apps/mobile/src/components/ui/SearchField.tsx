@@ -81,7 +81,10 @@ export function SearchField({
           accessibilityRole="button"
           hitSlop={10}
           onPress={() => {
-            onClear?.();
+            if (onClear) {
+              onClear();
+              return;
+            }
             changeText("");
             inputRef.current?.focus();
           }}

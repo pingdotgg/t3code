@@ -77,7 +77,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         inputRef: searchInputRef,
         value: search.value,
         onChangeText: (value) => {
-          if (searching && !searchOpen) {
+          if (searching && !searchOpen && value.length > 0) {
             setSearchOpen(true);
             search.onActiveChange?.(true);
           }
