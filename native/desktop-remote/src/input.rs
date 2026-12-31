@@ -431,8 +431,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
     }
 
     /// The letting go of a key-up, ahead of the command's turn. The command still takes its
-    /// turn, where nothing is left for it to release. A button-up waits for its turn: let go
-    /// of early, the button would come up where the pointer was, not where the viewer let go.
+    /// turn, where nothing is left for it to release.
     pub fn release_early(&mut self, command: &Command, backend: &mut impl Backend<Key = Key>) {
         if let Command::Key {
             action: KeyAction::Up,
@@ -443,18 +442,18 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
     }
 
-    /// Whether a key-down is the viewer's keyboard repeating a key that is held. Not so for a
-    /// key of a Command chord: a Mac never reports its release, so the next key-down for it
-    /// is as likely the viewer pressing the shortcut again.
+    /// Whether a key-down is the viewer's keyboard repeating a key that is held. Not so with
+    /// Command held: a Mac reports no key's release then, so the next key-down for it is as
+    /// likely the viewer pressing a shortcut again.
     pub fn repeats(&self, command: &Command) -> bool {
         matches!(
             command,
-            Command::Key { action: KeyAction::Down, key, code, .. }
-                if self.keys.iter().any(|held| {
-                    held.id == key_id(key, code)
-                        && held.name == *key
-                        && held.role != Role::MetaChord
-                })
+            Command::Key { action: KeyAction::Down, key, code, modifiers }
+                if (modifiers & META == 0 || modifier_bit(key, code) != 0)
+                    && self
+                        .keys
+                        .iter()
+                        .any(|held| held.id == key_id(key, code) && held.name == *key)
         )
     }
 
@@ -690,12 +689,15 @@ mod tests {
         assert!(repeats(key("down", "a", "KeyA", 0)));
         assert!(!repeats(key("down", "b", "KeyB", 0)));
         assert!(!repeats(key("up", "a", "KeyA", 0)));
-        // The Z of a Cmd+Z, pressed again: no Mac viewer said it came up in between.
+        // A Z that went down before Command did, and may have come up since: no Mac viewer
+        // says so with Command held. Command repeats like any other key.
         let (input, _) = run(&[
+            &key("down", "z", "KeyZ", 0),
             &key("down", "Meta", "MetaLeft", 4),
-            &key("down", "z", "KeyZ", 4),
         ]);
-        assert!(!input.repeats(&parse(key("down", "z", "KeyZ", 4).as_bytes()).unwrap()));
+        let repeats = |line: String| input.repeats(&parse(line.as_bytes()).unwrap());
+        assert!(!repeats(key("down", "z", "KeyZ", 4)));
+        assert!(repeats(key("down", "Meta", "MetaLeft", 4)));
     }
 
     #[test]

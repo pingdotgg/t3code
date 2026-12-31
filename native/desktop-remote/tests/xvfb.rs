@@ -3,6 +3,7 @@
 //! The tests pass without running anything where Xvfb is not installed.
 #![cfg(target_os = "linux")]
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -512,6 +513,7 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
 
     helper.send(&[
         &mouse("down", 20, 20, "left", 1),
+        &mouse("down", 20, 20, "right", 3),
         &key("down", "Control", "ControlLeft", 2),
     ]);
     helper.settle(160);
@@ -534,11 +536,19 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
         |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
     );
     assert!(typed < characters, "the key came up behind the text");
+
+    // So does a button, where the viewer let go of it.
+    helper.send(&[&mouse("up", 30, 40, "left", 2)]);
+    typed += heard.until("a button let go of mid-text comes up", |event| {
+        matches!(event, Event::ButtonRelease(_))
+    });
+    assert!(typed < characters, "the button came up behind the text");
+    assert_eq!(pointer(&connection), (30, 40, false));
     assert!(any_button(&connection));
 
     // Giving up control lets go of the rest, and the text keeps coming.
     helper.send(&[r#"{"type":"releaseControl"}"#]);
-    typed += heard.until("the button comes up with control", |event| {
+    typed += heard.until("the other button comes up with control", |event| {
         matches!(event, Event::ButtonRelease(_))
     });
     typed += 1 + heard.until("the text goes on", |event| {
@@ -572,7 +582,7 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
 fn keeps_a_shortcut_queued_behind_text_whole() {
     let Some(xvfb) = Xvfb::start() else { return };
     let connection = xvfb.connect();
-    let control = Keys::read(&connection).keycode(CONTROL_LEFT);
+    let keys = Keys::read(&connection);
     let heard = Heard::start(&xvfb);
     let mut helper = xvfb.helper();
 
@@ -588,12 +598,19 @@ fn keeps_a_shortcut_queued_behind_text_whole() {
         key("up", "Control", "ControlLeft", 0),
     ]
     .join("\n")]);
-    let pressed = heard.until(
-        "Control comes up",
-        |event| matches!(event, Event::KeyRelease(key) if key.detail == control),
-    );
-    // Control, the text and the S: let go of ahead of the S, Control would make it a letter.
-    assert_eq!(pressed, 1 + characters + 1);
+    // Control and the text come first, and the S goes down with Control still held: let go
+    // of ahead of the S, Control would make a letter of it.
+    let s = keys.keycode(u32::from('s'));
+    let with = Cell::new(None);
+    let before = heard.until("the S goes down", |event| match event {
+        Event::KeyPress(key) if key.detail == s => {
+            with.set(Some(key.state));
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(before, 1 + characters);
+    assert!(with.take().unwrap().contains(xproto::KeyButMask::CONTROL));
 }
 
 #[test]
