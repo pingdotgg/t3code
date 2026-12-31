@@ -767,6 +767,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     // A key's or a finger's release can go missing with focus, so the host lets go of everything.
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
     mouseFrame = pendingMouse = touch = null;
+    // A finger left on record would make every later touch the second of a pinch.
+    fingers.clear();
+    if (pinch) {
+      pinch = null;
+      fitCap();
+    }
     mouseButtons = 0;
     clearHold();
     send({ type: "releaseControl" });

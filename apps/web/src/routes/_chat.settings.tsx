@@ -76,8 +76,26 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           ),
       }
     : null;
+  // Remote desktop's row shows for any machine that says whether it can share its desktop,
+  // one that cannot included. Only a server from before the feature leaves nothing to show.
+  const remoteDesktopAvailability = searchTarget?.remoteDesktopOnly
+    ? {
+        eligibleEnvironmentIds: environments
+          .filter(
+            (environment) =>
+              environment.connection.phase === "connected" &&
+              environment.serverConfig?.environment.capabilities.remoteDesktop !== undefined,
+          )
+          .map((environment) => environment.environmentId),
+        isTargetAvailable: connectedEnvironments.some(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.remoteDesktop !== undefined,
+        ),
+      }
+    : null;
   const targetAvailability =
     agentFeedbackAvailability ??
+    remoteDesktopAvailability ??
     (searchTarget?.requiresThreadAutoSettlement
       ? getThreadAutoSettlementSearchAvailability(environments, scope)
       : null);

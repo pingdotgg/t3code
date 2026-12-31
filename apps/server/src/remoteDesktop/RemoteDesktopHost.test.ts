@@ -58,6 +58,12 @@ const installHelper = (name: string, mode: number, script = "") =>
     return {
       helper,
       config: { ...config, resourceMonitorPath: path.join(directory, "t3-resource-monitor") },
+      // The server also looks in this checkout, where a developer may have built the real one.
+      fileSystem: FileSystem.FileSystem.of({
+        ...fs,
+        stat: (candidate) =>
+          fs.stat(candidate.startsWith(directory) ? candidate : path.join(directory, "absent")),
+      }),
     };
   });
 
@@ -89,6 +95,7 @@ it.effect.each([
         helper ?? 0o755,
       );
       const advertised = yield* RemoteDesktopHost.supported.pipe(
+        Effect.provideService(FileSystem.FileSystem, installed.fileSystem),
         Effect.provideService(ServerConfig.ServerConfig, installed.config),
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(HostProcess.Environment, environment),

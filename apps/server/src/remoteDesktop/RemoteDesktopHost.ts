@@ -1,3 +1,4 @@
+import { DESKTOP_STREAM_TEXT_MAX_LENGTH } from "@t3tools/contracts/preview";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -22,7 +23,6 @@ const HEADER_BYTES = 12;
 const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 const MAX_SCREEN_EDGE = 32_768;
 const COMMAND_BACKLOG = 256;
-const STDERR_TAIL_CHARS = 2_000;
 // The helper releases held keys and buttons when its stdin ends, then exits.
 const RELEASE_TIMEOUT = Duration.seconds(2);
 const FORCE_KILL_AFTER = Duration.seconds(1);
@@ -67,7 +67,7 @@ export const RemoteDesktopCommand = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("text"),
-    text: Schema.String.check(Schema.isMaxLength(16_384)),
+    text: Schema.String.check(Schema.isMaxLength(DESKTOP_STREAM_TEXT_MAX_LENGTH)),
   }),
   Schema.Struct({ type: Schema.Literal("releaseControl") }),
   Schema.Struct({ type: Schema.Literal("pause") }),
@@ -90,7 +90,10 @@ export interface RemoteDesktopFrame {
 export interface RemoteDesktopSession {
   /** Holds the newest frame only: one never taken is replaced, since the helper is never held up. */
   readonly frames: Queue.Dequeue<RemoteDesktopFrame>;
-  /** Waits while the helper is behind on its input, so a stalled helper holds the viewer up. */
+  /**
+   * Waits only while the helper's stdin is full. The helper reads it as fast as it comes and
+   * ends itself when a viewer gets too far ahead of what the host can apply.
+   */
   readonly send: (command: RemoteDesktopCommand) => Effect.Effect<void>;
   /**
    * Completes when the helper exits or its output stops making sense, with what to tell the
@@ -126,7 +129,7 @@ export const NO_DESKTOP_SESSION =
 const macPermission = (permission: string) =>
   `Remote desktop needs ${permission} access. In System Settings > Privacy & Security > ${permission}, allow the app that starts T3 Code (the T3 Code app, or your terminal), then restart it.`;
 
-/** What the helper's exit codes mean. Its stderr never reaches a viewer. */
+/** What the helper's exit codes mean. What it prints is for whoever runs it by hand. */
 const EXIT_REASONS: Readonly<Record<number, string>> = {
   10: macPermission("Screen Recording"),
   11: macPermission("Accessibility"),
@@ -294,7 +297,7 @@ const make = Effect.gen(function* () {
         ChildProcess.make(helper, [], {
           stdin: { stream: Stream.fromQueue(commands).pipe(Stream.encodeText) },
           stdout: "pipe",
-          stderr: "pipe",
+          stderr: "ignore",
           windowsHide: true,
           forceKillAfter: FORCE_KILL_AFTER,
         }),
@@ -308,17 +311,6 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    let stderrTail = "";
-    yield* handle.stderr.pipe(
-      Stream.decodeText(),
-      Stream.runForEach((text) =>
-        Effect.sync(() => {
-          stderrTail = (stderrTail + text).slice(-STDERR_TAIL_CHARS);
-        }),
-      ),
-      Effect.ignore,
-      Effect.forkScoped,
-    );
     let closing = false;
     let malformed = false;
     const parse = makeFrameParser((frame) => Queue.offerUnsafe(frames, frame));
@@ -346,10 +338,6 @@ const make = Effect.gen(function* () {
               Effect.logWarning("remote desktop helper stopped unexpectedly", {
                 malformed,
                 exitCode: code,
-                // Only for an exit nothing else explains, and only here in the server's log.
-                ...(code !== undefined && code in EXIT_REASONS
-                  ? {}
-                  : { stderr: stderrTail.trim() }),
               }),
             ),
             Effect.flatMap((code) =>

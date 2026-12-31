@@ -2,6 +2,7 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE,
+  DESKTOP_STREAM_TEXT_MAX_LENGTH,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
@@ -203,6 +204,28 @@ export interface PreviewStreamPointer {
   readonly x: number;
   readonly y: number;
   readonly sequence: number;
+}
+
+/**
+ * Text in pieces a desktop host takes, which drops a message over its limit: a long paste would
+ * type nothing. No piece ends inside a character or between the two halves of a CRLF, which the
+ * host would type as two line ends.
+ */
+export function desktopStreamTextPieces(
+  text: string,
+  maxLength = DESKTOP_STREAM_TEXT_MAX_LENGTH,
+): ReadonlyArray<string> {
+  const pieces: Array<string> = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + maxLength, text.length);
+    const last = text.charCodeAt(end - 1);
+    const splitsPair = last >= 0xd800 && last <= 0xdbff;
+    const splitsLineEnd = last === 0x0d && text.charCodeAt(end) === 0x0a;
+    if (end < text.length && end - start > 1 && (splitsPair || splitsLineEnd)) end -= 1;
+    pieces.push(text.slice(start, end));
+    start = end;
+  }
+  return pieces;
 }
 
 export const previewStreamModifiers = (event: {
@@ -597,7 +620,13 @@ export function createPreviewStreamClient(
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
       if (input.type !== "takeControl" && control.controller !== "you") return false;
-      socket.send(JSON.stringify(input));
+      if (target.desktop && input.type === "text") {
+        for (const text of desktopStreamTextPieces(input.text)) {
+          socket.send(JSON.stringify({ type: "text", text }));
+        }
+      } else {
+        socket.send(JSON.stringify(input));
+      }
       return true;
     },
     setPaused: (nextPaused) => {

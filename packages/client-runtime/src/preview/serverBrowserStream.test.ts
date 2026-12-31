@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE,
+  DESKTOP_STREAM_TEXT_MAX_LENGTH,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
 } from "@t3tools/contracts/preview";
@@ -369,6 +370,29 @@ describe("desktop stream", () => {
     ] as const) {
       expect(events[name], name).toHaveBeenCalledOnce();
     }
+  });
+
+  it("sends a paste too long for one desktop message as several the host takes", () => {
+    const client = createPreviewStreamClient(desktop, {
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    const socket = FakeSocket.current;
+    socket.control({ canOperate: true, controller: "you", generation: 1, dialog: null });
+    // The limit falls inside the emoji, and again between the halves of the CRLF.
+    const pasted = `${"a".repeat(DESKTOP_STREAM_TEXT_MAX_LENGTH - 1)}😀${"b".repeat(DESKTOP_STREAM_TEXT_MAX_LENGTH - 3)}\r\nend`;
+    expect(client.send({ type: "text", text: pasted })).toBe(true);
+    const texts = socket.sent.map((message) => JSON.parse(message).text as string);
+    expect(texts.map((text) => text.length)).toEqual([
+      DESKTOP_STREAM_TEXT_MAX_LENGTH - 1,
+      DESKTOP_STREAM_TEXT_MAX_LENGTH - 1,
+      5,
+    ]);
+    expect(texts.join("")).toBe(pasted);
+    expect(texts[2]).toBe("\r\nend");
+    client.stop();
   });
 
   it("holds a frame cap set while connecting instead of asking for a reconnect", () => {

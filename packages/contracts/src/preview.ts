@@ -174,6 +174,8 @@ export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
 export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
 /** The desktop stream has one viewer; a newer connection took it. Do not reconnect unasked. */
 export const DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE = 4409;
+/** The most text, in UTF-16 units, one `text` message types on a desktop. The host drops a longer one. */
+export const DESKTOP_STREAM_TEXT_MAX_LENGTH = 16_384;
 
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,

@@ -18,6 +18,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useEnvironmentLabel } from "~/state/environments";
 import { useRemoteDesktopAvailability } from "~/state/remoteDesktop";
 import { serverEnvironment } from "~/state/server";
+import { textDirection } from "~/textDirection";
 
 /** An environment's own desktop, beside a thread. */
 export function RemoteDesktopPanel(props: {
@@ -109,7 +110,7 @@ export function RemoteDesktopView(props: {
               m(remoteDesktopViewLabel)
             ) : (
               <T>
-                Desktop of <Var>{label}</Var>
+                Desktop of <Var>{<bdi dir={textDirection(label)}>{label}</bdi>}</Var>
               </T>
             )}
           </p>
@@ -148,7 +149,15 @@ export function RemoteDesktopView(props: {
             <Button
               size="sm"
               variant="outline"
-              render={<Link to="/settings/labs" hash="remote-desktop" />}
+              // Labs opens on this machine alone: on all of them the switch would turn every
+              // desktop on, or lock over one that cannot share its own.
+              render={
+                <Link
+                  to="/settings/labs"
+                  search={{ machine: environmentId }}
+                  hash="remote-desktop"
+                />
+              }
             >
               <T>Open Labs</T>
             </Button>
