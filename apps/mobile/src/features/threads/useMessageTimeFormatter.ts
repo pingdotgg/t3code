@@ -6,15 +6,18 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 function systemUses24HourClock() {
   if (Platform.OS !== "android") return undefined;
-  return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
+  return (
+    requireNativeModule<{ is24HourFormat?(): boolean }>("T3NativeControls").is24HourFormat?.() ??
+    undefined
+  );
 }
 
 function systemNumericDatePattern() {
   if (Platform.OS !== "ios") return undefined;
   return (
-    requireNativeModule<{ numericDatePattern(): string | null }>(
+    requireNativeModule<{ numericDatePattern?(): string | null }>(
       "T3NativeControls",
-    ).numericDatePattern() ?? undefined
+    ).numericDatePattern?.() ?? undefined
   );
 }
 

@@ -60,7 +60,10 @@ const units = [
 ] as const;
 
 function systemUses24HourClock() {
-  return requireNativeModule<{ is24HourFormat(): boolean }>("T3NativeControls").is24HourFormat();
+  return (
+    requireNativeModule<{ is24HourFormat?(): boolean }>("T3NativeControls").is24HourFormat?.() ??
+    false
+  );
 }
 
 export function CustomSnoozeSheet(props: Props) {
