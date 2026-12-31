@@ -167,8 +167,11 @@ export function restoreFocusOnThreadEnter(
     matchesNavigation ||
     (lastEnteredThreadByRoot.get(content.root) === threadKey &&
       pendingFocus?.threadKey === threadKey);
-  if (!requestedByHandler && pendingFocus && !isEnteredInOtherDoc(pendingFocus.threadKey, doc))
+  if (!requestedByHandler && pendingFocus && !isEnteredInOtherDoc(pendingFocus.threadKey, doc)) {
+    const pendingThreadKey = pendingFocus.threadKey;
     pendingFocus = null;
+    if (navigationRequest?.threadKey === pendingThreadKey) navigationRequest = null;
+  }
   lastEnteredThreadByRoot.set(content.root, threadKey);
   if (matchesNavigation || !navigationRequest?.doc || navigationRequest.doc === doc)
     navigationRequest = null;

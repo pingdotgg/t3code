@@ -440,4 +440,49 @@ describe("popped-out thread window focus", () => {
 
     expect(document.activeElement).toBe(broughtBackComposer);
   });
+
+  it("restores the target after another window consumes a lost navigation request", () => {
+    const popout = openPopoutWindow();
+    using _popout = { [Symbol.dispose]: () => popout.close() };
+
+    using currentMain = mountThread("focus-race-current-main");
+    using _leaveCurrentMain = { [Symbol.dispose]: currentMain.enter() };
+
+    const targetRef = scopeThreadRef(
+      EnvironmentId.make("env"),
+      ThreadId.make("focus-race-target-main"),
+    );
+    useTerminalUiStateStore
+      .getState()
+      .ensureTerminal(targetRef, "drawer", { open: true, active: true });
+    focusTerminalOnNavigation(targetRef, "drawer", document);
+
+    const popoutRef = scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("focus-race-popout"));
+    const popoutRoot = popout.document.createElement("div");
+    const popoutComposer = popout.document.createElement("textarea");
+    popoutComposer.dataset.workspaceArea = "composer";
+    popoutRoot.append(popoutComposer);
+    popout.document.body.append(popoutRoot);
+    using _leavePopout = {
+      [Symbol.dispose]: restoreFocusOnThreadEnter(popoutRef, {
+        root: popoutRoot,
+        focusComposer: () => popoutComposer.focus(),
+      }),
+    };
+
+    const targetRoot = document.createElement("div");
+    const targetComposer = document.createElement("textarea");
+    targetComposer.dataset.workspaceArea = "composer";
+    targetRoot.append(targetComposer);
+    document.body.append(targetRoot);
+    using _targetRoot = { [Symbol.dispose]: () => targetRoot.remove() };
+    using _leaveTarget = {
+      [Symbol.dispose]: restoreFocusOnThreadEnter(targetRef, {
+        root: targetRoot,
+        focusComposer: () => targetComposer.focus(),
+      }),
+    };
+
+    expect(document.activeElement).toBe(targetComposer);
+  });
 });
