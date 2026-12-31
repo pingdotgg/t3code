@@ -12,11 +12,12 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { Alert, Platform, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectionRow } from "../../components/ui/SelectionRow";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -98,7 +99,7 @@ function WidgetThreadChoices(props: {
       () => setReplaced(currentId),
       (error: unknown) => {
         setChanging(false);
-        Alert.alert(failed, error instanceof Error ? error.message : undefined);
+        Dialog.alert(failed, error instanceof Error ? error.message : undefined);
       },
     );
   };

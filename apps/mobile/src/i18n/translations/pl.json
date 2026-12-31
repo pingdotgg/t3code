@@ -9238,5 +9238,6 @@
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
   "45f53717d3314a79": ["Wiadomość do ", ["widget"]],
   "874fde7243fa745e": [{ "i": 1, "v": "v" }, " pracuje"],
-  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " czeka na twoją odpowiedź"]
+  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " czeka na twoją odpowiedź"],
+  "d255ef33b156f96e": [["server"], " pyta"]
 }

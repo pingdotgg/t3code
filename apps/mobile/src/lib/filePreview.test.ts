@@ -360,6 +360,7 @@ vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
 }));
 vi.mock("../features/threads/HtmlRenderWebView", () => ({}));
 vi.mock("../features/threads/McpAppWebView", () => ({}));
+vi.mock("../features/thread-widgets/WidgetPinButton", () => ({}));
 vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
 }));

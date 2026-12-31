@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
-import { useNavigation, useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -15,16 +15,19 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
+import { readComposerDraft } from "../../state/composerDrafts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
+import { openThreadLink } from "../thread/MessageMarkdown.tsx";
 import {
   setWidgetLive,
   threadWidgets,
-  useThreadWidgetPins,
+  useThreadWidgetPin,
   useWidgetLive,
 } from "./threadWidgets.ts";
 import { WidgetApp } from "./WidgetApp.tsx";
@@ -40,10 +43,19 @@ export function ThreadWidgetScreen() {
   const insets = useSafeArea("left", "right", "top");
   const { environmentId, threadId, widgetId } = useRoute().params as DetailRoutes["ThreadWidget"];
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const pin = useThreadWidgetPins(threadRef).find(({ id }) => id === widgetId);
+  const pin = useThreadWidgetPin(threadRef, widgetId);
   const { status } = useWidgetLive(widgetKey(threadRef, widgetId));
+  const screen = useScreenSize();
   return (
-    <View layout={{ flex: 1, paddingTop: insets.top }} style={{ background: theme.screen }}>
+    <View
+      layout={{
+        flex: 1,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+      style={{ background: theme.screen }}
+    >
       <NavigationBar
         itemStyle="standard"
         title={{
@@ -52,8 +64,12 @@ export function ThreadWidgetScreen() {
         }}
       />
       {pin ? (
-        <OpenWidget threadRef={threadRef} pin={pin} />
-      ) : threadWidgets.isUnpinned(threadRef, widgetId) ? (
+        <OpenWidget
+          threadRef={threadRef}
+          pin={pin}
+          width={Math.max(0, screen.width - insets.left - insets.right)}
+        />
+      ) : pin === null ? (
         <Text fontSize={14} color={theme.muted} textAlign="center" layout={{ marginTop: 24 }}>
           {m(msg("This app cannot be shown."))}
         </Text>
@@ -62,19 +78,27 @@ export function ThreadWidgetScreen() {
   );
 }
 
-function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: WidgetPin }) {
-  const { threadRef, pin } = props;
-  const navigation = useNavigation();
+function OpenWidget(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly pin: WidgetPin;
+  readonly width: number;
+}) {
+  const { threadRef, pin, width } = props;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const focused = useIsFocused();
   const active = useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
   const key = widgetKey(threadRef, pin.id);
   const screen = useScreenSize();
-  const pane = useRef<ViewRef>(null);
-  const [paneHeight, setPaneHeight] = useState(0);
-  // Nitro views report no layout events, so read the frame after each commit that can change it.
+  const bottomInset = useBottomInset();
+  const page = useRef<ViewRef>(null);
+  const box = useRef<ViewRef>(null);
+  const [pageHeight, setPageHeight] = useState(0);
+  const [boxHeight, setBoxHeight] = useState(0);
+  // Nitro views report no layout events, so read the frames after each commit that can change them.
   const measure = useCallback(() => {
     const frame = requestAnimationFrame(() => {
-      if (pane.current) setPaneHeight(pane.current.getFrame().height);
+      if (page.current) setPageHeight(page.current.getFrame().height);
+      if (box.current) setBoxHeight(box.current.getFrame().height);
     });
     return () => cancelAnimationFrame(frame);
   }, []);
@@ -92,33 +116,34 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
     if (navigation.isFocused()) navigation.goBack();
   };
   return (
-    // The message box, its last child, rides the keyboard.
+    // The message box, its last child, rides the keyboard. The app fills the page under it, as
+    // Android lifts any other child that is shorter than the page.
     <KeyboardInset layout={{ flex: 1 }}>
-      <View ref={pane} layout={{ flex: 1 }}>
-        {screen.width > 0 ? (
+      <View ref={page} layout={{ flex: 1, paddingBottom: boxHeight + bottomInset }}>
+        {width > 0 ? (
           <WidgetApp
             key={pin.app.attachmentId}
             threadRef={threadRef}
             pin={pin}
-            view={screen.width >= COVER_WIDTH ? "cover" : "panel"}
-            width={screen.width}
-            height={paneHeight || screen.height}
+            view={width >= COVER_WIDTH ? "cover" : "panel"}
+            width={width}
+            height={(pageHeight || screen.height) - boxHeight - bottomInset}
             onScreen={focused}
             onClose={leave}
             onDraft={(text) => {
-              const draftKey = scopedThreadKey(threadRef);
-              const written = readComposerDraft(draftKey).text;
-              setComposerDraftText(
-                draftKey,
+              const written = readComposerDraft(scopedThreadKey(threadRef)).text;
+              queueComposerDraft(
+                threadRef,
                 written.trim() === "" ? text : `${written}\n\n${text}`,
+                "append",
               );
-              leave();
+              if (navigation.isFocused()) openThreadLink(navigation, threadRef, threadRef);
               return true;
             }}
           />
         ) : null}
       </View>
-      <WidgetMessageBox threadRef={threadRef} pin={pin} onCommit={measure} />
+      <WidgetMessageBox ref={box} threadRef={threadRef} pin={pin} onCommit={measure} />
     </KeyboardInset>
   );
 }

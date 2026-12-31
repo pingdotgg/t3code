@@ -14,6 +14,7 @@ import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { Toast } from "../../components/ui/Toast";
 import { useBarInset } from "../../components/ui/useBarInset";
@@ -21,6 +22,7 @@ import { useAppActive } from "../../lib/appState";
 import {
   setWidgetPreference,
   threadWidgets,
+  useCanPinWidgets,
   useOpenWidget,
   useThreadWidgetPins,
   useWidgetLive,
@@ -72,6 +74,7 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
   const { status, commands = [] } = useWidgetLive(widgetKey(threadRef, pin.id));
   const preference = useWidgetPreferences()[pin.id];
   const { open, openNotification, runCommand } = useOpenWidget();
+  const canUnpin = useCanPinWidgets(threadRef.environmentId);
   const unread = unreadNotifications(pin);
   const count = unread.length;
   const news =
@@ -103,12 +106,16 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
           title: m(WIDGET_COPY.background),
           state: preference?.background ? ("on" as const) : ("off" as const),
         },
-        {
-          id: "unpin",
-          title: m(WIDGET_COPY.unpin),
-          image: "pin.slash",
-          attributes: { destructive: true },
-        },
+        ...(canUnpin
+          ? [
+              {
+                id: "unpin",
+                title: m(WIDGET_COPY.unpin),
+                image: "pin.slash",
+                attributes: { destructive: true },
+              },
+            ]
+          : []),
       ]}
       onPressAction={({ nativeEvent: { event } }) => {
         const entry = unread.find(({ id }) => event === `news:${id}`);
@@ -119,7 +126,14 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
         else if (event === "background") {
           setWidgetPreference(pin.id, { background: !preference?.background });
         } else if (event === "unpin") {
-          void threadWidgets.change(threadRef, pin.id, { type: "remove" });
+          threadWidgets
+            .edit(threadRef, pin.id, { type: "remove" }, m)
+            .catch((error: unknown) =>
+              Dialog.alert(
+                m(WIDGET_COPY.unpin),
+                error instanceof Error ? error.message : undefined,
+              ),
+            );
         }
       }}
     >

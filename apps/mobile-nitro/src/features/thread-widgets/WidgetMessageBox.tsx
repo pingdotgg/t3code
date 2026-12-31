@@ -10,8 +10,8 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { Text, TextInput, type TextInputRef, View, type ViewRef } from "nitro-ui-renderer";
+import { type Ref, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -27,6 +27,7 @@ import { setWidgetLive, threadWidgets, useWidgetLive } from "./threadWidgets.ts"
 
 /** T3's own message box under a widget. What is typed here goes to the widget's thread. */
 export function WidgetMessageBox(props: {
+  readonly ref: Ref<ViewRef>;
   readonly threadRef: ScopedThreadRef;
   readonly pin: WidgetPin;
   /** Runs after each commit here, any of which can change how much room is left for the app. */
@@ -69,11 +70,15 @@ export function WidgetMessageBox(props: {
 
   return (
     <View
+      ref={props.ref}
       layout={{
-        paddingTop: 8,
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: bottomInset,
+        padding: 8,
         paddingLeft: 12,
         paddingRight: 12,
-        paddingBottom: Math.max(bottomInset, 12),
       }}
       style={{ background: theme.screen }}
     >

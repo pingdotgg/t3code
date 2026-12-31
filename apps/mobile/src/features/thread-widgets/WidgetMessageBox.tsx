@@ -10,13 +10,14 @@ import {
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { Alert, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
@@ -43,7 +44,7 @@ export function WidgetMessageBox(props: {
     threadWidgets
       .sendDraft(threadRef, pin, m)
       .catch((error: unknown) =>
-        Alert.alert(gt`Message not sent`, error instanceof Error ? error.message : undefined),
+        Dialog.alert(gt`Message not sent`, error instanceof Error ? error.message : undefined),
       );
 
   return (

@@ -15,9 +15,11 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useAppActive } from "../../lib/appState";
 import { appendComposerDraftText, getComposerDraftSnapshot } from "../../state/use-composer-drafts";
-import { setWidgetLive, threadWidgets, useThreadWidgetPins, useWidgetLive } from "./threadWidgets";
+import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
+import { setWidgetLive, threadWidgets, useThreadWidgetPin, useWidgetLive } from "./threadWidgets";
 import { WidgetApp } from "./WidgetApp";
 import { WidgetMessageBox } from "./WidgetMessageBox";
 
@@ -36,22 +38,27 @@ export function ThreadWidgetScreen({ route }: ThreadWidgetScreenProps) {
   const m = useMessages();
   const navigation = useNavigation();
   const threadRef = scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId));
-  const pin = useThreadWidgetPins(threadRef).find(({ id }) => id === widgetId);
+  const pin = useThreadWidgetPin(threadRef, widgetId);
   const { status } = useWidgetLive(widgetKey(threadRef, widgetId));
+  const contentTopInset = useContentTopInset();
   return (
     <KeyboardAvoidingView automaticOffset behavior="height" className="flex-1 bg-screen">
       <AppBar
         title={pin?.name ?? m(WIDGET_COPY.toolbar)}
         subtitle={status?.text ?? null}
         onBack={() => navigation.goBack()}
+        // The route's `gestureEnabled: false` also stops the native Back button.
+        guardBack
       />
-      {pin ? (
-        <OpenWidget threadRef={threadRef} pin={pin} />
-      ) : threadWidgets.isUnpinned(threadRef, widgetId) ? (
-        <Text className="m-6 text-sm text-foreground-muted">
-          <T>This app cannot be shown.</T>
-        </Text>
-      ) : null}
+      <View className="flex-1" style={{ paddingTop: contentTopInset }}>
+        {pin ? (
+          <OpenWidget threadRef={threadRef} pin={pin} />
+        ) : pin === null ? (
+          <Text className="m-6 text-sm text-foreground-muted">
+            <T>This app cannot be shown.</T>
+          </Text>
+        ) : null}
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -59,6 +66,7 @@ export function ThreadWidgetScreen({ route }: ThreadWidgetScreenProps) {
 function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: WidgetPin }) {
   const { threadRef, pin } = props;
   const navigation = useNavigation();
+  const openThread = useOpenLinkedThread();
   const focused = useIsFocused();
   const active = useAppActive();
   const key = widgetKey(threadRef, pin.id);
@@ -97,7 +105,12 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
               const draftKey = scopedThreadKey(threadRef);
               const written = getComposerDraftSnapshot(draftKey).text;
               appendComposerDraftText(draftKey, written.trim() === "" ? text : `\n\n${text}`);
-              leave();
+              if (navigation.isFocused()) {
+                openThread({
+                  environmentId: String(threadRef.environmentId),
+                  threadId: String(threadRef.threadId),
+                });
+              }
               return true;
             }}
           />

@@ -13,16 +13,17 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { showToast } from "../../ui/uikit.ts";
+import { alert, showToast } from "../../ui/uikit.ts";
 import {
   setWidgetPreference,
   threadWidgets,
+  useCanPinWidgets,
   useThreadWidgetPins,
   useWidgetLive,
   useWidgetPreferences,
@@ -86,6 +87,7 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
   const preference = useWidgetPreferences()[pin.id];
   const { open, openNotification, runCommand } = useOpenWidget();
   useWidgetNews(threadRef, pin);
+  const canUnpin = useCanPinWidgets(threadRef.environmentId);
   const unread = unreadNotifications(pin);
   const count = unread.length;
   const news =
@@ -114,12 +116,16 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
           title: m(WIDGET_COPY.background),
           on: preference?.background === true,
         },
-        {
-          id: "unpin",
-          title: m(WIDGET_COPY.unpin),
-          systemImage: "pin.slash",
-          destructive: true,
-        },
+        ...(canUnpin
+          ? [
+              {
+                id: "unpin",
+                title: m(WIDGET_COPY.unpin),
+                systemImage: "pin.slash",
+                destructive: true,
+              },
+            ]
+          : []),
       ]}
       onSelect={(id) => {
         const entry = unread.find((candidate) => id === `news:${candidate.id}`);
@@ -130,7 +136,11 @@ function WidgetButton(props: { readonly threadRef: ScopedThreadRef; readonly pin
         else if (id === "background") {
           setWidgetPreference(pin.id, { background: !preference?.background });
         } else if (id === "unpin") {
-          void threadWidgets.change(threadRef, pin.id, { type: "remove" });
+          threadWidgets
+            .edit(threadRef, pin.id, { type: "remove" }, mNow)
+            .catch((error: unknown) =>
+              alert(m(WIDGET_COPY.unpin), error instanceof Error ? error.message : ""),
+            );
         }
       }}
     >

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import { createThreadWidgets } from "@t3tools/client-runtime/thread-widgets/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -20,7 +21,11 @@ import { randomUUID } from "../../platform/native.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "../../state/threads.ts";
 import { waitForThreadShell } from "../thread/composerLocalCommands.ts";
 
@@ -33,16 +38,39 @@ export const threadWidgets = createThreadWidgets({
   waitForThreadShell,
   canOperate: (environmentId) => readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
   newId: randomUUID,
+  creationSource: "mobile",
 });
 
 const NO_WIDGETS: ReturnType<typeof threadWidgets.widgetsAtom> = Atom.make(AsyncResult.initial());
 
-export function useThreadWidgetPins(ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> {
-  const result = useAtomValue(ref === null ? NO_WIDGETS : threadWidgets.widgetsAtom(ref));
-  return useMemo(
-    () => toWidgetPins(AsyncResult.getOrElse(result, () => null)?.widgets ?? []),
-    [result],
+/** Undefined until the server's config is here. */
+const useServesWidgets = (environmentId: EnvironmentId | null) =>
+  useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    config === null ? undefined : config.environment.capabilities.threadWidgets === true,
   );
+export function useCanPinWidgets(environmentId: EnvironmentId): boolean {
+  const served = useServesWidgets(environmentId) === true;
+  return useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && served;
+}
+
+const NO_PINS: ReadonlyArray<WidgetPin> = [];
+function useLoadedPins(ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> | undefined {
+  const served = useServesWidgets(ref?.environmentId ?? null);
+  const result = useAtomValue(
+    ref === null || served !== true ? NO_WIDGETS : threadWidgets.widgetsAtom(ref),
+  );
+  return useMemo(() => {
+    if (served === false) return NO_PINS;
+    const list = AsyncResult.getOrElse(result, () => null);
+    return list === null ? undefined : toWidgetPins(list.widgets);
+  }, [result, served]);
+}
+export const useThreadWidgetPins = (ref: ScopedThreadRef | null): ReadonlyArray<WidgetPin> =>
+  useLoadedPins(ref) ?? NO_PINS;
+/** Undefined while the thread's widgets load, null when this is not one of them. */
+export function useThreadWidgetPin(ref: ScopedThreadRef, id: string) {
+  const pins = useLoadedPins(ref);
+  return pins && (pins.find((pin) => pin.id === id) ?? null);
 }
 
 export const useWidgetPreferences = (): WidgetPhonePreferences =>

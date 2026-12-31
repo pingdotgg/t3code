@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import { widgetNameForServer } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
@@ -7,13 +6,12 @@ import type { ThreadWidget } from "@t3tools/contracts/threadWidget";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import { Text } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
-import { mcpAppEnvironment } from "../../state/mcpApps.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { threadWidgets, useThreadWidgetPins } from "./threadWidgets.ts";
+import { alert } from "../../ui/uikit.ts";
+import { threadWidgets, useCanPinWidgets, useThreadWidgetPins } from "./threadWidgets.ts";
 
 /** Pins an app the agent opened to its thread, or unpins it. */
 export function WidgetPinButton(props: {
@@ -27,27 +25,35 @@ export function WidgetPinButton(props: {
   const theme = useTheme();
   const m = useMessages();
   const pinned = useThreadWidgetPins(threadRef).find((pin) => pin.source?.itemId === props.itemId);
-  return (
-    <Pressable
-      onPress={() => {
-        if (pinned) {
-          void threadWidgets.change(threadRef, pinned.id, { type: "remove" });
-          return;
-        }
-        void runAtomCommand(appAtomRegistry, mcpAppEnvironment.pinWidget, {
-          environmentId: threadRef.environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            name: widgetNameForServer(app.server),
-            app: { ...app } as unknown as ThreadWidget["app"],
-            source: {
-              threadId: props.sourceThreadId,
-              itemId: props.itemId,
-              revision: props.revision,
+  const canPin = useCanPinWidgets(threadRef.environmentId);
+  const label = m(pinned ? WIDGET_COPY.unpin : WIDGET_COPY.pin);
+  if (!canPin) return null;
+  const toggle = () =>
+    pinned
+      ? threadWidgets.edit(threadRef, pinned.id, { type: "remove" }, mNow)
+      : threadWidgets.pinApp(
+          {
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              name: widgetNameForServer(app.server),
+              app: { ...app } as unknown as ThreadWidget["app"],
+              source: {
+                threadId: props.sourceThreadId,
+                itemId: props.itemId,
+                revision: props.revision,
+              },
             },
           },
-        });
-      }}
+          mNow,
+        );
+  return (
+    <Pressable
+      onPress={() =>
+        void toggle().catch((error: unknown) =>
+          alert(label, error instanceof Error ? error.message : ""),
+        )
+      }
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -61,7 +67,7 @@ export function WidgetPinButton(props: {
     >
       <Icon name={pinned ? "pin.slash" : "pin"} size={12} color={theme.muted} />
       <Text fontSize={12} color={theme.muted}>
-        {m(pinned ? WIDGET_COPY.unpin : WIDGET_COPY.pin)}
+        {label}
       </Text>
     </Pressable>
   );

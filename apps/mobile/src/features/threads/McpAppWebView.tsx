@@ -364,10 +364,13 @@ export function ThreadMcpApp(props: {
       return { environmentId, input: { threadId, itemId } };
     };
     const tapped = () => Date.now() - touch.current.at < TAP_MS;
-    const ask = async (title: string, message: string, action: string) => {
+    const requireOpen = () => {
       if (latest.current.props.widget?.view === "hidden") {
         throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });
       }
+    };
+    const ask = async (title: string, message: string, action: string) => {
+      requireOpen();
       return confirm(title, message, action, m);
     };
     const requireApproval = async (title: string, message: string, action: string) => {
@@ -512,13 +515,15 @@ export function ThreadMcpApp(props: {
         thread: () => latest.current.thread,
         clicked: tapped,
         send: sendMessage,
-        confirm: (question) => ask(app.server, question, m(msg("Confirm"))),
+        confirm: (question) =>
+          ask(m(msg`${{ server: app.server }} asks`), question, m(msg("Confirm"))),
         copy: tryCopyTextWithHaptic,
         newId: uuidv4,
         emit: (name, value) => documentHost.notify(T3_HOST_EVENT, { name, value }),
         widget: latest.current.props.widget,
       }),
       updateModelContext: async (context) => {
+        requireOpen();
         const { environmentId, input } = scope();
         const result = await latest.current.updateModelContext({
           environmentId,

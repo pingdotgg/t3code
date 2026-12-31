@@ -8560,5 +8560,6 @@
   "78a3c5c5e2ef4710": "Esta conexão não pode alterar threads nem projetos.",
   "45f53717d3314a79": ["Mensagem para ", ["widget"]],
   "874fde7243fa745e": [{ "i": 1, "v": "v" }, " está trabalhando"],
-  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " precisa da sua resposta"]
+  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " precisa da sua resposta"],
+  "d255ef33b156f96e": [["server"], " pergunta"]
 }

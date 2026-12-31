@@ -339,10 +339,13 @@ export function McpAppFrame(props: {
       }
       return { environmentId, input: { threadId, itemId } };
     };
-    const ask = async (title: string, message: string, action: string) => {
+    const requireOpen = () => {
       if (latest.current.props.widget?.view === "hidden") {
         throw new McpAppHostRefusal({ message: mNow(WIDGET_COPY.closedRefusal) });
       }
+    };
+    const ask = async (title: string, message: string, action: string) => {
+      requireOpen();
       return confirm(title, message, action);
     };
     const requireApproval = async (title: string, message: string, action: string) => {
@@ -389,13 +392,14 @@ export function McpAppFrame(props: {
         styles: { variables: mcpAppStyleVariables(current.theme.variables) },
         displayMode: isFullscreen ? "fullscreen" : "inline",
         availableDisplayModes: current.props.widget ? ["inline"] : ["inline", "fullscreen"],
-        containerDimensions: isFullscreen
-          ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
-          : {
-              // A framed row's border sits inside its width.
-              width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
-              maxHeight: current.props.height ?? INLINE_MAX_HEIGHT,
-            },
+        containerDimensions:
+          isFullscreen || current.props.widget
+            ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
+            : {
+                // A framed row's border sits inside its width.
+                width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
+                maxHeight: INLINE_MAX_HEIGHT,
+              },
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -494,7 +498,8 @@ export function McpAppFrame(props: {
         thread: () => latest.current.thread,
         clicked: () => userActive.current,
         send: sendFromApp,
-        confirm: (question) => ask(app.server, question, mNow(msg("Confirm"))),
+        confirm: (question) =>
+          ask(mNow(msg`${{ server: app.server }} asks`), question, mNow(msg("Confirm"))),
         copy: async (text) => {
           copyText(text);
           return true;
@@ -504,6 +509,7 @@ export function McpAppFrame(props: {
         widget: latest.current.props.widget,
       }),
       updateModelContext: async (context) => {
+        requireOpen();
         const { environmentId, input } = scope();
         await run(mcpAppEnvironment.updateModelContext, {
           environmentId,
@@ -686,6 +692,8 @@ export function McpAppFrame(props: {
           allowedURLs={["about:blank"]}
           layout={{ flex: 1 }}
           nested={!fills}
+          // KeyboardInset gives the page bottom inset, which would let its fixed frame be dragged.
+          scrollEnabled={props.widget === undefined}
           onAttach={attach}
           onTerminate={restart}
           onLoadEnd={() => setLoaded(true)}

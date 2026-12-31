@@ -9,9 +9,8 @@ import { Pressable } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { mcpAppEnvironment } from "../../state/mcpApps";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { threadWidgets, useThreadWidgetPins } from "./threadWidgets";
+import * as Dialog from "../../components/ui/Dialog";
+import { threadWidgets, useCanPinWidgets, useThreadWidgetPins } from "./threadWidgets";
 
 /** Pins an app the agent opened to its thread, or unpins it. */
 export function WidgetPinButton(props: {
@@ -24,33 +23,39 @@ export function WidgetPinButton(props: {
   const { threadRef, app } = props;
   const m = useMessages();
   const pinned = useThreadWidgetPins(threadRef).find((pin) => pin.source?.itemId === props.itemId);
-  const pin = useAtomCommand(mcpAppEnvironment.pinWidget);
+  const canPin = useCanPinWidgets(threadRef.environmentId);
   const label = m(pinned ? WIDGET_COPY.unpin : WIDGET_COPY.pin);
+  if (!canPin) return null;
+  const toggle = () =>
+    pinned
+      ? threadWidgets.edit(threadRef, pinned.id, { type: "remove" }, m)
+      : threadWidgets.pinApp(
+          {
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              name: widgetNameForServer(app.server),
+              app: { ...app } as unknown as ThreadWidget["app"],
+              source: {
+                threadId: props.sourceThreadId,
+                itemId: props.itemId,
+                revision: props.revision,
+              },
+            },
+          },
+          m,
+        );
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={6}
       className="-mt-1 mb-2 flex-row items-center gap-1.5 self-end px-1 py-1.5 active:opacity-70"
-      onPress={() => {
-        if (pinned) {
-          void threadWidgets.change(threadRef, pinned.id, { type: "remove" });
-          return;
-        }
-        void pin({
-          environmentId: threadRef.environmentId,
-          input: {
-            threadId: threadRef.threadId,
-            name: widgetNameForServer(app.server),
-            app: { ...app } as unknown as ThreadWidget["app"],
-            source: {
-              threadId: props.sourceThreadId,
-              itemId: props.itemId,
-              revision: props.revision,
-            },
-          },
-        });
-      }}
+      onPress={() =>
+        void toggle().catch((error: unknown) =>
+          Dialog.alert(label, error instanceof Error ? error.message : undefined),
+        )
+      }
     >
       <SymbolView
         name={pinned ? "pin.slash" : "pin"}

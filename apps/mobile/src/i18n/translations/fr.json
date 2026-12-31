@@ -8616,5 +8616,6 @@
   "78a3c5c5e2ef4710": "Cette connexion ne peut pas modifier les fils ni les projets.",
   "45f53717d3314a79": ["Message pour ", ["widget"]],
   "874fde7243fa745e": [{ "i": 1, "v": "v" }, " est en cours"],
-  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " attend votre réponse"]
+  "a33da849f835c4d6": [{ "i": 1, "v": "v" }, " attend votre réponse"],
+  "d255ef33b156f96e": [["server"], " demande"]
 }
