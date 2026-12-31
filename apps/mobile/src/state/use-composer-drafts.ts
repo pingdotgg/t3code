@@ -91,6 +91,7 @@ import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
   busyComposerDraftKeysAtom,
+  composerAttachmentImportKeysAtom,
   hasComposerAttachmentImports,
   moveComposerAttachmentImports,
 } from "./composerDraftOperations";
@@ -1990,11 +1991,13 @@ export function subscribeComposerDraftModelReconciliation(input: {
 export const unsentComposerDraftKeysAtom = Atom.make((get) => {
   // Until the saved drafts are read, a destination that has one looks empty.
   if (!get(composerDraftsLoadedAtom)) return [];
-  // A picker still copying files writes to the draft's old key, so the move waits for it.
+  const keys = new Set(get(composerAttachmentImportKeysAtom));
+  for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
+    if (draft.text.length > 0 || draft.attachments.length > 0) keys.add(key);
+  }
+  // Files being added follow the move, but other work writes to the draft's old key.
   const busy = get(busyComposerDraftKeysAtom);
-  return Object.entries(get(composerDraftsAtom)).flatMap(([key, draft]) =>
-    !busy.has(key) && (draft.text.length > 0 || draft.attachments.length > 0) ? [key] : [],
-  );
+  return [...keys].filter((key) => !busy.includes(key));
 });
 
 /**
@@ -2010,7 +2013,10 @@ export function moveComposerDraftContent(from: string, to: string): boolean {
   ) {
     return false;
   }
-  let moved = false;
+  let moved = hasComposerAttachmentImports(from);
+  // First: each write below re-runs the thread-move subscription, which would start this move again
+  // for as long as `from` had imports and `to` had nothing.
+  moveComposerAttachmentImports(from, to);
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
@@ -2024,7 +2030,6 @@ export function moveComposerDraftContent(from: string, to: string): boolean {
     });
     return clearComposerDraftContentState(next, from);
   });
-  moveComposerAttachmentImports(from, to);
   return moved;
 }
 

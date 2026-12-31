@@ -53,9 +53,10 @@ import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
   type DraftAttachment,
+  attachmentImportKeysAtom,
   draftAttachmentKeysAtom,
+  draftEditsPendingAtom,
   draftImportsPending,
-  draftImportsPendingAtom,
   draftPastePending,
   moveDraftAttachments,
   moveDraftImports,
@@ -439,12 +440,16 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 const unsentDraftKeysAtom = Atom.make((get) => {
   // Until saved drafts and comments are read, a destination that has some looks empty.
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
-  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
+  const keys = new Set([
+    ...get(draftAttachmentKeysAtom),
+    ...get(attachmentImportKeysAtom),
+    ...get(reviewCommentThreadKeysAtom),
+  ]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
-  // A move cancels work that edits the draft in place, so it waits for all of the draft's imports.
-  return [...keys].filter((key) => !get(draftImportsPendingAtom(key)));
+  // Files being added follow the move, but it cancels work that edits the draft in place.
+  return [...keys].filter((key) => !get(draftEditsPendingAtom(key)));
 });
 
 /** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */

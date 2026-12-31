@@ -331,12 +331,13 @@ vi.mock("./environments.ts", () => ({
   },
 }));
 vi.mock("./composerAttachments.ts", () => ({
+  attachmentImportKeysAtom: Atom.make([]),
   draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: vi.fn(),
   draftImportsPending: () => false,
   draftPastePending: () => false,
   moveDraftAttachments: vi.fn(),
-  draftImportsPendingAtom: () => noImports,
+  draftEditsPendingAtom: () => noImports,
   moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
   uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),

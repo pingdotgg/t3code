@@ -4,6 +4,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   busyComposerDraftKeysAtom,
+  composerAttachmentImportKeysAtom,
   moveComposerAttachmentImports,
   startComposerDraftOperation,
 } from "./composerDraftOperations";
@@ -29,11 +30,19 @@ describe("composer draft operations", () => {
     expect(busyKeys()).toEqual([]);
   });
 
-  it("moves the busy key along with an attachment import", () => {
+  it("stops counting a pick as busy once its files are chosen, since they follow a move", () => {
+    const pick = startComposerDraftOperation("picking");
+    expect(busyKeys()).toEqual(["picking"]);
+    pick.startAttachmentImport();
+    expect(busyKeys()).toEqual([]);
+    pick.finish();
+  });
+
+  it("moves the import key along with an attachment import", () => {
     const pick = startComposerDraftOperation("queued-edit");
     pick.startAttachmentImport();
     const published: Array<ReadonlyArray<string>> = [];
-    const stop = appAtomRegistry.subscribe(busyComposerDraftKeysAtom, (keys) =>
+    const stop = appAtomRegistry.subscribe(composerAttachmentImportKeysAtom, (keys) =>
       published.push([...keys]),
     );
 

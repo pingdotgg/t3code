@@ -1,10 +1,9 @@
-import * as Atom from "effect/reactivity/Atom";
-
 import {
   type AttachmentAddition,
   beginAttachmentAddition,
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 
@@ -16,6 +15,11 @@ interface ComposerDraftOperation {
 }
 
 const operationsByDraftKey = new Map<string, Set<ComposerDraftOperation>>();
+
+/** Drafts with files still being imported, which hold nothing yet but follow a moved thread. */
+export const composerAttachmentImportKeysAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
+  Atom.keepAlive,
+);
 
 function addOperation(operation: ComposerDraftOperation): void {
   const operations = operationsByDraftKey.get(operation.draftKey) ?? new Set();
@@ -30,17 +34,26 @@ function removeOperation(operation: ComposerDraftOperation): void {
   }
 }
 
-/** Drafts with work still writing into them; reactive mirror of the map above. */
-export const busyComposerDraftKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:busy-composer-draft-keys"),
-);
+/** Drafts with work a move would leave behind: anything but files the user already chose. */
+export const busyComposerDraftKeysAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive);
 
-function publishBusyKeys(): void {
-  const published = appAtomRegistry.get(busyComposerDraftKeysAtom);
-  const keys = new Set(operationsByDraftKey.keys());
-  if (keys.size === published.size && [...keys].every((key) => published.has(key))) return;
-  appAtomRegistry.set(busyComposerDraftKeysAtom, keys);
+function publishKeys(
+  atom: typeof busyComposerDraftKeysAtom,
+  matches: (operation: ComposerDraftOperation) => boolean,
+): void {
+  const keys = [...operationsByDraftKey].flatMap(([key, operations]) =>
+    [...operations].some(matches) ? [key] : [],
+  );
+  const published = appAtomRegistry.get(atom);
+  if (keys.length === published.length && keys.every((key) => published.includes(key))) return;
+  appAtomRegistry.set(atom, keys);
+}
+
+function publishDraftKeys(): void {
+  Atom.batch(() => {
+    publishKeys(composerAttachmentImportKeysAtom, (operation) => operation.importsAttachments);
+    publishKeys(busyComposerDraftKeysAtom, (operation) => !operation.importsAttachments);
+  });
 }
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
@@ -69,18 +82,19 @@ export function startComposerDraftOperation(draftKey: string): {
     importsAttachments: false,
   };
   addOperation(operation);
-  publishBusyKeys();
+  publishDraftKeys();
   return {
     signal: operation.controller.signal,
     finish: () => {
       endAttachmentAddition(addition);
       removeOperation(operation);
-      publishBusyKeys();
+      publishDraftKeys();
     },
     addition,
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;
+      publishDraftKeys();
     },
   };
 }
@@ -93,6 +107,7 @@ export function hasComposerAttachmentImports(draftKey: string): boolean {
 
 /** Sends attachments still being imported into `from` to `to`; other work stays with `from`. */
 export function moveComposerAttachmentImports(from: string, to: string): void {
+  if (!hasComposerAttachmentImports(from)) return;
   for (const operation of operationsByDraftKey.get(from) ?? []) {
     if (!operation.importsAttachments) continue;
     removeOperation(operation);
@@ -100,14 +115,14 @@ export function moveComposerAttachmentImports(from: string, to: string): void {
     addOperation(operation);
   }
   // Once, after every import has moved: a key that looked idle halfway would let its draft move.
-  publishBusyKeys();
+  publishDraftKeys();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
   operationsByDraftKey.delete(draftKey);
-  publishBusyKeys();
+  publishDraftKeys();
   for (const { controller } of operations) controller.abort();
 }
 
