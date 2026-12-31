@@ -1189,12 +1189,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [renamingSection, setRenamingSection] = useState<SidebarSection>("active");
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
-  const settlingThreadKeysRef = useRef(new Set<string>());
-  // Drops a repeated settle, not one after an un-settle that is still being sent. A running
-  // thread does not show as settled until the server accepts, so this looks for the un-settle.
-  const isRepeatedSettle = (threadRef: ScopedThreadRef) =>
-    settlingThreadKeysRef.current.has(scopedThreadKey(threadRef)) &&
-    readThreadShell(threadRef)?.settledOverride !== "active";
+  // The thread's `unsettledAt` when its waiting settle was pressed: a running thread does not show
+  // as settled until the server accepts, so only a new time tells an un-settle from a repeat.
+  const settlingThreadsRef = useRef(new Map<string, string | null | undefined>());
+  const beginSettle = (threadRef: ScopedThreadRef) => {
+    const settling = settlingThreadsRef.current;
+    const threadKey = scopedThreadKey(threadRef);
+    const shell = readThreadShell(threadRef);
+    const unsettledAt = shell?.unsettledAt;
+    if (
+      settling.has(threadKey) &&
+      (shell?.settledOverride !== "active" || settling.get(threadKey) === unsettledAt)
+    )
+      return null;
+    settling.set(threadKey, unsettledAt);
+    return () => {
+      if (settling.get(threadKey) === unsettledAt) settling.delete(threadKey);
+    };
+  };
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
@@ -2030,12 +2042,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
-      if (isRepeatedSettle(threadRef)) return;
-      settlingThreadKeysRef.current.add(threadKey);
+      const endSettle = beginSettle(threadRef);
+      if (endSettle === null) return;
       const navigateAfterSettle = planForwardNavigation(threadKey, opts.coSettlingKeys);
       if (navigateAfterSettle) departRouteThread(threadKey);
       const result = await settleThread(threadRef);
-      settlingThreadKeysRef.current.delete(threadKey);
+      endSettle();
       if (result._tag === "Failure") {
         stayOnRouteThread(threadKey);
         if (!isAtomCommandInterrupted(result)) {
@@ -2873,7 +2885,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    if (plan.kind === "settle" && isRepeatedSettle(threadRef)) return;
     const assignments =
       plan.kind === "pin"
         ? [
@@ -2894,6 +2905,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     )
       return;
+    const endSettle = plan.kind === "settle" ? beginSettle(threadRef) : undefined;
+    if (endSettle === null) return;
     const drop = {
       key: activeKey,
       sourceSection: planned.source,
@@ -2942,11 +2955,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
       switch (plan.kind) {
         case "settle": {
-          settlingThreadKeysRef.current.add(activeKey);
           const navigateAfterSettle = planForwardNavigation(activeKey);
           if (navigateAfterSettle) departRouteThread(activeKey);
           const settled = await run(settleThread(threadRef), gt`Failed to settle thread`).finally(
-            () => settlingThreadKeysRef.current.delete(activeKey),
+            endSettle,
           );
           if (
             settled &&
