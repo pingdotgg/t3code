@@ -197,11 +197,17 @@ export function issueAssigneesAfterPicks(
   };
 }
 
+/** What a picker last sent: the set, or null once that write failed, and every pick so far. */
+export interface IssueSentPicks<T> {
+  readonly values: ReadonlyArray<string> | null;
+  readonly picks: SelectionDraft<T>;
+}
+
 /** A picker's picks, the read of the issue they were made against, and what they last wrote. */
 export interface IssuePicks<T> {
   readonly basis: object | null;
   readonly draft: SelectionDraft<T>;
-  readonly written: IssuePickedSet<T> | null;
+  readonly written: IssueSentPicks<T> | null;
 }
 
 export function noIssuePicks<T>(): IssuePicks<T> {
@@ -225,25 +231,28 @@ export function issuePicksFor<T>(
 
 /**
  * A write that failed is forgotten along with the picks it carried, unless the picker was picked
- * in again since: those picks stay, and the next close writes them with the ones that failed.
+ * in again since: those picks stay, and the next close writes them with the ones that failed,
+ * which are remembered so one since taken back is still undone on the tracker.
  */
 export function issuePicksAfterFailedWrite<T>(
   latest: IssuePicks<T>,
   sent: IssuePicks<T>,
 ): IssuePicks<T> {
   if (latest.written !== sent.written) return latest;
-  return latest.draft === sent.draft ? noIssuePicks() : { ...latest, written: null };
+  if (latest.draft === sent.draft) return noIssuePicks();
+  return { ...latest, written: sent.written && { values: null, picks: sent.written.picks } };
 }
 
 /**
  * What a closing picker writes: null when the tracker has the set or was already sent it. The
  * changes are every pick against the read plus the undo of a written pick since taken back, so
- * they hold whether or not that earlier write has landed, and touch nothing else on the tracker.
+ * they hold whether or not an earlier write landed, and touch nothing else on the tracker. An
+ * undone pick stays in `picks`, so every later write against this read undoes it again.
  */
 export function issueWriteAfterPicks<T>(
   after: IssuePickedSet<T> | null,
   held: ReadonlyArray<string>,
-  written: IssuePickedSet<T> | null,
+  written: IssueSentPicks<T> | null,
 ): IssueWrite<T> | null {
   const values = after?.values ?? held;
   const sent = written?.values ?? held;
@@ -252,7 +261,7 @@ export function issueWriteAfterPicks<T>(
   const undone = new Map([...(written?.picks ?? [])].filter(([key]) => !picks.has(key)));
   return {
     values,
-    picks,
+    picks: new Map([...picks, ...undone]),
     add: [...pickedItems(picks, true), ...pickedItems(undone, false)],
     remove: [...pickedItems(picks, false), ...pickedItems(undone, true)],
   };

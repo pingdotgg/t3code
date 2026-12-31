@@ -14,6 +14,7 @@ import {
   issueAssigneesAfterPicks,
   issueLabelUpdate,
   issueLabelsAfterPicks,
+  issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
   matchingIssueAssignees,
@@ -169,6 +170,39 @@ describe("issue picker picks", () => {
     // One assignee is a choice, not a set to merge into.
     const linear = { ...detail, tracker: IssueTrackerKind.make("linear") };
     expect(issueAssigneeUpdate(linear, first)).toEqual({ assignees: ["sam", "1234"] });
+  });
+
+  it("keeps the undo of a written pick in the writes that follow it", () => {
+    const detail = { labels: [label("bug")] };
+    const held = ["bug"];
+    const picked = (names: ReadonlyArray<string>) =>
+      names.reduce(
+        (draft, name) => toggleSelection(draft, name, label(name), held.includes(name)),
+        emptySelection<IssueLabelCandidate>(),
+      );
+    const close = (picks: IssuePicks<IssueLabelCandidate>) => {
+      const write = issueWriteAfterPicks(
+        issueLabelsAfterPicks(detail, picks.draft),
+        held,
+        picks.written,
+      );
+      if (!write) throw new Error("The picks must be written");
+      return { ...picks, written: write };
+    };
+    const removed = close({ ...noIssuePicks(), basis: detail, draft: picked(["bug"]) });
+    expect(removed.written.remove).toEqual([label("bug")]);
+    const restored = close({ ...removed, draft: picked([]) });
+    expect(restored.written.add).toEqual([label("bug")]);
+    // The restore may still fail, so a write that overtakes it restores the label too.
+    const overtaking = close({ ...restored, draft: picked(["ui"]) });
+    expect(overtaking.written.add).toEqual([label("ui"), label("bug")]);
+    // It failed while the picker was open again: the next close still carries it.
+    const reopened = { ...restored, draft: picked(["ui"]) };
+    const afterFailure = close(issuePicksAfterFailedWrite(reopened, restored));
+    expect(afterFailure.written.add).toEqual([label("ui"), label("bug")]);
+    // A failed write is not counted as sent.
+    const again = { ...restored, draft: picked([]) };
+    expect(issuePicksAfterFailedWrite(again, restored).written?.values).toBeNull();
   });
 
   it("sends an update the contract accepts when more labels are removed than a write may set", () => {
