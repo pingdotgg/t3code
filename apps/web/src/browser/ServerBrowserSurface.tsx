@@ -378,18 +378,18 @@ export function ServerBrowserSurface(
   };
 
   const releaseHeldKeys = () => {
-    if (controlRef.current?.controller === "you") {
+    if (controlRef.current?.controller === "you" && desktop) {
+      // A scroll still waiting for its frame would reach the host after it let go.
+      if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
+      inputFrameRef.current = null;
+      pendingMoveRef.current = pendingWheelRef.current = null;
+      // The host lets go of everything it still holds, such as a key whose release went to
+      // another window. No release is made up for it: one for an Apple viewer's Option, whose
+      // own was lost to a dead key, would be a tap of Alt.
+      send({ type: "releaseControl" });
+    } else if (controlRef.current?.controller === "you") {
       for (const { key, code, keyCode } of pressedKeysRef.current.values()) {
         send({ type: "key", action: "up", key, code, keyCode, modifiers: 0 });
-      }
-      // The host lets go of everything it still holds, such as a key whose release went to
-      // another window. A stuck modifier there would outlive this view.
-      if (desktop) {
-        // A scroll still waiting for its frame would reach the host after it let go.
-        if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
-        inputFrameRef.current = null;
-        pendingMoveRef.current = pendingWheelRef.current = null;
-        send({ type: "releaseControl" });
       }
     }
     pressedKeysRef.current.clear();

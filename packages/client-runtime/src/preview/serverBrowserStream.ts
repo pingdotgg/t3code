@@ -243,8 +243,8 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Shift", "Control", "Meta", 
 /**
  * An Apple keyboard's Option key composes characters and is a shortcut's Alt, and only the key
  * pressed with it says which: a host holding Alt takes a German layout's `@` (Option+L) as a
- * shortcut. Alt goes down there for anything but an ASCII character or a dead key. Other composed
- * characters stay shortcuts by their key, so a US layout's Option+F is still Alt+F.
+ * shortcut. Alt goes down there for anything but an ASCII character. Other composed characters
+ * stay shortcuts by their key, so a US layout's Option+F is still Alt+F. A dead key never gets here.
  */
 function createDesktopOptionKeys(): {
   readonly map: (input: PreviewStreamInput) => ReadonlyArray<PreviewStreamInput>;
@@ -318,13 +318,12 @@ function createDesktopOptionKeys(): {
       // Option went down where this viewer could not see it.
       option ??= OPTION_KEY;
       unused = false;
-      const composes =
-        (input.modifiers & CTRL_OR_META) === 0 &&
-        (input.key === "Dead" || /^[\x21-\x7e]$/.test(input.key));
+      const composes = (input.modifiers & CTRL_OR_META) === 0 && /^[\x21-\x7e]$/.test(input.key);
       if (composes) return [...release(), withoutAlt(input)];
       // The character is Option's and not the key's own, and a host's layout may have it on
-      // another key: a US layout's Option+S is a German key of its own. The host goes by position.
-      const optionWrote = input.code !== "" && /^[^\0-\x7f]$/u.test(input.key);
+      // another key: a US layout's Option+S is a German key of its own. Chrome reports it with
+      // Control held too, as a German layout's @ for Control+Option+L. The host goes by position.
+      const optionWrote = input.code !== "" && /^[^a-zA-Z0-9]$/u.test(input.key);
       return [...press(), optionWrote ? { ...input, key: "Unidentified" } : input];
     },
   };

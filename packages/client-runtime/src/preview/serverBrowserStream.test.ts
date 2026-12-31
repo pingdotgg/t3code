@@ -459,13 +459,19 @@ describe("desktop stream", () => {
     key("up", "Alt", "AltRight", 0);
     expect(heard()).toEqual(["up Alt 0", "down [ 0", "up [ 0"]);
 
-    // A dead key composes too. With Command it is a shortcut whatever the character.
+    // With Control it is a shortcut whatever the character. Chrome still reports the one Option
+    // wrote, which a US host has on its 2 key; Safari reports the key's own.
     key("down", "Alt", "AltLeft", 1);
-    key("down", "Dead", "KeyE", 1);
-    key("down", "Meta", "MetaLeft", 5);
-    key("down", "@", "KeyL", 5);
-    expect(heard()).toEqual(["down Dead 0", "down Meta 4", "down Alt 1", "down @ 5"]);
-    key("up", "Alt", "AltLeft", 4);
+    key("down", "Control", "ControlLeft", 3);
+    key("down", "@", "KeyL", 3);
+    key("down", "l", "KeyL", 3);
+    expect(heard()).toEqual([
+      "down Control 2",
+      "down Alt 1",
+      "down Unidentified KeyL 3",
+      "down l 3",
+    ]);
+    key("up", "Alt", "AltLeft", 2);
     expect(heard()).toEqual(["up Alt 0"]);
 
     // Option alone is a tap of Alt, and Option with a click holds it.

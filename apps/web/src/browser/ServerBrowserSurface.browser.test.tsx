@@ -205,8 +205,9 @@ describe("ServerBrowserSurface as a desktop", () => {
     mocks.sent.length = 0;
     await userEvent.keyboard("{Shift>}");
     input.blur();
-    expect(mocks.sent.slice(-2)).toEqual([
-      expect.objectContaining({ type: "key", action: "up", key: "Shift" }),
+    // The host lets go of Shift itself: a release made up here could read as a tap of Alt.
+    expect(mocks.sent).toEqual([
+      expect.objectContaining({ type: "key", action: "down", key: "Shift" }),
       { type: "releaseControl" },
     ]);
 
