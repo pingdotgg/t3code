@@ -82,7 +82,7 @@ export const tr: Messages = {
     description:
       "macOS, Windows veya Linux için resmi T3 Code masaüstü uygulamasını indirin ya da iOS ve Android uygulamalarını edinin. t3.codes tek resmi indirme sitesidir.",
     breadcrumb: "İndir",
-    heading: "T3 Code İndir",
+    heading: "T3 Code'u indirin",
     channelLabel: "Sürüm kanalı",
     stable: "Kararlı",
     nightly: "Gecelik",
