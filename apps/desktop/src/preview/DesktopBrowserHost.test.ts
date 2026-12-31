@@ -75,6 +75,7 @@ const makeDebuggee = (
   const focusChanges: Array<() => void> = [];
   const sent: Array<unknown> = [];
   const methods: Array<string> = [];
+  const calls: Array<string> = [];
   const sessionIds: Array<string | undefined> = [];
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
@@ -90,6 +91,7 @@ const makeDebuggee = (
       sessionId?: string,
     ) =>
       new Promise((resolve, reject) => {
+        calls.push(method);
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
           return;
@@ -168,6 +170,8 @@ const makeDebuggee = (
     sent,
     /** Methods of the same commands, in order. */
     methods,
+    /** Every native command, including commands answered immediately by the fake debugger. */
+    calls,
     /** Sessions of the same commands, in order; undefined for the page. */
     sessionIds,
     /** Refuses the pending command the debugger received with this id. */
@@ -379,6 +383,48 @@ describe("DesktopBrowserHost", () => {
 
       expect(reply).toMatchObject({ type: "cdp" });
       expect(decodeCdpReply((reply as { message: string }).message).id).toBe(2);
+    }),
+  );
+
+  it.effect("releases debugger state when the server drops a relay", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      let setupDownloads = true;
+      const debuggee = makeDebuggee({
+        answer: (method) =>
+          method === "Page.startScreencast" || method === "Page.reload"
+            ? {}
+            : method === "Page.setDownloadBehavior" && setupDownloads
+              ? ((setupDownloads = false), {})
+              : undefined,
+      });
+      host.attach(key, debuggee.tab);
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+
+      yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+      yield* raw({
+        id: 2,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
+      });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page" });
+      yield* raw({ id: 4, method: "Page.reload", params: {}, sessionId: "t3-preview-page" });
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-1" });
+      yield* settle;
+      yield* settle;
+
+      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+      yield* settle;
+
+      expect(debuggee.methods).toContain("Target.setAutoAttach");
+      expect(debuggee.methods).toContain("Page.stopScreencast");
+      expect(debuggee.calls.filter((method) => method === "Page.setDownloadBehavior")).toHaveLength(
+        2,
+      );
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+      expect(debuggee.blockUnload()).toBe(false);
     }),
   );
 

@@ -589,9 +589,40 @@ export const make = Effect.gen(function* () {
   };
 
   const dropRelay = (tab: AttachedTab) => {
+    // The relay owns the only CDP connection, but the Electron debugger survives its release.
+    // Reset the debugger before forgetting the relay so child targets can no longer pause and
+    // staged downloads do not keep using a directory the server may already have removed.
+    const hadRelayState =
+      tab.relay !== null ||
+      tab.screencasts.size > 0 ||
+      tab.downloadDirectory !== null ||
+      tab.pendingDownloadGuid !== null ||
+      tab.leave !== null;
+    const hadScreencast = tab.screencasts.size > 0;
+    const hadDownloadDirectory = tab.downloadDirectory !== null;
+    if (hadRelayState) {
+      void tab.debuggee.debugger
+        .sendCommand("Target.setAutoAttach", {
+          autoAttach: false,
+          waitForDebuggerOnStart: false,
+          flatten: true,
+        })
+        .catch(() => {});
+      if (hadScreencast) {
+        void tab.debuggee.debugger.sendCommand("Page.stopScreencast").catch(() => {});
+      }
+      if (hadDownloadDirectory) {
+        void tab.debuggee.debugger
+          .sendCommand("Page.setDownloadBehavior", { behavior: "default" })
+          .catch(() => {});
+      }
+    }
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
+    tab.downloadDirectory = null;
+    tab.pendingDownloadGuid = null;
+    tab.leave = null;
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
