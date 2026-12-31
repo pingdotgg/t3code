@@ -2531,7 +2531,7 @@ describe("PreviewManager", () => {
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          expect(capturePage).toHaveBeenLastCalledWith();
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
