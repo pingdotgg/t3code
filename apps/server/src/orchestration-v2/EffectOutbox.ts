@@ -629,7 +629,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       }
       return Array.from(prioritizedThreads.keys());
     };
-    let priorityClaimsInARow = 0;
+    // Per lane: another lane's empty claim must not restart a lane's streak.
+    const priorityClaimsInARow = new Map<EffectLane | undefined, number>();
 
     const prepareEnqueue = Effect.fnUntraced(
       function* (effects: ReadonlyArray<PendingOrchestrationEffectV2>) {
@@ -971,13 +972,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           while (true) {
             const prioritized = livePrioritizedThreads(DateTime.toEpochMillis(now));
             // Workers claim concurrently, so the slot is taken before the claim yields.
-            const takesPriority =
-              prioritized.length > 0 && priorityClaimsInARow < MAX_PRIORITY_CLAIMS_IN_A_ROW;
-            if (takesPriority) priorityClaimsInARow += 1;
+            const streak = priorityClaimsInARow.get(lane) ?? 0;
+            const takesPriority = prioritized.length > 0 && streak < MAX_PRIORITY_CLAIMS_IN_A_ROW;
+            if (takesPriority) priorityClaimsInARow.set(lane, streak + 1);
             const rows = takesPriority
               ? yield* claimStatement(prioritized).pipe(Effect.withTracerEnabled(false))
               : [];
-            if (rows[0] === undefined) priorityClaimsInARow = 0;
+            if (rows[0] === undefined) priorityClaimsInARow.delete(lane);
             const row =
               rows[0] ??
               (yield* claimStatement(undefined).pipe(Effect.withTracerEnabled(false)))[0];

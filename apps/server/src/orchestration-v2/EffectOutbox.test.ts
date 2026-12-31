@@ -643,6 +643,13 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* outbox.enqueue(hot.map(effect));
       yield* Effect.forEach(hot, (name) => outbox.prioritizeThread(thread(name)));
 
+      const claim = Effect.map(outbox.claimNext({ workerId, lane: "housekeeping" }), (next) =>
+        Option.getOrUndefined(next)?.id.replace("effect:outbox-priority-streak:", ""),
+      );
+      const first = yield* claim;
+      // An idle lane finding nothing must not restart this lane's streak.
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId, lane: "titles" })));
+
       // Workers queued behind a busy writer must not all take the last prioritized slot.
       const sql = yield* SqlClient.SqlClient;
       const held = yield* Deferred.make<void>();
@@ -653,18 +660,13 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         )
         .pipe(Effect.forkChild);
       yield* Deferred.await(held);
-      const claims = yield* Effect.forEach(
-        hot.slice(0, 9),
-        () =>
-          Effect.map(outbox.claimNext({ workerId }), (next) =>
-            Option.getOrUndefined(next)?.id.replace("effect:outbox-priority-streak:", ""),
-          ),
-        { concurrency: "unbounded" },
-      ).pipe(Effect.forkChild);
+      const claims = yield* Effect.forEach(hot.slice(0, 8), () => claim, {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(writer);
-      assert.sameMembers(yield* Fiber.join(claims), [...hot.slice(0, 8), "backlog"]);
+      assert.sameMembers([first, ...(yield* Fiber.join(claims))], [...hot.slice(0, 8), "backlog"]);
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
