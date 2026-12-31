@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- The group's timer runs in web and native clients, outside an Effect runtime, and its window is wall-clock time.
+// oxlint-disable effecttsgo/global-timers -- The group's timer runs in web and native clients, outside an Effect runtime.
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -23,36 +23,48 @@ const waiting = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let nextGroupAt = 0;
 let lastChangeAt = 0;
+let timersPaused = false;
 
 const publishGroup = () => {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const group = [...waiting];
   waiting.clear();
   Atom.batch(() => {
     for (const publish of group) publish();
   });
+  if (timersPaused) return;
   // Readers redraw before the next timer runs. On a busy phone a redraw can take most of the
   // shortest window, so the window grows with it and leaves time for the connections themselves.
   timer = setTimeout(() => {
     timer = undefined;
-    const now = Date.now();
+    const now = performance.now();
     nextGroupAt = now + Math.min(MAX_GROUP_MS, Math.max(MIN_GROUP_MS, 3 * (now - startedAt)));
     if (waiting.size > 0) scheduleGroup();
   }, 0);
 };
 
 const scheduleGroup = () => {
-  const now = Date.now();
-  // A clock set back would otherwise hold values for as long as it moved.
-  const delay = Math.min(MAX_GROUP_MS, nextGroupAt - now, lastChangeAt + QUIET_MS - now);
+  const delay = Math.min(nextGroupAt, lastChangeAt + QUIET_MS) - performance.now();
   timer = setTimeout(
     () => {
-      const at = Date.now();
+      const at = performance.now();
       if (at >= nextGroupAt || at >= lastChangeAt + QUIET_MS) publishGroup();
       else scheduleGroup();
     },
     Math.max(0, delay),
   );
+};
+
+/**
+ * For a host that stops timers, such as an Android app in the background: no group would ever
+ * publish there, and queued messages wait for these values. While paused, changes publish at once.
+ */
+export const pauseUpdateGroups = (paused: boolean): void => {
+  timersPaused = paused;
+  if (!paused) return;
+  clearTimeout(timer);
+  timer = undefined;
+  if (waiting.size > 0) publishGroup();
 };
 
 /**
@@ -69,8 +81,9 @@ export const groupUpdates = <A>(source: Atom.Atom<A>): Atom.Atom<A> =>
       get.addFinalizer(() => waiting.delete(publish));
       get.subscribe(source, () => {
         waiting.add(publish);
-        lastChangeAt = Date.now();
-        if (timer === undefined) scheduleGroup();
+        lastChangeAt = performance.now();
+        if (timersPaused) publishGroup();
+        else if (timer === undefined) scheduleGroup();
       });
       return get.once(source);
     },

@@ -7,7 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
-import { groupUpdates, groupUpdatesIn, MAX_GROUP_MS } from "./groupedUpdates.ts";
+import { groupUpdates, groupUpdatesIn, MAX_GROUP_MS, pauseUpdateGroups } from "./groupedUpdates.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -120,8 +120,18 @@ describe("grouped environment updates", () => {
     expect(seen).toEqual([1]);
 
     for (const value of [1, 2, 3]) for (const source of sources) registry.set(source, value);
+    // The device clock can move back while a group waits.
+    vi.setSystemTime(0);
     vi.advanceTimersByTime(MAX_GROUP_MS);
     expect(seen).toEqual([1, 72]);
+
+    // Android stops timers in the background: what waits publishes, and later changes do not wait.
+    registry.set(sources[0]!, 4);
+    pauseUpdateGroups(true);
+    expect(seen).toEqual([1, 72, 73]);
+    registry.set(sources[0]!, 5);
+    expect(seen).toEqual([1, 72, 73, 74]);
+    pauseUpdateGroups(false);
     registry.dispose();
   });
 });

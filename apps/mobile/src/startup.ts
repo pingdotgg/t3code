@@ -1,7 +1,8 @@
+import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
-import { Dimensions, Platform } from "react-native";
+import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
@@ -98,7 +99,17 @@ function startRelaySessionRestore(): () => void {
   return stop;
 }
 
+/** Android stops JS timers in the background, where a queued message still waits to be sent. */
+function pauseUpdateGroupsInBackground(): () => void {
+  if (Platform.OS !== "android") return () => {};
+  const onState = (state: string | null | undefined) => pauseUpdateGroups(state === "background");
+  onState(AppState.currentState);
+  const subscription = AppState.addEventListener("change", onState);
+  return () => subscription.remove();
+}
+
 const startupDisposers = [
+  pauseUpdateGroupsInBackground(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
