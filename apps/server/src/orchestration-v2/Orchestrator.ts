@@ -330,6 +330,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -2253,6 +2254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
+  const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -19049,6 +19051,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             progress.state !== "result_available" ||
             child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
+          )
+            return;
+          // Closing the session kills a dev server the child started. Idle release waits for it.
+          if (
+            Option.isSome(portDiscovery) &&
+            (yield* portDiscovery.value.hasAgentServerForThreads(new Set([childThreadId])))
           )
             return;
           const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
