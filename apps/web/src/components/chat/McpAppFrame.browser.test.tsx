@@ -338,6 +338,36 @@ describe("McpApp document link", () => {
     }
   });
 
+  it("connects in the window that shows the frame, and only to that frame", async () => {
+    const popout = document.createElement("iframe");
+    document.body.append(popout);
+    const view = popout.contentWindow!;
+    const [frame, otherCard] = [0, 1].map(() =>
+      view.document.body.appendChild(view.document.createElement("iframe")),
+    ) as [HTMLIFrameElement, HTMLIFrameElement];
+    const deliver = vi.fn();
+    const stop = vi.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+    const channel = new MessageChannel();
+    channel.port2.onmessage = (event) => channel.port2.postMessage({ alive: event.data.alive });
+    const send = (source: Window | null, data: unknown, ports: Array<MessagePort> = []) =>
+      view.dispatchEvent(new MessageEvent("message", { source, data, ports }));
+    const hello = { t3: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF };
+    try {
+      send(otherCard.contentWindow, hello, [new MessageChannel().port1]);
+      send(frame.contentWindow, hello, [channel.port1]);
+      send(otherCard.contentWindow, "other card");
+      send(view, "page");
+      send(frame.contentWindow, "own card");
+      await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith("own card"));
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      link.dispose();
+      channel.port2.close();
+      popout.remove();
+    }
+  });
+
   it("stops a loaded frame with no bootstrap", () => {
     using _timers = fakeTimers();
     const frame = document.createElement("iframe");

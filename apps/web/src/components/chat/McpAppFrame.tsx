@@ -68,16 +68,19 @@ const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
-let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
+const lastPageInputAt = new WeakMap<Window, number>();
+function watchPageInput(view: Window) {
+  if (lastPageInputAt.has(view)) return;
   const note = () => {
-    lastPageInputAt = performance.now();
+    lastPageInputAt.set(view, performance.now());
   };
-  if (navigator.userActivation?.isActive) note();
+  lastPageInputAt.set(view, Number.NEGATIVE_INFINITY);
+  if (view.navigator.userActivation?.isActive) note();
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
+    view.addEventListener(type, note, true);
   }
 }
+if (typeof window !== "undefined") watchPageInput(window);
 
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -187,7 +190,7 @@ export function McpAppFrame(props: {
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
     navigate,
-    fromPopout: view !== window,
+    view,
     openLink,
     theme,
     width,
@@ -237,6 +240,8 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
+    const frameWindow = readLive().view;
+    watchPageInput(frameWindow);
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -247,8 +252,8 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
+                width: frameRef.current?.clientWidth || frameWindow.innerWidth,
+                height: frameRef.current?.clientHeight || frameWindow.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
@@ -268,7 +273,7 @@ export function McpAppFrame(props: {
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, undefined, frameWindow);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -331,7 +336,10 @@ export function McpAppFrame(props: {
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        if (
+          frameWindow.document.activeElement !== frameRef.current ||
+          !frameWindow.navigator.userActivation?.isActive
+        ) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
@@ -339,11 +347,11 @@ export function McpAppFrame(props: {
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const candidates = threadLinkCandidates(link, environmentId);
           const ref = candidates.find((ref) => readThreadShell(ref) !== null) ?? candidates[0]!;
-          const { navigate, fromPopout } = readLive();
+          const { navigate } = readLive();
           void navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(
-              resolveThreadOpenRoute(ref, readThreadShell(ref), fromPopout),
+              resolveThreadOpenRoute(ref, readThreadShell(ref), frameWindow !== window),
             ),
           });
           return;
@@ -374,15 +382,15 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const otherFullscreen = frameWindow.document.querySelector("[data-mcp-app-fullscreen]");
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            frameWindow.document.activeElement !== frameRef.current ||
+            !frameWindow.navigator.userActivation?.isActive ||
+            performance.now() - lastPageInputAt.get(frameWindow)! < PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
+            isConfirmDialogActive(frameWindow) ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
