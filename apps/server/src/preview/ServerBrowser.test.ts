@@ -43,7 +43,6 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
-import { clearNetworkRecords } from "./ServerBrowserContexts.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -3694,20 +3693,15 @@ it.live("a snapshot's console entries include what the page threw and never caug
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("dropping Chromium's request records keeps how a request in flight ends", () =>
+it.live("drops Chromium's request records only once a page that polls pauses", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const cut = Promise.withResolvers<() => void>();
       const server = yield* Effect.acquireRelease(
         Effect.promise(
           () =>
             new Promise<NodeHttp.Server>((resolve) => {
-              const listening = NodeHttp.createServer((request, response) => {
-                if (request.url !== "/cut") return response.end("ok");
-                // Headers and part of the body; the rest never comes.
-                response.writeHead(200, { "content-length": "1000" });
-                response.write("partial");
-                cut.resolve(() => response.socket?.destroy());
+              const listening = NodeHttp.createServer((_request, response) => {
+                response.end("ok");
               }).listen(0, "127.0.0.1", () => resolve(listening));
             }),
         ),
@@ -3723,34 +3717,57 @@ it.live("dropping Chromium's request records keeps how a request in flight ends"
       const { broker, tabId } = yield* ready;
       const page = context.pages()[0]!;
       const loaded = yield* Effect.promise(() => page.goto(`${origin}/`));
+      const firstBody = () => Effect.promise(() => loaded!.body().then(String, () => "dropped"));
+      const requested = () =>
+        broker
+          .invoke<PreviewAutomationSnapshotMetadata>({
+            scope,
+            tabId,
+            operation: "snapshot",
+            input: { pixelsRequired: false },
+          })
+          .pipe(
+            Effect.map(({ networkEntries }) =>
+              networkEntries
+                .filter(({ status, failed }) => status === 200 && !failed)
+                .map(({ url }) => url.slice(origin.length)),
+            ),
+          );
+
+      // Eight fetch loops at once take the page well past the point where records are dropped.
+      const completed = yield* Effect.promise(() =>
+        page.evaluate(`(async () => {
+          const completed = [];
+          await Promise.all(Array.from({ length: 8 }, async (_, loop) => {
+            for (let made = 0; completed.length < 5200; made++) {
+              const url = "/data?" + loop + "-" + made;
+              await (await fetch(url)).text();
+              completed.push(url);
+            }
+          }));
+          return completed;
+        })()`),
+      );
+      const recent = (completed as ReadonlyArray<string>).slice(-150);
+      // Nothing was dropped under them, and every recent request reached the agent's history.
+      expect(yield* firstBody()).toBe("ok");
+      const history = new Set(yield* requested());
+      expect(recent.filter((url) => !history.has(url))).toEqual([]);
+
+      // Once the page pauses before a request, that request's end drops the records.
+      const paced = page.waitForEvent("requestfinished", (request) =>
+        request.url().endsWith("/paced"),
+      );
       yield* Effect.promise(() =>
-        page.evaluate(`void fetch("/cut").then((response) => response.text())`),
+        page.evaluate(`new Promise((wait) => setTimeout(wait, 400))
+          .then(() => fetch("/paced")).then((response) => response.text())`),
       );
-      const cutNow = yield* Effect.promise(() => cut.promise);
-
-      clearNetworkRecords(page);
-      // Chromium no longer holds the page's first response, so the records did go.
-      expect(yield* Effect.promise(() => loaded!.body().then(String, () => "dropped"))).toBe(
-        "dropped",
+      yield* Effect.promise(() => paced);
+      expect(yield* firstBody()).toBe("dropped");
+      yield* Effect.promise(() =>
+        page.evaluate(`fetch("/after").then((response) => response.text())`),
       );
-      const failed = page.waitForEvent("requestfailed");
-      cutNow();
-      yield* Effect.promise(() => failed);
-
-      const { networkEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
-        scope,
-        tabId,
-        operation: "snapshot",
-        input: { pixelsRequired: false },
-      });
-      expect(
-        networkEntries
-          .filter(({ url }) => url.endsWith("/cut"))
-          .map(({ status, failed }) => ({ status, failed })),
-      ).toEqual([
-        { status: 200, failed: false },
-        { status: null, failed: true },
-      ]);
+      expect((yield* requested()).slice(-2)).toEqual(["/paced", "/after"]);
     }),
   ).pipe(Effect.provide(layer)),
 );

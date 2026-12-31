@@ -205,8 +205,8 @@ const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
 
 /**
  * Chromium records every request of a document while Network is on, and only `Network.disable`
- * drops the records. It still reports how requests in flight end, but an event between the two
- * commands is lost, so the caller picks its moment. Settings a disable would reset rule it out.
+ * drops the records. An event between the two commands is lost, so the caller waits until the
+ * page has no request under way. Settings a disable would reset rule it out.
  */
 export const clearNetworkRecords = (page: Page) => {
   const network = implOf<{
