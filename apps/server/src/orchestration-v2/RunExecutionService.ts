@@ -3146,7 +3146,41 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
+        // A failed start ends ingestion, but commands its agent began can still be running.
+        const toolCallEnds =
+          input.session.subscribeEvents === undefined
+            ? { events: Stream.empty, close: Effect.void }
+            : yield* input.session.subscribeEvents(
+                (event) =>
+                  event.type === "turn_item.updated" &&
+                  processBoundToolCallTypes.has(event.turnItem.type) &&
+                  isSettledTurnItemStatus(event.turnItem.status),
+              );
+        const storeToolCallEnds = Effect.suspend(() =>
+          openRootToolCalls.size === 0
+            ? Effect.void
+            : toolCallEnds.events.pipe(
+                Stream.filter(
+                  (event) =>
+                    event.type === "turn_item.updated" &&
+                    openRootToolCalls.delete(event.turnItem.id),
+                ),
+                Stream.mapEffect((event) =>
+                  retryStorageUnavailable(
+                    storeDelivered(event, event),
+                    "orchestration V2 tool call end write failed after its start failed",
+                  ),
+                ),
+                Stream.takeUntil(() => openRootToolCalls.size === 0),
+                Stream.runDrain,
+              ),
+        ).pipe(Effect.ensuring(toolCallEnds.close), Effect.ignoreCause({ log: true }));
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
+              ? toolCallEnds.close
+              : Effect.void,
+          ),
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>
             Deferred.succeed(
@@ -3170,6 +3204,7 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              Effect.andThen(Effect.forkIn(storeToolCallEnds, scope)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
