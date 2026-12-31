@@ -361,6 +361,20 @@ describe("ThreadArtifactService", () => {
           threadId,
           artifactId: "A1",
         });
+        const repeated = yield* harness.orchestrator.dispatch({
+          type: "thread.artifact.remove",
+          commandId: CommandId.make("remove-again"),
+          threadId,
+          artifactId: "A1",
+        });
+        const late = yield* harness.orchestrator.dispatch({
+          type: "thread.artifacts.record",
+          commandId: CommandId.make("late-record"),
+          threadId,
+          artifacts: [row("A1", 1)],
+        });
+        assert.deepEqual(repeated.storedEvents, []);
+        assert.deepEqual(late.storedEvents, []);
         yield* harness.artifacts.scan(threadId);
         assert.deepEqual((yield* harness.read("top")).artifacts, [row("A3", 5)]);
       }),
