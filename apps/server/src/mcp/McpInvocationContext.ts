@@ -16,7 +16,10 @@ import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import type {
+  McpToolExposureMode,
+  OwnsOpenCodeSession,
+} from "@t3tools/provider-core/server/mcpSession";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -31,6 +34,7 @@ const ALL_MCP_CAPABILITIES = [
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
+  readonly ownsOpenCodeSession?: OwnsOpenCodeSession | undefined;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
