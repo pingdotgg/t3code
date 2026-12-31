@@ -1,10 +1,11 @@
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 
 // These scripts are written without spaces, so a neighbor in one of them still ends a word.
 const UNSPACED_SCRIPTS = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}";
 const LETTER = `[[\\p{L}\\p{M}\\p{N}]--[${UNSPACED_SCRIPTS}]]`;
 const WORD_CHARACTER = `[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[${UNSPACED_SCRIPTS}]]`;
 const TOKEN = new RegExp(`${LETTER}(?:[^\\s${UNSPACED_SCRIPTS}]*${LETTER})?`, "gv");
+const WORD_CHAR = new RegExp(`^${WORD_CHARACTER}$`, "v");
 
 /** Fuzzy-matches preferred terms and rewrites aliases to their preferred spelling. */
 export function makeSpeechTextCorrector(
@@ -14,11 +15,11 @@ export function makeSpeechTextCorrector(
   const MATCH_THRESHOLD = 0.18;
 
   const ASCII_SIMPLE = /^[a-z0-9]+$/i;
-  const NON_ALNUM = /[^\p{L}\p{N}]+/gu;
+  const NON_ALNUM = /[^\p{L}\p{M}\p{N}]+/gu;
   const matchKey = (value: string) =>
     ASCII_SIMPLE.test(value)
       ? value.toLocaleLowerCase()
-      : value.replace(NON_ALNUM, "").toLocaleLowerCase();
+      : value.normalize("NFC").replace(NON_ALNUM, "").toLocaleLowerCase();
 
   const isAsciiKey = (value: string) => ASCII_SIMPLE.test(value);
 
@@ -200,6 +201,26 @@ export function makeSpeechTextCorrector(
 
   const apply = (text: string): string => {
     if (keys.length === 0) return text;
+    const codePointBefore = (at: number) => {
+      for (const start of at > 1 ? [at - 2, at - 1] : [at - 1]) {
+        const value = text.codePointAt(start);
+        if (value !== undefined && start + String.fromCodePoint(value).length === at)
+          return String.fromCodePoint(value);
+      }
+      return undefined;
+    };
+    const codePointAt = (at: number) => {
+      const value = text.codePointAt(at);
+      return value === undefined ? undefined : String.fromCodePoint(value);
+    };
+    const boundsOk = (start: number, end: number) => {
+      const before = start > 0 ? codePointBefore(start) : undefined;
+      const after = end < text.length ? codePointAt(end) : undefined;
+      return (
+        !(before !== undefined && WORD_CHAR.test(before)) &&
+        !(after !== undefined && WORD_CHAR.test(after))
+      );
+    };
     // Leave surrounding punctuation in the source; only horizontal whitespace can join words.
     const tokens: { start: number; end: number }[] = [];
     for (const match of text.matchAll(TOKEN)) {
@@ -219,19 +240,24 @@ export function makeSpeechTextCorrector(
       const limit = Math.min(4, tokens.length - index);
       while (maxCount < limit && joined[index + maxCount - 1] === 1) maxCount += 1;
       let best: (Match & { readonly count: number }) | undefined;
+      const first = tokens[index]!;
       for (let count = maxCount; count >= 1; count -= 1) {
-        const match = matchPhrase(text.slice(tokens[index]!.start, tokens[index + count - 1]!.end));
+        const end = tokens[index + count - 1]!.end;
+        if (!boundsOk(first.start, end)) continue;
+        const match = matchPhrase(text.slice(first.start, end));
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
-        )
+        ) {
           best = { count, ...match };
+          // The longest exact match wins; fuzzy ties go shorter so they do not swallow the next word.
+          if (best.score === 0) break;
+        }
       }
       if (!best) {
         index += 1;
         continue;
       }
-      const first = tokens[index]!;
       const last = tokens[index + best.count - 1]!;
       output.push(
         text.slice(cursor, first.start),
@@ -248,11 +274,10 @@ export function makeSpeechTextCorrector(
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const foldApostrophes = (value: string) => value.replaceAll("’", "'");
-  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
+  const escapeSpelling = (value: string) =>
+    escapePattern(value).replace(/['’]/g, "['’]").replaceAll(" ", "[\\t\\p{Zs}]+");
 
-  const spellings = dictionary
-    .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
-    .sort((left, right) => right.spelling.length - left.spelling.length);
+  const { spellings } = normalizeSpeechCustomWords(dictionary);
   if (spellings.length === 0) return apply;
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
@@ -262,6 +287,19 @@ export function makeSpeechTextCorrector(
     const key = foldApostrophes(spelling).toLocaleLowerCase();
     if (!foldedLookup.has(key)) foldedLookup.set(key, term);
   }
+  // A Turkish host lowercases I to dotless ı, so a match in capitals misses its English spelling.
+  // The host's casing still decides first, because Turkish tells I from i.
+  let anyLocaleLookup: Map<string, string> | undefined;
+  const lookupAnyLocale = (matched: string) => {
+    if (!anyLocaleLookup) {
+      anyLocaleLookup = new Map();
+      for (const { spelling, term } of spellings) {
+        const key = foldApostrophes(spelling).toLowerCase();
+        if (!anyLocaleLookup.has(key)) anyLocaleLookup.set(key, term);
+      }
+    }
+    return anyLocaleLookup.get(foldApostrophes(matched).toLowerCase());
+  };
   const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
     `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
@@ -272,8 +310,13 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      const matched = match[0].toLocaleLowerCase();
-      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
+      const spoken = normalizeWord(match[0]);
+      const matched = spoken.toLocaleLowerCase();
+      output +=
+        lookup.get(matched) ??
+        foldedLookup.get(foldApostrophes(matched)) ??
+        lookupAnyLocale(spoken) ??
+        match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));
@@ -307,22 +350,24 @@ export const speechRecognitionWords = (
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 
-export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCustomWords {
-  const seen = new Set<string>();
-  return words
-    .flatMap(({ term, aliases }) => {
-      const preferred = normalizeWord(term);
-      const key = preferred.toLocaleLowerCase();
-      if (!preferred || preferred.length > 50 || seen.has(key)) return [];
-      seen.add(key);
-      const normalizedAliases = aliases.flatMap((alias) => {
-        const value = normalizeWord(alias);
-        const aliasKey = value.toLocaleLowerCase();
-        if (!value || value.length > 50 || seen.has(aliasKey)) return [];
-        seen.add(aliasKey);
-        return [value];
-      });
-      return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
-    })
-    .slice(0, 100);
+export function normalizeSpeechCustomWords(words: SpeechCustomWords) {
+  const seen = new Map<string, string>();
+  const terms: string[] = [];
+  const spellings: { readonly spelling: string; readonly term: string }[] = [];
+  for (const { term, aliases } of words.slice(0, 100)) {
+    const named = normalizeWord(term);
+    if (!named || named.length > 50) continue;
+    // The first spelling wins. A later entry named like it lends its aliases to that first term,
+    // because cleanup corrects the text again and must not change it.
+    const preferred = seen.get(named.toLocaleLowerCase()) ?? named;
+    for (const spelling of [named, ...aliases.slice(0, 8).map(normalizeWord)]) {
+      const key = spelling.toLocaleLowerCase();
+      if (!spelling || spelling.length > 50 || seen.has(key)) continue;
+      seen.set(key, preferred);
+      if (spelling === preferred) terms.push(preferred);
+      spellings.push({ spelling, term: preferred });
+    }
+  }
+  spellings.sort((left, right) => right.spelling.length - left.spelling.length);
+  return { terms, spellings };
 }

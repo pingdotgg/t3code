@@ -1,13 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
-  type ComposerContextId,
-  EnvironmentId,
-  type OrchestrationMessageContext,
   ReviewCommentContextRecord,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+  type ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   formatComposerContextReference,
   reidentifyComposerContext,
@@ -15,13 +14,13 @@ import {
 import {
   buildReviewCommentContextRecord,
   relocateReviewComment,
-  type ReviewCommentLine,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -102,7 +101,7 @@ function mergePendingComments(
 
 function load(): Promise<void> {
   loading ??= Promise.resolve()
-    .then(() => t3Platform().readCacheFile(COMMENTS_FILE))
+    .then(() => readDocumentFileMovedFromCache(t3Platform(), COMMENTS_FILE))
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -140,7 +139,10 @@ function save(): Promise<void> {
           items.length === 0 ? [] : [[key, items.map((item) => item.record)] as const],
         ),
       );
-      return t3Platform().writeCacheFile(COMMENTS_FILE, encodeDocument({ version: 1, comments }));
+      return t3Platform().writeDocumentFile(
+        COMMENTS_FILE,
+        encodeDocument({ version: 1, comments }),
+      );
     })
     // A failed write leaves the comments in memory; the next edit writes again.
     .catch(() => undefined);
@@ -244,7 +246,10 @@ export function addPullRequestContext(
 export function relocateReviewComments(
   ref: ScopedThreadRef,
   sectionId: string,
-  files: ReadonlyArray<{ readonly path: string; readonly lines: ReadonlyArray<ReviewCommentLine> }>,
+  files: ReadonlyArray<{
+    readonly path: string;
+    readonly rows: Parameters<typeof relocateReviewComment>[1];
+  }>,
 ): void {
   const key = threadKey(ref);
   const current = readPending(key);
@@ -254,7 +259,7 @@ export function relocateReviewComments(
       return comment;
     }
     const file = files.find((candidate) => candidate.path === comment.record.filePath);
-    const record = file && relocateReviewComment(comment.record, file.lines);
+    const record = file && relocateReviewComment(comment.record, file.rows);
     if (!record) return comment;
     moved = true;
     return { reference: formatComposerContextReference(record), record };

@@ -1,4 +1,4 @@
-import { EnvironmentId, type ClientConnectionMethod } from "@t3tools/contracts";
+import { EnvironmentId, type ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import type * as RemoteEnvironmentAuthorization from "../../src/authorization/service.ts";
 import * as TokenStore from "../../src/authorization/tokenStore.ts";
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
 import type {
@@ -143,6 +144,9 @@ const COUNT_KEYS = [
   ["relayConnects", "relayConnectsDelta"],
   ["sockets", "socketsDelta"],
 ] as const;
+
+const firstSocket = (socket: RemoteEnvironmentAuthorization.AuthorizedSocket) =>
+  "withHeaders" in socket ? socket.withHeaders : Effect.succeed(socket);
 
 export const Auth = {
   setIdentity(
@@ -352,12 +356,15 @@ export const Auth = {
         case "direct-dpop": {
           const connectionId = options.connectionId ?? defaultConnectionId(ref);
           return runAuthCall(
-            state.auth().authorizeDirectDpop({
-              connectionId,
-              expectedEnvironmentId: ref.environmentId,
-              httpBaseUrl: host.httpBaseUrl,
-              wsBaseUrl: host.wsBaseUrl,
-            }),
+            state
+              .auth()
+              .authorizeDirectDpop({
+                connectionId,
+                expectedEnvironmentId: ref.environmentId,
+                httpBaseUrl: host.httpBaseUrl,
+                wsBaseUrl: host.wsBaseUrl,
+              })
+              .pipe(Effect.flatMap(firstSocket)),
             options.expectFailure,
             (prepared) => {
               if (options.expectHttpAuthTag !== undefined) {
@@ -371,12 +378,15 @@ export const Auth = {
         }
         case "dpop":
           return runAuthCall(
-            state.auth().authorizeDpop({
-              expectedEnvironmentId: ref.environmentId,
-              ...(options.directEndpoint === undefined
-                ? {}
-                : { directEndpoint: options.directEndpoint }),
-            }),
+            state
+              .auth()
+              .authorizeDpop({
+                expectedEnvironmentId: ref.environmentId,
+                ...(options.directEndpoint === undefined
+                  ? {}
+                  : { directEndpoint: options.directEndpoint }),
+              })
+              .pipe(Effect.flatMap(firstSocket)),
             options.expectFailure,
             (prepared) => {
               if (options.expectHttpBaseUrl !== undefined)
@@ -444,11 +454,19 @@ export const Auth = {
     ref: HostRef,
     options: {
       readonly as: string;
-      readonly kind: "bearer" | "dpop-http";
       readonly count?: number;
-      readonly bearerToken?: string;
-      readonly connectionMethod?: ClientConnectionMethod;
-    },
+    } & (
+      | {
+          readonly kind: "bearer";
+          readonly bearerToken?: string;
+          readonly connectionMethod?: ClientConnectionMethod;
+        }
+      | { readonly kind: "dpop-http" }
+      | {
+          readonly kind: "dpop";
+          readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+        }
+    ),
   ): StoryStep {
     return doStep(`start ${options.kind} auth '${options.as}' on ${ref.environmentId}`, (state) =>
       Effect.gen(function* () {
@@ -462,7 +480,14 @@ export const Auth = {
                 bearerToken: options.bearerToken ?? "tok",
                 connectionMethod: options.connectionMethod ?? "direct",
               })
-            : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
+            : options.kind === "dpop"
+              ? state.auth().authorizeDpop({
+                  expectedEnvironmentId: ref.environmentId,
+                  ...(options.directEndpoint === undefined
+                    ? {}
+                    : { directEndpoint: options.directEndpoint }),
+                })
+              : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
         const fibers = yield* Effect.forEach(Array.from({ length: options.count ?? 1 }), () =>
           call.pipe(Effect.exit, Effect.forkScoped),
         );

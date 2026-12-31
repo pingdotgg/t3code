@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
-  type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
@@ -14,6 +14,29 @@ import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
+
+/** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
+export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
+  entries: ReadonlyArray<T>,
+): Array<T> {
+  return entries
+    .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
+    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
+    .map(({ entry }) => entry);
+}
+
+/**
+ * Rows to request line counts for next, out of those without any. Some hosts never supply counts,
+ * so rows no answer has covered go first; after them the rest repeat, which lets a refresh retry them.
+ */
+export function nextPullRequestStatsRows<Row>(
+  uncounted: ReadonlyArray<Row>,
+  wasAnswered: (row: Row) => boolean,
+  limit: number,
+): ReadonlyArray<Row> {
+  const unanswered = uncounted.filter((row) => !wasAnswered(row));
+  return (unanswered.length > 0 ? unanswered : uncounted).slice(0, limit);
+}
 
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
@@ -307,9 +330,7 @@ export function filterPullRequestList<
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
-    if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
-      return false;
-    if (filters.review === "none" && entry.reviewDecision) return false;
+    if (filters.review && (entry.reviewDecision ?? "none") !== filters.review) return false;
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));

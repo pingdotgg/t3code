@@ -49,7 +49,7 @@ export function profileStartupModules(session, events, threadId) {
     }
     if (preserveDirectives) {
       for (;;) {
-        const trivia = /^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/.exec(
+        const trivia = /^(?:\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)*/.exec(
           source.slice(offset),
         )[0];
         offset += trivia.length;

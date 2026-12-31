@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { assert, describe, expect, it } from "vite-plus/test";
-import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
@@ -39,18 +39,43 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
-  it("finds disabled and never-bound shortcuts by their Unassigned label", () => {
+  it("finds disabled and never-bound shortcuts by their Unassigned label, not their hidden default", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
         { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "preview.zoomIn", key: "mod++", when: "false" },
+        // Not the default key, so this row still shows its shortcut and condition.
+        { command: "chat.newLocal", key: "mod+alt+y", when: "false" },
         { command: "chat.new", key: "mod+shift+o" },
       ]),
       "Linux x86_64",
     );
+    const commandsFor = (query: string) =>
+      filterKeybindingRows(rows, query, undefined, "Linux x86_64").map((row) => row.command);
+
     const unassigned = filterKeybindingRows(rows, "unassigned", undefined, "Linux x86_64");
     expect(unassigned.map((row) => row.command)).toContain("commandPalette.toggle");
     expect(unassigned.some((row) => row.binding === null)).toBe(true);
     expect(unassigned.map((row) => row.command)).not.toContain("chat.new");
+
+    expect(commandsFor("Ctrl+K")).toEqual([]);
+    expect(commandsFor("+")).toEqual([]);
+    expect(commandsFor("false")).toEqual(["chat.newLocal"]);
+    expect(commandsFor("Command Palette: Toggle")).toEqual(["commandPalette.toggle"]);
+  });
+
+  it("finds shortcuts with no condition by their Always label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k" },
+        { command: "chat.new", key: "mod+shift+o", when: "terminalFocus" },
+      ]),
+      "Linux x86_64",
+    );
+    const always = filterKeybindingRows(rows, "always", undefined, "Linux x86_64");
+    expect(always.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(always.map((row) => row.command)).not.toContain("chat.new");
+    expect(always.some((row) => row.isUnassigned)).toBe(false);
   });
 
   it("finds an accented label from an unaccented or decomposed query", () => {
@@ -221,6 +246,33 @@ describe("KeybindingsSettings.logic", () => {
         }),
       ).toBe("chat.new");
     }
+  });
+
+  describe("macOS Option+Space, which types a non-breaking space", () => {
+    const pressed = {
+      key: "\u00a0",
+      code: "Space",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+    };
+
+    it("is captured as alt+space", () => {
+      expect(keybindingFromKeyboardEvent(pressed, "MacIntel", { layoutCharacter: true })).toBe(
+        "alt+space",
+      );
+    });
+
+    it("runs an alt+space shortcut", () => {
+      const shortcut = parseKeybindingShortcut("alt+space");
+      assert(shortcut);
+      expect(
+        resolveShortcutCommand(pressed, [{ command: "chat.new", shortcut }], {
+          platform: "MacIntel",
+        }),
+      ).toBe("chat.new");
+    });
   });
 
   it("serializes shortcuts and when expressions for upserts", () => {

@@ -1,13 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeURL from "node:url";
-import { ChatAttachmentId, ChatImageAttachment, ProviderInstanceId } from "@t3tools/contracts";
+import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -17,6 +18,27 @@ import * as OpenCode2TextGeneration from "@t3tools/provider-opencode/server/v2/t
 import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts";
 
 const layer = TestProviderHost.layer().pipe(Layer.provideMerge(NodeServices.layer));
+const modelCatalog = {
+  location: { directory: "/work" },
+  data: [
+    {
+      id: "big-pickle",
+      modelID: "big-pickle",
+      providerID: "opencode",
+      family: "big-pickle",
+      name: "Big Pickle",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: {},
+      capabilities: { tools: true, input: ["text"], output: ["text"] },
+      variants: [],
+      time: { released: 1760659200000 },
+      cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+      status: "active",
+      enabled: true,
+      limit: { context: 200000, output: 32000 },
+    },
+  ],
+};
 
 it.layer(layer)("OpenCode2TextGeneration", (it) => {
   it.effect("generates a title in a temporary session on the free tier and removes it", () =>
@@ -193,6 +215,64 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         .pipe(Effect.flip);
       assert.notEqual(failure.detail, "OpenCode could not generate the text.");
       assert.match(failure.detail, /usage limit/i);
+    }),
+  );
+
+  // regression: #69424
+  it.effect("retries once a cold server has discovered the selected model", () =>
+    Effect.gen(function* () {
+      const started = OPENCODE2_TITLE_GENERATION.findIndex(
+        (entry) => "label" in entry && entry.label === "session.execution.started",
+      );
+      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+      const server = yield* OpenCode2AdapterTestkit.replayServer({
+        provider: "opencode",
+        protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
+        version: "2.0.18",
+        scenario: "opencode2_title_generation_cold_model",
+        entries: [
+          ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
+          {
+            type: "emit_inbound",
+            frame: {
+              type: "sdk.event",
+              event: {
+                id: "evt_0f137a9ce001qLIAQz6psEXDM5",
+                created: 1790753352142,
+                type: "session.execution.failed",
+                data: {
+                  sessionID: sessionId,
+                  error: {
+                    type: "provider.no-route",
+                    message: "Model unavailable: opencode/big-pickle",
+                  },
+                },
+                durable: { aggregateID: sessionId, seq: 3, version: 1 },
+              },
+            },
+          },
+          ...OPENCODE2_TITLE_GENERATION.slice(-2),
+          { type: "expect_outbound", frame: { type: "model.list", input: "<any>" } },
+          {
+            type: "emit_inbound",
+            frame: { type: "sdk.response", operation: "model.list", data: modelCatalog },
+          },
+          ...OPENCODE2_TITLE_GENERATION,
+          { type: "runtime_exit", status: "success" },
+        ],
+      });
+      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      );
+      const title = yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "fix the login redirect loop after oauth",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("opencode"),
+          model: "opencode/big-pickle",
+        },
+      });
+      assert.equal(title.title, "Fix OAuth Login Redirect Loop");
     }),
   );
 });

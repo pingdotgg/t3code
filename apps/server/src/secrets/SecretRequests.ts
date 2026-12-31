@@ -5,13 +5,15 @@
 import {
   CommandId,
   SecretRef,
-  SecretRequestError,
-  type OrchestrationV2TurnItem,
   type ProjectId,
-  type SecretReference,
-  type SecretRequestAnswerInput,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import {
+  SecretRequestError,
+  type SecretRequestAnswerInput,
+} from "@t3tools/contracts/secretRequest";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
 import * as Clock from "effect/Clock";
@@ -91,14 +93,15 @@ export class SecretRequests extends Context.Service<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
     >;
-    /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
-    readonly savePasted: (input: {
-      readonly threadId: ThreadId;
-      /** The provider session's namespace, so two sessions' keys never share a file. */
-      readonly requestNamespace: string;
-      readonly requestKey: string;
-      readonly value: string;
-    }) => Effect.Effect<string, SecretRequestError>;
+    /** Writes a secret the user pasted in chat, or one read through `reference`, to an owner-only file and returns its path. */
+    readonly savePasted: (
+      input: {
+        readonly threadId: ThreadId;
+        /** The provider session's namespace, so two sessions' keys never share a file. */
+        readonly requestNamespace: string;
+        readonly requestKey: string;
+      } & ({ readonly value: string } | { readonly reference: SecretReference }),
+    ) => Effect.Effect<string, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -412,11 +415,13 @@ const make = Effect.gen(function* () {
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,
     );
     const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));
+    // Read outside the lock: a locked provider can wait on an unlock prompt.
+    const value = "reference" in input ? yield* readReference(input.reference) : input.value;
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
-      yield* writeSecretFile(filesDir, file, input.value);
+      yield* writeSecretFile(filesDir, file, value);
       return file;
     }).pipe(consumeLock.withPermits(1));
   });

@@ -1,4 +1,9 @@
+import { appLinkIcon } from "@t3tools/client-runtime/app-links";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -12,15 +17,20 @@ import {
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
-import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
+import {
+  markdownWithNativeAutolinks as wrapNativeAutolinks,
+  mayShareUnfinishedHtmlTag,
+} from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
+import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
 
 /**
  * One entry of the native view's `linksJson`. `icon` is a path in the module's bundled `icons`
- * folder. With a `pill` the link is one unbreakable box showing `label`; without, it keeps its
- * own text behind the icon and wraps.
+ * folder or a signed host icon URL. With a `pill` the link is one unbreakable box showing
+ * `label`. Without one, it keeps its own text behind the icon and wraps.
  */
 export interface MarkdownLinkEntry {
   readonly url: string;
@@ -30,6 +40,7 @@ export interface MarkdownLinkEntry {
   readonly fontFamily?: string;
   readonly icon?: string;
   readonly iconTint?: string;
+  readonly appLink?: true;
   readonly pill?: {
     readonly label: string;
     readonly radius: number;
@@ -67,6 +78,43 @@ function cached<T>(compute: (markdown: string) => T) {
   };
 }
 
+function androidFormulas(ranges: ReturnType<typeof markdownMathRanges>, offset: number) {
+  return ranges.map(({ start, end, tex, display }) => ({
+    start: start + offset,
+    end: end + offset,
+    tex,
+    display,
+  }));
+}
+
+const mathBlocks = createMarkdownBlockFold(
+  (text) => ({ length: text.length, ranges: markdownMathRanges(text) }),
+  (blocks) => {
+    let offset = 0;
+    const ranges = blocks.flatMap((block) => {
+      const shifted = androidFormulas(block.ranges, offset);
+      offset += block.length;
+      return shifted;
+    });
+    return { ranges, offset };
+  },
+);
+
+const formulaRangesJson = cached((text) => {
+  const blocks = mathBlocks(text);
+  const ranges = blocks
+    ? [
+        ...blocks.finished.ranges,
+        ...androidFormulas(markdownMathRanges(blocks.tail), blocks.finished.offset),
+      ]
+    : androidFormulas(markdownMathRanges(text), 0);
+  return ranges.length === 0 ? "" : JSON.stringify(ranges);
+});
+
+export function androidMathJson(markdown: string): string {
+  return mayContainMath(markdown) ? formulaRangesJson(markdown) : "";
+}
+
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
@@ -84,16 +132,24 @@ export function markdownWithMultilineFileLinks(
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   let compute = multilineFileLinksByPattern.get(fileLink);
   if (compute === undefined) {
-    compute = cached((text) => multilineFileLinks(text, fileLink));
+    compute = cached((text) => multilineFileLinks(text, fileLink).markdown);
     multilineFileLinksByPattern.set(fileLink, compute);
   }
   return compute(markdown);
 }
 
-function multilineFileLinks(markdown: string, fileLink: RegExp): string {
-  if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
-    return markdown;
-  }
+/**
+ * `closed` is whether the text is known to leave no code span or fence open. The scan pairs
+ * backticks past blank lines, so text after an open one cannot be scanned apart from it.
+ */
+function multilineFileLinks(
+  markdown: string,
+  fileLink: RegExp,
+): { readonly markdown: string; readonly closed: boolean } {
+  if (!markdown.includes("`")) return { markdown, closed: true };
+  // One line has no span to rewrite, so it is not scanned for open ones either.
+  if (!markdown.includes("\n") && !markdown.includes("\r")) return { markdown, closed: false };
+  let closed = true;
   // Track fenced code block byte ranges so multiline spans inside fenced code are never rewritten.
   const fencedRanges: Array<readonly [number, number]> = [];
   let fence: OpenFence | null = null;
@@ -123,7 +179,10 @@ function multilineFileLinks(markdown: string, fileLink: RegExp): string {
     offset =
       markdown[lineEnd] === "\r" && markdown[lineEnd + 1] === "\n" ? lineEnd + 2 : lineEnd + 1;
   }
-  if (fence !== null) fencedRanges.push([fenceStart, markdown.length]);
+  if (fence !== null) {
+    fencedRanges.push([fenceStart, markdown.length]);
+    closed = false;
+  }
 
   const inFence = (index: number) =>
     fencedRanges.some(([start, end]) => index >= start && index < end);
@@ -156,6 +215,7 @@ function multilineFileLinks(markdown: string, fileLink: RegExp): string {
       searchFrom = candidate + 1;
     }
     if (close < 0) {
+      closed = false;
       pos = tickStart + ticks;
       continue;
     }
@@ -176,27 +236,82 @@ function multilineFileLinks(markdown: string, fileLink: RegExp): string {
     }
     pos = spanEnd;
   }
-  return cursor === 0 ? markdown : out + markdown.slice(cursor);
+  return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed };
 }
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
-function linkUrls(markdown: string): ReadonlySet<string> {
-  const prepared = markdownWithMultilineFileLinks(markdown);
-  const urls = new Set<string>();
-  if (prepared.includes("]("))
-    for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
-  if (prepared.includes("`")) {
-    for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
-    }
-  }
-  return urls;
+function linkTargets(prepared: string) {
+  // Bare file paths in prose become links, so their destinations are found the way they are made.
+  const linked = markdownWithProseFileLinks(prepared);
+  return {
+    hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
+    codeSpans: prepared.includes("`")
+      ? extractInlineCodeSpans(prepared).filter((span) =>
+          isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
+        )
+      : [],
+  };
 }
 
-/** The URLs of the document's markdown links and linked inline code spans. */
+// The document's destinations come before its code spans, whichever block holds them.
+const foldLinkTargets = createMarkdownBlockFold(
+  (block) => {
+    const prepared = multilineFileLinks(block, INLINE_CODE_FILE_LINK_REGEX);
+    return prepared.closed ? linkTargets(prepared.markdown) : null;
+  },
+  (blocks) => {
+    const hrefs = new Set(blocks.flatMap((block) => block.hrefs));
+    return { hrefs, urls: new Set([...hrefs, ...blocks.flatMap((block) => block.codeSpans)]) };
+  },
+);
+
+/**
+ * A reply's finished blocks keep their URLs, so while it streams each update scans only the
+ * block still being written, and the set stays the same object until that block adds a URL.
+ */
+function linkUrls(markdown: string): ReadonlySet<string> {
+  const blocks = foldLinkTargets(markdown);
+  const tail = linkTargets(
+    multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
+  );
+  if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
+  const { hrefs, urls } = blocks.finished;
+  if (tail.hrefs.every((href) => hrefs.has(href)) && tail.codeSpans.every((span) => urls.has(span)))
+    return urls;
+  return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.codeSpans]);
+}
+
+/** The URLs of the document's markdown links, linked inline code spans and bare file paths. */
 export const markdownLinkUrls = cached(linkUrls);
 
+const MAX_CACHED_LINK_ENTRIES = 2048;
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
+
+export function markdownAppLink(url: string, color: string, icon?: string): MarkdownLinkEntry {
+  return {
+    url,
+    color,
+    appLink: true,
+    icon: icon ?? "context-chip-icons/app-window.png",
+    ...(icon ? {} : { iconTint: color }),
+  };
+}
+
+/** One `linksJson` entry, or "" when `url` is not a file link. */
+function fileLinkEntryJson(url: string, fileColor: string): string {
+  const href = normalizeMarkdownLinkDestination(url);
+  const target =
+    SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href) ? null : parseMarkdownFileLink(href);
+  if (target === null) return "";
+  if (appLinkIcon(target.path)) return JSON.stringify(markdownAppLink(url, fileColor));
+  const entry: MarkdownLinkEntry = {
+    url,
+    color: fileColor,
+    icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
+    pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+  };
+  return JSON.stringify(entry);
+}
 
 /**
  * The document's file links as pills of their file name and icon, like apps/mobile's
@@ -206,23 +321,27 @@ const fileLinksByColor = new Map<string, (markdown: string) => string>();
 export function markdownLinksJson(markdown: string, fileColor: string): string {
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
-    compute = cached((text) => {
-      const entries: MarkdownLinkEntry[] = [];
-      for (const url of markdownLinkUrls(text)) {
-        const href = normalizeMarkdownLinkDestination(url);
-        const target =
-          SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href)
-            ? null
-            : parseMarkdownFileLink(href);
-        if (target === null) continue;
-        entries.push({
-          url,
-          color: fileColor,
-          icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          pill: markdownLinkPill(fileLinkLabel(target, new Map())),
-        });
+    const entryByUrl = new Map<string, string>();
+    const entryJson = (url: string) => {
+      let entry = entryByUrl.get(url);
+      if (entry === undefined) {
+        if (entryByUrl.size >= MAX_CACHED_LINK_ENTRIES) entryByUrl.clear();
+        entry = fileLinkEntryJson(url, fileColor);
+        entryByUrl.set(url, entry);
       }
-      return entries.length === 0 ? "" : JSON.stringify(entries);
+      return entry;
+    };
+    // A streaming reply's URLs are one set until its open block adds one.
+    const jsonByUrls = new WeakMap<ReadonlySet<string>, string>();
+    compute = cached((text) => {
+      const urls = markdownLinkUrls(text);
+      let json = jsonByUrls.get(urls);
+      if (json === undefined) {
+        const entries = Array.from(urls, entryJson).filter((entry) => entry !== "");
+        json = entries.length === 0 ? "" : `[${entries.join(",")}]`;
+        jsonByUrls.set(urls, json);
+      }
+      return json;
     });
     fileLinksByColor.set(fileColor, compute);
   }
@@ -242,6 +361,11 @@ export type MarkdownPart =
       readonly line: number;
       readonly slot?: number;
       readonly image: MarkdownImage;
+    }
+  | {
+      readonly kind: "template";
+      readonly line: number;
+      readonly template: CodexArtifactTemplate;
     };
 
 export function markdownCitationRange(
@@ -254,7 +378,7 @@ export function markdownCitationRange(
   let text = "";
   let offset = 0;
   for (const [index, part] of parts.entries()) {
-    if (part.kind === "image") continue;
+    if (part.kind !== "markdown") continue;
     const block = rendered(index);
     if (!block) continue;
     if (text) text += "\n";
@@ -674,7 +798,22 @@ function splitParagraphLineImages(
   };
 }
 
-const mediaScanSource = cached(maskMultilineCodeSpans);
+const mediaScanSource = cached((markdown) => {
+  const scan = maskMultilineCodeSpans(markdown);
+  if (!/!\[|<img\b/i.test(scan)) return scan;
+  // A factorial followed by coefficient notation, n![x^n](f), looks like a Markdown image.
+  // Hide image openers in formulas without shifting offsets into the original source.
+  let masked = "";
+  let cursor = 0;
+  for (const { start, end } of markdownMathRanges(markdown)) {
+    const formula = scan.slice(start, end);
+    const hidden = formula.replace(/!(?=\[)|<(?=img\b)/gi, "x");
+    if (hidden === formula) continue;
+    masked += scan.slice(cursor, start) + hidden;
+    cursor = end;
+  }
+  return cursor === 0 ? scan : masked + scan.slice(cursor);
+});
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;
@@ -755,6 +894,103 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   flush();
   return parts;
 });
+
+/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+export function markdownReferenceDefinitions(markdown: string): string[] {
+  if (!markdown.includes("]:")) return [];
+  const definitions: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
+    if (fenceMatch !== null) {
+      const marker = fenceMatch[1]!;
+      if (fence === null) fence = marker;
+      else if (
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        line.slice(fenceMatch[0].length).trim() === ""
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence !== null) continue;
+    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
+    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+      definitions.push(stripped.trim());
+    }
+  }
+  return definitions;
+}
+
+const TEMPLATE_DIRECTIVE = "::artifact-template{";
+
+function templateSegments(source: string): ReadonlyArray<string | CodexArtifactTemplate> {
+  if (!source.includes(TEMPLATE_DIRECTIVE)) return [source];
+  return splitCodexArtifactTemplateMarkdown(source).map((segment) =>
+    segment.kind === "markdown" ? segment.markdown : segment.template,
+  );
+}
+
+// The split parses the whole text it is given, so a streaming reply parses only its open block.
+const templateBlocks = createMarkdownBlockFold(templateSegments, (blocks) => blocks.flat());
+
+function splitTemplates(
+  part: Extract<MarkdownPart, { kind: "markdown" }>,
+): ReadonlyArray<MarkdownPart> {
+  if (!part.text.includes(TEMPLATE_DIRECTIVE)) return [part];
+  const blocks = templateBlocks(part.text);
+  const segments = blocks
+    ? [...blocks.finished, ...templateSegments(blocks.tail)]
+    : templateSegments(part.text);
+  const parts: MarkdownPart[] = [];
+  let line = part.line;
+  let text = "";
+  let afterTemplate = false;
+  const flush = () => {
+    // Text after a card starts on the next line: `line` keys the parts, so none may share one.
+    const lineEnd = afterTemplate ? /^[ \t]*\r?\n/.exec(text)?.[0] : undefined;
+    if (lineEnd !== undefined) {
+      text = text.slice(lineEnd.length);
+      line += 1;
+    }
+    afterTemplate = false;
+    if (text.trim().length > 0) parts.push({ kind: "markdown", line, text });
+    line += text.split("\n").length - 1;
+    text = "";
+  };
+  for (const segment of segments) {
+    if (typeof segment === "string") {
+      text += segment;
+      continue;
+    }
+    flush();
+    parts.push({ kind: "template", line, template: segment });
+    afterTemplate = true;
+  }
+  flush();
+  return parts;
+}
+
+const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
+  const whole = markdownParts(markdown);
+  const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
+  if (!parts.some((part) => part.kind === "template")) return whole;
+  // Each piece renders as its own document, so it carries the reply's link definitions.
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return parts;
+  const prefix = `${definitions.join("\n")}\n\n`;
+  return parts.map((part) =>
+    part.kind === "markdown" && part.text.includes("[")
+      ? { ...part, text: prefix + part.text }
+      : part,
+  );
+});
+
+/** `markdownParts` of an agent's text, also split around the templates Codex saved. */
+export function markdownPartsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
+  return markdown.includes(TEMPLATE_DIRECTIVE) ? templateParts(markdown) : markdownParts(markdown);
+}
 
 /**
  * Extracts inline markdown image destinations that remained inside a markdown text part
@@ -953,3 +1189,80 @@ export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
 );
+
+const HTML_IMAGE = /<img\b/i;
+
+/** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
+export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
+
+export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
+  const markdown = markdownWithHtmlImages(text);
+  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
+}
+
+function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
+  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  const prepared = (block: string) => {
+    const { markdown, closed } = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      fileLink,
+    );
+    return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
+  };
+  const fold = createMarkdownBlockFold(
+    // An `<img>` is rewritten with the link definitions of the whole document.
+    (source) => {
+      if (HTML_IMAGE.test(source)) return null;
+      const { markdown, closed } = prepared(source);
+      return closed ? { source, markdown } : null;
+    },
+    (blocks) => {
+      // A block that ends inside an HTML tag, which a later block's URL may be an attribute of.
+      let opensTag = false;
+      for (const { source } of blocks) {
+        if (opensTag && mayShareUnfinishedHtmlTag.later(source)) return null;
+        opensTag ||= mayShareUnfinishedHtmlTag.earlier(source);
+      }
+      return { opensTag, markdown: blocks.map((block) => block.markdown).join("") };
+    },
+  );
+  return cached((text: string): string => {
+    const blocks = fold(text);
+    if (
+      blocks === null ||
+      HTML_IMAGE.test(blocks.tail) ||
+      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
+    ) {
+      return markdownWithProseFileLinks(
+        markdownWithMultilineFileLinks(
+          markdownWithoutFileLinks(text, nativeAutolinks),
+          windowsDrivePaths,
+        ),
+        windowsDrivePaths,
+      );
+    }
+    return blocks.finished.markdown + prepared(blocks.tail).markdown;
+  });
+}
+
+const preparedByOptions = new Map<string, (text: string) => string>();
+
+/**
+ * The Markdown the native view is given: HTML images as Markdown images, multiline and bare file
+ * paths as links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
+ * reply's finished blocks are prepared once, so while it streams each update prepares only the
+ * block still being written.
+ */
+export function preparedMarkdown(
+  text: string,
+  nativeAutolinks: boolean,
+  windowsDrivePaths?: boolean,
+): string {
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  let prepare = preparedByOptions.get(key);
+  if (prepare === undefined) {
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    preparedByOptions.set(key, prepare);
+  }
+  return prepare(text);
+}

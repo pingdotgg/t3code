@@ -3,7 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -21,13 +21,21 @@ import {
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 
+const STALE_EXTENSION =
+  "A Pi extension used an outdated session. Update or disable the extension and retry.";
+const NOT_A_DIRECTORY =
+  "Pi could not create a directory. Check whether a file blocks the directory path.";
+const PiExitHint = Schema.Literals([STALE_EXTENSION, NOT_A_DIRECTORY]);
+
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
   detail: Schema.optional(Schema.String),
+  exitHint: Schema.optional(PiExitHint),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `Pi RPC ${this.operation} failed${this.detail === undefined ? "" : `: ${this.detail}`}.`;
+    const message = `Pi RPC ${this.operation} failed${this.detail === undefined ? "" : `: ${this.detail}`}.`;
+    return this.exitHint === undefined ? message : `${message} ${this.exitHint}`;
   }
 }
 
@@ -107,10 +115,13 @@ export interface PiRpcConnection {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const STDOUT_CLOSE_DIAGNOSIS_TIMEOUT = Duration.millis(250);
 const TERMINATION_GRACE = Duration.seconds(1);
 const TERMINATION_POLL_INTERVAL = Duration.millis(20);
 
 interface PendingPiRequest {
+  readonly operation: string;
+  readonly stderrLine: number;
   readonly deferred: Deferred.Deferred<unknown, PiRpcError>;
 }
 
@@ -118,19 +129,29 @@ interface PendingPiRequest {
 const MAX_PI_RECORD_CHARS =
   2 * MAX_TOOL_OUTPUT_IMAGES * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH + 8 * 1024 * 1024;
 
+const DROPPED_RECORD_HEAD_CHARS = 256;
+
+interface DroppedPiRecord {
+  readonly length: number;
+  readonly head: string;
+}
+
 function makeJsonlFramer() {
   let buffer = "";
   let dropping = false;
   return (chunk: string) => {
     const lines: string[] = [];
-    const droppedLengths: number[] = [];
+    const dropped: DroppedPiRecord[] = [];
     let start = 0;
     while (start < chunk.length) {
       const newline = chunk.indexOf("\n", start);
       const end = newline < 0 ? chunk.length : newline;
       if (!dropping) {
         if (buffer.length + end - start > MAX_PI_RECORD_CHARS) {
-          droppedLengths.push(buffer.length + end - start);
+          const head =
+            buffer.slice(0, DROPPED_RECORD_HEAD_CHARS) +
+            chunk.slice(start, start + Math.max(0, DROPPED_RECORD_HEAD_CHARS - buffer.length));
+          dropped.push({ length: buffer.length + end - start, head });
           buffer = "";
           dropping = true;
         } else {
@@ -145,21 +166,16 @@ function makeJsonlFramer() {
       dropping = false;
       start = newline + 1;
     }
-    return { lines, droppedLengths };
+    return { lines, dropped };
   };
 }
 
-// Report the observed length before LF arrives; an unterminated response can time out first.
-const logDroppedPiRecords = (droppedLengths: ReadonlyArray<number>) =>
-  Effect.forEach(
-    droppedLengths,
-    (recordLength) =>
-      Effect.logWarning("Dropping oversized pi stdout record.", {
-        recordLength,
-        maxRecordLength: MAX_PI_RECORD_CHARS,
-      }),
-    { discard: true },
-  );
+// Pi serializes responses as `{ id, type: "response", ... }`, so the id survives in a dropped record's head.
+const DROPPED_RESPONSE_ID = /^\{"id":"([^"\\]*)","type":"response"/;
+
+function droppedResponseId(record: DroppedPiRecord): string | undefined {
+  return DROPPED_RESPONSE_ID.exec(record.head)?.[1];
+}
 
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
 const decodeJsonLine = Schema.decodeSync(UnknownFromJsonString);
@@ -173,6 +189,58 @@ function summarizePiError(error: unknown): string {
   return text.length > PI_ERROR_DETAIL_MAX_CHARS
     ? `${text.slice(0, PI_ERROR_DETAIL_MAX_CHARS)}…`
     : text;
+}
+
+// Only keep the start of the current line. Neither the line nor a captured value may
+// reach errors or logs: extension output can contain credentials and prompts.
+function makePiStderrDiagnosticTracker() {
+  let prefix = "";
+  let hint: typeof PiExitHint.Type | undefined;
+  let lineNumber = 0;
+  let hintLine = 0;
+  let confirmedThrough = 0;
+
+  const classify = () => {
+    if (/^Error: This extension ctx is stale after session replacement\b/.test(prefix)) {
+      hint = STALE_EXTENSION;
+    } else if (/^Error: ENOTDIR: not a directory, mkdir\b/.test(prefix)) {
+      hint = NOT_A_DIRECTORY;
+    } else if (
+      /^(?:\w*Error|error|FATAL ERROR|UnhandledPromiseRejection)(?: \[[^\]]+\])?:/.test(prefix)
+    ) {
+      hint = undefined;
+    } else {
+      return;
+    }
+    hintLine = lineNumber;
+  };
+
+  return {
+    get lastLine() {
+      return lineNumber;
+    },
+    confirmThrough(line: number) {
+      confirmedThrough = Math.max(confirmedThrough, line);
+    },
+    push(chunk: string) {
+      let start = 0;
+      while (start < chunk.length) {
+        if (!prefix) lineNumber++;
+        const newline = chunk.indexOf("\n", start);
+        const end = newline < 0 ? chunk.length : newline;
+        prefix += chunk.slice(start, Math.min(end, start + 96 - prefix.length));
+        if (newline < 0) break;
+        classify();
+        prefix = "";
+        start = newline + 1;
+      }
+    },
+    finish() {
+      if (prefix) classify();
+      // Allow a crash stack trace, but don't report a much earlier warning.
+      return hintLine > confirmedThrough && lineNumber - hintLine <= 64 ? hint : undefined;
+    },
+  };
 }
 
 // Pi 0.84+ may exit 1 during import without any protocol output.
@@ -312,6 +380,30 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     yield* Queue.fail(events, error);
   });
 
+  // Reported before LF arrives so the request fails now instead of waiting out its timeout.
+  const routeDroppedRecords = Effect.fnUntraced(function* (
+    dropped: ReadonlyArray<DroppedPiRecord>,
+  ) {
+    for (const record of dropped) {
+      yield* Effect.logWarning("Dropping oversized pi stdout record.", {
+        recordLength: record.length,
+        maxRecordLength: MAX_PI_RECORD_CHARS,
+      });
+      const id = droppedResponseId(record);
+      const pending = id === undefined ? undefined : pendingRequests.get(id);
+      if (id === undefined || pending === undefined) continue;
+      pendingRequests.delete(id);
+      yield* Deferred.fail(
+        pending.deferred,
+        new PiRpcError({
+          operation: pending.operation,
+          detail: `response is larger than the ${MAX_PI_RECORD_CHARS}-character limit`,
+        }),
+      );
+    }
+  });
+
+  const stderrDiagnostic = makePiStderrDiagnosticTracker();
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
@@ -320,6 +412,9 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         if (pending !== undefined) {
           pendingRequests.delete(record["id"]);
           if (record["success"] === true) {
+            // Stdout can lag stderr. A successful round trip (including the settle probe)
+            // only proves Pi survived diagnostics already seen before the request.
+            stderrDiagnostic.confirmThrough(pending.stderrLine);
             yield* Deferred.succeed(pending.deferred, record["data"]);
           } else {
             yield* Deferred.fail(
@@ -351,14 +446,29 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     Effect.forkIn(scope),
   );
 
+  const stderrFiber = yield* child.stderr.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Effect.suspend(() => {
+        stderrDiagnostic.push(chunk);
+        return chunk.trim().length === 0
+          ? Effect.void
+          : // Log stderr length only; unbounded text may contain credentials or prompts.
+            Effect.logDebug("pi stderr", { stderrLength: chunk.length });
+      }),
+    ),
+    Effect.ignore,
+    Effect.forkIn(scope),
+  );
+
   yield* Effect.gen(function* () {
     const frame = makeJsonlFramer();
     yield* child.stdout.pipe(
       Stream.decodeText(),
       Stream.runForEach((chunk) =>
         Effect.gen(function* () {
-          const { lines, droppedLengths } = frame(chunk);
-          yield* logDroppedPiRecords(droppedLengths);
+          const { lines, dropped } = frame(chunk);
+          yield* routeDroppedRecords(dropped);
           for (const line of lines) {
             const record = parsePiRecord(line);
             if (record === undefined) {
@@ -373,7 +483,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       ),
     );
     const flushed = frame("\n");
-    yield* logDroppedPiRecords(flushed.droppedLengths);
+    yield* routeDroppedRecords(flushed.dropped);
     for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
       if (trailing !== undefined) yield* routeRecord(trailing);
@@ -385,40 +495,27 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       onSuccess: Effect.fnUntraced(function* () {
         // Claim stdout-close diagnosis before waiting so broken stdin cannot replace the exit error.
         diagnosingStdoutClose = true;
-        const polled = yield* Deferred.poll(exitDeferred);
-        const maybeExitCode = Option.isSome(polled)
-          ? yield* polled.value.pipe(
-              Effect.asSome,
-              Effect.orElseSucceed(() => Option.none<number>()),
-            )
-          : yield* Deferred.await(exitDeferred).pipe(
-              Effect.timeoutOption(Duration.millis(250)),
-              // Stdout-close waits need wall time; TestClock would strand Stop-with-restart without an exit.
-              Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
-              Effect.orElseSucceed(() => Option.none<number>()),
-            );
+        // An extension can inherit stderr. Share the wall-clock deadline with the
+        // exit wait and keep the exit code even if the pipe never closes.
+        let exitCode: number | undefined;
+        yield* Deferred.await(exitDeferred).pipe(
+          Effect.tap((code) => {
+            exitCode = code;
+            return code === 0 ? Effect.void : Fiber.await(stderrFiber);
+          }),
+          Effect.ignore,
+          Effect.timeoutOption(STDOUT_CLOSE_DIAGNOSIS_TIMEOUT),
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        );
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
-            detail: describePiStdoutClosure(
-              Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
-            ),
+            detail: describePiStdoutClosure(exitCode),
+            exitHint: exitCode ? stderrDiagnostic.finish() : undefined,
           }),
         );
       }),
     }),
-    Effect.forkIn(scope),
-  );
-
-  yield* child.stderr.pipe(
-    Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      chunk.trim().length === 0
-        ? Effect.void
-        : // Log stderr length only; unbounded text may contain credentials or prompts.
-          Effect.logDebug("pi stderr", { stderrLength: chunk.length }),
-    ),
-    Effect.ignore,
     Effect.forkIn(scope),
   );
 
@@ -451,7 +548,8 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   ): Effect.fn.Return<unknown, PiRpcError | PiRpcTimeoutError> {
     const id = `t3-${nextRequestId++}`;
     const deferred = yield* Deferred.make<unknown, PiRpcError>();
-    pendingRequests.set(id, { deferred });
+    const operation = String(record["type"] ?? "request");
+    pendingRequests.set(id, { operation, deferred, stderrLine: stderrDiagnostic.lastLine });
     yield* send({ ...record, id }).pipe(
       Effect.tapError(() => Effect.sync(() => pendingRequests.delete(id))),
     );
@@ -461,7 +559,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         orElse: () =>
           Effect.fail(
             new PiRpcTimeoutError({
-              operation: String(record["type"] ?? "request"),
+              operation,
               timeoutMs,
             }),
           ),

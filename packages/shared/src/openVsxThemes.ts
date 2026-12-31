@@ -1,10 +1,12 @@
 // oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers -- Plain-promise browser clients call this; it is not an Effect service.
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import JSZip from "jszip";
-import { parse, type ParseError } from "jsonc-parser";
+import * as Exit from "effect/Exit";
 import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 
+import { decodeLenientUnknown } from "./schemaJson.ts";
 import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
 import {
@@ -50,6 +52,7 @@ const USED_WORKBENCH_COLORS = new Set([
   "badge.background",
   "button.background",
   "button.foreground",
+  "button.hoverBackground",
   "contrastBorder",
   "descriptionForeground",
   "disabledForeground",
@@ -357,11 +360,10 @@ function parseJsoncObject(
   description: string,
   resolve: M,
 ): Record<string, unknown> {
-  const errors: ParseError[] = [];
-  const value: unknown = parse(source, errors, { allowTrailingComma: true });
-  if (errors.length > 0 || !isRecord(value))
+  const decoded = decodeLenientUnknown(source);
+  if (Exit.isFailure(decoded) || !isRecord(decoded.value))
     throw localizedError(resolve, msg`${{ description }} is not valid JSON.`);
-  return value;
+  return decoded.value;
 }
 
 function sanitizeThemeObject(value: Record<string, unknown>): Record<string, unknown> {
@@ -726,7 +728,7 @@ async function readCappedResponse(
   limit: number,
   resolve: M,
   tooLargeMessage: string | Msg,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > limit)
     throw localizedError(resolve, tooLargeMessage);
@@ -763,7 +765,7 @@ async function readCappedResponse(
   return result;
 }
 
-async function fetchPackage(url: string, resolve: M, signal?: AbortSignal): Promise<Uint8Array> {
+async function fetchPackage(url: string, resolve: M, signal?: AbortSignal) {
   const response = await fetch(url, signal ? { signal } : {});
   if (!response.ok)
     throw localizedError(resolve, msg("That Open VSX theme could not be downloaded."));
@@ -824,14 +826,17 @@ export async function importOpenVsxThemeExtension(
   if (!expectedChecksum || !/^[a-f\d]{64}$/i.test(expectedChecksum)) {
     throw localizedError(resolve, msg("That Open VSX theme has an invalid checksum."));
   }
+  // Web Crypto is absent on plain-http remote origins and React Native.
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
   signal?.throwIfAborted();
-  const actualChecksum = [...sha256(packageBytes)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-  if (actualChecksum.toLowerCase() !== expectedChecksum.toLowerCase()) {
+  const actualDigest =
+    subtle !== undefined
+      ? new Uint8Array(await subtle.digest("SHA-256", packageBytes))
+      : sha256(packageBytes);
+  signal?.throwIfAborted();
+  if (bytesToHex(actualDigest) !== expectedChecksum.toLowerCase()) {
     throw localizedError(resolve, msg("That Open VSX theme failed its integrity check."));
   }
-  signal?.throwIfAborted();
   let zip: JSZip;
   try {
     const inspectedPackageBytes = inspectZipDirectory(packageBytes, resolve);

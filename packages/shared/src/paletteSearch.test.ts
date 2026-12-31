@@ -805,6 +805,15 @@ describe("findSearchTokenRanges", () => {
     ]);
   });
 
+  it("highlights touching hits as one run, and keeps them apart only when asked", () => {
+    const text = "שלוםעולם";
+    expect(findSearchTokenRanges(text, "שלום עולם")).toEqual([{ start: 0, end: 8 }]);
+    expect(findSearchTokenRanges(text, "שלום עולם", true)).toEqual([
+      { start: 0, end: 4 },
+      { start: 4, end: 8 },
+    ]);
+  });
+
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
   });
@@ -860,6 +869,13 @@ describe("scoreMessageMatch", () => {
       ["osprey files missing", '"missing osprey files"', null],
       // No further apart than the server's index reads.
       [`missing${" ".repeat(17)}osprey files`, '"missing osprey files"', null],
+      ["Then run **`vp`** _test_ first", '"run vp test"', { quality: 1.25, offset: 5 }],
+      [`run${"*".repeat(8)} ${"*".repeat(8)}test`, '"run test"', null],
+      ["Then run foo_bar test", '"run foo bar"', null],
+      ["**alpha**\n\nbravo", '"alpha bravo"', null],
+      ["call **kwargs", '"call **kwargs"', { quality: 1.25, offset: 0 }],
+      // Marks in the query must not multiply the ways to read a run of them.
+      [`needle ${`${"*".repeat(16)} `.repeat(6)}wrong`, '"* * * * * * needle"', null],
       // Whole words by the rule single words follow.
       ["quickFix JSONSchema", '"fix JSON"', { quality: 1.25, offset: 5 }],
       // Past a place where the phrase only starts a longer word, emoji first or not.
@@ -868,6 +884,7 @@ describe("scoreMessageMatch", () => {
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
+      ["フ\u309aロ テスト", '"プロ テスト"', { quality: 1.25, offset: 0 }],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }

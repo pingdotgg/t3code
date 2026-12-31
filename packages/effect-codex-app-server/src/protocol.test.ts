@@ -234,9 +234,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect.each(["unfinished"])(
-    "rejects an oversized %s message using UTF-8 bytes before logging or parsing",
-    (framing) =>
+  it.effect(
+    "rejects an oversized unfinished message using UTF-8 bytes before logging or parsing",
+    () =>
       Effect.gen(function* () {
         const { stdio, input, output } = yield* makeInMemoryStdio();
         const notifications: Array<CodexProtocol.CodexAppServerIncomingNotification> = [];
@@ -275,19 +275,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         // Two 16-byte lines must survive; the 17-byte line is only 15 UTF-16 code units.
         const firstLine = '{"method":"xé"}';
         const secondLine = '{"method":"x/a"}';
-        const bytes = encoder.encode(
-          `${firstLine}\n${secondLine}\n{"method":"éé"}${framing === "unfinished" ? "" : "\n"}`,
-        );
+        const bytes = encoder.encode(`${firstLine}\n${secondLine}\n{"method":"éé"}`);
         // Split a UTF-8 sequence on both sides of the byte limit.
         const firstSplit = bytes.indexOf(0xc3) + 1;
         yield* Queue.offer(input, bytes.subarray(0, firstSplit));
-        if (framing === "unfinished") {
-          const lastSplit = bytes.lastIndexOf(0xc3) + 1;
-          yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
-          yield* Queue.offer(input, bytes.subarray(lastSplit));
-        } else {
-          yield* Queue.offer(input, bytes.subarray(firstSplit));
-        }
+        const lastSplit = bytes.lastIndexOf(0xc3) + 1;
+        yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
+        yield* Queue.offer(input, bytes.subarray(lastSplit));
         yield* Queue.end(input);
 
         const error = yield* Deferred.await(termination);
@@ -306,6 +300,61 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         assert.deepEqual(notifications, [{ method: "xé" }, { method: "x/a" }]);
         assert.deepEqual(logged, [firstLine, { method: "xé" }, secondLine, { method: "x/a" }]);
       }),
+  );
+
+  it.effect("logs and routes stray, notification, request, and response lines", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const events: Array<CodexProtocol.CodexAppServerProtocolLogEvent> = [];
+      const routed: Array<unknown> = [];
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        logIncoming: true,
+        logger: (event) => Effect.sync(() => events.push(event)),
+        onNotification: (notification) => Effect.sync(() => routed.push(notification)),
+        onRequest: (request) => Effect.sync(() => routed.push(request)).pipe(Effect.as("ok")),
+      });
+      const response = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      const lines = [
+        "warning: not-json-secret",
+        '{"unexpected":true}',
+        "[1,2]",
+        '{"method":"x/note","params":{"a":1}}',
+        '{"id":"r","method":"x/ask","result":2}',
+        '{"id":1,"result":{"ok":true}}',
+      ];
+      yield* Queue.offer(input, encoder.encode(`${lines.join("\n")}\n`));
+
+      assert.deepEqual(yield* Fiber.join(response), { ok: true });
+      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), { id: "r", result: "ok" });
+      assert.deepEqual(routed, [
+        { method: "x/note", params: { a: 1 } },
+        { id: "r", method: "x/ask", result: 2 },
+      ]);
+      assert.deepEqual(
+        events.filter((event) => event.direction === "incoming"),
+        [
+          { direction: "incoming", stage: "raw", payload: lines[0] },
+          {
+            direction: "incoming",
+            stage: "decode_failed",
+            payload: {
+              operation: "decode-wire-message",
+              issueCount: 2,
+              issueKinds: ["Encoding", "InvalidValue"],
+              maximumPathDepth: 0,
+            },
+          },
+          ...lines.slice(1).flatMap((line) => [
+            { direction: "incoming", stage: "raw", payload: line },
+            { direction: "incoming", stage: "decoded", payload: JSON.parse(line) },
+          ]),
+        ],
+      );
+      assert.notInclude(JSON.stringify(events.slice(1)), "secret");
+    }),
   );
 
   it.effect("keeps processing protocol messages while an approval is pending", () =>

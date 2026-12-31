@@ -1,12 +1,12 @@
 import type {
-  OrchestrationV2DomainEvent,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -38,6 +38,7 @@ type Owner = Pick<
 >;
 type Skipped = { readonly attempt: RunAttemptId } & (
   | { readonly reason: "failed" }
+  | { readonly reason: "pinned-head" }
   | { readonly reason: "no-cut"; readonly inputTokens: number }
 );
 type Copy = PreparedBackgroundCompaction & { readonly owner: Owner };
@@ -272,7 +273,15 @@ export const make = Effect.gen(function* () {
         requiresUnpinnedHead: session.value.compactionRequiresUnpinnedHead === true,
         usedTokensAtCut: input.usedTokens,
       };
-      if (source.requiresUnpinnedHead && providerThread.nativeConversationHeadRef !== null) return;
+      if (source.requiresUnpinnedHead && providerThread.nativeConversationHeadRef !== null) {
+        if ((yield* compactions.dropWhere((candidate) => candidate === input.start)).length > 0) {
+          input.skipped.set(providerThread.id, {
+            attempt: input.runAttemptId,
+            reason: "pinned-head",
+          });
+        }
+        return;
+      }
       if (!(yield* compactions.begin(input.start, source))) return;
       yield* Effect.logInfo("background compaction started", {
         threadId: input.threadId,
@@ -452,6 +461,12 @@ export const make = Effect.gen(function* () {
         if (unsupported.get(event.payload.id) !== event.payload.providerSessionId) {
           unsupported.delete(event.payload.id);
         }
+        if (
+          event.payload.nativeConversationHeadRef === null &&
+          skipped.get(event.payload.id)?.reason === "pinned-head"
+        ) {
+          skipped.delete(event.payload.id);
+        }
         return;
       }
       if (event.type !== "provider-turn.updated") return;
@@ -469,6 +484,16 @@ export const make = Effect.gen(function* () {
       )
         return;
       const usage = event.payload.tokenUsage;
+      // Some providers only send totals. Exclude known output deltas from the retry key.
+      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
+      const last = skipped.get(event.payload.providerThreadId);
+      if (
+        last?.attempt === event.payload.runAttemptId &&
+        (last.reason === "failed" ||
+          last.reason === "pinned-head" ||
+          last.inputTokens === inputTokens)
+      )
+        return;
       if (
         !shouldPrepareBackgroundCompaction(
           usage,
@@ -487,14 +512,6 @@ export const make = Effect.gen(function* () {
       // A prepare still unwinding owns that thread until it ends; a reservation now would have
       // no fiber to remove it, since the run below skips while one is registered.
       if (yield* FiberMap.has(preparing, event.payload.providerThreadId)) return;
-      // Some providers only send totals. Exclude known output deltas from the retry key.
-      const inputTokens = usage.inputTokens ?? usage.usedTokens - (usage.outputTokens ?? 0);
-      const last = skipped.get(start.providerThreadId);
-      if (
-        last?.attempt === event.payload.runAttemptId &&
-        (last.reason === "failed" || last.inputTokens === inputTokens)
-      )
-        return;
       if (!(yield* compactions.reserve(start))) return;
       skipped.delete(start.providerThreadId);
       yield* FiberMap.run(
