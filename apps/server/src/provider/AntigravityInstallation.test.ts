@@ -758,7 +758,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
-  it.effect.each(["success", "checksum", "changed", "cancelled", "locked"] as const)(
+  it.effect.each([
+    "success",
+    "checksum",
+    "changed",
+    "cancelled",
+    "locked",
+    "before move",
+    "before publish",
+    "publish denied",
+  ] as const)(
     "recovers a standalone Windows update without activating a managed release (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -773,8 +782,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           archive,
           fileSystem: FileSystem.FileSystem.of({
             ...fs,
-            rename: (from, to) =>
-              scenario === "locked" && to === executablePath
+            link: (from, to) => {
+              if (to === executablePath && path.basename(from) === "agy.exe") {
+                if (scenario === "before publish") {
+                  return fs
+                    .writeFileString(to, "external update")
+                    .pipe(Effect.andThen(fs.link(from, to)));
+                }
+                if (scenario === "publish denied") {
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "link",
+                      pathOrDescriptor: to,
+                    }),
+                  );
+                }
+              }
+              return fs.link(from, to);
+            },
+            rename: (from, to) => {
+              if (from !== executablePath && to !== executablePath) return fs.rename(from, to);
+              if (scenario === "before move") {
+                return fs
+                  .writeFileString(executablePath, "external update")
+                  .pipe(Effect.andThen(fs.rename(from, to)));
+              }
+              return scenario === "locked"
                 ? Effect.fail(
                     PlatformError.systemError({
                       _tag: "Busy",
@@ -783,7 +818,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
                       pathOrDescriptor: to,
                     }),
                   )
-                : fs.rename(from, to),
+                : fs.rename(from, to);
+            },
           }),
           ...(scenario === "checksum" ? { body: Stream.make(Buffer.from("truncated")) } : {}),
           validate: () =>
@@ -805,9 +841,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
           })
           .pipe(Effect.exit);
-        if (scenario === "checksum" || scenario === "locked") {
+        if (
+          scenario === "checksum" ||
+          scenario === "locked" ||
+          scenario === "before publish" ||
+          scenario === "publish denied"
+        ) {
           expect(Exit.isFailure(result)).toBe(true);
-          expect(validations).toHaveLength(scenario === "locked" ? 1 : 0);
+          expect(validations).toHaveLength(scenario === "checksum" ? 0 : 1);
         } else {
           expect(result).toEqual(Exit.succeed(scenario === "success"));
           expect(validations).toHaveLength(1);
@@ -815,16 +856,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* fs.readFileString(executablePath)).toBe(
           scenario === "success"
             ? serverContents
-            : scenario === "changed"
+            : scenario === "changed" || scenario === "before move" || scenario === "before publish"
               ? "external update"
               : "old",
         );
         expect(yield* fs.exists(path.join(installation.managedDirectory, "active.json"))).toBe(
           false,
         );
-        expect((yield* fs.readDirectory(baseDir)).some((name) => name.startsWith(".t3-agy-"))).toBe(
-          false,
-        );
+        const entries = yield* fs.readDirectory(baseDir);
+        expect(entries.some((name) => name.startsWith(".t3-agy-"))).toBe(false);
+        const backups = entries.filter((name) => name.endsWith(".rollback"));
+        expect(backups).toHaveLength(scenario === "before publish" ? 1 : 0);
+        for (const name of backups) {
+          expect(yield* fs.readFileString(path.join(baseDir, name))).toBe("old");
+        }
       }),
   );
 

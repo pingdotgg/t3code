@@ -2110,7 +2110,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       });
       if (!(yield* unchanged) || !(yield* canInstall(asset.version))) return false;
       yield* onProgress("Retrying the interrupted Antigravity download");
-      // Stage beside the standalone CLI so rename replaces it atomically. Google owns .new.
+      // Keep staging on the same volume as the standalone CLI. Google owns .new.
       const directory = yield* fs.makeTempDirectoryScoped({
         directory: path.dirname(executablePath),
         prefix: ".t3-agy-",
@@ -2129,9 +2129,32 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       ).pipe(Effect.scoped, withValidationTimeout);
       yield* ensureEligible(asset.version);
       if (!(yield* canInstall(asset.version)) || !(yield* unchanged)) return false;
-      yield* fs.rename(staged, executablePath);
-      localProbeCache.clear();
-      return true;
+      // An external updater does not share our lock. Inspect the file we actually moved,
+      // then publish with a hard link that cannot overwrite a concurrent installation.
+      return yield* Effect.gen(function* () {
+        const backup = `${executablePath}.${yield* random.uuidV4()}.rollback`;
+        // Reserve the backup name and check hard-link support before moving the CLI.
+        yield* fs.link(staged, backup);
+        const cleanup = fs.remove(backup).pipe(Effect.ignore);
+        yield* fs.rename(executablePath, backup).pipe(Effect.onError(() => cleanup));
+        localProbeCache.clear();
+        const publish = Effect.gen(function* () {
+          const info = yield* fs.lstat(backup);
+          const matches =
+            info.type === "File" &&
+            localBinaryFingerprint({ realExecutablePath: executablePath, info }) === fingerprint;
+          yield* fs.link(matches ? staged : backup, executablePath);
+          return matches;
+        });
+        const result = yield* publish.pipe(
+          // If someone else filled the path, leave both their file and our backup intact.
+          Effect.onError(() =>
+            fs.link(backup, executablePath).pipe(Effect.andThen(cleanup), Effect.ignore),
+          ),
+        );
+        yield* cleanup;
+        return result;
+      }).pipe(Effect.uninterruptible);
     },
     Effect.scoped,
     Effect.mapError(wrapFailure("update", "Could not replace the standalone Antigravity CLI.")),
