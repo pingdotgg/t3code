@@ -33,6 +33,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -2283,6 +2284,56 @@ describe("CursorAdapter", () => {
         yield* turn.interrupt();
         assert.equal(cancelled, 1);
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("reports a steer as pending until Cursor takes it", () =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<void>();
+      const taken = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-held-steer",
+        onSend: ({ agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            wait: Deferred.await(finished),
+            cancel: Effect.void,
+            steer: (text) =>
+              text === "Decline this."
+                ? Effect.succeed("revert_to_followup" as const)
+                : Deferred.succeed(held, undefined).pipe(
+                    Effect.andThen(Deferred.await(taken)),
+                    Effect.as("complete_delivered" as const),
+                  ),
+          }),
+      });
+      const reports = () =>
+        harness.eventsOf("steer.updated").map(({ messageId, status }) => [messageId, status]);
+      const messageId = MessageId.make("cursor-held-steer");
+      const declinedId = MessageId.make("cursor-declined-steer");
+
+      const turn = yield* thread.startTurn("Review the code.");
+      const steer = yield* turn.steer("Look at the tests.", { messageId }).pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      yield* harness.awaitEventOf("steer.updated");
+      assert.deepEqual(reports(), [[messageId, "pending"]]);
+
+      yield* Deferred.succeed(taken, undefined);
+      yield* Fiber.join(steer);
+      yield* harness.awaitEventOf("steer.updated", ({ status }) => status === "completed");
+      yield* Effect.exit(turn.steer("Decline this.", { messageId: declinedId }));
+      yield* Deferred.succeed(
+        finished,
+        cursorRunResult("finished", { id: "cursor-held-steer-run" }),
+      );
+      yield* turn.awaitTerminal();
+      assert.deepEqual(reports(), [
+        [messageId, "pending"],
+        [messageId, "completed"],
+        [declinedId, "pending"],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("does not load a skill named only in handed-off history", () =>
