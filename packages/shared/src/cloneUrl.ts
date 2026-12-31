@@ -14,6 +14,10 @@ const SSH_ONLY_HOSTS = new Map([
   ["altssh.gitlab.com", "gitlab.com"],
 ]);
 
+function hasCustomPort(port: string | undefined, defaultPort: number): boolean {
+  return port !== undefined && Number(port.slice(1)) !== defaultPort;
+}
+
 function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
   host: string;
@@ -25,14 +29,20 @@ function parseCloneUrl(url: string): {
   if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
   if (ssh)
-    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
+    return {
+      protocol: "ssh",
+      host: ssh[1]!,
+      path: ssh[3]!,
+      customPort: hasCustomPort(ssh[2], SSH_ONLY_HOSTS.has(ssh[1]!.toLowerCase()) ? 443 : 22),
+      scp: false,
+    };
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
       protocol: "https",
       host: https[1]!,
       path: https[3]!,
-      customPort: !!https[2],
+      customPort: hasCustomPort(https[2], trimmed.startsWith("http://") ? 80 : 443),
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);

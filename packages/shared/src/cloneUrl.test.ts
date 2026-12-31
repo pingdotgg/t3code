@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  type CloneProtocol,
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
   withoutRemoteUrlCredentials,
@@ -109,6 +110,35 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol("git@ssh.bitbucket.org:workspace/repo.git", "https")).toBe(
       "https://bitbucket.org/workspace/repo.git",
     );
+  });
+
+  it.each([
+    [
+      "ssh://git@ssh.github.com:443/pingdotgg/t3code.git",
+      "https",
+      "https://github.com/pingdotgg/t3code.git",
+    ],
+    [
+      "ssh://git@github.com:22/pingdotgg/t3code.git",
+      "https",
+      "https://github.com/pingdotgg/t3code.git",
+    ],
+    [
+      "ssh://git@ssh.dev.azure.com:22/v3/Fabrikam/Project1/fab_repo",
+      "https",
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+    ],
+    ["https://github.com:443/pingdotgg/t3code.git", "ssh", "git@github.com:pingdotgg/t3code.git"],
+    ["http://github.com:80/pingdotgg/t3code.git", "ssh", "git@github.com:pingdotgg/t3code.git"],
+  ])("switches URLs with an explicit default port", (url, protocol, expected) => {
+    expect(cloneUrlForProtocol(url, protocol as CloneProtocol)).toBe(expected);
+  });
+
+  it.each([
+    ["ssh://git@github.com:2222/pingdotgg/t3code.git", "https"],
+    ["https://github.com:8443/pingdotgg/t3code.git", "ssh"],
+  ])("rejects custom ports on %s", (url, protocol) => {
+    expect(cloneUrlForProtocol(url, protocol as CloneProtocol)).toBeNull();
   });
 
   it("switches between scp-style SSH and HTTPS", () => {
