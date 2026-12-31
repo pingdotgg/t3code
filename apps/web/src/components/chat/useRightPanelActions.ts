@@ -167,8 +167,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onDiffPanelOpen?.();
   };
   const addDiffSurfaceStable = useStableCallback(addDiffSurface);
-  const openChangesFromThreadPanel = () => {
-    addDiffSurface();
+  const openChangesFromThreadPanel = (
+    repositoryPath: string | null,
+    scope: "branch" | "unstaged",
+  ) => {
+    if (!activeThreadRef) return;
+    const diff = useDiffPanelStore.getState();
+    if (repositoryPath === null) diff.selectDefaultScope(activeThreadRef, null);
+    else diff.selectGitScope(activeThreadRef, scope, repositoryPath);
+    useRightPanelStore.getState().open(activeThreadRef, "diff");
+    onDiffPanelOpen?.();
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
   const addFilesSurface = () => {

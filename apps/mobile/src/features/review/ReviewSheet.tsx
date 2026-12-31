@@ -53,6 +53,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import { reviewSectionForRepository } from "@t3tools/client-runtime/state/thread-repositories";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import {
   gitRepositoryTargetFromRoute,
@@ -89,6 +90,8 @@ function ReviewHeader(
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
+    readonly gitChoices: ReturnType<typeof useReviewSections>["gitChoices"];
+    readonly onSelectGitRepository: (path: string | null) => void;
     readonly selectedRepositoryKey: string | null;
     readonly onSelectRepository: (key: string | null) => void;
     readonly fileFilter: ReturnType<typeof useHideTestFilesPreference>;
@@ -131,7 +134,7 @@ function ReviewHeader(
           : undefined
       }
       menus={[
-        ...(presentation.gitMenu ? [presentation.gitMenu] : []),
+        ...(presentation.gitMenu && props.selectedThreadCwd !== null ? [presentation.gitMenu] : []),
         ...(props.showSectionToolbar
           ? [
               {
@@ -180,6 +183,20 @@ function ReviewHeader(
                             subtitle: section.subtitle ?? undefined,
                             selected: section.id === props.selectedSection?.id,
                             onPress: () => props.onSelectSection(section.id),
+                          })),
+                        },
+                      ]
+                    : []),
+                  ...(props.gitChoices.length > 0 && !props.selectedSection?.repositoryGroups
+                    ? [
+                        {
+                          id: "git-repositories",
+                          title: gt`Repositories`,
+                          items: props.gitChoices.map((choice) => ({
+                            id: `git-repository:${choice.repositoryPath ?? ""}`,
+                            title: choice.name,
+                            selected: choice.selected && props.selectedSection?.kind !== "turn",
+                            onPress: () => props.onSelectGitRepository(choice.repositoryPath),
                           })),
                         },
                       ]
@@ -507,6 +524,7 @@ type ReviewSheetProps = StaticScreenProps<
   {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
+    readonly repositoryPath?: string;
     /** A turn's changed file to open at, from a chat file link's Open diff. */
     readonly turnCount?: number;
     readonly path?: string;
@@ -545,9 +563,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
-  const effectiveCwd = repository?.cwd ?? selectedThreadCwd;
+  const [gitRepositoryPath, setGitRepositoryPath] = useState<string | null>(
+    props.route.params.repositoryPath ?? null,
+  );
   const repositoryScope =
-    repository !== undefined && repository.cwd !== selectedThreadCwd ? repository.cwd : undefined;
+    gitRepositoryPath === null && repository !== undefined && repository.cwd !== selectedThreadCwd
+      ? repository.cwd
+      : undefined;
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
@@ -561,7 +583,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const {
     error,
     reviewSections,
-    selectedSection,
+    gitChoices,
+    gitRepository,
+    gitCwd,
+    selectedSection: activeSection,
     refreshSelectedSection,
     selectSection: selectStoredSection,
     isSelectedSectionPending,
@@ -570,6 +595,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     reviewCache,
+    repositoryPath: gitRepositoryPath,
     initialSectionId,
     commitSha,
     commitSubject,
@@ -579,9 +605,12 @@ export function ReviewSheet(props: ReviewSheetProps) {
     setExplicitSectionCleared(true);
     selectStoredSection(sectionId);
   };
+  const selectedSection =
+    activeSection === null ? null : reviewSectionForRepository(activeSection, gitRepository);
+  const gitRepositoryName = activeSection?.kind === "turn" ? null : gitRepository?.name;
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
-    sections: reviewSections,
+    sections: reviewSections.map((section) => reviewSectionForRepository(section, gitRepository)),
     selectedSectionId: selectedSection?.id ?? null,
   });
   const [repositorySelection, setRepositorySelection] = useState<{
@@ -613,7 +642,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   } = useReviewDiffData({
     threadKey: reviewCache.threadKey,
     environmentId,
-    cwd: effectiveCwd,
+    cwd: gitCwd,
     selectedSection,
     draftMessage,
     draftContext,
@@ -801,8 +830,8 @@ export function ReviewSheet(props: ReviewSheetProps) {
     });
   };
   const androidHeaderSubtitle = [
-    selectedSection?.title,
-    selectedRepository?.name,
+    activeSection?.title,
+    selectedRepository?.name ?? gitRepositoryName,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
   ]
@@ -869,7 +898,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
     return <>{children}</>;
   })();
   const headerSubtitle = [
-    selectedSection?.kind === "commit" ? selectedSection.subtitle : selectedRepository?.name,
+    selectedSection?.kind === "commit"
+      ? selectedSection.subtitle
+      : (selectedRepository?.name ?? gitRepositoryName),
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
     pendingReviewCommentCount > 0
@@ -884,7 +915,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const headerTitleText = selectedSection?.title ?? gt`Review changes`;
+  const headerTitleText = activeSection?.title ?? gt`Review changes`;
 
   return (
     <>
@@ -900,10 +931,16 @@ export function ReviewSheet(props: ReviewSheetProps) {
         title={headerTitleText}
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
-        selectedThreadCwd={effectiveCwd}
-        repository={repository}
+        selectedThreadCwd={gitRepository === null ? gitCwd : null}
+        repository={gitRepositoryPath === null ? repository : undefined}
+        gitChoices={gitChoices}
+        onSelectGitRepository={(path) => {
+          commentSelection.clearSelection();
+          setGitRepositoryPath(path);
+          if (!activeSection || activeSection.kind === "turn") selectSection("git:working-tree");
+        }}
         sectionMenu={sectionMenu}
-        selectedSection={selectedSection}
+        selectedSection={activeSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}
         selectedRepositoryKey={selectedRepository?.key ?? null}

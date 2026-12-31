@@ -5,7 +5,12 @@ import {
 } from "@t3tools/client-runtime/pull-request-diff-fold";
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  resolveThreadGitCheckout,
+  reviewRepositoryChoices,
+  reviewSectionForRepository,
+  reviewTurnDiffText,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import {
   branchChangesStatusRevision,
@@ -37,7 +42,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -140,16 +145,59 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     environmentId,
     threadId,
   }));
-  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const { thread, cwd, projectName, project, worktreePath } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   // A file link's Open diff names a turn and a file in it; Git graph links may name a commit or cwd.
   const target = inspector === undefined ? routeParams : null;
-  const reviewCwd = target?.cwd ?? cwd;
-  const repositoryScope = target?.cwd !== undefined && target.cwd !== cwd ? target.cwd : undefined;
-  const gitCwd = access.canReadFiles ? reviewCwd : null;
-  const statusResult = useOptionalAtomValue(
-    gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
+  const [repositoryPath, setRepositoryPath] = useState<string | null>(null);
+  const taskFolderAtom =
+    access.canReadFiles && worktreePath != null
+      ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
+      : null;
+  const foldersAtom =
+    access.canReadFiles && worktreePath == null && project?.trackedFolders?.length
+      ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })
+      : null;
+  const taskFolder = useOptionalAtomValue(taskFolderAtom);
+  const folders = useOptionalAtomValue(foldersAtom);
+  const discovery = taskFolder ?? folders;
+  const rootStatus = useOptionalAtomValue(
+    access.canReadFiles && cwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd, includeRemote: false } })
+      : null,
   );
+  const checkout = resolveThreadGitCheckout({
+    projection: thread?.projection ?? null,
+    taskFolder:
+      taskFolder === null
+        ? null
+        : (AsyncResult.getOrElse(taskFolder, () => null)?.taskFolder ?? null),
+    folders:
+      folders === null ? null : (AsyncResult.getOrElse(folders, () => null)?.folders ?? null),
+    threadCwd: cwd,
+    threadFolderIsRepo:
+      rootStatus === null || (AsyncResult.getOrElse(rootStatus, () => null)?.isRepo ?? true),
+    repositoryPath,
+    isPending: discovery?._tag === "Initial",
+    discoveryError: discovery?._tag === "Failure" ? formatQueryError(discovery.cause) : null,
+  });
+  const choices = reviewRepositoryChoices(checkout, projectName);
+  const reviewCwd = repositoryPath !== null ? checkout.gitCwd : (target?.cwd ?? checkout.gitCwd);
+  const activeGitRepository =
+    repositoryPath !== null || target?.cwd === undefined
+      ? checkout.gitRepository
+      : checkout.gitRepository?.cwd === target.cwd
+        ? checkout.gitRepository
+        : null;
+  const repositoryScope = reviewCwd !== null && reviewCwd !== cwd ? reviewCwd : undefined;
+  const gitCwd = access.canReadFiles ? reviewCwd : null;
+  const repositoryStatus = useOptionalAtomValue(
+    gitCwd !== null && (activeGitRepository !== null || gitCwd !== cwd)
+      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } })
+      : null,
+  );
+  const statusResult =
+    activeGitRepository === null && gitCwd === cwd ? rootStatus : repositoryStatus;
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
   const ignoreWhitespace = useAtomValue(preferencesAtom, (p) => p.diffIgnoreWhitespace);
   const workingTree = useGitPreview(
@@ -197,7 +245,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
   );
   const gitState = (kind: ReviewGitSectionKind) => {
-    if (access.isPending) return "loading" as const;
+    if (access.isPending || checkout.gitRepositoryResolving) return "loading" as const;
+    if (checkout.gitRepositoryError) return "failed" as const;
     const { result } = previewFor(kind);
     if (result === null) return null;
     if (result._tag === "Failure") return "failed" as const;
@@ -286,8 +335,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const section =
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
-      : baseSection;
-  const sectionKey = `${reviewCwd ?? ""}:${section?.id ?? "none"}`;
+      : baseSection === null
+        ? null
+        : reviewSectionForRepository(baseSection, activeGitRepository);
+  const sectionKey = `${reviewCwd ?? cwd ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
@@ -450,6 +501,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : null
       : section !== null
         ? (() => {
+            if (checkout.gitRepositoryError) return checkout.gitRepositoryError;
             const { result } = previewFor(section.kind);
             return result?._tag === "Failure" ? formatQueryError(result.cause) : null;
           })()
@@ -532,6 +584,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       if (turnAtom !== null) await executeAtomQuery(appAtomRegistry, turnAtom, options);
       return;
     }
+    if (checkout.gitRepositoryError) {
+      if (taskFolderAtom) appAtomRegistry.refresh(taskFolderAtom);
+      if (foldersAtom) appAtomRegistry.refresh(foldersAtom);
+      return;
+    }
     const { atom } = section === null ? branch : previewFor(section.kind);
     if (atom !== null) await executeAtomQuery(appAtomRegistry, atom, options);
   };
@@ -539,7 +596,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const commentCount = pending.length;
   const subtitle = [
-    section?.subtitle,
+    section?.kind === "turn" ? null : checkout.gitRepository?.name,
+    section?.kind === "working-tree" && checkout.gitRepository
+      ? status?.refName
+      : section?.subtitle,
     commentCount > 0
       ? m(
           msg`${plural({ count: commentCount }, { one: part`${{ count: commentCount }} comment`, other: part`${{ count: commentCount }} comments` })}`,
@@ -559,7 +619,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
         title={{
-          text: section?.title ?? m(msg("Review changes")),
+          text: baseSection?.title ?? m(msg("Review changes")),
           ...(subtitle ? { subtitle } : {}),
         }}
         actions={{
@@ -587,6 +647,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               group: m(msg({ context: "menu section, diff selection" })`Diff`),
               on: option.id === selectedId,
             })),
+            ...choices.map((choice, index) => ({
+              id: `repository:${index}`,
+              title: choice.name,
+              group: m(msg("Repositories")),
+              on: choice.selected && section?.kind !== "turn",
+            })),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
@@ -596,6 +662,15 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
           onSelect: (id) => {
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
+            const choice = choices.find((_, index) => id === `repository:${index}`);
+            if (choice) {
+              clearSelection();
+              setRepositoryPath(choice.repositoryPath);
+              if (!section || section.kind === "turn") {
+                setPickedSection({ kind: "git", gitKind: "working-tree" });
+              }
+              return;
+            }
             const picked = baseSections.find((option) => option.id === id);
             if (picked !== undefined) {
               clearSelection();
@@ -619,7 +694,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage {...empty} />
+        <ListMessage
+          {...empty}
+          {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
+            ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
+            : {})}
+        />
       ) : (
         <ReviewDiffView
           data={data}
