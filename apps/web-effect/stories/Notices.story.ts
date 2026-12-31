@@ -207,7 +207,12 @@ it.effect(
       yield* play.expect(Locator.text("Failed to clone gadgets", { exact: false })).toExist();
       // The toast stays while its project's empty draft opens.
       yield* router.push(AppRoute.Draft({ params: { draftId: DraftId.make("draft-empty") } }));
-      yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "toast"),
+          HtmlLocator.role("button", { name: "Remove project" }),
+        ),
+      );
       assert.notMatch(router.location().url, /draft-empty/);
       const drafts = yield* storedDrafts;
       assert.notInclude(drafts.threads, "draft-empty");
@@ -243,6 +248,66 @@ it.effect(
               }),
             },
           },
+        }),
+      ),
+    ),
+);
+
+const gadgetsStorage = {
+  local: {
+    [DRAFTS_KEY]: JSON.stringify({
+      version: 9,
+      state: {
+        draftsByThreadKey: {
+          "draft-kept": { prompt: "Plan the next project", attachments: [] },
+        },
+        draftThreadsByThreadKey: {
+          "draft-empty": gadgetsDraft("thread-draft-empty"),
+          "draft-kept": gadgetsDraft("thread-draft-kept"),
+        },
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+      },
+    }),
+  },
+};
+
+it.effect(
+  "Remove project on a failed clone's composer banner removes it, clears its empty drafts and leaves the open one, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const banner = Locator.attr("data-slot", "composer-banner");
+      yield* play
+        .expect(Locator.inside(banner, Locator.text("Failed to clone gadgets", { exact: false })))
+        .toExist();
+      yield* play.click(
+        Locator.inside(banner, HtmlLocator.role("button", { name: "Remove project" })),
+      );
+      const { mutations } = (yield* PlayServers).primary.projects;
+      // Unforced, so a thread made since the failed clone is never deleted with it.
+      assert.deepInclude(
+        mutations.map((mutation) => ({ type: mutation.type, projectId: mutation.projectId })),
+        { type: "project.delete", projectId: GADGETS },
+      );
+      assert.notMatch(router.location().url, /draft-empty/);
+      const drafts = yield* storedDrafts;
+      assert.notInclude(drafts.threads, "draft-empty");
+      assert.include(drafts.threads, "draft-kept");
+    }).pipe(
+      Effect.provide(
+        app({
+          url: "/draft/draft-empty",
+          primary: {
+            shell: {
+              projects: [
+                project({ id: "proj-1" }),
+                project({ id: "proj-2", title: "gadgets", workspaceRoot: "/workspace/gadgets" }),
+              ],
+            },
+            workspace: { clones: [failedClone] },
+          },
+          storage: gadgetsStorage,
         }),
       ),
     ),

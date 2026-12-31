@@ -581,9 +581,10 @@ export class ComposerApi extends Context.Service<
     ) => Stream.Stream<CodexCliNoticeTarget | null>;
     /** The project's clone or file copy still in progress or failed, as useProjectClone reads it. */
     readonly projectClone: (projectId: ProjectId) => Stream.Stream<ProjectCloneNotice | null>;
+    /** Cancels or retries a clone, or removes the project it was cloning into. */
     readonly projectCloneAction: (input: {
       readonly projectId: ProjectId;
-      readonly action: "cancel" | "retry";
+      readonly action: "cancel" | "retry" | "remove";
     }) => Effect.Effect<void, ComposerError>;
     /** The connection and server-update state of one environment. */
     readonly notices: (environmentId: EnvironmentId) => Stream.Stream<ComposerEnvironmentNotices>;
@@ -2670,9 +2671,21 @@ const make = Effect.gen(function* () {
       );
 
   const projectCloneAction = Effect.fn("ComposerApi.projectCloneAction")(
-    function* (input: { readonly projectId: ProjectId; readonly action: "cancel" | "retry" }) {
+    function* (input: {
+      readonly projectId: ProjectId;
+      readonly action: "cancel" | "retry" | "remove";
+    }) {
       const client = yield* rpc.client;
       const payload = { projectId: input.projectId };
+      if (input.action === "remove") {
+        // Unforced, so a thread created since the failed clone is never deleted with it.
+        yield* client[WS_METHODS.projectsMutate]({
+          type: "project.delete",
+          commandId: yield* nextCommandId,
+          projectId: input.projectId,
+        });
+        return;
+      }
       yield* input.action === "cancel"
         ? client[WS_METHODS.projectCloneCancel](payload)
         : client[WS_METHODS.projectCloneRetry](payload);

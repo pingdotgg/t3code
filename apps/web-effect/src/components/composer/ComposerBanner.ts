@@ -630,7 +630,7 @@ const providerStatusItem = (
   };
 };
 
-/** apps/web's useProjectCloneBanner, without the file-copy and Remove project rows. */
+/** apps/web's useProjectCloneBanner, without the file-copy row. */
 const projectCloneItem = (h: H, clone: ProjectCloneNotice, m: M): ComposerBannerItem => {
   const name = projectCloneDisplayName(clone);
   if (clone.phase === "running") {
@@ -657,6 +657,11 @@ const projectCloneItem = (h: H, clone: ProjectCloneNotice, m: M): ComposerBanner
     title: cancelled ? m(msg`Cancelled cloning ${{ name }}`) : m(msg`Failed to clone ${{ name }}`),
     description: cancelled ? m(msg("Retry to bring in the repository.")) : clone.error,
     actions: [
+      BannerAction(
+        h,
+        m(msg("Remove project")),
+        ComposerMessage.PressedProjectCloneAction({ action: "remove" }),
+      ),
       BannerAction(
         h,
         m(msg({ context: "verb, retries the clone" })`Retry`),
