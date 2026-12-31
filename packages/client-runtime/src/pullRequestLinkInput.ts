@@ -101,16 +101,17 @@ export function resolveLinkPullRequestInput(
   if (parsed === null) return null;
   const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
   if (url !== undefined) {
-    if (!input.hasProject({ ...url, url: parsed })) {
+    const host = url.authority ?? url.host;
+    if (!input.hasProject({ host, repository: url.repository, number: url.number, url: parsed })) {
       return {
         error: resolve(
-          msg`No project in this environment can read ${{ host: url.host }}/${{ repository: url.repository }}.`,
+          msg`No project in this environment can read ${{ host }}/${{ repository: url.repository }}.`,
         ),
       };
     }
     return {
       link: {
-        host: url.host,
+        host,
         repository: url.repository,
         number: url.number,
         url: canonicalizeGitCafePullRequestUrl(parsed),
@@ -140,7 +141,7 @@ export function resolveLinkPullRequestInput(
   }
   return {
     link: {
-      host: webReference.host,
+      host: webReference.authority ?? webReference.host,
       repository: webReference.repository,
       number: webReference.number,
       url: webUrl,

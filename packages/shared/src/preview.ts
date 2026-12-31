@@ -92,8 +92,9 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
-// name@1.2.3 or name@1.2.3-beta: URL parsing would read the name as a username and the version as a host.
-const BARE_PACKAGE_VERSION_PATTERN = /^[a-z\d-][a-z\d._-]*@\d+\.\d+\.\d+(?:[-+][a-z\d.+-]+)?$/i;
+// name@1.2, name@1.2.3, or name@v1.2.3-beta: URL parsing would read the name as a username and the version as a host.
+const BARE_PACKAGE_VERSION_PATTERN =
+  /^[a-z\d-][a-z\d._-]*@v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z\d.+-]+)?$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
