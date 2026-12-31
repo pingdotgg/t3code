@@ -68,7 +68,11 @@ import { act, render as renderUi } from "../../../test/render";
 import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
-import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
+import {
+  pullRequestCommentEdits,
+  pullRequestReviewKey,
+  usePullRequestReviewStore,
+} from "./pullRequestReviewStore";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -203,7 +207,7 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
 
-it("keeps another comment editor open when an earlier comment finishes saving", async () => {
+it("keeps another comment editor open, and a newer draft, when an earlier comment finishes saving", async () => {
   setup();
   const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
   state.update.mockReturnValueOnce(saved.promise);
@@ -242,6 +246,8 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await userEvent.type(firstTextarea, "Updated first comment");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+  const [draftKey = ""] = pullRequestCommentEdits.keys();
+  pullRequestCommentEdits.set(draftKey, "Typed after a remount");
 
   await userEvent.click(editButtonFor("Second comment"));
   const secondTextarea = screen.container.querySelector("textarea")!;
@@ -251,6 +257,8 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await act(async () => saved.resolve(AsyncResult.success(undefined)));
   await expect.element(screen.container.querySelector("textarea")!).toHaveValue("Second comment");
   await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
+  expect(pullRequestCommentEdits.get(draftKey)).toBe("Typed after a remount");
+  pullRequestCommentEdits.clear();
 });
 
 it("resolves a conversation once on a double-click or a held Enter, and keeps a comment edit when the host refuses", async () => {

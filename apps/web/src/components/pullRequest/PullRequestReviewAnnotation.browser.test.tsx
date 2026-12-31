@@ -213,6 +213,7 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await replyButton.click();
   await reply.fill("Third");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onReply).toHaveBeenLastCalledWith("Third");
   await act(() => sends[2]?.(false));
   await expect.element(reply).toHaveValue("Third");
 });
