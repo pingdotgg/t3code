@@ -6048,7 +6048,7 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
       relocateScratchProject: Effect.void,
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
-      folderForThread: () => Effect.succeedNone,
+      folderForThread: () => Effect.succeedSome(process.cwd()),
       namedProjectsRoot: "/projects",
       createNamedProject: () => Effect.die("unused createNamedProject"),
     }),
@@ -6203,6 +6203,30 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      const childId = ThreadId.make("workspace-move-subagent");
+      const parent = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("workspace-move-subagent-created"),
+            type: "thread.created",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: childId,
+              title: "Review",
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: sideId,
+                rootThreadId: threadId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const release = yield* tracker.holdWorkspace(threadId);
       const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
@@ -6210,8 +6234,22 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
       yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       yield* release;
+      const releaseChild = yield* tracker.holdWorkspace(childId);
+      const busy = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+      assert.match(busy.message, /Review.*Finish or stop/);
+      for (const id of [threadId, sideId, childId]) {
+        assert.equal((yield* shellOf(id))?.projectId, SCRATCH_PROJECT_ID);
+      }
+      yield* releaseChild;
       const moved = yield* workspace.moveWorkspace({ threadId, target });
-      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
+      const side = yield* shellOf(sideId);
+      assert.equal(side?.projectId, newProjectId);
+      assert.isNull(side?.worktreePath);
+      assert.equal(side?.lineage.parentThreadId, threadId);
+      const child = yield* shellOf(childId);
+      assert.equal(child?.projectId, newProjectId);
+      assert.isNull(child?.worktreePath);
+      assert.equal(child?.lineage.parentThreadId, sideId);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -6220,6 +6258,14 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
+
+      const scratch = yield* workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
+      for (const id of [threadId, sideId, childId]) {
+        const member = yield* shellOf(id);
+        assert.equal(member?.projectId, SCRATCH_PROJECT_ID);
+        assert.equal(member?.worktreePath, scratch.cwd);
+      }
+      yield* workspace.moveWorkspace({ threadId, target });
 
       yield* orchestrator.dispatch({
         type: "message.dispatch",

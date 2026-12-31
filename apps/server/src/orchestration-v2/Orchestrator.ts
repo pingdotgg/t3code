@@ -2627,11 +2627,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Deleting a thread also takes its side chats and the subagents working for it, nested ones too.
+   * Deletion and project moves include side chats and nested subagents.
    * Found by lineage, not the parent's subagent records, which a provider can report after the
    * child. Parents come before their children.
    */
-  const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
+  const liveDescendantIds = Effect.fn("Orchestrator.liveDescendantIds")(function* (
     threadId: ThreadId,
   ) {
     const sideChatIds = yield* liveSideChatIds(threadId);
@@ -5954,7 +5954,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "parent-move" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -6343,23 +6343,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
-      yield* refuseMovedThread(command, thread.handoff);
+      const followsParent = origin === "parent-move";
       const reject = (cause: string) =>
         new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause,
+          cause: followsParent ? `Cannot move "${thread.title}" with its parent. ${cause}` : cause,
         });
+      yield* refuseMovedThread(command, thread.handoff).pipe(
+        Effect.mapError((error) => (followsParent ? reject(error.message) : error)),
+      );
       if (
-        thread.projectId !== command.expectedProjectId ||
-        thread.worktreePath !== command.expectedWorktreePath
+        !followsParent &&
+        (thread.projectId !== command.expectedProjectId ||
+          thread.worktreePath !== command.expectedWorktreePath)
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
+      if (!followsParent && thread.lineage.sideChat && command.projectId !== thread.projectId) {
         return yield* reject("Side chats cannot change projects.");
       }
-      if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
+      if (
+        !followsParent &&
+        (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent")
+      ) {
         return yield* reject(
           "Only active threads outside a subagent session can change workspace.",
         );
@@ -20557,6 +20564,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "thread.workspace.move":
+        yield* dispatchThreadMutation(command, events, effects);
+        for (const threadId of cascadeIds) {
+          yield* dispatchThreadMutation(
+            {
+              ...command,
+              threadId,
+              commandId: CommandId.make(`${command.commandId}:cascade:${threadId}`),
+            },
+            events,
+            effects,
+            "parent-move",
+          );
+        }
+        break;
       case "thread.settle":
       case "thread.unsettle":
       case "thread.snooze":
@@ -20579,7 +20601,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
-      case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
@@ -21002,7 +21023,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive. `launcher` is the thread whose
+   * subagents for a delete or project move, side chats for an archive or unarchive. `launcher` is the thread whose
    * group a new thread shares; an ungrouped one is read under its lock.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
@@ -21441,7 +21462,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
         if (command.type === "thread.workspace.move") {
-          return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+          return Effect.forEach(
+            [command.threadId, ...(args[1] ?? [])],
+            worktreeSetupTracker.clearWorkspaceFailure,
+            { discard: true },
+          );
         }
         rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
@@ -21506,11 +21531,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchCascade = (
     command: Extract<
       DispatchCommand,
-      { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
+      {
+        readonly type:
+          | "thread.delete"
+          | "thread.archive"
+          | "thread.unarchive"
+          | "thread.workspace.move";
+      }
     >,
   ) =>
-    (command.type === "thread.delete"
-      ? liveDeletionCascadeIds(command.threadId)
+    (command.type === "thread.delete" || command.type === "thread.workspace.move"
+      ? liveDescendantIds(command.threadId)
       : liveSideChatIds(command.threadId)
     ).pipe(
       Effect.flatMap((cascadeIds) =>
@@ -21599,6 +21630,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "thread.delete" ||
+      (command.type === "thread.workspace.move" &&
+        command.projectId !== command.expectedProjectId) ||
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {

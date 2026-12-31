@@ -369,7 +369,7 @@ const make = Effect.gen(function* () {
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          yield* threads
+          const { storedEvents } = yield* threads
             .dispatch({
               type: "thread.workspace.move",
               commandId,
@@ -381,7 +381,12 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           yield* scheduledTasks
-            .moveThreadTasks({ threadIds: [threadId], projectId })
+            .moveThreadTasks({
+              threadIds: storedEvents.flatMap(({ event }) =>
+                event.type === "thread.metadata-updated" ? [event.threadId] : [],
+              ),
+              projectId,
+            })
             .pipe(
               Effect.mapError(
                 fail(
