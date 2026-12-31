@@ -1151,17 +1151,18 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const textRun = /[^\\{}\r\n]*/y;
+  const isSymbolFont = () => symbolFonts.has(state.font) && symbolNamedFonts.has(state.font);
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
     // In a \fcharset2 Symbol font each byte is a glyph number, not a letter.
-    if (symbolFonts.has(state.font) && symbolNamedFonts.has(state.font))
+    if (isSymbolFont())
       for (const byte of encoded.subarray(0, encodedLength))
         run += escape(symbolGlyph(0xf000 + byte) ?? decoder.decode(Uint8Array.of(byte)));
     else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
-  const flush = () => {
+  const flush = (preserveCase = false) => {
     decodeBytes();
     checkLength();
     if (!run) return;
@@ -1171,10 +1172,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
     // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
-    if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
-    // Small caps would turn a Symbol font's μ into a capital Μ.
-    if (state.smallCaps && !symbolNamedFonts.has(state.font))
-      span = `<span data-rtf-small-caps>${span}</span>`;
+    // All-caps and small-caps would turn a Symbol font's μ into a capital Μ.
+    if (!preserveCase && !isSymbolFont()) {
+      if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
+      if (state.smallCaps) span = `<span data-rtf-small-caps>${span}</span>`;
+    }
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1373,7 +1375,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           const glyph = typeof shownChoice === "string" ? shownChoice : rtfSymbolField(source, i);
           if (glyph) {
             // A SYMBOL field's glyph is in the Symbol font, whatever font surrounds the field.
-            if (typeof shownChoice !== "string") state.smallCaps = false;
+            if (typeof shownChoice !== "string") state.caps = state.smallCaps = false;
             emit(glyph, false);
           } else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
             startParagraph();
@@ -1483,13 +1485,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback = 0;
         const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
-        if (code !== 0x2028 && code !== 0x2029)
-          emit(
-            (state.listText && RTF_LIST_BULLETS.get(code)) ||
-              symbolCharacter(code) ||
-              String.fromCharCode(code),
-          );
-        else if (!hidden()) {
+        if (code !== 0x2028 && code !== 0x2029) {
+          const bullet = state.listText && RTF_LIST_BULLETS.get(code);
+          const symbol = bullet ? undefined : symbolCharacter(code);
+          if (symbol && (state.caps || state.smallCaps) && !isSymbolFont()) {
+            flush();
+            emit(symbol);
+            flush(true);
+          } else emit(bullet || symbol || String.fromCharCode(code));
+        } else if (!hidden()) {
           flush();
           startParagraph();
           if (code === 0x2028) holdLine();
