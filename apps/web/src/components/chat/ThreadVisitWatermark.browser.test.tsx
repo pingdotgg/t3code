@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { threadOpens } from "~/state/threadOpens";
 
 const mocks = vi.hoisted(() => ({
   visitRun: vi.fn(),
@@ -97,4 +98,29 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
+});
+
+it("does not claim a thread mounted while its window is unfocused", async () => {
+  mocks.visitRun.mockReset();
+  mocks.visitRun.mockReturnValue(Effect.void);
+  const thread: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("hidden") };
+  setShell(thread, "2026-01-02T00:00:00.000Z");
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  using _visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  using _timers = fakeTimers();
+  vi.setSystemTime(NOW);
+
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadVisitWatermark threadRef={thread} />
+    </AppAtomRegistryProvider>,
+  );
+
+  expect(
+    threadOpens.recency({
+      environmentId: thread.environmentId,
+      id: thread.threadId,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    } as never).opens,
+  ).toBeNull();
 });
