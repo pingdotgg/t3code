@@ -192,4 +192,16 @@ describe("LinkEnvironmentDialog", () => {
     expect(linkInput()).toMatchObject({ url: "https://other.example" });
     expect(linkInput()).not.toHaveProperty("expectedEnvironmentId");
   });
+
+  it("keeps a code pasted before the address is typed", async () => {
+    await using _screen = await renderDialog({ address: "" });
+
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "http://127.0.0.1:3774",
+    );
+
+    await expect.element(page.getByRole("button", { name: "Link", exact: true })).toBeEnabled();
+  });
 });
