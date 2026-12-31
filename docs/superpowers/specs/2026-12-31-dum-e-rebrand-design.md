@@ -1,6 +1,6 @@
 # Dum-E rebrand design
 
-**Status:** reviewed for gaps, waiting for approval. Covers [PLAN.md](../../../PLAN.md) item 2, "Branding".
+**Status:** approved. Covers [PLAN.md](../../../PLAN.md) item 2, "Branding".
 
 Items marked **(decided)** were chosen by the owner. Items marked **(proposed)** are the author's calls and can be changed on review.
 
