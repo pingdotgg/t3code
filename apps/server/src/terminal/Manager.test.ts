@@ -900,11 +900,13 @@ it.layer(
   // Unanswered, PowerShell reads the commands typed later as the answer.
   it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager(5, {
+      const { logsDir, manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "/usr/bin/pwsh",
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(yield* historyLogPath(logsDir), "\u001b[32mold\u001b[0m\r\n");
       yield* manager.open(openInput({ cols: 10, rows: 5 }));
-      const process = ptyAdapter.processes[0]!;
+      let process = ptyAdapter.processes[0]!;
       const emitAndWait = Effect.fnUntraced(function* (data: string) {
         const seen = yield* Deferred.make<void>();
         const stop = yield* manager.subscribe((event) =>
@@ -918,7 +920,7 @@ it.layer(
 
       yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
       yield* emitAndWait("n");
-      expect(process.writes).toEqual(["\u001b[3;8R"]);
+      expect(process.writes).toEqual(["\u001b[4;8R"]);
       yield* emitAndWait("\r\u001b[6n");
       expect(process.writes).toHaveLength(1);
 
@@ -926,6 +928,15 @@ it.layer(
       yield* emitAndWait("\nPS /b> \u001b[6n");
       stop();
       expect(process.writes).toHaveLength(1);
+
+      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "x" });
+      yield* manager.open(openInput({ cols: 10, rows: 5, env: { CHANGED: "1" } }));
+      process = ptyAdapter.processes[1]!;
+      yield* emitAndWait("PS /a> \u001b[6n");
+      expect(process.writes).toEqual(["\u001b[1;8R"]);
+      yield* manager.write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "x" });
+      yield* emitAndWait("\r\nPS /a> \u001b[6n");
+      expect(process.writes).toEqual(["\u001b[1;8R", "x"]);
     }),
   );
 

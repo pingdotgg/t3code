@@ -675,6 +675,7 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
 function cursorPositionReport(session: TerminalSessionState): string | null {
   const text = session.history
     .value()
+    .replaceAll(INHERITED_INPUT_RESET, "")
     .replace(/\u001b(?:=|\[\?1h|\[[\d;]*m|\]0;[^\u0007\u001b]*\u0007)/g, "");
   if (!/^(?:[\x20-\x7e]|\r\n)*$/.test(text)) return null;
   const lines = text.split("\r\n").map((line) => line.length);
@@ -2708,6 +2709,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // Shells that got any input. A restarted terminal keeps its session but gets a new process.
+  const writtenProcesses = new WeakSet<PtyAdapter.PtyProcess>();
   // A held line resolves `true` once written; input typed after a failed one is dropped with it.
   const heldLines = new WeakMap<
     PtyAdapter.PtyProcess,
@@ -3491,7 +3494,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             // input the asker may be another program, so only a viewer answers.
             const report =
               platform !== "win32" &&
-              session.inputCount === 0 &&
+              !writtenProcesses.has(session.process) &&
               omitted.at(-1) === CURSOR_QUERY &&
               `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
               /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
@@ -4951,6 +4954,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({
         try: () => {
           session.inputCount += 1;
+          writtenProcesses.add(process);
           process.write(PtyAdapter.ptyInput(data, binary));
           // Without a viewer there is no delivery to compare, and a refused write must retire nothing.
           if (viewerId === undefined) session.omittedQueries = [];
