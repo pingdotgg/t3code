@@ -500,7 +500,11 @@ function ItemDescription({ item, isActive }: { item: ComposerCommandItem; isActi
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
   useLayoutEffect(() => {
     const description = descriptionRef.current;
-    if (!isActive || !description) return;
+    if (!isActive || !description) {
+      // A tooltip that mounts already open skips its fade and slides in from the window's corner.
+      setTruncated(false);
+      return;
+    }
     const measure = () => setTruncated(description.scrollWidth > description.clientWidth);
     measure();
     return observeResize(description, measure);
