@@ -2,7 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
   groupIssues,
-  holdIssuePages,
+  holdIssuePagesWithOffline,
   issueCursorsForHost,
   issueMoreFailureForHost,
   issueFilterScopes,
@@ -119,7 +119,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, useIssueList, useOfflineIssueList } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
@@ -266,6 +266,9 @@ export function IssuesPage() {
   );
   const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
   const read = useIssueList(targets);
+  const offlineList = useOfflineIssueList(
+    eligibleTargets.filter((target) => leftOut.has(target.environmentId)),
+  );
   // A saved list settles while its machine connects. It counts as loading then, as without one, but
   // not once connecting has failed before the first answer: a machine that is down holds up no other.
   const list = {
@@ -295,9 +298,11 @@ export function IssuesPage() {
   const [pages, setPages] = useAtom(pagesAtom);
   // A peer joining or leaving does not change the pages loaded for this machine.
   const keys = new Map(
-    targets.map(({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const),
+    eligibleTargets.map(
+      ({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const,
+    ),
   );
-  const held = holdIssuePages(list.answers, pages, keys);
+  const held = holdIssuePagesWithOffline(list.answers, offlineList.answers, pages, keys);
   const activeList = useRef<{ keys: typeof keys; readAnswers: typeof list.readAnswers } | null>(
     null,
   );
@@ -616,7 +621,9 @@ export function IssuesPage() {
   // Every writable scope the workspace has, for the composer.
 
   const showTracker = groups.length > 1;
-  const noneAnswered = list.answers.length === 0;
+  const noneAnswered =
+    list.answers.length === 0 &&
+    offlineList.answers.every(([, answer]) => answer.entries.length === 0);
 
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState

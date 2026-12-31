@@ -25,16 +25,7 @@ import type {
   IssueListState,
 } from "@t3tools/contracts/issue";
 import { msg, type Msg } from "gt-i18n";
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -340,13 +331,13 @@ export function IssuesScreen() {
   // The pull-to-refresh spinner follows the reads it started, on the list it started on.
   if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  // The "Load more" the list waits for; starting over lets go of it, so the next one can run.
-  const [loadingMore, setLoadingMore] = useState<object | null>(null);
-  const resetPages = () => {
-    setPages(new Map());
-    setLoadingMore(null);
-  };
+  // `loadingMore` is the "Load more" the list waits for. Starting over lets go of it, so the next
+  // one can run and the old one's rows stay out of the new list.
+  const [{ pages, loadingMore }, setPagesState] = useState<{
+    readonly pages: ReadonlyMap<EnvironmentId, HeldIssuePage>;
+    readonly loadingMore: object | null;
+  }>({ pages: new Map(), loadingMore: null });
+  const resetPages = () => setPagesState({ pages: new Map(), loadingMore: null });
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
   const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
@@ -354,13 +345,6 @@ export function IssuesScreen() {
     setPagesScope({ filtersKey, listKey });
     resetPages();
   }
-  const activeListKey = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    activeListKey.current = listKey;
-    return () => {
-      activeListKey.current = null;
-    };
-  }, [listKey]);
   const held = useMemo(
     () => holdIssuePagesWithOffline(list.answers, offlineList.answers, pages, listKey),
     [list.answers, listKey, offlineList.answers, pages],
@@ -380,7 +364,10 @@ export function IssuesScreen() {
   // A refreshed first page reads the pages "Load more" had reached again, so they show what changed.
   useEffect(() => {
     rereadPages(held, readPage, (environmentId, next) =>
-      setPages((current) => new Map(current).set(environmentId, next)),
+      setPagesState((current) => ({
+        ...current,
+        pages: new Map(current.pages).set(environmentId, next),
+      })),
     );
   });
 
@@ -389,8 +376,8 @@ export function IssuesScreen() {
     if (loadingMore !== null || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
-    const loading = {};
-    setLoadingMore(loading);
+    const request = {};
+    setPagesState((current) => ({ ...current, loadingMore: request }));
     void Promise.all(
       continuable.map(async ([environmentId, page]) => ({
         environmentId,
@@ -398,10 +385,15 @@ export function IssuesScreen() {
         result: await readPage(environmentId, page.nextCursors),
       })),
     ).then((loaded) => {
-      setLoadingMore((current) => (current === loading ? null : current));
-      if (activeListKey.current !== listKey) return;
       const { answers } = appAtomRegistry.get(mergedIssueLists.atom(connectedTargets));
-      setPages((current) => applyIssueContinuations(current, answers, listKey, loaded));
+      setPagesState((current) =>
+        current.loadingMore === request
+          ? {
+              pages: applyIssueContinuations(current.pages, answers, listKey, loaded),
+              loadingMore: null,
+            }
+          : current,
+      );
     });
   };
 
@@ -655,8 +647,10 @@ export function IssuesScreen() {
   const refresh = () => {
     if (pulledKey !== null || connectedTargets.length === 0) return;
     setPulledKey(listKey);
-    setPages((current) => new Map([...current].filter(([id]) => !connectedIds.has(id))));
-    setLoadingMore(null);
+    setPagesState((current) => ({
+      pages: new Map([...current.pages].filter(([id]) => !connectedIds.has(id))),
+      loadingMore: null,
+    }));
     mergedIssueLists.refresh(appAtomRegistry, connectedTargets, "manual");
   };
 

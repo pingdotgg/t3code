@@ -173,15 +173,15 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targetsFor = (from: typeof capable) =>
-    from
-      .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
-      .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const list = useIssueList(targetsFor(scopedConnected));
+  const targets = scopedCapable
+    .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
+    .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+  const connectedIds = new Set(scopedConnected.map((environment) => environment.environmentId));
+  const list = useIssueList(targets.filter((target) => connectedIds.has(target.environmentId)));
   const offlineList = useOfflineIssueList(
-    targetsFor(scopedCapable.filter((environment) => environment.connectionState !== "connected")),
+    targets.filter((target) => !connectedIds.has(target.environmentId)),
   );
-  const listKey = JSON.stringify(targetsFor(scopedCapable));
+  const listKey = JSON.stringify(targets);
   // Only a pull may show the refresh control. A background read can start it before the bar inset
   // settles, and iOS then ends the refresh with the list resting under the header.
   const [pulledKey, setPulledKey] = useState<string | null>(null);
