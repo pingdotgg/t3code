@@ -26,7 +26,6 @@ import {
   ESCAPE_LAYER_SELECTOR,
   eventPathContainsSelector,
   isComposerBehindModal,
-  shouldTypeFromComposerHint,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
@@ -369,21 +368,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (isComposerBehindModal(pane.ownerDocument, { embedded: true })) return;
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }
-    if (run && run({ event, terminalFocusOwner: null }) !== false) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    if (
-      isElementOfAnyWindow(event.target) &&
-      event.target.closest("[data-type-to-composer]") !== null &&
-      composerElement?.contains(event.target) &&
-      shouldTypeFromComposerHint(event)
-    ) {
-      // Focus moves before the hint unmounts, so the browser types this key into the editor.
-      input.composerRef.current?.focusAtEnd();
-      event.stopPropagation();
-    }
+    if (!run || run({ event, terminalFocusOwner: null }) === false) return;
+    event.preventDefault();
+    event.stopPropagation();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window capture shortcut/popup-owner listeners and pane/window bubble find-dismissal listeners
   useEffect(() => {
