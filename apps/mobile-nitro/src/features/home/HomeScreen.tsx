@@ -1412,30 +1412,29 @@ function ChatsContent() {
       ),
     });
   }, []);
-  const [workingAnchorKey, setWorkingAnchorKey] = useState<string | null>(null);
+  const [workingAnchor, setWorkingAnchor] = useState<{ key: string; submitted: boolean } | null>(
+    null,
+  );
+  const workingAnchorKey = workingAnchor?.key ?? null;
+  const pendingAnchorKey = workingAnchor?.submitted === false ? workingAnchor.key : null;
   const showWorkingProject = useCallback(
     (folderKey: string) => {
       if (!readPreferences().threadListWorkingShelfExpanded) toggleShelf("working");
       // The list anchors again only when the key changes, so a repeat tap clears it for a frame.
-      setWorkingAnchorKey(null);
-      requestAnimationFrame(() => setWorkingAnchorKey(`list-working-project:${folderKey}`));
+      setWorkingAnchor(null);
+      requestAnimationFrame(() =>
+        setWorkingAnchor({ key: `list-working-project:${folderKey}`, submitted: false }),
+      );
     },
     [toggleShelf],
   );
-  // The list holds an anchored row in place until a drag, so let go once it has jumped there. The
-  // row itself is submitted only when no list scrolls.
+  // The list holds an anchored row in place until a drag, so let go once it has jumped there. Its
+  // row waits for every list to stop scrolling, and never comes if the project's work just ended.
   useEffect(() => {
-    if (workingAnchorKey === null) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cancelled = false;
-    void waitForScrollIdle().then(() => {
-      if (!cancelled) timer = setTimeout(() => setWorkingAnchorKey(null), 400);
-    });
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [workingAnchorKey]);
+    if (workingAnchor === null) return;
+    const timer = setTimeout(() => setWorkingAnchor(null), workingAnchor.submitted ? 400 : 5_000);
+    return () => clearTimeout(timer);
+  }, [workingAnchor]);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1759,6 +1758,9 @@ function ChatsContent() {
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
     const submit = () => {
       if (changed) rows.replaceData(next);
+      if (pendingAnchorKey !== null && next.some((row) => row.key === pendingAnchorKey)) {
+        setWorkingAnchor({ key: pendingAnchorKey, submitted: true });
+      }
       submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
       if (includesThread) markFirstThreadRowsSubmitted();
     };
@@ -1806,6 +1808,7 @@ function ChatsContent() {
     showMoreSettled,
     rows,
     inSidebar,
+    pendingAnchorKey,
   ]);
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
