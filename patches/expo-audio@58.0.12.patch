@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/audio/AudioModule.kt b/android/src/main/java/expo/modules/audio/AudioModule.kt
-index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19f334e220 100644
+index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..18337fc52acddd8f3800da6b8d88e7e1ee9e1284 100644
 --- a/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioModule.kt
 @@ -544,33 +544,28 @@ class AudioModule : Module() {
@@ -69,7 +69,7 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19
 -        runOnMain {
 -          player.currentStatus()
 -        }
-+        player.snapshot.currentStatus
++        player.snapshot.currentStatus + ("shouldCorrectPitch" to player.preservesPitch)
        }
  
        Property("isAudioSamplingSupported") { _ ->
@@ -112,6 +112,15 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19
        }
  
        Property("muted") { player ->
+@@ -630,7 +613,7 @@ class AudioModule : Module() {
+       }.set { player, muted: Boolean? ->
+         val newMuted = muted ?: false
+         player.isMuted = newMuted
+-        player.setVolume(
++        player.postVolume(
+           if (newMuted) {
+             0f
+           } else {
 @@ -646,39 +629,31 @@ class AudioModule : Module() {
        }
  
@@ -142,7 +151,8 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19
 -        }
 +        player.snapshot.volume
        }.set { ref, volume: Float? ->
-         ref.setVolume(volume)
+-        ref.setVolume(volume)
++        ref.postVolume(volume)
        }
  
        Function("play") { player: AudioPlayer ->
@@ -155,7 +165,7 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19
 -      Function("pause") { player: AudioPlayer ->
 -        runOnMain {
 +      Function("pause") { player: AudioPlayer, /* deactivateSession - iOS only */ _: Boolean? ->
-+        player.post {
++        player.post({ it.paused() }) {
            player.isPaused = false
            player.ref.pause()
            releaseAudioFocusIfUnused()
@@ -252,7 +262,7 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..16700b5292a695eacfb385cc3f0acf19
          checkRecordingPermission()
          if (recorder.isPrepared) {
 diff --git a/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1fbdc6b06 100644
+index fb2d0b57fb8718df04e5c073b70837b2658f2c16..ea770167f0a602e0ad6f329f9193c8fe9f2bb5e1 100644
 --- a/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 +++ b/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 @@ -19,6 +19,7 @@ import androidx.media3.session.MediaSession
@@ -271,7 +281,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
    updateInterval: Double,
    bufferDurationMs: Long = 0
  ) : BaseAudioPlayer(
-@@ -89,10 +89,75 @@ class AudioPlayer(
+@@ -89,10 +89,81 @@ class AudioPlayer(
        ?: throw Exceptions.ReactContextLost()
    }
  
@@ -295,8 +305,8 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
 +  }
 +
 +  /**
-+   * Runs [command] on the main thread without waiting for it, in call order. Until it has run, JS
-+   * reads the state [predict] returns, so a read right after a write does not see the old value.
++   * Runs [command] on the main thread without waiting for it, in call order. Until it has finished,
++   * JS reads the state [predict] returns, so a read right after a write does not see the old value.
 +   */
 +  fun post(
 +    predict: (AudioPlayerSnapshot) -> AudioPlayerSnapshot = { it },
@@ -307,8 +317,8 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
 +      snapshot = predict(snapshot)
 +    }
 +    appContext?.mainQueue?.launch {
-+      synchronized(snapshotLock) { pendingWrites-- }
 +      val failure = runCatching(command).exceptionOrNull()
++      synchronized(snapshotLock) { pendingWrites-- }
 +      updateSnapshot()
 +      if (statusHeldBack) {
 +        sendStatusUpdate()
@@ -318,6 +328,12 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
 +        sendStatusUpdate(mapOf("error" to (failure.message ?: failure.toString())))
 +      }
 +    }
++  }
++
++  fun postVolume(volume: Float?) {
++    setVolume(volume)
++    // Queued behind setVolume, so JS reads the new volume until the player has it.
++    post({ it.copy(volume = if (isMuted) 0f else volume?.coerceIn(0f, 1f) ?: 1f) }) {}
 +  }
 +
 +  private fun updateSnapshot(status: Map<String, Any?> = buildStatus()) {
@@ -349,7 +365,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
      }
    }
  
-@@ -146,7 +211,7 @@ class AudioPlayer(
+@@ -146,7 +217,7 @@ class AudioPlayer(
    }
  
    override fun setPlaybackRate(rate: Float) {
@@ -358,7 +374,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
      val pitch = if (preservesPitch) {
        1f
      } else {
-@@ -160,7 +225,9 @@ class AudioPlayer(
+@@ -160,7 +231,9 @@ class AudioPlayer(
      ((unsignedByte - 128).toDouble() / 128.0).toFloat()
    }
  
@@ -369,7 +385,7 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
      val isMuted = ref.volume == 0f
      val isLooping = ref.repeatMode == Player.REPEAT_MODE_ONE
      val isLoaded = ref.playbackState == Player.STATE_READY
-@@ -269,5 +336,7 @@ class AudioPlayer(
+@@ -269,5 +342,7 @@ class AudioPlayer(
  
    companion object {
      val TAG = AudioPlayer::class.simpleName
@@ -379,10 +395,10 @@ index fb2d0b57fb8718df04e5c073b70837b2658f2c16..184c916998c7d45b0284701ff04ce0a1
  }
 diff --git a/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt b/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0189f91208f252eb393e1dccbcc835b8f7b4141
+index 0000000000000000000000000000000000000000..03f8afd6cb3a27eb7768c13e5cb37ca04a11dad3
 --- /dev/null
 +++ b/android/src/main/java/expo/modules/audio/AudioPlayerSnapshot.kt
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,84 @@
 +package expo.modules.audio
 +
 +import android.os.SystemClock
@@ -436,8 +452,15 @@ index 0000000000000000000000000000000000000000..d0189f91208f252eb393e1dccbcc835b
 +    get() = status + mapOf(
 +      "currentTime" to currentTime,
 +      "playbackRate" to playbackRate,
-+      "loop" to isLooping
++      "loop" to isLooping,
++      "mute" to (volume == 0f)
 +    )
++
++  fun paused() = copy(
++    status = status + mapOf("timeControlStatus" to "paused", "playing" to false),
++    isPlaying = false,
++    position = currentTime
++  )
 +
 +  fun withPlaybackRate(rate: Float) = copy(
 +    position = currentTime,
