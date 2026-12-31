@@ -39,6 +39,13 @@ describe("semver helpers", () => {
     }
   });
 
+  it("orders prereleases before stable range bounds", () => {
+    expect(satisfiesSemverRange("24.10.0-beta.1", ">=24.10.0")).toBe(false);
+    expect(satisfiesSemverRange("24.10.0-beta.1", "=24.10.0")).toBe(false);
+    expect(satisfiesSemverRange("24.10.0-beta.1", "<24.10.0")).toBe(true);
+    expect(satisfiesSemverRange("24.10.0-beta.1", ">=24.9.0")).toBe(true);
+  });
+
   it("honors caret range upper bounds for zero-major versions", () => {
     expect(satisfiesSemverRange("0.5.0", "^0")).toBe(true);
     expect(satisfiesSemverRange("0.0.4", "^0.0")).toBe(true);
@@ -64,6 +71,8 @@ describe("semver helpers", () => {
     expect(recreated("0.5.0", "^0")).toBe(true);
     expect(recreated("0.0.4", "^0.0")).toBe(true);
     expect(recreated("24.10.0", ">=24.10")).toBe(true);
+    expect(recreated("24.10.0-beta.1", ">=24.10")).toBe(false);
+    expect(recreated("24.10.0-beta.1", "=24.10")).toBe(false);
     expect(recreated("24.10.0+vendor.1", ">=24.10")).toBe(true);
     expect(recreated("24.10.0+vendor..1", ">=24.10")).toBe(false);
     expect(recreated("24.9.9+vendor.1", ">=24.10")).toBe(false);

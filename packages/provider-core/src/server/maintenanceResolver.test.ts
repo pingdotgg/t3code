@@ -741,6 +741,9 @@ it.layer(
         expect((yield* updateCommand(pnpmVersion("10.3.0")))?.command).toBe(
           "pnpm add -g @example/package-tool@latest",
         );
+        expect((yield* updateCommand(pnpmVersion("10.4.0-beta.1")))?.command).toBe(
+          "pnpm add -g @example/package-tool@latest",
+        );
         expect((yield* updateCommand(noSpawn))?.command).toBe(
           "pnpm add -g @example/package-tool@latest",
         );

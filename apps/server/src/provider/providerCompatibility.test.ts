@@ -53,11 +53,11 @@ describe("provider compatibility", () => {
       assert.strictEqual(advisory?.status, expected, `OpenCode ${version} on 0.0.45`);
       assert.strictEqual(advisory?.recommendedVersion, "1.14.19");
     }
-    // The current policy rates a prerelease or build by its base version.
+    // Build metadata does not change semver ordering, while prereleases stay unknown.
     for (const [version, expected] of [
-      ["1.13.0-beta.1", "broken"],
+      ["1.13.0-beta.1", "unknown"],
       ["1.13.0+abc123", "broken"],
-      ["2.1.0-rc.1", "supported"],
+      ["2.1.0-rc.1", "unknown"],
     ] as const) {
       assert.strictEqual(
         resolveProviderCompatibility(
@@ -104,6 +104,15 @@ describe("provider compatibility", () => {
     }
     assert.strictEqual(
       resolveProviderCompatibility([policy], driver, "2.0.0-a1b2c3d")?.status,
+      "unknown",
+    );
+    const antigravity = ProviderDriverKind.make("antigravity");
+    assert.strictEqual(
+      resolveProviderCompatibility(
+        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+        antigravity,
+        "agy_acp_server_1.5.22-beta.1",
+      )?.status,
       "unknown",
     );
   });
