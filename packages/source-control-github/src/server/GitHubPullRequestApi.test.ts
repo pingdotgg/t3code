@@ -2584,6 +2584,36 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reports merge queue membership in the link preview", () =>
+    Effect.gen(function* () {
+      route([
+        "query PullRequestPreview",
+        {
+          data: {
+            repository: {
+              pullRequest: {
+                number: 7,
+                title: "Waiting to merge",
+                url: "https://github.com/owner/repo/pull/7",
+                state: "OPEN",
+                isDraft: false,
+                createdAt: "2026-08-01T00:00:00Z",
+                author: null,
+                isInMergeQueue: true,
+                mergeQueueEntry: { state: "AWAITING_CHECKS", position: 1 },
+              },
+            },
+          },
+        },
+      ]);
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      expect(yield* cli.getPullRequestPreview(pullRequestInput)).toMatchObject({
+        state: "open",
+        mergeQueue: { state: "awaiting-checks", position: 1 },
+      });
+    }),
+  );
+
   it.effect.each([
     { isInMergeQueue: true, field: "dequeuePullRequest" },
     { isInMergeQueue: false, field: "disablePullRequestAutoMerge" },
