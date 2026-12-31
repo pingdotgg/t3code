@@ -268,6 +268,7 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import { createAndroidThreadEndScroll } from "./threadFeedEndFollow";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { threadOpens } from "../../state/threadOpens";
@@ -702,6 +703,9 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  const [androidEndScroll] = useState(() =>
+    Platform.OS === "android" ? createAndroidThreadEndScroll() : null,
+  );
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1751,6 +1755,10 @@ function ThreadDetailBody(
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
+    if (androidEndScroll) {
+      androidEndScroll.request(listRef.current, !reduceMotion);
+      return;
+    }
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
@@ -1770,6 +1778,7 @@ function ThreadDetailBody(
   // in output; the held anchor keeps the row still until a scroll or scroll to end releases it.
   const releaseEndFollowForSelection = () => {
     clearFeedLongPress();
+    androidEndScroll?.cancel();
     const list = listRef.current;
     list?.cancelScroll();
     list?.anchorVisibleContent();
@@ -1869,6 +1878,7 @@ function ThreadDetailBody(
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
+    androidEndScroll,
     freeze,
     anchorMessageId,
     openAtLastUserMessage,

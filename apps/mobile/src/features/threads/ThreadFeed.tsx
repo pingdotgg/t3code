@@ -440,6 +440,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import {
+  type createAndroidThreadEndScroll,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
@@ -517,6 +518,7 @@ export interface ThreadFeedProps {
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
+  readonly androidEndScroll?: ReturnType<typeof createAndroidThreadEndScroll> | null;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
@@ -3708,7 +3710,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     },
     [readsHere],
   );
-  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const { listRef, androidEndScroll, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -4630,6 +4632,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {
+      androidEndScroll?.cancel();
       if (landingFallback.current !== null) clearTimeout(landingFallback.current);
       if (autoLoadSettleFrameRef.current !== null) {
         cancelAnimationFrame(autoLoadSettleFrameRef.current);
@@ -4641,7 +4644,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       reflowScrollPendingRef.current = false;
     },
-    [],
+    [androidEndScroll],
   );
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
@@ -4785,6 +4788,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
     : null;
   const landJump = useEffectEvent((index: number) => {
+    androidEndScroll?.cancel();
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
@@ -4942,6 +4946,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { nativeEvent } = event;
+    androidEndScroll?.onScroll(nativeEvent.contentOffset.y);
     reportHeaderMaterialVisibility(
       nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
@@ -5110,6 +5115,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const captureDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
     const list = listRef.current;
     if (list && (pauseLiveFollow || !(working && list.getState().isFollowingEnd))) {
+      androidEndScroll?.cancel();
       list.cancelScroll();
       list.anchorVisibleContent({ key: anchorKey });
     }
@@ -5604,7 +5610,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             estimatedItemSize={240}
             alignItemsAtEnd
             initialScrollAtEnd
+            {...(androidEndScroll
+              ? { onContentSizeChange: () => androidEndScroll.onContentSizeChange(listRef.current) }
+              : {})}
             onReady={() => {
+              if (!jumpToMessageId && !anchoredEndSpace && !isDraggingRef.current) {
+                androidEndScroll?.request(listRef.current, false);
+              }
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
               // Never leave the feed hidden if end following stalls short of the end.
@@ -5619,6 +5631,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
+              androidEndScroll?.cancel();
               isDraggingRef.current = true;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
