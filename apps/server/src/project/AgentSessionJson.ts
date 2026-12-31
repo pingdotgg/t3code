@@ -46,15 +46,27 @@ export class TranscriptJsonLimitError extends Schema.TaggedError<TranscriptJsonL
   { message: Schema.String },
 ) {}
 
-// A single JSON string proves the chunk contains no closing quote, raw control or
-// unfinished escape. Structural boundaries still need the streaming parser.
-function isStringInterior(chunk: string) {
-  try {
-    JSON.parse('"' + chunk + '"');
-    return true;
-  } catch {
-    return false;
+// Stop before the closing quote or any escape/control the tokenizer needs
+// to interpret. Only complete JSON string content is safe to discard.
+function stringInteriorLength(chunk: string) {
+  let i = 0;
+  while (i < chunk.length) {
+    const code = chunk.charCodeAt(i);
+    if (code < 32 || code === 34) break;
+    if (code !== 92) {
+      i++;
+      continue;
+    }
+    const escape = chunk[i + 1];
+    if (escape === '"' || escape === "\\" || (escape !== undefined && "/bfnrt".includes(escape))) {
+      i += 2;
+    } else if (escape === "u" && /^[\da-fA-F]{4}$/.test(chunk.slice(i + 2, i + 6))) {
+      i += 6;
+    } else {
+      break;
+    }
   }
+  return i;
 }
 
 export function createTranscriptJsonReader(
@@ -111,6 +123,7 @@ export function createTranscriptJsonReader(
   let selectedValue = false;
   let discardingString = false;
   let mayHavePendingEscape = false;
+  let carry = "";
   const startValue = () => {
     const parent = stack.at(-1);
     const path = parent?.selected ? [...parent.path, parent.key] : [];
@@ -174,14 +187,23 @@ export function createTranscriptJsonReader(
   };
   const consume = (input: string | typeof none) => {
     if (malformed) return;
-    if (
-      discardingString &&
-      typeof input === "string" &&
-      !mayHavePendingEscape &&
-      input.length >= 4096 &&
-      isStringInterior(input)
-    )
-      return;
+    if (typeof input === "string" && discardingString && !mayHavePendingEscape) {
+      if (carry !== "") {
+        input = carry + input;
+        carry = "";
+      }
+      if (input.length >= 4096) {
+        const end = stringInteriorLength(input);
+        if (end === input.length) return;
+        input = input.slice(end);
+        // Keep a possible split escape for the next scan. At EOF the tokenizer
+        // is still inside this string, so finish rejects the incomplete record.
+        if (input.length < 6 && input.startsWith("\\")) {
+          carry = input;
+          return;
+        }
+      }
+    }
     try {
       const tokens = tokenize(input);
       // stream-json can buffer up to five characters of a split escape or
