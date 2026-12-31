@@ -324,7 +324,7 @@ export const make = Effect.gen(function* () {
     let mimeType: string | undefined;
     if (path.extname(expandedPath) === "" && info.size > 0) {
       mimeType = yield* inLane(
-        readLanes,
+        metadataLanes,
         Effect.tryPromise({
           try: async () => {
             const handle = await NodeFSP.open(
