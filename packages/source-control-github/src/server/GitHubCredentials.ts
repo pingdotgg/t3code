@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -46,8 +47,6 @@ export interface GitHubCredential {
   readonly source: GitHubCredentialSource;
   /** The gh login the token belongs to, when gh named it. */
   readonly account?: string;
-  /** True when an older gh without --user returned a token whose active login could not be read. */
-  readonly accountUnresolved?: boolean;
   readonly fingerprint: string;
   /** An owner or repository rule in Settings picked this login, not the host's own choice. */
   readonly ruled?: boolean;
@@ -143,7 +142,7 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
   "GitHubCliFailedError",
-  { host: Schema.String, account: Schema.optional(Schema.String), cause: Schema.Defect() },
+  { host: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
@@ -161,12 +160,7 @@ export class GitHubCliOutdatedError extends Schema.TaggedError<GitHubCliOutdated
 
 export class GitHubCliTimeoutError extends Schema.TaggedError<GitHubCliTimeoutError>()(
   "GitHubCliTimeoutError",
-  {
-    host: Schema.String,
-    account: Schema.optional(Schema.String),
-    timeoutMs: Schema.Number,
-    cause: Schema.Defect(),
-  },
+  { host: Schema.String, timeoutMs: Schema.Number, cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `The GitHub CLI did not hand over a credential for ${this.host} within ${this.timeoutMs / 1000} seconds. The server may be overloaded; try again.`;
@@ -250,7 +244,7 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined, asked = account) =>
+  const fromGh = (host: string, account: string | undefined) =>
     process
       .run({
         operation: "GitHubCredentials.get",
@@ -282,13 +276,8 @@ export const make = Effect.gen(function* () {
           error.cause.reason._tag === "NotFound"
             ? new GitHubCliMissingError({ host })
             : error._tag === "VcsProcessTimeoutError"
-              ? new GitHubCliTimeoutError({
-                  host,
-                  account: asked,
-                  timeoutMs: error.timeoutMs,
-                  cause: error,
-                })
-              : new GitHubCliFailedError({ host, account: asked, cause: error }),
+              ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
+              : new GitHubCliFailedError({ host, cause: error }),
         ),
         Effect.flatMap(
           (output): Effect.Effect<string, GitHubCliOutdatedError | GitHubNotSignedInError> => {
@@ -325,12 +314,9 @@ export const make = Effect.gen(function* () {
 
   // A named lookup can stall on a locked keyring. Let gh check its config first and
   // drop the account label if the active login changes during the lookup.
-  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (
-    host: string,
-    asked?: string,
-  ) {
+  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
     const login = yield* activeAccount(host);
-    const token = yield* fromGh(host, undefined, asked);
+    const token = yield* fromGh(host, undefined);
     const account =
       LOGIN.test(login) && login !== token && (yield* activeAccount(host)) === login
         ? login
@@ -366,43 +352,61 @@ export const make = Effect.gen(function* () {
   const cacheKey = (host: string, accounts: ReadonlyArray<string>) =>
     [host, ...accounts].join("\u0000");
 
+  // What gh last answered per host and login, null for signed out. Written only where gh runs, so
+  // replaying a cached credential never brings back a login gh has since lost.
+  const lastTokens = yield* Cache.make({
+    capacity: 32,
+    lookup: (_key: string) => Effect.succeed<string | null>(null),
+  });
+
+  /** The token of a login chosen in Settings, or null when gh is signed out of it. */
+  const fromChoice = Effect.fn("GitHubCredentials.fromChoice")(function* (
+    host: string,
+    choice: string,
+  ) {
+    const key = cacheKey(host, [choice]);
+    const answer = yield* fromGh(host, choice).pipe(
+      Effect.map((token) => ({ token, account: choice as string | undefined })),
+      Effect.catchTags({
+        GitHubNotSignedInError: () => Effect.succeed(null),
+        // Older versions of gh can read the active login but cannot select one with --user.
+        GitHubCliOutdatedError: () => fromActive(host),
+      }),
+      Effect.result,
+    );
+    const unknown = Result.isFailure(answer)
+      ? answer.failure._tag === "GitHubCliTimeoutError" ||
+        answer.failure._tag === "GitHubCliFailedError"
+      : answer.success !== null && answer.success.account === undefined;
+    if (unknown) {
+      const token = yield* Cache.get(lastTokens, key);
+      if (token !== null) return { token, account: choice, kept: true };
+    } else {
+      const held = Result.isSuccess(answer) ? answer.success : null;
+      yield* Cache.set(lastTokens, key, held?.account === choice ? held.token : null);
+    }
+    const selected = yield* Effect.fromResult(answer);
+    return selected && { ...selected, kept: false };
+  });
+
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    let selected: {
-      readonly token: string;
-      readonly account: string | undefined;
-      readonly accountUnresolved?: true;
-    } | null = fromEnv === null ? null : { token: fromEnv, account: undefined };
+    let selected: Effect.Success<ReturnType<typeof fromChoice>> =
+      fromEnv === null ? null : { token: fromEnv, account: undefined, kept: false };
     for (const choice of accounts) {
       if (selected !== null) break;
-      selected = yield* fromGh(host, choice).pipe(
-        Effect.map((token) => ({ token, account: choice as string | undefined })),
-        Effect.catchTags({
-          GitHubNotSignedInError: () => Effect.succeed(null),
-          // Older versions of gh can read the active login but cannot select one with --user.
-          GitHubCliOutdatedError: () =>
-            fromActive(host, choice).pipe(
-              Effect.map((active) => ({
-                ...active,
-                ...(active.account === undefined ? { accountUnresolved: true as const } : {}),
-              })),
-            ),
-        }),
-      );
+      selected = yield* fromChoice(host, choice);
     }
-    const resolved = selected ?? (yield* fromActive(host));
-    const { token, account } = resolved;
-    return {
+    const { token, account, kept } = selected ?? { ...(yield* fromActive(host)), kept: false };
+    const credential: GitHubCredential = {
       host,
       token: Redacted.make(token),
       source: fromEnv !== null ? "env" : "gh",
       ...(account === undefined ? {} : { account }),
-      ...("accountUnresolved" in resolved && resolved.accountUnresolved
-        ? { accountUnresolved: true }
-        : {}),
       fingerprint: yield* fingerprintOf(host, token),
-    } satisfies GitHubCredential;
+    };
+    return { credential, kept };
   });
 
   const cache = yield* Cache.makeWith(lookup, {
@@ -411,7 +415,9 @@ export const make = Effect.gen(function* () {
     // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
     timeToLive: (exit) =>
       Exit.isSuccess(exit)
-        ? TOKEN_TTL
+        ? exit.value.kept
+          ? MISSING_TTL
+          : TOKEN_TTL
         : Exit.findErrorOption(exit).pipe(
               Option.exists((error) => error._tag === "GitHubCliFailedError"),
             )
@@ -441,7 +447,7 @@ export const make = Effect.gen(function* () {
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
       const choice = yield* hostChoice(host);
-      const credential = yield* Cache.get(
+      const { credential } = yield* Cache.get(
         cache,
         cacheKey(host, hostAccountsFor(choice, repository)),
       );
@@ -456,15 +462,17 @@ export const make = Effect.gen(function* () {
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
       const host = normalizeHost(rawHost);
-      return Cache.keys(cache).pipe(
-        Effect.flatMap((keys) =>
-          Effect.forEach(
-            [...keys].filter((key) => key === host || key.startsWith(`${host}\u0000`)),
-            (key) => Cache.invalidate(cache, key),
-            { discard: true },
+      const ofHost = (key: string) => key === host || key.startsWith(`${host}\u0000`);
+      const drop = <A, E>(entries: Cache.Cache<string, A, E>) =>
+        Cache.keys(entries).pipe(
+          Effect.flatMap((keys) =>
+            Effect.forEach([...keys].filter(ofHost), (key) => Cache.invalidate(entries, key), {
+              discard: true,
+            }),
           ),
-        ),
-      );
+        );
+      // GitHub refused a token, so a gh that stalls next must not hand it over again.
+      return Effect.andThen(drop(cache), drop(lastTokens));
     }),
   });
 });

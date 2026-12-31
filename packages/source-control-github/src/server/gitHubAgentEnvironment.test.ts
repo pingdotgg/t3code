@@ -117,111 +117,41 @@ describe("GitHubAgentEnvironment", () => {
     }),
   );
 
-  // regression: #69097 a lookup that did not finish must not read as "no login chosen"
-  it.effect("keeps the chosen login while git or gh does not answer", () => {
-    type Get = ReturnType<GitHubCredentials.GitHubCredentials["Service"]["get"]>;
+  // regression: #69097 a git that did not answer must not read as "no login chosen"
+  it.effect("keeps the checkout's repository while git does not answer", () => {
     const host = "github.com";
-    const remote = (path: string) => `origin\thttps://github.com/${path}.git (fetch)\n`;
-    const signedIn = (account: string): Get =>
-      Effect.succeed({
-        host,
-        fingerprint: "fp",
-        source: "gh",
-        account,
-        token: Redacted.make(`${account}-token`),
-      });
-    const ghTimeout = (account: string): Get =>
-      Effect.fail(
-        new GitHubCredentials.GitHubCliTimeoutError({
-          host,
-          account,
-          timeoutMs: 10_000,
-          cause: "slow",
-        }),
-      );
-    // What git and gh answer next. A null git read times out.
-    let remotes: string | null = remote("acme/web");
-    let marks: string | null = "";
-    let gh = signedIn("work");
-    let duringGit: Effect.Effect<void> = Effect.void;
+    const remote = (path: string, name = "origin") =>
+      `${name}\thttps://github.com/${path}.git (fetch)\n`;
+    // What git answers next. Null times out.
+    let remotes: string | null = remote("me/web") + remote("acme/web", "upstream");
+    let marks: string | null = "remote.origin.gh-resolved base\n";
+    let duringGh: Effect.Effect<void> = Effect.void;
 
     return Effect.gen(function* () {
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
-      const choose = (choice?: { account?: string; owners?: Record<string, string> }) =>
+      const choose = (owners: Record<string, string>) =>
         settings.update({
-          sourceControlHosts: {
-            github: { hosts: choice ? { [host]: { enabled: true, ...choice } } : {} },
-          },
+          sourceControlHosts: { github: { hosts: { [host]: { enabled: true, owners } } } },
         });
       const make = yield* GitHubAgentEnvironment.make;
       const token = make("/repo").pipe(
         Effect.map(({ GH_TOKEN }) => GH_TOKEN && Redacted.value(GH_TOKEN)),
       );
-
-      yield* choose({ account: "work" });
-      expect(yield* token).toBe("work-token");
-      remotes = marks = null;
-      expect(yield* token).toBe("work-token");
-      gh = ghTimeout("work");
-      expect(yield* token).toBe("work-token");
-
-      // Settings still decide, also when they change while git or gh runs.
-      yield* choose({ account: "personal" });
-      expect(yield* token).toBeUndefined();
-      yield* choose({ account: "work" });
-      duringGit = choose();
-      expect(yield* token).toBeUndefined();
-      yield* choose({ account: "work" });
-      duringGit = Effect.void;
-      gh = choose().pipe(Effect.andThen(ghTimeout("work")));
-      expect(yield* token).toBeUndefined();
-
-      // A remote that did answer counts, even when the marks did not.
-      yield* choose({ owners: { acme: "work" } });
-      gh = ghTimeout("work");
-      expect(yield* token).toBe("work-token");
-      remotes = remote("other/web");
-      expect(yield* token).toBeUndefined();
-
-      // gh found no "work" login before "personal" stalled. That outlasts the next timeout.
-      remotes = remote("acme/web");
-      yield* choose({ account: "personal", owners: { acme: "work" } });
-      gh = ghTimeout("personal");
-      expect(yield* token).toBeUndefined();
-      gh = signedIn("personal");
+      yield* choose({ me: "personal", acme: "work" });
       expect(yield* token).toBe("personal-token");
-      gh = ghTimeout("work");
-      expect(yield* token).toBe("personal-token");
-      yield* choose({ account: "work" });
-      expect(yield* token).toBeUndefined();
-
-      // Remotes timing out keeps cached remotes paired with their cached marks.
-      remotes = `${remote("me/web")}upstream\thttps://github.com/acme/web.git (fetch)\n`;
-      marks = "remote.origin.gh-resolved base\n";
-      yield* choose({ owners: { me: "me-login", acme: "acme-login" } });
-      gh = signedIn("me-login");
-      expect(yield* token).toBe("me-login-token");
       remotes = null;
+      // Marks without the remotes they belong to would pick upstream here.
       marks = "";
-      expect(yield* token).toBe("me-login-token");
+      expect(yield* token).toBe("personal-token");
+      marks = null;
+      expect(yield* token).toBe("personal-token");
 
-      // An unresolved active-login lookup on older gh keeps the remembered login,
-      // while an unlabelled fallback after confirmed sign-out still clears it.
-      remotes = remote("me/web");
-      gh = Effect.succeed({
-        host,
-        fingerprint: "fp",
-        source: "gh",
-        accountUnresolved: true,
-        token: Redacted.make("active-token"),
-      });
-      expect(yield* token).toBe("me-login-token");
-      gh = Effect.succeed({
-        host,
-        fingerprint: "fp",
-        source: "gh",
-        token: Redacted.make("active-token"),
-      });
+      // Remotes that did answer count, even when the marks did not.
+      remotes = remote("acme/web");
+      expect(yield* token).toBe("work-token");
+
+      // A login removed while gh ran is not handed over.
+      duringGh = choose({ me: "personal" });
       expect(yield* token).toBeUndefined();
     }).pipe(
       Effect.provide(
@@ -231,20 +161,32 @@ describe("GitHubAgentEnvironment", () => {
               run: ({ args }) =>
                 Effect.suspend(() => {
                   const stdout = args[0] === "remote" ? remotes : marks;
-                  const timeout = { operation: "test", command: "git", cwd: "/", timeoutMs: 5_000 };
                   return stdout === null
-                    ? Effect.fail(new VcsProcessTimeoutError(timeout))
+                    ? Effect.fail(
+                        new VcsProcessTimeoutError({
+                          operation: "test",
+                          command: "git",
+                          cwd: "/",
+                          timeoutMs: 5_000,
+                        }),
+                      )
                     : Effect.succeed(TestSourceControlHost.processOutput(stdout));
-                }).pipe(
-                  Effect.tap(() => duringGit),
-                  Effect.tapError(() => duringGit),
-                ),
+                }),
             },
           }),
           Layer.succeed(
             GitHubCredentials.GitHubCredentials,
             GitHubCredentials.GitHubCredentials.of({
-              get: () => Effect.suspend(() => gh),
+              get: (_host, repository) =>
+                Effect.suspend(() => duringGh).pipe(
+                  Effect.as({
+                    host,
+                    fingerprint: "fp",
+                    source: "gh" as const,
+                    account: repository === "me/web" ? "personal" : "work",
+                    token: Redacted.make(repository === "me/web" ? "personal-token" : "work-token"),
+                  }),
+                ),
               saved: () => Effect.succeedNone,
               fingerprint: () => Effect.succeed("fp"),
               invalidate: () => Effect.void,

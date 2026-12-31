@@ -7,6 +7,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import * as GitHubClient from "../shared/definition.ts";
@@ -32,15 +33,10 @@ export const make = Effect.gen(function* () {
   const credentials = yield* GitHubCredentials.GitHubCredentials;
   const environment = yield* HostProcess.Environment;
 
-  // A git or gh that does not answer says nothing about the login, so its last answer stands.
+  // A git that does not answer says nothing about the repository, so its last answer stands.
   const lastGit = yield* Cache.make({
     capacity: 512,
     lookup: (_cwd: string) => Effect.succeed({ remotes: "", resolved: "" }),
-  });
-  // By host and login. Null is an answer too: gh has no such login.
-  const lastTokens = yield* Cache.make<string, Redacted.Redacted<string> | null | undefined>({
-    capacity: 32,
-    lookup: () => Effect.undefined,
   });
   const readHosts = sourceControlHost.settings.get.pipe(
     Effect.map((settings) => settings.sourceControlHosts[GitHubClient.definition.kind]),
@@ -76,20 +72,14 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    // Read after git so a timed-out lookup keeps a concurrent answer and its matching marks.
-    const last = yield* Cache.get(lastGit, cwd);
-    if (remotes === undefined) {
-      return resolveGitHubRepository({
-        remotes: last.remotes,
-        resolved: last.resolved,
-        hostHint: undefined,
-        defaultHost,
-      }).locator;
+    // Read after git, so another turn's newer answer counts.
+    let git = yield* Cache.get(lastGit, cwd);
+    if (remotes !== undefined) {
+      // Marks belong to the remotes they were read with.
+      git = { remotes, resolved: marks ?? (remotes === git.remotes ? git.resolved : "") };
+      yield* Cache.set(lastGit, cwd, git);
     }
-    // Marks belong to the remotes they were read with.
-    const resolved = marks ?? (remotes === last.remotes ? last.resolved : "");
-    yield* Cache.set(lastGit, cwd, { remotes, resolved });
-    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
+    return resolveGitHubRepository({ ...git, hostHint: undefined, defaultHost }).locator;
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
@@ -104,28 +94,17 @@ export const make = Effect.gen(function* () {
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);
     if (chosen.length === 0) return NONE;
-    const answer = yield* credentials.get(locator.host, repository).pipe(
-      Effect.map((credential) => (credential.source === "gh" ? credential : null)),
-      Effect.catchTags({ GitHubNotSignedInError: () => Effect.succeed(null) }),
-      Effect.catch((error) => Effect.succeed(error)),
-    );
-    const asked = answer && "account" in answer ? answer.account : undefined;
-    const now = (yield* readHosts)[locator.host]; // It may have changed while git or gh ran.
-    const current = now?.enabled === false ? [] : hostAccountsFor(now, repository);
-    if (current.join() !== chosen.join()) return NONE;
-    // gh is asked for the chosen logins in order, so it has none before the one it stopped at.
-    // An unresolved active login on older gh without --user proves nothing about any chosen login.
-    let stopped = answer !== null && "token" in answer && answer.accountUnresolved === true;
-    for (const account of chosen) {
-      const label = `${locator.host}/${account}`;
-      stopped ||= account === asked;
-      if (!stopped) yield* Cache.set(lastTokens, label, null);
-      else if (answer && "token" in answer && account === asked)
-        yield* Cache.set(lastTokens, label, answer.token);
-      const last = yield* Cache.get(lastTokens, label);
-      if (last === undefined) return NONE; // Unknown, so a later login must not stand in for it.
-      if (last !== null) return { GH_TOKEN: Redacted.make(Redacted.value(last), { label }) };
-    }
-    return NONE;
+    const credential = yield* credentials.get(locator.host, repository).pipe(Effect.option);
+    if (Option.isNone(credential)) return NONE;
+    const { account, source, token } = credential.value;
+    // Settings may have changed while git or gh ran.
+    const now = (yield* readHosts)[locator.host];
+    return source === "gh" &&
+      account !== undefined &&
+      chosen.includes(account) &&
+      now?.enabled !== false &&
+      hostAccountsFor(now, repository).includes(account)
+      ? { GH_TOKEN: Redacted.make(Redacted.value(token), { label: `${locator.host}/${account}` }) }
+      : NONE;
   });
 });
