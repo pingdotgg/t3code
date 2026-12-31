@@ -13,6 +13,8 @@ import {
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
 import {
+  FILE_PREVIEW_LINKS_PARAM,
+  FILE_PREVIEW_LINKS_SCRIPT,
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -327,7 +329,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
     if (bytes !== null) {
-      const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
+      const script = new TextEncoder().encode(
+        FILE_PREVIEW_SCROLL_SCRIPT + (asset.htmlRenderScript ?? ""),
+      );
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);
       body.set(script, bytes.byteLength);
@@ -361,10 +365,15 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
+    // A media file is read from the handle that was checked, never by its path again.
+    const page: Stream.Stream<Uint8Array, unknown> | null = !asset.file
+      ? fs.stream(asset.path)
+      : asset.file.info.size === 0n
+        ? Stream.empty
+        : streamMediaFile(asset.file, 0n, asset.file.info.size);
+    if (!page) return HttpServerResponse.text("File is too large to preview.", { status: 413 });
     return HttpServerResponse.stream(
-      fs
-        .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript)))),
+      page.pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript)))),
       { headers },
     );
   }
@@ -923,7 +932,8 @@ export const layerAssetRoute = HttpRouter.add(
             : "") +
           (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM)
             ? HTML_RENDER_SELECTION_SCRIPT
-            : ""),
+            : "") +
+          (url.value.searchParams.has(FILE_PREVIEW_LINKS_PARAM) ? FILE_PREVIEW_LINKS_SCRIPT : ""),
       },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],

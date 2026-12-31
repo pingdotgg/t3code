@@ -6,7 +6,7 @@ import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/pre
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import { isPreviewTunnelOff } from "@t3tools/client-runtime/loopback-links";
 import type {
   PreviewEvent,
   PreviewListResult,
@@ -209,15 +209,12 @@ export function useServerBrowserEnabled(environmentId: EnvironmentId): boolean {
 
 /** Whether the environment's preview tunnel is off, so its localhost cannot open on this device. */
 export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
-  return useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config !== null && !allowsPreviewTunnel(config),
-  );
+  return useAtomValue(serverEnvironment.configValueAtom(environmentId), isPreviewTunnelOff);
 }
 
 export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): boolean {
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  return config !== null && !allowsPreviewTunnel(config);
+  return isPreviewTunnelOff(config);
 }
 
 // The earliest time the next access request may go out.

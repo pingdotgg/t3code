@@ -19,7 +19,7 @@ import {
 } from "../../ui/TunnelWebView.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
-import { localPreviewUrlForDevice } from "./browserTabs.ts";
+import { localPreviewUrlForDevice } from "@t3tools/client-runtime/loopback-links";
 
 export interface LocalPreviewInspectorProps {
   readonly environmentId: EnvironmentId;

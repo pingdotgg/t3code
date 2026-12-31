@@ -19,11 +19,13 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  FILE_PREVIEW_LINK_METHOD,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
   bootstrap,
   escape,
+  fileLinks,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -673,6 +675,27 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
     method: FILE_PREVIEW_RESTORE_SCROLL_METHOD,
     params: { x: scroll.x, y: scroll.y },
   } as const;
+}
+
+/** Asks for `FILE_PREVIEW_LINKS_SCRIPT` on a served HTML file. */
+export const FILE_PREVIEW_LINKS_PARAM = "t3-links";
+/**
+ * Reports clicks on localhost links, which name the environment and not the reader's machine. The
+ * frame is an opaque origin, so only the page can see them.
+ */
+export const FILE_PREVIEW_LINKS_SCRIPT = `<script>${fileLinks}</script>`;
+
+export function readFilePreviewLink(
+  data: unknown,
+): { readonly url: string; readonly newTab: boolean } | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== FILE_PREVIEW_LINK_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { url, newTab } = params as Record<string, unknown>;
+  return typeof url === "string" && /^https?:\/\//i.test(url)
+    ? { url, newTab: newTab === true }
+    : undefined;
 }
 
 export const HTML_RENDER_SELECTION_PARAM = "t3-selection";

@@ -1,4 +1,5 @@
 import {
+  FILE_PREVIEW_LINKS_SCRIPT,
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_SELECTION_SCRIPT,
@@ -23,6 +24,15 @@ const links = vi.hoisted(() => ({
   openLink: vi.fn(async () => undefined),
   openChangeRequestLink: vi.fn(() => false),
   openIssueLink: vi.fn(() => true),
+}));
+const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => undefined));
+vi.mock(import("~/localApi"), async (original) => ({
+  ...(await original()),
+  readLocalApi: () => ({ shell: { openExternal } }) as never,
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readPreparedConnection: () => ({ httpBaseUrl: "http://192.168.1.25:3773" }) as never,
 }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => links.openLink }));
 vi.mock("~/lib/openPullRequestLink", () => ({
@@ -755,4 +765,34 @@ describe("BrowserDocumentFrame", () => {
       "the next revision was uncovered before it took the reader's position",
     ).toContain(1200);
   });
+
+  it.each([{ attributes: 'target="_blank"' }, { attributes: "" }])(
+    "opens a localhost link of an HTML file at its environment's address ($attributes)",
+    async ({ attributes }) => {
+      openExternal.mockClear();
+      const src = URL.createObjectURL(
+        new Blob(
+          [
+            `<a ${attributes} href="http://localhost:3000/docs">Docs</a>${FILE_PREVIEW_LINKS_SCRIPT}`,
+          ],
+          { type: "text/html" },
+        ),
+      );
+      using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+      await using screen = await render(
+        <div className="flex h-75 w-100 flex-col">
+          <BrowserDocumentFrame
+            src={src}
+            title="Report"
+            pdf={false}
+            environmentId={EnvironmentId.make("remote")}
+          />
+        </div>,
+      );
+      await page.frameLocator(screen.getByTitle("Report")).getByRole("link").click();
+      await vi.waitFor(() =>
+        expect(openExternal).toHaveBeenCalledExactlyOnceWith("http://192.168.1.25:3000/docs"),
+      );
+    },
+  );
 });

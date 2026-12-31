@@ -40,6 +40,7 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
           "base.css",
           "bootstrap.js",
           "escape.js",
+          "fileLinks.js",
           "filePreviewScroll.js",
           "nativeOpenImage.js",
           "selection.js",

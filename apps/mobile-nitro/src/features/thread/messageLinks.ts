@@ -1,3 +1,4 @@
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -11,8 +12,6 @@ import {
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref, type WorkflowRunLink } from "@t3tools/shared/workflowRunLinks";
-
-import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const EXTERNAL_URL = /^(?:mailto|tel):/i;
@@ -47,7 +46,7 @@ export function messageLinkTarget(
   if (run !== null) return { kind: "workflowRun", run };
   if (WEB_URL.test(url)) {
     const web = url.startsWith("//") ? `https:${url}` : url;
-    const loopback = tunnelOff ? null : loopbackUrlForDevice(web);
+    const loopback = tunnelledLoopbackUrl(web, tunnelOff);
     return loopback === null ? { kind: "web", url: web } : { kind: "loopback", url: loopback };
   }
   if (EXTERNAL_URL.test(url)) return { kind: "external", url };

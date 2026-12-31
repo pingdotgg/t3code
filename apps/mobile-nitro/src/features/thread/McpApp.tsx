@@ -42,7 +42,7 @@ import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, type RunScript, WebView } from "../../ui/WebView.tsx";
-import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
@@ -387,9 +387,7 @@ export function McpAppFrame(props: {
           );
           return;
         }
-        const loopback = readEnvironmentPreviewTunnelOff(environmentId)
-          ? null
-          : loopbackUrlForDevice(url);
+        const loopback = tunnelledLoopbackUrl(url, readEnvironmentPreviewTunnelOff(environmentId));
         if (loopback !== null) {
           if (latest.current.openInspectorPreview !== null) {
             latest.current.openInspectorPreview({

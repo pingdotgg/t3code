@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
@@ -11,6 +12,7 @@ import {
   selectionClipRects,
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type KeybindingCommand,
@@ -19,10 +21,12 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
 import {
+  FILE_PREVIEW_LINKS_PARAM,
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
   isHtmlRenderSelectionScrolled,
+  readFilePreviewLink,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
@@ -44,6 +48,7 @@ import {
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
+import { useGT, useMessages } from "gt-react";
 import {
   type MouseEvent,
   type ReactNode,
@@ -60,9 +65,12 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
+import { sharesEnvironmentLoopback } from "~/browser/browserTargetResolver";
+import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { toastManager } from "~/components/ui/toast";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
@@ -186,6 +194,8 @@ export function BrowserDocumentFrame(props: {
   readonly isLocalFile?: boolean;
   readonly htmlRender?: boolean;
   readonly threadRef?: ScopedThreadRef | undefined;
+  /** The environment an HTML file came from, when no `threadRef` names it. */
+  readonly environmentId?: EnvironmentId | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
@@ -224,8 +234,28 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      environmentId={props.threadRef?.environmentId ?? props.environmentId ?? null}
     />
   );
+}
+
+function useReportLinkFailure() {
+  const gt = useGT();
+  const messages = useMessages();
+  return (error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: gt`Unable to open in browser`,
+      description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+    });
+  };
+}
+
+function withLinkReports(src: string) {
+  if (!/^https?:/i.test(src)) return src;
+  const url = new URL(src);
+  url.searchParams.set(FILE_PREVIEW_LINKS_PARAM, "");
+  return url.href;
 }
 
 interface FileDocumentRevision {
@@ -281,6 +311,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly environmentId: EnvironmentId | null;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -308,7 +339,25 @@ function FileDocument(props: {
     view.requestAnimationFrame(() =>
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
+  const openInSystemBrowser = useOpenInSystemBrowser(props.environmentId);
+  const reportLinkFailure = useReportLinkFailure();
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    const link = readFilePreviewLink(event.data);
+    if (link !== undefined) {
+      const page = shownFrame.current?.contentWindow;
+      // Only a click gives activation, so a page cannot open links by itself.
+      if (!page || event.source !== page || view.navigator.userActivation?.isActive === false)
+        return;
+      if (
+        !link.newTab &&
+        (props.environmentId === null || sharesEnvironmentLoopback(props.environmentId))
+      ) {
+        page.location.href = link.url;
+        return;
+      }
+      void openInSystemBrowser(link.url).catch(reportLinkFailure);
+      return;
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
@@ -344,7 +393,7 @@ function FileDocument(props: {
           <iframe
             key={revision.key}
             ref={revision === next ? nextFrame : shownFrame}
-            src={revision.src}
+            src={withLinkReports(revision.src)}
             title={props.title}
             className="absolute inset-0 size-full border-0"
             style={{ backgroundColor: "Canvas" }}
@@ -498,6 +547,7 @@ export function HtmlRenderDocument(props: {
   );
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
+  const reportLinkFailure = useReportLinkFailure();
   const openLink = useOpenLink(props.threadRef);
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
     const event = {
@@ -512,7 +562,7 @@ export function HtmlRenderDocument(props: {
     ) {
       return;
     }
-    void openLink(url, { event: modifiers }).catch((cause: unknown) => console.error(cause));
+    void openLink(url, { event: modifiers }).catch(reportLinkFailure);
   });
   const { onFullscreenChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount

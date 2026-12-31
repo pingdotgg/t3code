@@ -1,10 +1,10 @@
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
-import { loopbackUrlForDevice } from "./browserTabs.ts";
 
 /** apps/mobile's useOpenLocalPreview: an environment's localhost page in this device's webview. */
 export function openLocalPreview(
@@ -22,7 +22,7 @@ export function openLocalPreview(
 export function useOpenPageLink(environmentId: EnvironmentId) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   return (href: string) => {
-    const url = readEnvironmentPreviewTunnelOff(environmentId) ? null : loopbackUrlForDevice(href);
+    const url = tunnelledLoopbackUrl(href, readEnvironmentPreviewTunnelOff(environmentId));
     if (url === null) openUrl(href);
     else openLocalPreview(navigation, { environmentId }, url);
   };

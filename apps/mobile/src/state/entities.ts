@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import { isPreviewTunnelOff } from "@t3tools/client-runtime/loopback-links";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
@@ -189,7 +189,7 @@ export function useEnvironmentServerConfig(
 /** Whether the environment turned its preview tunnel off; false until its config loads. */
 export function useEnvironmentPreviewTunnelOff(environmentId: EnvironmentId | null): boolean {
   const config = useEnvironmentServerConfig(environmentId);
-  return config !== null && !allowsPreviewTunnel(config);
+  return isPreviewTunnelOff(config);
 }
 
 export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {

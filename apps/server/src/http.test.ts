@@ -148,6 +148,9 @@ describe("workspace page preview responses", () => {
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
 
       const render = { path: page, htmlRenderScript: "<script>1</script>" };
+      expect(yield* read({ ...render, renderIntent: "file-preview" })).toBe(
+        expected + render.htmlRenderScript,
+      );
       const rendered = HttpServerResponse.toWeb(yield* assetFileResponse(render));
       const ifNoneMatch = rendered.headers.get("etag")!;
       expect(yield* Effect.promise(() => rendered.text())).toBe(html + render.htmlRenderScript);

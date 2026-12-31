@@ -33,6 +33,7 @@
     "./zip/error": "./src/zip/zipError.ts",
     "./zip/error-messages": "./src/zip/zipErrorMessages.ts",
     "./zip/tree": "./src/zip/zipTree.ts",
+    "./loopback-links": "./src/loopbackLinks.ts",
     "./app-links": "./src/appLinks.ts",
     "./project-entry-path": "./src/projectEntryPath.ts",
     "./whitespace-changes": "./src/whitespaceChanges.ts",

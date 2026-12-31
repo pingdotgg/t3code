@@ -13,12 +13,13 @@ import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { msg } from "gt-i18n";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import { previewEnvironment, useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { alert } from "../../ui/uikit.ts";
 import { RoundButton } from "./BrowserChrome.tsx";
-import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs.ts";
+import { browserTabUrl } from "./browserTabs.ts";
 
 const APPEARANCES = [
   {
@@ -83,7 +84,7 @@ export function BrowserTabMenu(props: {
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
-  const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
+  const deviceUrl = tunnelledLoopbackUrl(browserTabUrl(tab), tunnelOff);
   const item = (
     group: string,
     id: string,

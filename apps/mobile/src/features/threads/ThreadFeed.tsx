@@ -439,7 +439,7 @@ import {
 import { INLINE_SVG_DATA_URL } from "../../lib/svgDataUrl";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
-import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
@@ -3718,8 +3718,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openLocalPreview = useOpenLocalPreview();
   const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
   // Without the tunnel, loopback links fall through to the system browser like any other link.
-  const deviceLoopbackUrl = (href: string) =>
-    previewTunnelOff ? null : loopbackUrlForDevice(href);
+  const deviceLoopbackUrl = (href: string) => tunnelledLoopbackUrl(href, previewTunnelOff);
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();

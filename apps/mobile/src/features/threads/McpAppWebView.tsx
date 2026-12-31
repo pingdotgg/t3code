@@ -55,7 +55,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { tunnelledLoopbackUrl } from "@t3tools/client-runtime/loopback-links";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
@@ -396,7 +396,7 @@ export function ThreadMcpApp(props: {
           });
           return;
         }
-        const loopback = latest.current.previewTunnelOff ? null : loopbackUrlForDevice(url);
+        const loopback = tunnelledLoopbackUrl(url, latest.current.previewTunnelOff);
         if (loopback !== null) {
           latest.current.openLocalPreview(
             { environmentId: String(environmentId), threadId: String(conversationThreadId) },
