@@ -112,6 +112,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly restoreFiles?: boolean;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -183,6 +184,7 @@ export const layer: Layer.Layer<
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
       readonly requestId?: CommandId;
+      readonly requestedAt?: DateTime.Utc;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -560,7 +562,12 @@ export const layer: Layer.Layer<
                 restoreFiles,
               });
       if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] });
+        yield* checkpoints.restore({
+          targets: restoreTargets,
+          scopes: [scope, ...ownTargets],
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+          ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+        });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(

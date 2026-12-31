@@ -102,7 +102,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -569,7 +569,7 @@ function codexSkillMentionText(text: string): string {
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
-  return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
+  return matchSkillMentions(text).some(({ name }) => skillNames.has(name));
 }
 
 /** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
@@ -3554,14 +3554,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const load = mcpStartupLoads.get(nativeThreadId);
           for (const [name, needsAuth] of failures) {
             if (needsAuth === null) {
-              yield* mcpSessions.reportStartup(
-                threadId,
-                adapterOptions.instanceId,
-                name,
-                null,
-                undefined,
+              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null, {
                 load,
-              );
+              });
               continue;
             }
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
@@ -3577,8 +3572,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 canDisable: !name.includes("."),
                 ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
               },
-              yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
-              load,
+              {
+                settings: yield* serverSettings.getSettings.pipe(
+                  Effect.orElseSucceed(() => undefined),
+                ),
+                load,
+              },
             );
           }
         });

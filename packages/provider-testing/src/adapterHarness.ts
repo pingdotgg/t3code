@@ -198,6 +198,8 @@ export interface OpenHarnessOptions {
 }
 
 export interface StartTurnOptions {
+  /** The thread as the server stored it, when that is behind the adapter's latest event. */
+  readonly providerThread?: OrchestrationV2ProviderThread;
   readonly sideChatParentThreadId?: ThreadId;
   readonly runId?: RunId;
   readonly attemptId?: RunAttemptId;
@@ -722,7 +724,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         readonly runOrdinal: number;
         readonly providerTurnOrdinal: number;
       } => {
-        const latest = refreshProviderThread();
+        const latest = turnOptions.providerThread ?? refreshProviderThread();
         const ordinal = turnOptions.runOrdinal ?? ++ordinalCounter;
         if (ordinal > ordinalCounter) {
           ordinalCounter = ordinal;

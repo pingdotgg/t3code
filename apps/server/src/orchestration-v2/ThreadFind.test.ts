@@ -779,6 +779,38 @@ describe("V2 thread find", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reloads only uncached message bodies when the Find snapshot exceeds its budget", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("before", 1, "An earlier needle"),
+        item("oversized", 2, `A large needle. ${"progress ".repeat(120_000)}Done.`),
+        item("after", 3, "A later needle"),
+      ]);
+      yield* projection.searchThread({ threadId, query: "large" });
+
+      const loadedIds: string[] = [];
+      const result = yield* projection.searchThread({ threadId, query: "needle", index: 1 }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("AS empty_text")) {
+            const rows = JSON.parse(String(params[1])) as Array<{ id: string }>;
+            loadedIds.push(...rows.map((row) => row.id));
+          }
+          return Effect.succeed(statement);
+        }),
+      );
+
+      assert.deepEqual(loadedIds, ["oversized"]);
+      assert.equal(result.totalMatches, 3);
+      assert.deepEqual(
+        result.navigation?.map(({ entryId }) => entryId),
+        ["before", "oversized", "after"],
+      );
+      assert.equal(result.match?.entryId, "oversized");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("reuses the timeline index a page already built", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

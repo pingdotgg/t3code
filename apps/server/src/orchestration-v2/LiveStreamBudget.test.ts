@@ -1,3 +1,4 @@
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,7 @@ import {
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 
 describe("LiveStreamBudget", () => {
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
@@ -82,6 +84,18 @@ describe("estimateSerializedBytes", () => {
     ];
     for (const value of values) {
       expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
+    }
+    // Text sized as it grows, with a surrogate pair split across two updates, then rewritten.
+    const link = makeStreamingTextLinker();
+    const texts = ['"\\\n\u0000é漢\ud83d'];
+    for (const delta of ["\ude00", "\udfff", "\ud800", "end"]) texts.push(texts.at(-1)! + delta);
+    for (const markdown of [...texts, "rewritten", "rewritten\n"]) {
+      const event = {
+        type: "plan.updated",
+        payload: { id: "plan", kind: "proposed_plan", status: "active", markdown },
+      } as OrchestrationV2DomainEvent;
+      link(event);
+      expect(estimateSerializedBytes(event)).toBe(Buffer.byteLength(JSON.stringify(event)));
     }
     const sharedEvent = {
       type: "turn-item.updated",
