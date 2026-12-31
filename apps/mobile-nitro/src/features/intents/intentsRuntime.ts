@@ -197,7 +197,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
             environmentId: request.environmentId,
             input: { cwd: project.workspaceRoot, limit: 100 },
           }),
-          (result) => (AsyncResult.isSuccess(result) ? result.value : null),
+          (result) => AsyncResult.getOrElse(result, () => null),
         ),
       );
       // Like the composer, don't guess the workspace mode without the branches.
