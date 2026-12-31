@@ -4,7 +4,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { KeyboardIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { formatShortcutKeyParts } from "../../keybindings";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import {
   commandLabel,
@@ -82,7 +82,15 @@ function ShortcutGroup(props: {
             className="flex min-h-7 break-inside-avoid items-center justify-between gap-3 px-2 py-0.5 text-sm"
           >
             <span className="min-w-0">{props.label(row)}</span>
-            <ShortcutKeys shortcut={row.shortcut} range={row.jumpRange !== undefined} />
+            <span className="flex shrink-0 flex-col items-end gap-1">
+              {row.shortcuts.map((shortcut) => (
+                <ShortcutKeys
+                  key={formatShortcutLabel(shortcut)}
+                  shortcut={shortcut}
+                  range={row.jumpRange !== undefined}
+                />
+              ))}
+            </span>
           </li>
         ))}
       </ul>
@@ -97,8 +105,10 @@ function ShortcutColumns(props: { readonly input: ShortcutSheetInput; readonly q
   const tokens = shortcutQueryTokens(props.query);
   const matches = (row: ShortcutSheetRow) =>
     textMatchesQuery(label(row), props.query) ||
-    (row.jumpRange ? JUMP_KEYS : [row.shortcut.key]).some((key) =>
-      shortcutMatchesQuery({ ...row.shortcut, key }, tokens, navigator.platform),
+    row.shortcuts.some((shortcut) =>
+      (row.jumpRange ? JUMP_KEYS : [shortcut.key]).some((key) =>
+        shortcutMatchesQuery({ ...shortcut, key }, tokens, navigator.platform),
+      ),
     );
   const sheet = buildShortcutSheet(props.input);
   const here = groupKeybindingRows(sheet.here.filter(matches));
@@ -251,7 +261,7 @@ function PinnedSheet({ input }: { readonly input: ShortcutSheetInput }) {
       <CommandFooter className="max-sm:hidden">
         <span>
           <T>
-            To see this anywhere, tap{" "}
+            Next time, tap{" "}
             <Var>
               <Kbd>{isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}</Kbd>
             </Var>

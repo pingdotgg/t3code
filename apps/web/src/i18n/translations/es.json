@@ -12065,7 +12065,7 @@
   "900ae497d3198fa2": "Funciona aquí",
   "e1c7d71bca931bb4": "Funciona en otros sitios",
   "d7df193da8f4e377": "Suelta para cerrar",
-  "67b1b8aa216ec40c": ["Para ver esto desde cualquier sitio, pulsa", " ", { "i": 1, "v": "v" }, ", luego vuelve a pulsar y mantén pulsado."],
+  "3155bc4892400ede": ["La próxima vez, pulsa", " ", { "i": 1, "v": "v" }, ", luego vuelve a pulsar y mantén pulsado."],
   "cae5c3205c01d062": [{ "t": "span", "i": 1, "c": "Un archivo de flujo de trabajo tiene un problema." }, " ", "Sigue en ejecución la última versión que sí cargó."],
   "ed8ce6ebc73dc12d": "Abrir el archivo",
   "145e1f7503ba3b2c": ["Este entorno no tiene ninguna ejecución con ese enlace.", " ", { "t": "button", "i": 1, "c": "Volver a las ejecuciones" }],

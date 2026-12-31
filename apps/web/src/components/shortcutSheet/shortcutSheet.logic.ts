@@ -37,7 +37,8 @@ export type ShortcutPlace = (typeof SHORTCUT_PLACES)[number];
 
 export interface ShortcutSheetRow {
   readonly command: KeybindingCommand;
-  readonly shortcut: KeybindingShortcut;
+  /** Every key that runs it from there, such as F6 and Ctrl+F6. */
+  readonly shortcuts: ReadonlyArray<KeybindingShortcut>;
   /** One row for nine numbered commands that share their modifiers. */
   readonly jumpRange?: "thread" | "model";
 }
@@ -148,8 +149,12 @@ function collapseJumpRows(rows: ReadonlyArray<ShortcutSheetRow>): ReadonlyArray<
     const modifiers = ({ key: _, ...rest }: KeybindingShortcut) => JSON.stringify(rest);
     const uniform = jumps.every(
       (row, index) =>
-        row?.shortcut.key === String(index + 1) &&
-        modifiers(row.shortcut) === modifiers(first.shortcut),
+        row?.shortcuts.length === first.shortcuts.length &&
+        row.shortcuts.every(
+          (shortcut, position) =>
+            shortcut.key === String(index + 1) &&
+            modifiers(shortcut) === modifiers(first.shortcuts[position]!),
+        ),
     );
     if (!uniform) return current;
     return current.flatMap((row) =>
@@ -171,6 +176,9 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
         (input.page === "app" || input.page === "modal" || input.handles(command)),
     ),
   ];
+  // In the order they are configured; the resolver lists the latest first.
+  const shortcutsIn = (command: KeybindingCommand, where: Partial<ShortcutMatchContext>) =>
+    effectiveShortcutsForCommand(keybindings, command, { platform, context: where }).toReversed();
   const here: ShortcutSheetRow[] = [];
   const elsewhere = new Map<ShortcutPlace, ShortcutSheetRow[]>();
   const addElsewhere = (place: ShortcutPlace, row: ShortcutSheetRow) => {
@@ -180,19 +188,18 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
   };
   for (const command of ordered) {
     const blockedByPage = needsChat(command, input);
-    const [active] = effectiveShortcutsForCommand(keybindings, command, { platform, context });
+    const active = shortcutsIn(command, context);
     // The terminal keeps Ctrl+B for tmux whatever the rule says: see isSidebarToggleShortcut.
-    if (
-      active &&
-      command === "sidebar.toggle" &&
-      context.terminalFocus &&
-      (active.ctrlKey || (active.modKey && !isMacPlatform(platform)))
-    ) {
-      addElsewhere("outsideTerminal", { command, shortcut: active });
+    const usable =
+      command === "sidebar.toggle" && context.terminalFocus
+        ? active.filter(({ ctrlKey, modKey }) => !ctrlKey && !(modKey && !isMacPlatform(platform)))
+        : active;
+    if (usable.length > 0 && !blockedByPage) {
+      here.push({ command, shortcuts: usable });
       continue;
     }
-    if (active && !blockedByPage) {
-      here.push({ command, shortcut: active });
+    if (active.length > usable.length) {
+      addElsewhere("outsideTerminal", { command, shortcuts: active });
       continue;
     }
     // Without today's focus, so the result is what the rule itself asks for.
@@ -201,25 +208,19 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
       context: { composerRequiresModifier: context.composerRequiresModifier ?? false },
     };
     const required = shortcutContextForCommand(keybindings, command, options);
-    const [shortcut] = effectiveShortcutsForCommand(keybindings, command, {
-      platform,
-      context: required,
-    });
+    const shortcuts = shortcutsIn(command, required);
     // Unassigned, or written for another platform.
-    if (!shortcut) continue;
+    if (shortcuts.length === 0) continue;
     const place = blockedByPage
       ? (unmetPlace(required, {}) ?? "thread")
       : (unmetPlace(required, context) ??
         PLACE_BY_CHANGE.find(
           ([name, change]) =>
             change[name] !== (context[name] ?? false) &&
-            effectiveShortcutsForCommand(keybindings, command, {
-              platform,
-              context: { ...context, ...change },
-            }).length > 0,
+            shortcutsIn(command, { ...context, ...change }).length > 0,
         )?.[2] ??
         "other");
-    addElsewhere(place, { command, shortcut });
+    addElsewhere(place, { command, shortcuts });
   }
   return {
     here: collapseJumpRows(here),

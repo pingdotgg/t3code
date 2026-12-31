@@ -11815,7 +11815,7 @@
   "900ae497d3198fa2": "Fungerar här",
   "e1c7d71bca931bb4": "Fungerar på andra ställen",
   "d7df193da8f4e377": "Släpp för att stänga",
-  "67b1b8aa216ec40c": ["För att se detta var som helst, tryck på", " ", { "i": 1, "v": "v" }, ", tryck sedan igen och håll ned."],
+  "3155bc4892400ede": ["Nästa gång, tryck på", " ", { "i": 1, "v": "v" }, ", tryck sedan igen och håll ned."],
   "cae5c3205c01d062": [{ "t": "span", "i": 1, "c": "En arbetsflödesfil har ett problem." }, " ", "Den senaste versionen som gick att läsa in körs vidare."],
   "ed8ce6ebc73dc12d": "Öppna filen",
   "145e1f7503ba3b2c": ["Den här miljön har ingen körning med den länken.", " ", { "t": "button", "i": 1, "c": "Tillbaka till körningarna" }],

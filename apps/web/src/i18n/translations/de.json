@@ -12319,7 +12319,7 @@
   "900ae497d3198fa2": "Funktioniert hier",
   "e1c7d71bca931bb4": "Funktioniert anderswo",
   "d7df193da8f4e377": "Loslassen zum Schließen",
-  "67b1b8aa216ec40c": ["Um dies überall zu sehen, tippe auf", " ", { "i": 1, "v": "v" }, ", drücke dann erneut und halte gedrückt."],
+  "3155bc4892400ede": ["Tippe beim nächsten Mal auf", " ", { "i": 1, "v": "v" }, ", drücke dann erneut und halte gedrückt."],
   "cae5c3205c01d062": [{ "t": "span", "i": 1, "c": "Eine Workflow-Datei hat ein Problem." }, " ", "Die letzte funktionierende Version läuft weiter."],
   "ed8ce6ebc73dc12d": "Datei öffnen",
   "145e1f7503ba3b2c": ["Diese Umgebung hat keinen Lauf mit diesem Link.", " ", { "t": "button", "i": 1, "c": "Zurück zu den Läufen" }],

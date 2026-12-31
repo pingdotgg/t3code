@@ -8,7 +8,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 ## See every shortcut
 
-On web and desktop, tap `mod`, then press it again and hold to see every shortcut. The ones that work where you are come first; the rest are grouped by where they work. Press the rest of a shortcut to run it, or let go to close the sheet.
+On web and desktop, tap `mod`, then press it again and hold to see every shortcut. The ones that work where you are come first; the rest are grouped by where they work. If a shortcut includes `mod`, press the rest of it to run it. Let go to close the sheet.
 
 To search the list instead, run **Show keyboard shortcuts** from the command palette. The sheet shows your own bindings, and leaves out unassigned commands.
 

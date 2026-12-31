@@ -12838,7 +12838,7 @@
   "900ae497d3198fa2": "Działa tutaj",
   "e1c7d71bca931bb4": "Działa gdzie indziej",
   "d7df193da8f4e377": "Puść, aby zamknąć",
-  "67b1b8aa216ec40c": ["Aby zobaczyć to w dowolnym miejscu, naciśnij", " ", { "i": 1, "v": "v" }, ", a potem naciśnij ponownie i przytrzymaj."],
+  "3155bc4892400ede": ["Następnym razem naciśnij", " ", { "i": 1, "v": "v" }, ", a potem naciśnij ponownie i przytrzymaj."],
   "cae5c3205c01d062": [{ "t": "span", "i": 1, "c": "Plik workflowu ma problem." }, " ", "Ostatnia wersja, która działała, nadal działa."],
   "ed8ce6ebc73dc12d": "Otwórz plik",
   "145e1f7503ba3b2c": ["To środowisko nie ma uruchomienia z tym linkiem.", " ", { "t": "button", "i": 1, "c": "Powrót do uruchomień" }],

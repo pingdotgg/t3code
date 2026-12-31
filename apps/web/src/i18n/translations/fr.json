@@ -12128,7 +12128,7 @@
   "900ae497d3198fa2": "Fonctionne ici",
   "e1c7d71bca931bb4": "Fonctionne ailleurs",
   "d7df193da8f4e377": "Relâchez pour fermer",
-  "67b1b8aa216ec40c": ["Pour afficher ceci n’importe où, appuyez brièvement sur", " ", { "i": 1, "v": "v" }, ", puis appuyez à nouveau et maintenez."],
+  "3155bc4892400ede": ["La prochaine fois, appuyez brièvement sur", " ", { "i": 1, "v": "v" }, ", puis appuyez à nouveau et maintenez."],
   "cae5c3205c01d062": [{ "t": "span", "i": 1, "c": "Un fichier de workflow présente un problème." }, " ", "La dernière version valide continue de s’exécuter."],
   "ed8ce6ebc73dc12d": "Ouvrir le fichier",
   "145e1f7503ba3b2c": ["Cet environnement n’a aucune exécution avec ce lien.", " ", { "t": "button", "i": 1, "c": "Retour aux exécutions" }],
