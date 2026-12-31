@@ -1194,17 +1194,17 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "tells Pi where handed-off history ends before the prompt",
+    "tells Pi where handed-off history ends and code is before the prompt",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
       const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
-      const text = `${history}$review this`;
+      const text = `${history}$review \`echo $deploy now\``;
       yield* thread.startTurn(text, { inlineContextLength: history.length });
       const command = yield* fake.takeRequest("prompt");
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(
         command["message"],
-        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length}`,
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26`,
       );
       assert.equal(prompt["message"], text);
     }),

@@ -1035,7 +1035,7 @@ describe("Pi skill references", () => {
     }
   });
 
-  it("does not load a skill named only in handed-off history", async () => {
+  it("does not load a skill named only in handed-off history or code", async () => {
     const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-handoff-"));
     try {
       const skills = ["deploy", "review"].map((name) => ({
@@ -1060,6 +1060,11 @@ describe("Pi skill references", () => {
       await hook.setInlineContext(`${history.length} ${text.length}`);
       const changed = await hook({ text: `${text}!` }, ctx);
       assert.include(changed?.text, "Instructions for skill:review");
+      const withCode = "$review `echo $deploy now`";
+      await hook.setInlineContext(`0 ${withCode.length} 8 26`);
+      const own = await hook({ text: withCode }, ctx);
+      assert.include(own?.text, "Instructions for skill:review");
+      assert.notInclude(own?.text, "Instructions for skill:deploy");
       const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
       assert.include(later?.text, "Instructions for skill:review");
     } finally {
