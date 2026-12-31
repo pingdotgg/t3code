@@ -61,7 +61,7 @@ export interface SecretPromptField {
   readonly placeholder: string;
   /** Masked, with a button to show it. */
   readonly secure: boolean;
-  /** May be left blank as long as every required field and at least one field has a value. */
+  /** May be left empty. */
   readonly optional?: boolean;
 }
 
@@ -210,15 +210,16 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
-   * action is enabled once every required field (and at least one field) has a value. Resolves
-   * the values in field order, or undefined when cancelled. The fields are emptied before the
-   * alert closes.
+   * action is enabled once every required field has a value. `requireText` is a secret request's
+   * stricter rule: whitespace is no value, and at least one field needs one. Resolves the values
+   * in field order, or undefined when cancelled. The fields are emptied before the alert closes.
    */
   promptSecrets(
     title: string,
     message: string,
     fields: SecretPromptField[],
     confirmTitle: string,
+    requireText: boolean,
   ): Promise<string[] | undefined>;
 
   /**

@@ -1,4 +1,3 @@
-import { secretRequestValuesValid } from "@t3tools/client-runtime/secret-request";
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
@@ -216,15 +215,16 @@ export async function promptSecrets(input: {
     readonly optional?: boolean;
   }>;
   readonly confirmText: string;
+  readonly requireText?: boolean;
 }): Promise<ReadonlyArray<string> | undefined> {
   native ??= new T3UIKit();
-  const values = await native.promptSecrets(
+  return native.promptSecrets(
     input.title,
     input.message,
     [...input.fields],
     input.confirmText,
+    input.requireText ?? false,
   );
-  return secretRequestValuesValid(input.fields, values) ? values : undefined;
 }
 
 /**

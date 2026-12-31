@@ -17,7 +17,6 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonLinks,
   secretRequestReasonParts,
-  secretRequestValuesValid,
   configuredSecretSources,
 } from "./secretRequest.ts";
 
@@ -77,17 +76,6 @@ describe("secretRequestAnswerInput", () => {
     // An unset field named like an Object.prototype member is empty, not that member.
     const named = { ...single, fields: [{ name: "constructor", label: "Key" }] } as const;
     expect(secretRequestAnswerInput(named as never, { type: "save", values: {} })).toBe(null);
-  });
-});
-
-describe("secretRequestValuesValid", () => {
-  it("lets optional values stay blank while one value is entered", () => {
-    const token = {};
-    const host = { optional: true };
-    expect(secretRequestValuesValid([token, host], ["t", " "])).toBe(true);
-    expect(secretRequestValuesValid([token, host], [" ", "h"])).toBe(false);
-    expect(secretRequestValuesValid([host, host], ["", "h"])).toBe(true);
-    expect(secretRequestValuesValid([host, host], ["", " "])).toBe(false);
   });
 });
 

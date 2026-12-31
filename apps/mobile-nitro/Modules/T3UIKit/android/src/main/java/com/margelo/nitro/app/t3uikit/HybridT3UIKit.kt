@@ -798,6 +798,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     message: String,
     fields: Array<SecretPromptField>,
     confirmTitle: String,
+    requireText: Boolean,
   ): Promise<Array<String>?> =
     Promise.async {
       suspendCancellableCoroutine { cont ->
@@ -840,11 +841,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               ) or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
           }
-          // The field that keeps the prompt from being confirmed: a blank required one, or the first when all are blank.
+          // The field that keeps the prompt from being confirmed: an empty required one, or the first when one needs text.
           fun missingInput(): EditText? {
-            val blank = inputs.filter { it.text.isNullOrBlank() }
-            return blank.firstOrNull { fields[inputs.indexOf(it)].optional != true }
-              ?: blank.firstOrNull().takeIf { blank.size == inputs.size }
+            val empty = inputs.filter { if (requireText) it.text.isNullOrBlank() else it.text.isNullOrEmpty() }
+            return empty.firstOrNull { fields[inputs.indexOf(it)].optional != true }
+              ?: empty.firstOrNull().takeIf { requireText && empty.size == inputs.size }
           }
 
           // Emptied before the dialog closes, so Android never offers to save a secret as a password.
@@ -870,7 +871,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
           }
           val confirm = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-          confirm.isEnabled = false
+          confirm.isEnabled = missingInput() == null
           val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}

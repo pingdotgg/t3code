@@ -311,6 +311,7 @@ function PendingSecretRequest(props: {
           };
         }),
         confirmText: mNow(msg("Save securely")),
+        requireText: true,
       });
       if (typed === undefined) return;
       await send({

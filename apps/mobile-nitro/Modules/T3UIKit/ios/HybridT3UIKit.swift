@@ -331,7 +331,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 
   func promptSecrets(
-    title: String, message: String, fields: [SecretPromptField], confirmTitle: String
+    title: String, message: String, fields: [SecretPromptField], confirmTitle: String,
+    requireText: Bool
   ) throws -> any Promise<[String]?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
@@ -348,13 +349,15 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         let confirm = UIAlertAction(title: confirmTitle, style: .default) { _ in
           continuation.resume(returning: take())
         }
-        confirm.isEnabled = false
+        confirm.isEnabled = !requireText && fields.allSatisfy { $0.optional == true }
         let validate = UIAction { [weak alert, weak confirm] _ in
-          let filled = (alert?.textFields ?? []).map {
-            !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          let filled = (alert?.textFields ?? []).map { textField in
+            let text = textField.text ?? ""
+            return !(requireText ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text).isEmpty
           }
           confirm?.isEnabled =
-            filled.contains(true) && zip(fields, filled).allSatisfy { $0.optional == true || $1 }
+            (!requireText || filled.contains(true))
+            && zip(fields, filled).allSatisfy { $0.optional == true || $1 }
         }
         for field in fields {
           alert.addTextField { textField in
