@@ -12,7 +12,6 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
-  commandResult: undefined as unknown,
   commandCalls: 0,
 }));
 
@@ -92,7 +91,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => async () => {
     state.commandCalls += 1;
-    return state.commandResult;
+    return AsyncResult.success(undefined);
   }) as never,
 }));
 
@@ -111,7 +110,6 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 
 function setup() {
   state.workflow = null;
-  state.commandResult = undefined;
   state.commandCalls = 0;
 }
 

@@ -11,6 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -163,7 +164,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     },
     m,
   );
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, {
+    label: "promote queued message",
+    reportFailure: false,
+  });
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
@@ -257,6 +261,28 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      const restart = queuedSkillRestart(error, workflow?.activeRun, m);
+      if (restart) {
+        Dialog.confirm({
+          title: restart.title,
+          message: restart.message,
+          confirmText: restart.confirmText,
+          cancelText: restart.cancelText,
+          onConfirm: async () => {
+            const retry = await promote({
+              ...target,
+              input: { threadId: target.threadId, queuedRunId: runId, ...restart.input },
+            });
+            if (retry._tag === "Failure" && !isAtomCommandInterrupted(retry)) {
+              Dialog.alert(
+                m(msg("Could not send queued message")),
+                errorDisplayMessage(squashAtomCommandFailure(retry), m) ?? m(msg("Try again.")),
+              );
+            }
+          },
+        });
+        return;
+      }
       Dialog.alert(
         beforeRunId !== undefined
           ? m(msg("Could not save the queued message"))

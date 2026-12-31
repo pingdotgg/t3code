@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  RunAttemptId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -505,6 +510,38 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("only an explicit restart of the same attempt interrupts for a queued skill", () => {
+    const t1 = Thread.ref("restart-skill");
+    return Story.make({
+      name: "restart-skill",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "$review changes")),
+      Story.when(Thread.queue(t1, "then test")),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.rejected("OrchestratorDispatchError", /Skills can't join/),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: RunAttemptId.make("stale") })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.when(Thread.promoteQueued(t1, 1, { restartForSkill: "current" })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: "current" })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "$review changes"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "then test"),
+      Story.runs(t1, ["interrupted", "completed", "running"]),
+    );
+  });
 
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({
