@@ -16,12 +16,13 @@ import * as Automation from "./Automation.ts";
 import * as Connections from "./Connections.ts";
 import * as Dpop from "./Dpop.ts";
 import * as LiveView from "./LiveView.ts";
-import { PageEngine } from "./PageEngine.ts";
+import type * as PageEngine from "./PageEngine.ts";
 import * as PageEngineCdp from "./PageEngineCdp.ts";
 import * as PageEngineDom from "./PageEngineDom.ts";
 import { canServe, HOSTED_APP_ORIGIN } from "./PagePolicy.ts";
 import * as Pairing from "./Pairing.ts";
-import { type BrowserTab, call, listen, WebExtension } from "./WebExtension.ts";
+import * as WebExtension from "./WebExtension.ts";
+import { type BrowserTab, call, listen } from "./WebExtension.ts";
 import * as WorkerState from "./WorkerState.ts";
 
 /** Wakes the worker to redial while an environment is paired and the browser has stopped it. */
@@ -110,7 +111,7 @@ const refuse = (message: string) => new PopupRequestError({ message });
 
 const layerPopup = PopupRpcs.toLayer(
   Effect.gen(function* () {
-    const api = yield* WebExtension;
+    const api = yield* WebExtension.WebExtension;
     const state = yield* WorkerState.WorkerState;
     const automation = yield* Automation.Automation;
     const connections = yield* Connections.Connections;
@@ -587,7 +588,7 @@ const layerPopup = PopupRpcs.toLayer(
 /** Sets the alarm only while there is an environment to redial. */
 const layerWakeAlarm = Layer.effectDiscard(
   Effect.gen(function* () {
-    const { alarms } = yield* WebExtension;
+    const { alarms } = yield* WebExtension.WebExtension;
     const state = yield* WorkerState.WorkerState;
     if (alarms === undefined) return;
     yield* state.changes.pipe(
@@ -606,11 +607,16 @@ const layerWakeAlarm = Layer.effectDiscard(
 );
 
 /** Chromium has the debugger protocol; Firefox and Safari script the page instead. */
-const layerPageEngine: Layer.Layer<PageEngine, never, WebExtension> = Layer.unwrap(
-  Effect.map(Effect.service(WebExtension), (api) =>
-    api.debugger === undefined ? PageEngineDom.layer(api) : PageEngineCdp.layer(api, api.debugger),
-  ),
-);
+const layerPageEngine: Layer.Layer<PageEngine.PageEngine, never, WebExtension.WebExtension> =
+  Layer.unwrap(
+    Effect.map(Effect.service(WebExtension.WebExtension), (api) =>
+      api.debugger === undefined
+        ? PageEngineDom.layer
+        : PageEngineCdp.layer.pipe(
+            Layer.provide(Layer.succeed(WebExtension.Debugger)(api.debugger)),
+          ),
+    ),
+  );
 
 /**
  * The whole service worker: the popup's handlers, a socket to each paired environment, and

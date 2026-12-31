@@ -1,11 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { InstalledBrowser } from "@t3tools/contracts/browserImport";
+import type { BrowserImportSourceId, InstalledBrowser } from "@t3tools/contracts/browserImport";
 import {
   type ExternalBrowserHostSummary,
   type ExternalBrowserOfflineHost,
   type ExternalBrowserTarget,
   externalBrowserInstallScriptPath,
 } from "@t3tools/contracts/externalBrowser";
+import * as Option from "effect/Option";
 
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 
@@ -48,7 +49,7 @@ export interface BrowserEnvironmentHosts {
 }
 
 /** What the host is, whatever its user named it. */
-export const productOf = (host: PairedHost) => host.productName ?? host.browserName;
+const productOf = (host: PairedHost) => host.productName ?? host.browserName;
 
 const chosenNameOf = (host: PairedHost) =>
   host.productName === undefined || host.productName === host.browserName ? null : host.browserName;
@@ -113,3 +114,152 @@ export const remoteInstallCommand = (httpBaseUrl: string, target: ExternalBrowse
   httpBaseUrl.startsWith("https:")
     ? `curl -fsSL ${environmentEndpointUrl(httpBaseUrl, externalBrowserInstallScriptPath(target))} | sh`
     : null;
+
+/** Which build of the extension each browser this computer may have loads. */
+export const EXTENSION_TARGETS: Readonly<Record<BrowserImportSourceId, ExternalBrowserTarget>> = {
+  chrome: "chromium",
+  chromium: "chromium",
+  edge: "chromium",
+  brave: "chromium",
+  vivaldi: "chromium",
+  opera: "chromium",
+  arc: "chromium",
+  helium: "chromium",
+  firefox: "firefox",
+  zen: "firefox",
+  safari: "safari",
+};
+
+export const isSafariBrowser = (name: string) => /^safari\b/i.test(name);
+
+// Safari unloads its extension when idle; its one-minute alarm reconnects it.
+const SAFARI_RECONNECT_WINDOW_MS = 120_000;
+
+/** Until when a Safari among these hosts may still come back on its own; -Infinity without one. */
+export const safariReconnectDeadline = (hosts: ReadonlyArray<PairedHost>): number =>
+  Math.max(
+    -Infinity,
+    ...hosts.flatMap((host) =>
+      isConnectedHost(host) || !isSafariBrowser(productOf(host))
+        ? []
+        : [Date.parse(host.lastSeenAt) + SAFARI_RECONNECT_WINDOW_MS],
+    ),
+  );
+
+/** The environments a browser is connected to now, each once. */
+export const connectedEnvironmentIds = (browser: BrowserEntry): ReadonlyArray<EnvironmentId> => [
+  ...new Set(
+    browser.connections.flatMap(({ environmentId, host }) =>
+      isConnectedHost(host) ? [environmentId] : [],
+    ),
+  ),
+];
+
+/** Reached over SSH or T3 Connect, or the session may not share access and operate previews. */
+export type PairingBlock = "ssh" | "relay" | "access";
+
+export interface PairingEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly local: boolean;
+  /** Why a browser cannot pair here from this app, or null when it can. */
+  readonly blocked: PairingBlock | null;
+  readonly canRevoke: boolean;
+}
+
+type ReachedThrough = { readonly target: { readonly _tag: string } };
+const UNKNOWN_CONNECTION: ReachedThrough = { target: { _tag: "unknown" } };
+
+/**
+ * The extension dials the environment's own address. One reached through the relay does not have
+ * one, and an SSH tunnel's is a local port that changes when the desktop app restarts.
+ */
+export const isReachableByExternalBrowser = (connection: Option.Option<ReachedThrough>): boolean =>
+  Option.match(connection, {
+    onNone: () => false,
+    onSome: ({ target }) =>
+      target._tag !== "RelayConnectionTarget" && target._tag !== "SshConnectionTarget",
+  });
+
+export const pairingBlock = (input: {
+  /** How the environment is saved, while its connection has not said. */
+  readonly entry?: ReachedThrough;
+  readonly connection: Option.Option<ReachedThrough>;
+  readonly canShareAccess: boolean;
+  readonly canOperatePreviews: boolean;
+}): PairingBlock | null => {
+  if (!isReachableByExternalBrowser(input.connection)) {
+    const { target } = input.entry ?? Option.getOrElse(input.connection, () => UNKNOWN_CONNECTION);
+    return target._tag === "SshConnectionTarget" ? "ssh" : "relay";
+  }
+  return input.canShareAccess && input.canOperatePreviews ? null : "access";
+};
+
+/** The environment to pair with until the user picks one: this computer, or the first that can. */
+export const defaultPairingEnvironment = (
+  environments: ReadonlyArray<PairingEnvironment>,
+  pickedId: EnvironmentId | null,
+): PairingEnvironment | undefined =>
+  environments.find(({ environmentId }) => environmentId === pickedId) ??
+  environments.find(({ local, blocked }) => local && blocked === null) ??
+  environments.find(({ blocked }) => blocked === null) ??
+  environments[0];
+
+/**
+ * Where a browser is connected and where it can still pair. `launchable` is whether T3 Code can
+ * open a page in browsers on this computer; `picked` holds only what the user changed, so the rest
+ * follows each environment's state as it arrives.
+ */
+export function planBrowserPairing(
+  browser: BrowserEntry,
+  environments: ReadonlyArray<PairingEnvironment>,
+  input: {
+    readonly launchable: boolean;
+    readonly picked: ReadonlyMap<EnvironmentId, boolean>;
+  },
+) {
+  // The page that pairs the others pairs this computer first, so it takes access here too.
+  const launchable =
+    input.launchable &&
+    browser.source !== null &&
+    environments.some(({ local, blocked }) => local && blocked === null);
+  const rows = environments.map((environment) => {
+    const connections = browser.connections.filter(
+      (connection) => connection.environmentId === environment.environmentId,
+    );
+    const connected = connections.length > 0;
+    const pairable = launchable && environment.blocked === null && !connected;
+    // The page opens from this computer, so it always pairs here. Set up offers every other
+    // environment it may pair; once the browser is paired somewhere, the user picks additions.
+    const checked =
+      pairable &&
+      (environment.local ||
+        (input.picked.get(environment.environmentId) ?? browser.connections.length === 0));
+    return {
+      environment,
+      connections,
+      connected,
+      online: connections.filter(({ host }) => isConnectedHost(host)),
+      pairable,
+      checked,
+    };
+  });
+  const checked = rows.filter((row) => row.checked);
+  return {
+    launchable,
+    rows,
+    /** The environments to pair besides this computer. */
+    extra: checked.flatMap(({ environment }) => (environment.local ? [] : [environment])),
+    canPair: checked.length > 0,
+    offersPair: rows.some((row) => row.pairable),
+  };
+}
+
+export function searchEnvironmentRows<
+  Row extends { readonly environment: { readonly label: string } },
+>(rows: ReadonlyArray<Row>, query: string): ReadonlyArray<Row> {
+  const needle = query.trim().toLowerCase();
+  return needle === ""
+    ? rows
+    : rows.filter(({ environment }) => environment.label.toLowerCase().includes(needle));
+}

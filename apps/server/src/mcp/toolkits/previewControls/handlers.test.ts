@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../../config.ts";
 import * as Preview from "../../../preview/Manager.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -46,6 +47,7 @@ it.effect("list and close require the preview capability before closing a tab", 
       PreviewAutomationBroker.layer.pipe(Layer.provide(layerPlatform)),
       Layer.succeed(Preview.PreviewManager, manager),
       McpToolAccessTestkit.liveThreadsLayer,
+      ServerSettings.layerTest(),
     );
     const toolkit = yield* PreviewControlsToolkit.pipe(
       Effect.provide(

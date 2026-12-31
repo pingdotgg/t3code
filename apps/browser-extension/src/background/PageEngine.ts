@@ -32,6 +32,8 @@ export class AutomationFailure extends Schema.TaggedError<AutomationFailure>()(
     ]),
     message: Schema.String,
     detail: Schema.optional(Schema.Unknown),
+    /** What failed beneath it. It stays in the browser. */
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {}
 
@@ -39,7 +41,11 @@ export const executionFailure = (message: string) =>
   new AutomationFailure({ tag: "PreviewAutomationExecutionError", message });
 
 export const fromApiError = (error: WebExtensionError) =>
-  executionFailure(`${error.api} failed: ${error.message}`);
+  new AutomationFailure({
+    tag: "PreviewAutomationExecutionError",
+    message: error.message,
+    cause: error,
+  });
 
 export type PageSuccess = Extract<PageResult, { readonly ok: true }>;
 

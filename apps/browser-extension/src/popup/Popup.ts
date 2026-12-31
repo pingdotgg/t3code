@@ -21,7 +21,7 @@ import {
   type PopupRequestError,
   PopupSnapshot,
 } from "../shared/PopupRpc.ts";
-import { PopupClient } from "./PopupClient.ts";
+import * as PopupClient from "./PopupClient.ts";
 import { Button, Icon, IconButton, TextInput, Toggle } from "./ui.ts";
 
 // Copy is plain English: the extension has no i18n catalog yet.
@@ -76,7 +76,7 @@ export class LiveSnapshot extends Query.StreamService<LiveSnapshot>()("t3/Popup/
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => () =>
         worker.Snapshot({}).pipe(
           // The worker restarts when the browser reclaims it; the next call wakes it.
@@ -102,7 +102,7 @@ export class PairFromLink extends Command.Service<PairFromLink>()("t3/Popup/Pair
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => pairing(worker.PairFromLink(args)),
     ),
   );
@@ -114,7 +114,7 @@ export class PairFromActiveTab extends Command.Service<PairFromActiveTab>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => () => pairing(worker.PairFromActiveTab({})),
     ),
   );
@@ -126,7 +126,7 @@ export class AcceptPairingOffer extends Command.Service<AcceptPairingOffer>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => pairing(worker.AcceptPairingOffer(args)),
     ),
   );
@@ -138,7 +138,7 @@ export class DismissPairingOffer extends Command.Service<DismissPairingOffer>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.DismissPairingOffer(args)),
     ),
   );
@@ -150,7 +150,7 @@ export class SetEnvironmentEnabled extends Command.Service<SetEnvironmentEnabled
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.SetEnvironmentEnabled(args)),
     ),
   );
@@ -162,7 +162,7 @@ export class SetLocalNetwork extends Command.Service<SetLocalNetwork>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.SetLocalNetwork(args)),
     ),
   );
@@ -174,7 +174,7 @@ export class ForgetAllowedOrigin extends Command.Service<ForgetAllowedOrigin>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.ForgetAllowedOrigin(args)),
     ),
   );
@@ -186,7 +186,7 @@ export class RemoveEnvironment extends Command.Service<RemoveEnvironment>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.RemoveEnvironment(args)),
     ),
   );
@@ -198,7 +198,7 @@ export class SetBrowserName extends Command.Service<SetBrowserName>()("t3/Popup/
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.SetBrowserName(args)),
     ),
   );
@@ -210,7 +210,7 @@ export class DecideOrigin extends Command.Service<DecideOrigin>()("t3/Popup/Deci
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.DecideOrigin(args)),
     ),
   );
@@ -222,7 +222,7 @@ export class FocusAgentTab extends Command.Service<FocusAgentTab>()("t3/Popup/Fo
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.FocusAgentTab(args)),
     ),
   );
@@ -234,7 +234,7 @@ export class CloseAgentTab extends Command.Service<CloseAgentTab>()("t3/Popup/Cl
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.CloseAgentTab(args)),
     ),
   );
@@ -246,7 +246,7 @@ export class TakeBackAgentTab extends Command.Service<TakeBackAgentTab>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.TakeBackAgentTab(args)),
     ),
   );
@@ -258,7 +258,7 @@ export class HandOverActiveTab extends Command.Service<HandOverActiveTab>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(PopupClient),
+      Effect.service(PopupClient.PopupClient),
       (worker) => (args) => quietly(worker.HandOverActiveTab(args)),
     ),
   );

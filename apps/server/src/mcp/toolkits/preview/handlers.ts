@@ -5,7 +5,6 @@ import * as Schema from "effect/Schema";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  BUILTIN_BROWSER_HOST_ID,
   externalBrowserStreamId,
   isExternalBrowserTabId,
 } from "@t3tools/contracts/externalBrowser";
@@ -13,7 +12,6 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import {
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  type PreviewAutomationOpenInput,
   PreviewAutomationRecordingArtifact,
   type PreviewAutomationRecordingArtifact as RecordingArtifact,
   type PreviewAutomationRecordingCheckpointResult,
@@ -38,41 +36,13 @@ import {
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as PreviewActions from "../../../preview/PreviewActions.ts";
-import {
-  captureCompactSnapshot,
-  invoke,
-  invokeTargeted,
-  navigate,
-  websiteIcon,
-} from "../../../preview/PreviewActions.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
+import { type PreviewHost, resolvePreviewHost } from "../../../preview/browserHost.ts";
+import { invoke, invokeTargeted, websiteIcon } from "../../../preview/PreviewActions.ts";
 import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import {
-  externalBrowserAccess,
-  forExternalBrowser,
-  isLoopbackNavigation,
-  listExternalHostsFor,
-  type PreviewHost,
-  resolvePreviewHost,
-} from "./browserHost.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
-
-/** Whether a preview the agent
- * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
- * preference, which is desktop-local and unreadable from here — filling in
- * `true` would silently override it for every `preview_open`.
- */
-function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
-  const open = input.open ?? input.show;
-  return {
-    ...input,
-    ...(open === undefined ? {} : { open, show: open }),
-    reuseExistingTab: input.reuseExistingTab ?? true,
-  };
-}
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -279,88 +249,6 @@ const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
-  preview_status: McpToolAccess.readsAsCaller((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      // Routing the call and listing the browsers ask the same question of the thread.
-      const access = yield* Effect.cached(externalBrowserAccess(scope));
-      const host = yield* resolvePreviewHost(scope, { tabId: input?.tabId, access });
-      const status = yield* invokeTargeted<PreviewAutomationStatus>(
-        "status",
-        input ?? {},
-        undefined,
-        host,
-      );
-      const externalHosts = yield* listExternalHostsFor(scope, access);
-      return externalHosts.length === 0 ? status : { ...status, externalHosts };
-    }),
-  ),
-  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, browserHostId, snapshot, ...input }) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const prefer = yield* settings.getSettings.pipe(
-        Effect.map((current) => current.preferExternalBrowser),
-        Effect.orElseSucceed(() => false),
-      );
-      const page: Parameters<typeof isLoopbackNavigation>[0] =
-        target === undefined ? { url } : { target };
-      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-      const bound = yield* broker.getThreadBinding(scope.thread.threadId);
-      const host = yield* resolvePreviewHost(scope, {
-        tabId: input.tabId,
-        browserHostId,
-        loopback: isLoopbackNavigation(page),
-        prefer,
-      });
-      const first = host.kind === "external" ? forExternalBrowser(page) : page;
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(first.url === undefined ? input : { ...input, url: first.url }),
-        undefined,
-        host,
-      );
-      // Being sent to the user's browser, or naming the built-in preview in a turn that could
-      // have used it, is the thread's choice from here on, unless the user chose while it opened.
-      const choice =
-        host.kind === "external"
-          ? host.clientId
-          : host.chosen === true
-            ? BUILTIN_BROWSER_HOST_ID
-            : undefined;
-      if (choice !== undefined) {
-        yield* broker.bindThread(scope.thread.threadId, choice, { ifStill: bound });
-      }
-      const status =
-        first.target === undefined || opened.tabId === null
-          ? opened
-          : yield* invokeTargeted<PreviewAutomationStatus>(
-              "navigate",
-              {
-                target: first.target,
-                tabId: opened.tabId,
-                ...((input.open ?? input.show) === true
-                  ? { [PreviewAutomationBroker.explicitReveal]: true }
-                  : {}),
-              },
-              undefined,
-              host,
-            );
-      if (snapshot !== true || status.tabId === null) return status;
-      return { ...status, snapshot: yield* captureCompactSnapshot(status.tabId, host) };
-    }),
-  ),
-  preview_navigate: McpToolAccess.actsAsCaller(({ snapshot, ...input }) =>
-    Effect.gen(function* () {
-      const status = yield* navigate(input);
-      if (snapshot !== true) return status;
-      return {
-        ...status,
-        snapshot: yield* captureCompactSnapshot(status.tabId ?? input.tabId),
-      };
-    }),
-  ),
   preview_resize: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
   ),
@@ -476,7 +364,10 @@ const handlers = {
       };
     }),
   ),
-} satisfies Omit<McpToolAccess.Handlers<typeof PreviewToolkit.tools>, "preview_act">;
+} satisfies Omit<
+  McpToolAccess.Handlers<typeof PreviewToolkit.tools>,
+  "preview_status" | "preview_open" | "preview_navigate" | "preview_act"
+>;
 
 const { preview_snapshot, ...standardHandlers } = handlers;
 
@@ -484,6 +375,21 @@ export const layerStandard = McpToolAccess.toLayer(
   PreviewStandardToolkit,
   Effect.map(PreviewActions.PreviewActions, (previewActions) => ({
     ...standardHandlers,
+    preview_status: McpToolAccess.readsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.status(scope, input ?? {}),
+      ),
+    ),
+    preview_open: McpToolAccess.actsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.open(scope, input),
+      ),
+    ),
+    preview_navigate: McpToolAccess.actsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.navigate(scope, input),
+      ),
+    ),
     preview_act: McpToolAccess.actsAsCaller(({ action, actions, ...input }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;

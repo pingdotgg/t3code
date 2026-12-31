@@ -110,6 +110,12 @@ export function SettingsLabsRouteScreen() {
           description={gt`Permanently delete outdated tool calls from old threads.`}
         />
         <MachineBetaSection
+          title={gt`Your own browsers`}
+          icon="globe"
+          setting="externalBrowsersEnabled"
+          description={gt`Agents can use Chrome, Firefox or Safari with your sign-ins, through the T3 Code extension.`}
+        />
+        <MachineBetaSection
           title={gt`Background compaction`}
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
@@ -387,6 +393,7 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
+  | "externalBrowsersEnabled"
   | "backgroundCompactionEnabled"
   | "enableCua";
 

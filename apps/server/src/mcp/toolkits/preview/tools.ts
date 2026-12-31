@@ -45,6 +45,7 @@ const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   PreviewAutomationBroker.PreviewAutomationBroker,
+  ServerSettings.ServerSettingsService,
 ];
 
 const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
@@ -98,7 +99,7 @@ const PreviewOpenTool = browserTool(
       snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
     }),
     failure: PreviewToolFailure,
-    dependencies: [...dependencies, ServerSettings.ServerSettingsService],
+    dependencies,
   })
     .annotate(Tool.Title, "Open browser preview")
     .annotate(Tool.Destructive, false),

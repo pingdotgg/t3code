@@ -111,6 +111,7 @@ vi.mock("./components/SourceControlWritingSections", () => ({
 }));
 vi.mock("./components/SettingSwitch", () => ({ SettingSwitch: () => null }));
 vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
+vi.mock("./ExternalBrowsersSection", () => ({ ExternalBrowsersSection: () => null }));
 vi.mock("./InstructionsSheet", () => ({ InstructionsSheet: () => null }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));

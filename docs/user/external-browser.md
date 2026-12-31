@@ -1,38 +1,36 @@
 # Use your own browser
 
-Agents can open pages in a browser you already use, instead of the [built-in browser](./browser.md). The page loads with that browser's sign-ins and extensions in a tab you can see. Chrome and other Chromium browsers (Edge, Brave, Arc), Firefox (and Zen), and Safari are supported through the T3 Code extension.
+Agents can open pages in Chrome (or Edge, Brave, Arc), Firefox (or Zen) or Safari instead of the [built-in browser](./browser.md), with your sign-ins and extensions, in tabs you can see. They only see tabs they opened and tabs you [hand over](#hand-one-of-your-tabs-to-an-agent).
 
-Agent tabs are tabs the agent opened, and tabs you [hand over](#hand-one-of-your-tabs-to-an-agent). It cannot see or touch your other tabs.
+## Turn it on
+
+Turn on **Settings → Labs → Your own browsers** for each environment whose agents may use your browsers. It is off by default, and the settings below appear only once it is on. While it is off, agents cannot use browsers you already paired; you can still revoke those in **Settings → Sharing & access**.
 
 ## Install the extension
 
-Open **Settings → Browser**. **Your browsers** offers **Install extension** next to each browser on this computer; for any other browser, open **Other ways to pair**, pick the environment, choose **Install extension**, and pick your browser. Your environment ships the extension, so it always matches the server you run.
-
-- **Browser on the same machine as the environment**: T3 Code unpacks the extension and shows the folder and the steps below.
-- **Browser on another machine**: T3 Code shows a command to run there. It downloads the extension into `~/.t3/browser-extension/<browser>` and prints the same steps. There is also a link to the `.zip`.
+In **Settings → Browser → Your browsers**, choose **Install extension** next to a browser on this computer. For any other browser, open **Other ways to pair**, pick the environment, and choose **Install extension**. On the environment's machine, T3 Code unpacks the extension and shows the folder. For another machine, it shows a command to run there and a link to the `.zip`.
 
 Then load it:
 
 - **Chromium**: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick the folder.
-- **Firefox**: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `manifest.json` in the folder. Firefox forgets a temporary add-on when it quits, so load it again after a restart.
-- **Safari**: the T3 Code desktop app for Mac carries the extension. Open Safari's **Settings → Extensions** and turn on **T3 Code**. If it is not listed, quit and reopen T3 Code once.
-  - On a Mac without the desktop app, Safari runs the extension only from inside an app, which Xcode builds. Run `xcrun safari-web-extension-converter <folder> --macos-only --app-name "T3 Code for Safari"`, run the Xcode project it opens, allow unsigned extensions in Safari's **Develop** menu, and turn the extension on in **Settings → Extensions**.
+- **Firefox**: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `manifest.json` in the folder. Load it again after Firefox restarts.
+- **Safari**: the T3 Code desktop app for Mac carries the extension. Turn on **T3 Code** in Safari's **Settings → Extensions**. If it is not listed, quit and reopen T3 Code once.
+  - Without the desktop app, Safari needs Xcode. Run `xcrun safari-web-extension-converter <folder> --macos-only --app-name "T3 Code for Safari"`, run the project it opens, allow unsigned extensions in Safari's **Develop** menu, and turn the extension on in **Settings → Extensions**.
 
-On the same computer as the environment, the extension updates itself after T3 Code updates: T3 Code keeps the folder current and the extension reloads from it the next time it connects. The desktop app's Safari extension updates with the app. For a browser on another computer, run the install again after an update, then press the extension's reload button.
+On the environment's computer the extension updates with T3 Code. On another computer, run the install again after an update, then press the extension's reload button.
 
 ## Pair it with an environment
 
-**Settings → Browser → Your browsers** lists each of your browsers once, with the environments it is connected to. In the desktop app that includes every browser on this computer, and **Set up** pairs one. It asks first which environments to pair with: besides this computer, it can pair the browser with your other environments in one go, wherever you may share access. For an environment where you may not, ask its owner for a pairing link and paste it in the popup. **Manage** on a browser that is already connected does the same for the rest; for a browser on another machine it offers a pairing link per environment instead.
+In the desktop app, choose **Set up** next to a browser in **Your browsers** and pick the environments to pair. **Manage** adds more later. Otherwise, open **Other ways to pair**, pick the environment, and do one of these:
 
-Otherwise, open **Other ways to pair**, pick the environment, and pair it in any of these ways:
+- Open T3 Code in that browser on the computer T3 Code runs on; the extension pairs on its own. **Pair a browser** does this in your default browser. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair**.
+- Choose **Copy pairing link** and paste it into the extension's popup. A link works once.
 
-- Open T3 Code in that browser on the computer T3 Code runs on, and the extension pairs on its own. In the web app, **Pair a browser** opens a link that pairs your default browser the same way. For a T3 Code on another machine, click the T3 Code icon in the browser's toolbar and choose **Pair** to confirm.
-- Click the T3 Code icon in the browser's toolbar, open T3 Code in that browser, and choose **Pair with the T3 Code tab that is open**.
-- Choose **Copy pairing link**, click the T3 Code icon in the browser's toolbar, and paste the link into the popup. A link works once.
+On the mobile app, open **Settings → Threads → Your browsers** and choose **New pairing link** to copy or share one. Installing the extension needs the computer the browser is on.
 
-A paired browser appears under **Your browsers**; a browser on another machine shows with the name you gave it. Two profiles of one browser that each have the extension are listed separately. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
+If you may not share access to an environment, ask its owner for a pairing link. Pairing lets the browser serve agent tabs and nothing else: it cannot read your threads or change settings.
 
-Agents tell your browsers apart by name, so you can ask for one ("use Helium"). T3 Code names a browser on the same computer after its app. If the name is wrong, or the browser runs on another machine, set it under **Name this browser** in the popup.
+Agents tell your browsers apart by name, so you can ask for one ("use Helium"). If a name is wrong, set it under **Name this browser** in the popup.
 
 Turn on **Prefer your own browser** to have agents use a connected browser whenever there is one. Otherwise an agent uses it when you ask it to.
 
@@ -101,4 +99,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. On the mobile app, choose **Disconnect** in **Settings → Threads → Your browsers**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

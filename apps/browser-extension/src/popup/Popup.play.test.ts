@@ -11,7 +11,7 @@ import * as TestHost from "effect/ui/testing/TestHost";
 
 import { PopupRpcs, PopupSnapshot } from "../shared/PopupRpc.ts";
 import { Popup } from "./Popup.ts";
-import { PopupClient } from "./PopupClient.ts";
+import * as PopupClient from "./PopupClient.ts";
 
 const decodeSnapshot = Schema.decodeSync(PopupSnapshot);
 type Snapshot = PopupSnapshot;
@@ -68,7 +68,7 @@ const makeWorker = (
       HandOverActiveTab: command("HandOverActiveTab"),
     });
     // The host goes beneath the client so the worker's fibers settle with each Play step.
-    const layer = Layer.effect(PopupClient, RpcTest.makeClient(PopupRpcs)).pipe(
+    const layer = Layer.effect(PopupClient.PopupClient, RpcTest.makeClient(PopupRpcs)).pipe(
       Layer.provide(handlers),
       Layer.provideMerge(TestHost.layer()),
     );

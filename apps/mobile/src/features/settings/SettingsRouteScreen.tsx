@@ -289,7 +289,16 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        serverPage("SettingsThreads", "text.bubble", gt`Threads`),
+        {
+          ...serverPage("SettingsThreads", "text.bubble", gt`Threads`),
+          terms:
+            selectedProjectKey === null &&
+            selectedTargets.some(
+              ({ serverConfig }) => serverConfig.settings.externalBrowsersEnabled,
+            )
+              ? [msg("Your browsers"), msg("Prefer your own browser")]
+              : [],
+        },
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
       ],

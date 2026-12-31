@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 
 const manifest = (version: string) =>
@@ -79,16 +80,17 @@ it.effect("keeps only the folders T3 installed at the version the server ships",
           yield* fileSystem.writeFileString(path.join(userFolder, "manifest.json"), theirs);
         }
         const refused = yield* Effect.flip(installer.install("firefox"));
-        assert.strictEqual(refused.reason, "folderInUse");
+        assert.propertyVal(refused, "reason", "folderInUse");
         assert.strictEqual(yield* installed("firefox", "notes.txt"), "keep");
       }
     });
     yield* run.pipe(Effect.provide(ExternalBrowserInstaller.layerTest(shipped)));
   }).pipe(
     Effect.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-extension-install-" }).pipe(
-        Layer.provideMerge(NodeServices.layer),
-      ),
+      Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-extension-install-" }),
+        ServerSettings.layerTest({ externalBrowsersEnabled: true }),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   ),
 );

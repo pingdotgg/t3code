@@ -8,11 +8,10 @@ import * as Socket from "effect/socket/Socket";
 import * as Background from "./background/Background.ts";
 import * as DpopKeyStore from "./background/DpopKeyStore.ts";
 import * as Storage from "./background/Storage.ts";
+import * as WebExtension from "./background/WebExtension.ts";
 import {
   buffered,
   type PageMessageEvent,
-  PageMessages,
-  WebExtension,
   type WebExtensionApi,
 } from "./background/WebExtension.ts";
 import { POPUP_PORT_NAME, PopupRpcs } from "./shared/PopupRpc.ts";
@@ -86,8 +85,8 @@ const Main = RpcServer.layer(PopupRpcs).pipe(
   Layer.provide(Background.layer),
   Layer.provide(
     Layer.mergeAll(
-      Layer.succeed(WebExtension)(api),
-      Layer.succeed(PageMessages)(pageMessages),
+      Layer.succeed(WebExtension.WebExtension)(api),
+      Layer.succeed(WebExtension.PageMessages)(pageMessages),
       Storage.layer(api.storage.local),
       // Without it, agent tabs are forgotten each time the worker stops, which only costs
       // the agent its tabs.

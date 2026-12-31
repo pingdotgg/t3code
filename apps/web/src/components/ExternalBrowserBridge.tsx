@@ -1,25 +1,19 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  AuthBrowserHostServeScope,
-  AuthPreviewOperateScope,
-} from "@t3tools/contracts/auth";
+import { createBrowserPairingLink } from "@t3tools/client-runtime/preview/external-browser-access";
+import { isReachableByExternalBrowser } from "@t3tools/client-runtime/preview/external-browsers";
+import { AuthAccessWriteScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Option from "effect/Option";
-import { mSource, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { useThreadRouteRef } from "~/hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useExternalBrowsersEnabled } from "~/state/preview";
 import {
   readPreparedConnection,
   useEnvironmentScope,
   usePreparedConnection,
 } from "~/state/session";
-
-import { resolveDirectPairingUrl } from "@t3tools/client-runtime/environment-access";
 
 declare global {
   interface Window {
@@ -38,37 +32,18 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
   return canShareAccess && canOperatePreview;
 }
 
-/**
- * The extension dials the environment's own address. One reached through the relay does not have
- * one, and an SSH tunnel's is a local port that changes when the desktop app restarts.
- */
-export function isReachableByExternalBrowser(
-  connection: Option.Option<{ readonly target: { readonly _tag: string } }>,
-): boolean {
-  return Option.match(connection, {
-    onNone: () => false,
-    onSome: ({ target }) =>
-      target._tag !== "RelayConnectionTarget" && target._tag !== "SshConnectionTarget",
-  });
-}
-
 /** A one-time link that pairs a browser extension with the environment, to serve previews only. */
-export async function createExternalBrowserPairingLink(
+export function createExternalBrowserPairingLink(
   environmentId: EnvironmentId,
-  resolveUrl: (endpointUrl: string, credential: string) => string = resolveDirectPairingUrl,
+  resolveUrl?: (endpointUrl: string, credential: string) => string,
 ): Promise<string | null> {
-  const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
-  if (httpBaseUrl === undefined) return null;
-  const result = await runAtomCommand(
+  return createBrowserPairingLink(
     appAtomRegistry,
     authEnvironment.createPairingCredential,
-    {
-      environmentId,
-      input: { label: mSource(msg("Browser extension")), scopes: [AuthBrowserHostServeScope] },
-    },
-    { reportFailure: false },
+    environmentId,
+    readPreparedConnection(environmentId)?.httpBaseUrl,
+    resolveUrl,
   );
-  return result._tag === "Success" ? resolveUrl(httpBaseUrl, result.value.credential) : null;
 }
 
 /** Lets the extension pair with the open T3 Code tab in one click, without a pasted link. */
@@ -77,13 +52,14 @@ export function ExternalBrowserBridge() {
   // environment. The hosted app has none, and may offer the environment on screen.
   const routeEnvironmentId = useThreadRouteRef()?.environmentId ?? null;
   const environmentId = usePrimaryEnvironmentId() ?? routeEnvironmentId;
+  const enabled = useExternalBrowsersEnabled(environmentId);
   const canPair = useCanPairExternalBrowser(environmentId);
   // Until the connection is known, nothing is offered.
   const reachable = isReachableByExternalBrowser(usePreparedConnection(environmentId));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the bridge on `window`, where the extension's injected script looks for it
   useEffect(() => {
-    if (environmentId === null || !canPair || !reachable) return;
+    if (environmentId === null || !enabled || !canPair || !reachable) return;
     const bridge: NonNullable<Window["__T3_BROWSER_HOST_BRIDGE__"]> = {
       version: 1,
       createPairingLink: async () => {
@@ -100,7 +76,7 @@ export function ExternalBrowserBridge() {
       delete window.__T3_BROWSER_HOST_BRIDGE__;
       delete document.documentElement.dataset.t3BrowserHostBridge;
     };
-  }, [environmentId, canPair, reachable]);
+  }, [environmentId, enabled, canPair, reachable]);
 
   return null;
 }

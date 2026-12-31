@@ -14,6 +14,7 @@ import {
   type ExternalBrowserResolveOriginApprovalInput,
   type ExternalBrowserStateSnapshot,
   type ExternalBrowserThreadBinding,
+  type ExternalBrowsersDisabledError,
   ExternalBrowserWsClientMessage,
   ExternalBrowserWsServerMessage,
   decodeExternalBrowserFrame,
@@ -32,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -46,12 +48,17 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
-import { appOwningLoopbackPeer } from "./localBrowserApp.ts";
 import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
+import {
+  externalBrowsersEnabledChanges,
+  requireExternalBrowsers,
+  externalBrowsersEnabled,
+} from "./externalBrowsersLab.ts";
+import * as LocalBrowserApp from "./LocalBrowserApp.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
@@ -69,8 +76,10 @@ const HELLO_TIMEOUT = "10 seconds";
 // Also what keeps an extension's service worker alive, which the browser stops after 30 idle seconds.
 const HEARTBEAT_INTERVAL = "10 seconds";
 const HEARTBEAT_STALE_MS = 22_000;
-// Lets the 4401 close frame flush before the transport goes, so the extension sees the code.
-const REVOKED_CLOSE_GRACE = "150 millis";
+// "Going away": the pairing still stands, so the extension keeps it and dials again later.
+const TURNED_OFF_CLOSE_CODE = 1001;
+// Lets a close frame flush before the transport goes, so the extension sees the code.
+const CLOSE_GRACE = "150 millis";
 const textDecoder = new TextDecoder();
 
 const isKnownOperation = Schema.is(PreviewAutomationOperation);
@@ -131,6 +140,12 @@ const toSnapshot = (
   threadBindings,
 });
 
+const EMPTY_SNAPSHOT: ExternalBrowserStateSnapshot = {
+  hosts: [],
+  offlineHosts: [],
+  threadBindings: [],
+};
+
 const withResponseUrl = (result: unknown, url: string | undefined): unknown =>
   url === undefined ||
   typeof result !== "object" ||
@@ -143,15 +158,17 @@ const withResponseUrl = (result: unknown, url: string | undefined): unknown =>
 export class ExternalBrowserGateway extends Context.Service<
   ExternalBrowserGateway,
   {
+    /** Empty while Labs has the user's browsers off, as `events` is. */
     readonly snapshot: Effect.Effect<ExternalBrowserStateSnapshot>;
     /**
      * The current snapshot, then the latest one after a browser or a binding changes. Changes
      * that come close together arrive as one snapshot.
      */
     readonly events: Stream.Stream<ExternalBrowserEvent>;
+    /** Choosing the built-in preview works while Labs has the user's browsers off too. */
     readonly bindThread: (
       input: ExternalBrowserBindThreadInput,
-    ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
+    ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError | ExternalBrowsersDisabledError>;
     /** Forgets the browser of a thread that is gone. */
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
@@ -164,8 +181,11 @@ export class ExternalBrowserGateway extends Context.Service<
     ) => Effect.Effect<void, never, R>;
     readonly resolveOriginApproval: (
       input: ExternalBrowserResolveOriginApprovalInput,
-    ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
-    /** Runs until the browser's socket ends; `sessionId` is the paired session it came in on. */
+    ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError | ExternalBrowsersDisabledError>;
+    /**
+     * Runs until the browser's socket ends, which turning the user's browsers off in Labs does at
+     * once; `sessionId` is the paired session it came in on.
+     */
     readonly serveSocket: (input: {
       readonly sessionId: string;
       readonly socket: Socket.Socket;
@@ -183,6 +203,13 @@ const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const mediaHub = yield* SurfaceMediaHub.SurfaceMediaHub;
   const installer = yield* ExternalBrowserInstaller.ExternalBrowserInstaller;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const withSettings = Effect.provideService(ServerSettings.ServerSettingsService, settings);
+  const enabled = withSettings(externalBrowsersEnabled);
+  const requireEnabled = withSettings(requireExternalBrowsers);
+  const enabledChanges = externalBrowsersEnabledChanges.pipe(
+    Stream.provideService(ServerSettings.ServerSettingsService, settings),
+  );
   const hosts = yield* SubscriptionRef.make<ReadonlyMap<string, ConnectedHost>>(new Map());
 
   const requireHost = Effect.fnUntraced(function* (clientId: string) {
@@ -193,7 +220,10 @@ const make = Effect.gen(function* () {
   const bindThread: ExternalBrowserGateway["Service"]["bindThread"] = Effect.fn(
     "ExternalBrowserGateway.bindThread",
   )(function* (input) {
-    if (input.clientId !== null) yield* requireHost(input.clientId);
+    if (input.clientId !== null) {
+      yield* requireEnabled;
+      yield* requireHost(input.clientId);
+    }
     yield* broker.bindThread(input.threadId, input.clientId ?? BUILTIN_BROWSER_HOST_ID);
   });
 
@@ -234,6 +264,7 @@ const make = Effect.gen(function* () {
 
   const resolveOriginApproval: ExternalBrowserGateway["Service"]["resolveOriginApproval"] =
     Effect.fn("ExternalBrowserGateway.resolveOriginApproval")(function* (input) {
+      yield* requireEnabled;
       yield* send(yield* requireHost(input.clientId), {
         type: "originDecision",
         approvalId: input.approvalId,
@@ -535,7 +566,20 @@ const make = Effect.gen(function* () {
         Effect.repeat(Schedule.spaced(HEARTBEAT_INTERVAL)),
       );
 
+      const closeWith = (code: number, reason: string) =>
+        writer
+          .write(new Socket.CloseEvent(code, reason))
+          .pipe(Effect.ignore, Effect.andThen(Effect.sleep(CLOSE_GRACE)));
+
+      const turnedOff = enabledChanges.pipe(
+        Stream.filter((on) => !on),
+        Stream.runHead,
+        // Only the switch ends the socket here, not the end of the changes.
+        Effect.flatMap((off) => (Option.isSome(off) ? Effect.void : Effect.never)),
+      );
+
       yield* Effect.raceAllFirst([
+        turnedOff.pipe(Effect.andThen(closeWith(TURNED_OFF_CLOSE_CODE, "turned off in Labs"))),
         Effect.forever(sendNext()),
         receiveLoop,
         helloDeadline,
@@ -549,14 +593,7 @@ const make = Effect.gen(function* () {
               // Told why, an outdated extension asks the user to update it instead of redialing.
               Effect.andThen(
                 reason === "unsupported_protocol_version"
-                  ? writer
-                      .write(
-                        new Socket.CloseEvent(
-                          EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE,
-                          "extension outdated",
-                        ),
-                      )
-                      .pipe(Effect.ignore, Effect.andThen(Effect.sleep(REVOKED_CLOSE_GRACE)))
+                  ? closeWith(EXTERNAL_BROWSER_OUTDATED_CLOSE_CODE, "extension outdated")
                   : Effect.void,
               ),
             ),
@@ -569,12 +606,13 @@ const make = Effect.gen(function* () {
   );
 
   const snapshot = Effect.all([
+    enabled,
     SubscriptionRef.get(hosts),
     broker.listPairedHosts,
     broker.listThreadBindings,
   ]).pipe(
-    Effect.map(([connected, paired, threadBindings]) =>
-      toSnapshot(connected, paired, threadBindings),
+    Effect.map(([on, connected, paired, threadBindings]) =>
+      on ? toSnapshot(connected, paired, threadBindings) : EMPTY_SNAPSHOT,
     ),
   );
 
@@ -592,6 +630,9 @@ const make = Effect.gen(function* () {
         snapshot: toSnapshot(connected, paired, threadBindings),
       }),
     ).pipe(
+      Stream.zipLatestWith(enabledChanges, (event, on) =>
+        on ? event : { ...event, snapshot: EMPTY_SNAPSHOT },
+      ),
       Stream.buffer({ capacity: 1, strategy: "sliding" }),
       Stream.throttle({ cost: () => 1, units: 1, duration: SNAPSHOT_INTERVAL }),
     ),
@@ -636,6 +677,7 @@ const loopbackPeerPort = (
 export const routeLayer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const gateway = yield* ExternalBrowserGateway;
+    const localBrowserApp = yield* LocalBrowserApp.LocalBrowserApp;
     yield* router.add(
       "GET",
       EXTERNAL_BROWSER_WS_ROUTE,
@@ -656,18 +698,17 @@ export const routeLayer = HttpRouter.use((router) =>
         if (session.proofKeyThumbprint === undefined) {
           return yield* failEnvironmentAuthInvalid("invalid_credential", "invalid_proof");
         }
+        const switched = yield* Effect.result(requireExternalBrowsers);
+        if (Result.isFailure(switched)) {
+          return HttpServerResponse.text(switched.failure.message, { status: 403 });
+        }
         const sessions = yield* SessionStore.SessionStore;
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
         // Without deflate every pending write sits in the socket buffer serveSocket bounds.
         delete incoming.headers["sec-websocket-extensions"];
         const transport = incoming.socket;
-        const runner = yield* ProcessRunner.ProcessRunner;
         const localAppName = loopbackPeerPort(request, transport).pipe(
-          Option.map((port) =>
-            appOwningLoopbackPeer(port).pipe(
-              Effect.provideService(ProcessRunner.ProcessRunner, runner),
-            ),
-          ),
+          Option.map(localBrowserApp.owningLoopbackPeer),
           Option.getOrUndefined,
         );
         const socket = yield* request.upgrade;
@@ -676,7 +717,7 @@ export const routeLayer = HttpRouter.use((router) =>
           Effect.andThen(socket.writer),
           Effect.flatMap((writer) => writer.write(new Socket.CloseEvent(4401, "session revoked"))),
           Effect.ignore,
-          Effect.andThen(Effect.sleep(REVOKED_CLOSE_GRACE)),
+          Effect.andThen(Effect.sleep(CLOSE_GRACE)),
           Effect.scoped,
         );
         // Counted as one of the session's sockets, as the main one is: a session that expires

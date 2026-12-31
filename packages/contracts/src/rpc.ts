@@ -388,6 +388,7 @@ import {
   ExternalBrowserInstallInput,
   ExternalBrowserInstallResult,
   ExternalBrowserResolveOriginApprovalInput,
+  ExternalBrowsersDisabledError,
 } from "./externalBrowser.ts";
 import {
   ComputerControlError,
@@ -2347,21 +2348,33 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
 
 const WsExternalBrowserBindThreadRpc = Rpc.make(WS_METHODS.externalBrowserBindThread, {
   payload: ExternalBrowserBindThreadInput,
-  error: Schema.Union([ExternalBrowserHostNotConnectedError, EnvironmentAuthorizationError]),
+  error: Schema.Union([
+    ExternalBrowserHostNotConnectedError,
+    ExternalBrowsersDisabledError,
+    EnvironmentAuthorizationError,
+  ]),
 });
 
 const WsExternalBrowserResolveOriginApprovalRpc = Rpc.make(
   WS_METHODS.externalBrowserResolveOriginApproval,
   {
     payload: ExternalBrowserResolveOriginApprovalInput,
-    error: Schema.Union([ExternalBrowserHostNotConnectedError, EnvironmentAuthorizationError]),
+    error: Schema.Union([
+      ExternalBrowserHostNotConnectedError,
+      ExternalBrowsersDisabledError,
+      EnvironmentAuthorizationError,
+    ]),
   },
 );
 
 const WsExternalBrowserInstallRpc = Rpc.make(WS_METHODS.externalBrowserInstall, {
   payload: ExternalBrowserInstallInput,
   success: ExternalBrowserInstallResult,
-  error: Schema.Union([ExternalBrowserInstallError, EnvironmentAuthorizationError]),
+  error: Schema.Union([
+    ExternalBrowserInstallError,
+    ExternalBrowsersDisabledError,
+    EnvironmentAuthorizationError,
+  ]),
 });
 
 const WsSubscribeExternalBrowserEventsRpc = Rpc.make(WS_METHODS.subscribeExternalBrowserEvents, {

@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import { Dpop } from "./Dpop.ts";
+import * as Dpop from "./Dpop.ts";
 import type { PairedEnvironment } from "./WorkerState.ts";
 
 /** A token this close to its end is renewed before it is used. */
@@ -56,8 +56,10 @@ const fromRequestError = (error: {
 };
 
 /** A proof from this browser's key; failing to make one is not the environment's refusal. */
-const proof = Effect.fnUntraced(function* (input: Parameters<Dpop["Service"]["createProof"]>[0]) {
-  const dpop = yield* Dpop;
+const proof = Effect.fnUntraced(function* (
+  input: Parameters<Dpop.Dpop["Service"]["createProof"]>[0],
+) {
+  const dpop = yield* Dpop.Dpop;
   return yield* dpop
     .createProof(input)
     .pipe(Effect.mapError((cause) => failed(cause.message, cause)));

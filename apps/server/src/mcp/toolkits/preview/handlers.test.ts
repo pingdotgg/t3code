@@ -158,7 +158,7 @@ const withThreadRun = (origin: {
     Effect.provide(
       Layer.mergeAll(
         PreviewAutomationBroker.layer,
-        ServerSettings.ServerSettingsService.layerTest(),
+        ServerSettings.ServerSettingsService.layerTest({ externalBrowsersEnabled: true }),
         threadRunLayer({
           runId,
           userMessageId,
@@ -336,6 +336,40 @@ it.effect(
       yield* callTool("preview_open", { url, browserHostId: "chrome-slow" });
       expect(yield* broker.getThreadBinding(threadId)).toBe("builtin");
     }).pipe(withThreadRun({})),
+);
+
+it.effect("with the user's browsers off in Labs, agents see none and reach none", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+    const builtIn = yield* connectRecordingHost("client-1");
+    const chrome = yield* connectRecordingHost(
+      "chrome-mac",
+      externalBrowser("Chrome on Mac"),
+      Effect.void,
+      { "ext:handed": null },
+    );
+    const url = "https://example.com";
+    yield* broker.bindThread(threadId, "chrome-mac");
+    yield* settings.updateSettings({ externalBrowsersEnabled: false, preferExternalBrowser: true });
+
+    expect(yield* callTool("preview_status", {})).not.toHaveProperty("externalHosts");
+    yield* callTool("preview_open", { url });
+    yield* callTool("preview_open", { url, browserHostId: "builtin" });
+    yield* callTool("preview_navigate", { url, tabId: "ext:handed" });
+    const named = yield* callTool("preview_open", { url, browserHostId: "chrome-mac" }).pipe(
+      Effect.flip,
+    );
+    expect(named.message).toContain("turned off in this environment");
+    expect(named.message).toContain("Settings → Labs");
+    expect(operations(builtIn)).toEqual(["status", "open", "open", "navigate"]);
+    expect(chrome).toEqual([]);
+
+    // The thread kept its browser for when they are back.
+    yield* settings.updateSettings({ externalBrowsersEnabled: true });
+    yield* callTool("preview_navigate", { url });
+    expect(operations(chrome)).toEqual(["navigate"]);
+  }).pipe(withThreadRun({})),
 );
 
 it.effect(

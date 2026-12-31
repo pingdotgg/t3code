@@ -69,6 +69,7 @@ import {
   SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
+import { ExternalBrowsersSection } from "./ExternalBrowsersSection.tsx";
 import { type KeepsSetting, ModelSettingRow } from "./ModelSettingRow.tsx";
 import {
   clampAutoSettleDays,
@@ -767,6 +768,7 @@ export function ServerSettingsScreen() {
                 m(msg("Let agents use the browser")),
               )}
             </GroupedSection>
+            <ExternalBrowsersSection page={settingsPage} />
             {!projectSelected && displayTargets.some(({ settings }) => settings.enableCua) ? (
               <GroupedSection title={m(msg("Computer use"))}>
                 {toggle(
