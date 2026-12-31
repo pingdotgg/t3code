@@ -77,6 +77,8 @@ export interface AcpPatchedProtocolOptions {
   readonly rawNotifications?: boolean;
   readonly terminationError?: Effect.Effect<AcpError.AcpError>;
   readonly serverRequestMethods: ReadonlySet<string>;
+  /** Interrupts the handler of a request the agent withdraws with `$/cancel_request`. */
+  readonly interruptCancelledRequests?: boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -284,6 +286,8 @@ const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
+const CANCEL_REQUEST_METHOD = "$/cancel_request";
+const decodeCancelRequest = Schema.decodeUnknownEffect(AcpSchema.CancelRequestNotification);
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
@@ -348,7 +352,10 @@ function normalizeOutgoingFrame(frame: unknown): unknown {
   const error =
     reasons.length === 1 && isProtocolFailure(failure)
       ? failure.error
-      : AcpError.AcpRequestError.internalError().toProtocolError();
+      : (reasons.length === 0 && frame.error.data.length > 0
+          ? AcpError.AcpRequestError.requestCancelled()
+          : AcpError.AcpRequestError.internalError()
+        ).toProtocolError();
   return {
     ...frame,
     error: {
@@ -822,6 +829,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
             onFailure: dropUndecodableNotification(method, message.payload),
             onSuccess: (params) =>
               dispatchNotification({ _tag: "ElicitationComplete", method, params }, lineLength),
+          }),
+        );
+      }
+      if (options.interruptCancelledRequests && message.tag === CANCEL_REQUEST_METHOD) {
+        return decodeCancelRequest(message.payload).pipe(
+          Effect.matchEffect({
+            onFailure: dropUndecodableNotification(CANCEL_REQUEST_METHOD, message.payload),
+            // Queued behind its request, so a cancel sent right after it still finds the handler.
+            onSuccess: ({ requestId }) =>
+              requestId === null
+                ? Effect.void
+                : Queue.offer(serverQueue, { _tag: "Interrupt", requestId }).pipe(Effect.asVoid),
           }),
         );
       }
