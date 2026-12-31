@@ -2711,7 +2711,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
-        const client = yield* clientFactory.open({
+        const opened = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
@@ -2719,6 +2719,42 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        // Orders the loads that can go unanswered, by when they started, missed their deadline or were
+        // answered. `queue` is what Codex runs one at a time: a thread, or a workspace's config reads.
+        let loadClock = 0;
+        const lastLoadAnswers = new Map<string, number>();
+        const loadMisses = new Map<string, number>();
+        const configQueue = (cwd: unknown) => `config:${typeof cwd === "string" ? cwd : ""}`;
+        const recordAnswer = (method: string, params: unknown) => {
+          const { threadId, cwd } = (params ?? {}) as { threadId?: unknown; cwd?: unknown };
+          const queue =
+            method === "config/read"
+              ? configQueue(cwd)
+              : (method === "thread/read" || method === "thread/resume") &&
+                  typeof threadId === "string"
+                ? threadId
+                : undefined;
+          return <A, E, R>(request: Effect.Effect<A, E, R>) => {
+            if (queue === undefined) return request;
+            const answered = Effect.sync(() => lastLoadAnswers.set(queue, ++loadClock));
+            return request.pipe(
+              Effect.tap(() => answered),
+              // Codex's transport sends the overload error by itself.
+              Effect.tapError((error) => (isCodexOverloadedError(error) ? Effect.void : answered)),
+            );
+          };
+        };
+        const request: typeof opened.request = (method, params) =>
+          opened.request(method, params).pipe(recordAnswer(method, params));
+        const client: typeof opened = {
+          ...opened,
+          request,
+          raw: {
+            ...opened.raw,
+            request: (method, params) =>
+              opened.raw.request(method, params).pipe(recordAnswer(method, params)),
+          },
+        };
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
@@ -2920,35 +2956,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        // The first unanswered load of each kind, until one is answered.
-        const unansweredLoads = new Map<string, unknown>();
         // Fails only this load while the app-server is alive. Codex can also be stuck on this kind of
         // load and only that, so a retry with no answer either retires the app-server.
         const withLoadDeadline =
-          (method: string, key: string) =>
+          (method: string, queue: string, onMiss: Effect.Effect<unknown> = Effect.void) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() => {
-              const earlier = unansweredLoads.get(key);
-              return effect.pipe(
-                withAppServerDeadline(method, (cause) => {
-                  // Another one can have been answered since this one started.
-                  if (earlier !== undefined && unansweredLoads.get(key) === earlier) {
-                    return retireAppServer(cause);
-                  }
-                  if (!unansweredLoads.has(key)) unansweredLoads.set(key, cause);
+              const started = ++loadClock;
+              const load = `${method}:${queue}`;
+              const missed = (cause: unknown) =>
+                Effect.suspend((): Effect.Effect<unknown> => {
+                  const answered = lastLoadAnswers.get(queue) ?? 0;
+                  // An answer from the same queue meanwhile shows that it is not stuck.
+                  if (answered > started) return retireIfUnresponsive(cause);
+                  const earlier = loadMisses.get(load) ?? 0;
+                  if (earlier > answered && earlier < started) return retireAppServer(cause);
+                  if (earlier <= answered) loadMisses.set(load, ++loadClock);
                   return retireIfUnresponsive(cause);
-                }),
+                });
+              return effect.pipe(
+                withAppServerDeadline(method, (cause) =>
+                  onMiss.pipe(Effect.andThen(missed(cause))),
+                ),
               );
             });
-        const clearsUnanswered =
-          (key: string) =>
-          <A, E, R>(request: Effect.Effect<A, E, R>) =>
-            request.pipe(
-              Effect.tap(() => Effect.sync(() => unansweredLoads.delete(key))),
-              Effect.tapError((error) =>
-                Effect.sync(() => isCodexOverloadedError(error) || unansweredLoads.delete(key)),
-              ),
-            );
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2958,14 +2989,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            clearsUnanswered(`config/read:${cwd ?? ""}`),
             Effect.map((response) => codexMcpServerNames(response.config)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
               ),
             ),
-            withLoadDeadline("config/read", `config/read:${cwd ?? ""}`),
+            withLoadDeadline("config/read", configQueue(cwd)),
           );
         // An administrator can allow servers by command, which Codex sees only if it starts them.
         const unmanaged = yield* Effect.cached(
@@ -3194,10 +3224,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // so a rename waits here until the last resume ends; the latest name per thread wins.
         let nativeResumesInFlight = 0;
         // Codex cannot cancel a resume either: one past its deadline runs on, so a late answer still
-        // counts.
+        // counts. Per thread, those that no later answer has settled.
         const unansweredResumes = new Map<
           string,
-          { order: number; fiber: Fiber.Fiber<unknown, unknown> }
+          ReadonlyArray<{ order: number; fiber: Fiber.Fiber<unknown, unknown> }>
         >();
         let resumesSent = 0;
         const lastAnsweredResume = new Map<string, number>();
@@ -4958,7 +4988,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* client.raw
                 .request("thread/read", { threadId: input.nativeThreadId, includeTurns: false })
                 .pipe(
-                  clearsUnanswered(`thread/read:${input.nativeThreadId}`),
                   Effect.flatMap(decodeCodexChildThread),
                   Effect.map((response): typeof CodexChildSelection.Type | null =>
                     response.thread.id === input.nativeThreadId && response.thread.model?.trim()
@@ -9568,15 +9597,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               loadId,
             );
           // Codex runs a thread's resumes in order, so its answer to this one shows that the earlier
-          // one's was lost, and that the thread's reads are not stuck. The overload error skips that
-          // order.
+          // ones' were lost. The overload error skips that order.
           const endUnanswered = Effect.suspend(() => {
-            unansweredLoads.delete(`thread/read:${threadId}`);
             lastAnsweredResume.set(threadId, order);
-            const first = unansweredResumes.get(threadId);
-            return first !== undefined && first.order < order
-              ? Fiber.interrupt(first.fiber)
-              : Effect.void;
+            const lost = unansweredResumes.get(threadId) ?? [];
+            return Fiber.interruptAll(
+              lost.filter((resume) => resume.order < order).map(({ fiber }) => fiber),
+            );
           });
           const ownedParams = withListenerOwner(params, loadId);
           let startedLoad: McpProviderSessions.StartupLoad | undefined;
@@ -9637,7 +9664,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 if (load !== undefined) load.ended = true;
                 if (!overloaded) return endUnanswered;
                 // The lost resume may still load the thread, so its outcome stays unknown.
-                return lost !== undefined && lost.fiber.pollUnsafe() === undefined
+                return lost?.some(({ fiber }) => fiber.pollUnsafe() === undefined)
                   ? Effect.fail(new CodexAppServerUnresponsiveError({ method: "thread/resume" }))
                   : Effect.void;
               }),
@@ -9651,10 +9678,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.tap(() => endUnanswered),
             Effect.tap(() =>
               Effect.sync(() => {
-                // A later one that was lost still waits for an answer that ends it.
-                if ((unansweredResumes.get(threadId)?.order ?? 0) <= order) {
-                  unansweredResumes.delete(threadId);
-                }
+                const later = unansweredResumes
+                  .get(threadId)
+                  ?.filter((resume) => resume.order > order);
+                if (later?.length) unansweredResumes.set(threadId, later);
+                else unansweredResumes.delete(threadId);
               }),
             ),
             // A resume applies new settings without sending thread/settings/updated.
@@ -9688,21 +9716,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 : Effect.void,
             ),
             Effect.flatten,
-            withAppServerDeadline("thread/resume", (cause) => {
-              const first = unansweredResumes.get(threadId);
-              if (first !== undefined && first.fiber.pollUnsafe() === undefined) {
-                return retireAppServer(cause);
-              }
-              if ((lastAnsweredResume.get(threadId) ?? 0) > order) {
-                return Fiber.interrupt(resuming).pipe(Effect.andThen(retireIfUnresponsive(cause)));
-              }
-              // It may have loaded the thread. A later resume keeps the settings recorded here.
-              record();
-              unansweredResumes.set(threadId, { order, fiber: resuming });
-              return retireIfUnresponsive(cause);
-            }),
+            withLoadDeadline(
+              "thread/resume",
+              threadId,
+              Effect.suspend(() => {
+                if ((lastAnsweredResume.get(threadId) ?? 0) > order)
+                  return Fiber.interrupt(resuming);
+                // It may have loaded the thread. A later resume keeps the settings recorded here.
+                record();
+                const running = (unansweredResumes.get(threadId) ?? []).filter(
+                  ({ fiber }) => fiber.pollUnsafe() === undefined,
+                );
+                unansweredResumes.set(threadId, [...running, { order, fiber: resuming }]);
+                return Effect.void;
+              }),
+            ),
             Effect.onInterrupt(() =>
-              unansweredResumes.get(threadId)?.fiber === resuming
+              unansweredResumes.get(threadId)?.some(({ fiber }) => fiber === resuming)
                 ? Effect.void
                 : Fiber.interrupt(resuming),
             ),
@@ -9764,12 +9794,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
-                clearsUnanswered(`config/read:${turnInput.runtimePolicy.cwd ?? ""}`),
                 Effect.map((response) => response.config),
                 Effect.catch(() =>
                   Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
                 ),
-                withLoadDeadline("config/read", `config/read:${turnInput.runtimePolicy.cwd ?? ""}`),
+                withLoadDeadline("config/read", configQueue(turnInput.runtimePolicy.cwd)),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
@@ -10274,10 +10303,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.all([
                 // Codex resumes in the thread's saved cwd, whose project config can add servers.
                 readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
-                  clearsUnanswered(`thread/read:${threadId}`),
                   Effect.map(({ cwd }) => cwd),
                   Effect.orElseSucceed(() => undefined),
-                  withLoadDeadline("thread/read", `thread/read:${threadId}`),
+                  withLoadDeadline("thread/read", threadId),
                   Effect.flatMap((cwd) =>
                     readMcpServerNames(cwd).pipe(
                       Effect.flatMap((names) =>
@@ -11814,7 +11842,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(threadInput.providerThread);
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(client.request("thread/read", { threadId, includeTurns: true })),
-                clearsUnanswered(`thread/read:${threadId}`),
               );
               return {
                 providerThread: {
@@ -11974,7 +12001,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const { historyMode, loaded, cwd } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
-                clearsUnanswered(`thread/read:${threadId}`),
               );
               if (historyMode !== "paginated") {
                 return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({

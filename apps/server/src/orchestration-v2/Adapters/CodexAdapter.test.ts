@@ -1248,6 +1248,12 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
       }
       yield* answer("/workspace-a");
+      // A miss does not count when another read was answered while it waited.
+      const answeredMeanwhile = yield* start("/workspace-d");
+      yield* answer("/workspace-d");
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(answeredMeanwhile)));
+      yield* miss("/workspace-d");
       // Neither an overload error nor another load's miss hides the miss that a retry follows.
       const first = yield* start("/workspace-c");
       yield* TestClock.adjust("60 seconds");
@@ -1262,13 +1268,17 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["resume", "snapshot"] as const)(
-    "a thread/read miss counts as a retry only without an answered %s of that thread in between",
-    (between) =>
+  it.effect.each([
+    { answered: "resume", when: "after it" },
+    { answered: "snapshot", when: "after it" },
+    { answered: "resume", when: "while it waits" },
+  ])(
+    "a thread/read miss does not count once a $answered of that thread is answered $when",
+    ({ answered, when }) =>
       Effect.gen(function* () {
         let hanging = false;
         const { harness, thread } = yield* openCodexHarness({
-          scenario: `thread-read-then-${between}`,
+          scenario: `thread-read-${answered}-${when.replaceAll(" ", "-")}`,
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
               if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
@@ -1280,19 +1290,28 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           },
         });
         const providerThread = thread.currentProviderThread();
-        const miss = Effect.gen(function* () {
+        const answer = Effect.gen(function* () {
+          hanging = false;
+          yield* answered === "resume"
+            ? thread.resume()
+            : harness.session.readThreadSnapshot({ providerThread });
+        });
+        const missing = Effect.fnUntraced(function* (
+          meanwhile: Effect.Effect<void, ProviderAdapter.ProviderAdapterError>,
+        ) {
           hanging = true;
           const listing = yield* harness.session
             .mcpApps!.listTools({ providerThread, server: "docs" })
             .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-          yield* TestClock.adjust("121 seconds");
+          yield* TestClock.adjust("60 seconds");
+          yield* meanwhile;
+          yield* TestClock.adjust("61 seconds");
           assert.isTrue(Exit.isFailure(yield* Fiber.join(listing)));
           hanging = false;
         });
-        yield* miss;
-        yield* between === "resume"
-          ? thread.resume()
-          : harness.session.readThreadSnapshot({ providerThread });
+        const miss = missing(Effect.void);
+        if (when === "while it waits") yield* missing(answer);
+        else yield* miss.pipe(Effect.andThen(answer));
         yield* miss;
         yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
         yield* miss;
@@ -1392,7 +1411,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("ends a lost resume that an older one, without a deadline, is answered after", () =>
+  it.effect("an older resume's answer clears the count, and a later one ends the lost ones", () =>
     Effect.gen(function* () {
       const late = yield* Deferred.make<void>();
       let resumes = 0;
@@ -1406,7 +1425,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
             }
             if (method !== "thread/resume") return fallback();
             resumes += 1;
-            if (resumes === 2) return Effect.never;
+            if (resumes === 2 || resumes === 3) return Effect.never;
             return resumes === 1
               ? Deferred.await(late).pipe(Effect.andThen(fallback()))
               : fallback();
@@ -1421,14 +1440,18 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
       yield* TestClock.adjust("1 second");
       assert.equal(resumes, 1);
-      const lost = yield* thread
+      const resume = thread
         .resume()
         .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      const lost = yield* resume;
       yield* other.applyTitle("New title");
       yield* TestClock.adjust("121 seconds");
       assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+      const retry = yield* resume;
       yield* Deferred.succeed(late, undefined);
       yield* Fiber.join(listing);
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
       assert.equal(renames(), 0);
       yield* thread.resume();
       yield* TestClock.adjust("1 second");
