@@ -106,8 +106,10 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
     }
   }
   for (let attempt = 1; !found; attempt += 1) {
-    if (attempt >= MAX_LOCATE_ATTEMPTS || (yield* pause)) return;
+    if (attempt >= MAX_LOCATE_ATTEMPTS) return;
+    const stopped = yield* pause;
     found = yield* fileExists(filePath);
+    if (stopped && !found) return;
   }
   let decoder = new TextDecoder("utf-8", { fatal: false });
   let offset = 0;
