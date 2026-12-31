@@ -268,3 +268,59 @@ it("shows the next question from the top after the previous one was scrolled", a
 
   expect(optionsViewport().scrollTop).toBe(0);
 });
+
+it.each([
+  { terminalOpen: false, fits: true },
+  { terminalOpen: true, fits: false },
+])(
+  "shows a whole question in a tall pane, unless the terminal needs the room: $terminalOpen",
+  async ({ terminalOpen, fits }) => {
+    const longPrompt: PendingUserInput = {
+      ...prompt,
+      questions: [
+        {
+          id: "long",
+          header: "Storage",
+          question: Array.from({ length: 6 }, (_, line) => `Question line ${line + 1}`).join("\n"),
+          options: Array.from({ length: 8 }, (_, option) => ({
+            label: `Option ${option + 1}`,
+            description: `Description ${option + 1}`,
+          })),
+          multiSelect: false,
+        },
+      ],
+    };
+    await using screen = await render(
+      <div data-testid="pane" style={{ position: "relative", height: 1000 }}>
+        <div data-chat-composer-overlay="true" className="absolute inset-x-0 bottom-0">
+          <div className="group/composer-stack">
+            <ComposerPendingUserInputPanel
+              pendingUserInputs={[longPrompt]}
+              cwd={undefined}
+              threadRef={threadRef}
+              respondingRequestIds={[]}
+              answers={{}}
+              questionIndex={0}
+              onToggleOption={vi.fn(() => true)}
+              onAdvance={vi.fn()}
+              onDismiss={vi.fn()}
+            />
+            <div data-terminal-open={terminalOpen ? "true" : undefined} style={{ height: 150 }} />
+          </div>
+        </div>
+      </div>,
+    );
+    await expect.element(screen.getByText(/Question line 6/)).toBeInTheDocument();
+    const viewports = [
+      ...screen
+        .getByTestId("pane")
+        .element()
+        .querySelectorAll<HTMLElement>('[data-slot="scroll-area-viewport"]'),
+    ];
+
+    expect(viewports).toHaveLength(2);
+    await vi.waitFor(() =>
+      expect(viewports.every((view) => view.scrollHeight <= view.clientHeight + 1)).toBe(fits),
+    );
+  },
+);

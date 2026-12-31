@@ -1,8 +1,9 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { ChevronDownIcon, XIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -248,7 +249,7 @@ function Children({ className, render, ...props }: useRender.ComponentProps<"div
   });
 }
 
-const scrollMaxHeight = "max-h-[min(24rem,40dvh)]";
+const scrollMaxHeight = "max-h-[max(min(24rem,40dvh),var(--composer-banner-room,0px))]";
 
 function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollArea>) {
   return (
@@ -266,9 +267,41 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
   );
 }
 
-/** Stacked `Scroll` regions that share the height of one. */
+// Room above the composer for the scroll-to-end button.
+const PANE_TOP_CLEARANCE = 48;
+
+/** Stacked `Scroll` regions that share the height of one, or the free height of the chat pane. */
 function ScrollGroup({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("flex flex-col", scrollMaxHeight, className)} {...props} />;
+  const ref = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pane height the rest of the composer leaves, before paint
+  useLayoutEffect(() => {
+    const group = ref.current;
+    const overlay = group?.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
+    const pane = overlay?.parentElement;
+    if (!group || !overlay || !pane) return;
+    // The panel animates its height, so the group's own height would skew the rest.
+    const panel = group.closest<HTMLElement>('[data-slot="collapsible-panel"]') ?? group;
+    const measure = () => {
+      const rest = overlay.getBoundingClientRect().height - panel.getBoundingClientRect().height;
+      const room = Math.floor(pane.clientHeight - rest - PANE_TOP_CLEARANCE);
+      group.style.setProperty("--composer-pane-room", `${room}px`);
+    };
+    measure();
+    return observeResize([overlay, pane], measure);
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "flex flex-col [--composer-banner-room:var(--composer-pane-room,0px)]",
+        // The terminal drawer only gets the height the composer leaves.
+        "group-has-data-terminal-open/composer-stack:[--composer-banner-room:0px]",
+        scrollMaxHeight,
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
 function Count({ className, ...props }: ComponentProps<"span">) {
