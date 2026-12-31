@@ -7106,7 +7106,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.tools.set(toolCall.toolCallId, toolCall);
           if (
             previous?.data.rawInput !== undefined &&
-            (extractDevinT3ToolCall(previous) === undefined ||
+            ((extractDevinT3ToolCall(previous)?.tool ?? "") !==
+              extractDevinT3ToolCall(toolCall)?.tool ||
               !Equal.equals(previous.data.rawInput, toolCall.data.rawInput))
           ) {
             context.changedToolCallIds.add(toolCall.toolCallId);
