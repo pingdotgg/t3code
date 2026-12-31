@@ -491,12 +491,9 @@ export function ServerBrowserSurface(props: {
       const current = capRef.current;
       const viewport = viewportRef.current;
       const control = controlRef.current;
-      const canFit = viewport && control && clientRef.current?.canSetFrameCap;
-      const fitShrank =
-        current &&
-        canFit &&
-        control.controller !== "you" &&
-        previewFitShrank(viewport, current, { width, height });
+      const canFit =
+        viewport && control && control.controller !== "you" && clientRef.current?.canSetFrameCap;
+      const fitShrank = current && canFit && previewFitShrank(viewport, current, { width, height });
       const nextWidth =
         current === null ||
         fitShrank ||
@@ -511,7 +508,7 @@ export function ServerBrowserSurface(props: {
         height <= current.height * CAP_SHRINK_HYSTERESIS
           ? height
           : current.height;
-      // One axis can change while the other still needs a fit check after connection.
+      // One axis can change while the other still needs a fit check after connecting or releasing control.
       if (!canFit && (width < nextWidth || height < nextHeight)) {
         pendingFitRef.current = () => {
           pendingFitRef.current = null;
@@ -593,6 +590,7 @@ export function ServerBrowserSurface(props: {
         pendingFitRef.current &&
         viewportRef.current &&
         controlRef.current &&
+        controlRef.current.controller !== "you" &&
         client.canSetFrameCap
       ) {
         pendingFitRef.current();
