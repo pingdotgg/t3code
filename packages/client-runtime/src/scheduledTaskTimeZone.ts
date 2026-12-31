@@ -1,5 +1,17 @@
 import * as DateTime from "effect/DateTime";
 
+export function toDateTimeLocalValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// The device's time zone can change between showing the local input and saving it.
+export function scheduledRunAtDraft(iso?: string) {
+  if (!iso) return { runAt: "", savedRunAt: null };
+  const runAt = toDateTimeLocalValue(DateTime.toDateUtc(DateTime.makeUnsafe(iso)));
+  return { runAt, savedRunAt: { iso, local: runAt } };
+}
+
 export function nextLocalHour(now: number): Date {
   const next = DateTime.toDate(DateTime.makeUnsafe(now));
   const offset = next.getTimezoneOffset();

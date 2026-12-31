@@ -71,7 +71,7 @@ const runSign = Effect.fn("test.runSign")(function* (replies: ReadonlyArray<Repl
   const stub = stubJsign(replies);
   const sleeps: Array<number> = [];
   const clock = yield* Clock.Clock;
-  const exit = yield* signWithJsign(file).pipe(
+  const exit = yield* signWithJsign([file]).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, stub.spawner),
     // Records the backoff instead of waiting it out.
     Effect.provideService(Clock.Clock, {

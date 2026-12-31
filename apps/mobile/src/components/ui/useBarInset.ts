@@ -79,8 +79,12 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
     : 0;
 }
 
-/** How far a sheet's glass bar and its blur cover the content on iOS; Android draws the bar above. */
-export const SHEET_BAR_OVERLAP = Platform.OS === "ios" ? 100 : 0;
+/** Where a full-screen list with an AppBar `search` ends: clear of its toolbar and the screen's edge. */
+export function useSearchListBottomInset(search: AppBarSearch | undefined): number {
+  const insets = useSafeAreaInsets();
+  const toolbar = useSearchToolbarInset(search);
+  return toolbar + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18);
+}
 
 /** Where a sheet's scrolling content ends: clear of the bottom safe area, with a little room. */
 export function useSheetContentBottomInset(): number {
@@ -91,7 +95,7 @@ export function useSheetContentBottomInset(): number {
     : Math.max(insets.bottom, 18) + 18;
 }
 
-/** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */
+/** The bottom safe area on Android, where scroll and web views don't inset themselves; 0 on iOS. */
 export function useUnadjustedBottomInset(): number {
   const insets = useSafeAreaInsets();
   return Platform.OS === "android" ? insets.bottom : 0;

@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
@@ -11,6 +12,7 @@ import { MaskedView, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -24,6 +26,7 @@ export function ProviderSubagentBar(props: {
   readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
+  readonly environmentId: EnvironmentId;
   readonly status: ProviderSubagentStatus | null;
   readonly onOpenParent: (() => void) | null;
   /** Set for providers whose children T3 reads on demand instead of streaming. */
@@ -34,7 +37,7 @@ export function ProviderSubagentBar(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
-  const nowMs = useSecondClock(live);
+  const nowMs = toServerClock(props.environmentId, useSecondClock(live));
   const visibleStatus = formatProviderSubagentStatus(status, nowMs, m);
   const statusLabel = live
     ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, m)
@@ -70,7 +73,7 @@ export function ProviderSubagentBar(props: {
         {/* Nitro Text has no accessibilityLabel. The mask keeps the clock outside VoiceOver's tree. */}
         <MaskedView
           maskElement={
-            <Text fontSize={12} numberOfLines={1} iosRenderer="label">
+            <Text font={TABULAR_FONT} fontSize={12} numberOfLines={1} iosRenderer="label">
               {visibleStatus}
             </Text>
           }

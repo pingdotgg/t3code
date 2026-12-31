@@ -22,7 +22,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
 const formatResetDate = (iso: string) =>
@@ -191,7 +191,7 @@ function UsageLimitRecoveryCardContent(props: {
       layout={{ flexDirection: "row", gap: 8, padding: 12, borderWidth: 1 }}
       style={{
         background: theme.screen,
-        borderColor: `${theme.warningForeground}40`,
+        borderColor: colorWithAlpha(theme.warningForeground, 0x40 / 255),
         cornerRadius: 12,
       }}
     >
@@ -272,7 +272,11 @@ function RecoveryAction(props: {
       disabled={props.disabled}
       layout={{ minHeight: 44, justifyContent: "center" }}
     >
-      <Text fontSize={14} fontWeight="medium" color={props.disabled ? theme.muted : theme.primary}>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={props.disabled ? theme.muted : theme.primaryText}
+      >
         {props.label}
       </Text>
     </Pressable>
