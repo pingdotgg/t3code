@@ -17,6 +17,8 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  type ProviderSignInError,
+  providerSignInErrorApplies,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -39,6 +41,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuAction } from "@react-native-menu/menu";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -117,7 +120,9 @@ export function ProviderAccount({
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [accountError, setAccountError] = useState<
+    (ProviderSignInError & { readonly linkId?: string | undefined }) | null
+  >(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
@@ -131,11 +136,25 @@ export function ProviderAccount({
   const signedIn = isProviderSignedIn(provider, state);
   const isDiscovering = auth.error === null && isDiscoveringSignInMethods(provider, state);
   const needsExternalSetup = signsInOutsideApp(provider, state);
+  const error =
+    accountError !== null &&
+    (accountError.linkId
+      ? state?.phase === "waiting" && accountError.linkId === draftId
+      : providerSignInErrorApplies(accountError, state, signedIn))
+      ? accountError.message
+      : null;
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
+  function setError(message: string | null, linkId?: string) {
+    setAccountError(message === null ? null : { message, signedIn, from: state, linkId });
+  }
+  function settleLinkAction(succeeded: boolean, message: string) {
+    if (succeeded) setAccountError((current) => (current?.linkId ? null : current));
+    else setError(message, draftId);
+  }
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
@@ -506,7 +525,10 @@ export function ProviderAccount({
           title={
             install?.kind === "offer"
               ? gt`Installation failed`
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? gt`Something went wrong`
                 : gt`Sign-in failed`
           }
@@ -541,19 +563,34 @@ export function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
-              if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt`Could not open the sign-in page.`);
-            })().catch(() => setError(gt`Could not open the sign-in page.`));
+              settleLinkAction(
+                await tryOpenExternalUrl(url, "provider-auth"),
+                gt`Could not open the sign-in page.`,
+              );
+            })().catch(() => settleLinkAction(false, gt`Could not open the sign-in page.`));
           }}
         />
       ) : null}
-      {interaction?.type === "deviceCode" ? (
-        <Text selectable className="px-4 py-3 text-foreground">
-          <T>
-            Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-          </T>
-        </Text>
-      ) : null}
+      {interaction?.type === "deviceCode"
+        ? [
+            <Text key="device-code" selectable className="px-4 py-3 text-foreground">
+              <T>
+                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+              </T>
+            </Text>,
+            <SettingsActionRow
+              key="copy-code"
+              icon="doc.on.doc"
+              label={gt`Copy code`}
+              disabled={disabled}
+              onPress={() => {
+                void tryCopyTextWithHaptic(interaction.userCode, { target: "sign-in code" }).then(
+                  (copied) => settleLinkAction(copied, gt`Could not copy`),
+                );
+              }}
+            />,
+          ]
+        : null}
       {interaction?.type === "terminal"
         ? [
             <ScrollView key="output" className="max-h-64 px-4 py-3" nestedScrollEnabled>

@@ -21,6 +21,27 @@ export const isProviderSignedIn = (
   provider.auth.status === "authenticated" ||
   (provider.auth.status === "unknown" && auth?.phase === "succeeded");
 
+export interface ProviderSignInError {
+  readonly message: string;
+  readonly signedIn: boolean;
+  /** The sign-in state the failed request was made from. */
+  readonly from: ProviderAuthState | null;
+}
+
+/**
+ * Whether an error still belongs to the sign-in on screen. A client that did not start the sign-in
+ * gets no flow id, so its error lasts only until the state changes. A failed sign-out changes the
+ * state too, and that state carries its own message.
+ */
+export const providerSignInErrorApplies = (
+  error: ProviderSignInError,
+  auth: ProviderAuthState | null,
+  signedIn: boolean,
+): boolean =>
+  error.signedIn === signedIn &&
+  (error.from === auth ||
+    (isProviderSignInActive(auth) && auth?.flowId != null && auth.flowId === error.from?.flowId));
+
 /** The name of the instance, and of the program it runs, which an ACP agent only has once. */
 export function providerNames(provider: Pick<ServerProvider, "driver" | "displayName">): {
   readonly name: string;

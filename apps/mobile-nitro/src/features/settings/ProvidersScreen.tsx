@@ -18,6 +18,8 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  type ProviderSignInError,
+  providerSignInErrorApplies,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -58,7 +60,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -274,7 +276,10 @@ export function ProviderAccount(props: {
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
+  const [accountError, setAccountError] = useState<
+    (ProviderSignInError & { readonly linkId?: string | undefined }) | null
+  >(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -298,6 +303,13 @@ export function ProviderAccount(props: {
   const signedIn = isProviderSignedIn(provider, state);
   const discovering = authError === null && isDiscoveringSignInMethods(provider, state);
   const needsExternalSetup = signsInOutsideApp(provider, state);
+  const error =
+    accountError !== null &&
+    (accountError.linkId
+      ? state?.phase === "waiting" && accountError.linkId === draftId
+      : providerSignInErrorApplies(accountError, state, signedIn))
+      ? accountError.message
+      : null;
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
     !active &&
@@ -323,11 +335,15 @@ export function ProviderAccount(props: {
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
+  const setError = (message: string | null, linkId?: string) =>
+    setAccountError(message === null ? null : { message, signedIn, from: state, linkId });
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending) return false;
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     const result = await command();
+    pendingRef.current = false;
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
@@ -360,15 +376,12 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
-  const openPage = async (page: string) => {
-    if (!(await t3Platform().openURL(page))) {
-      setError(m(msg("Could not open the sign-in page.")));
-    }
-  };
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    await openPage(page);
+    if (await t3Platform().openURL(page)) {
+      setAccountError((current) => (current?.linkId ? null : current));
+    } else setError(m(msg("Could not open the sign-in page.")), draftId);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -474,8 +487,10 @@ export function ProviderAccount(props: {
       return result;
     });
     if (!sent) return;
-    if (accepted) await openPage(page);
-    else setError(m(msg("The authentication request expired.")));
+    if (!accepted) setError(m(msg("The authentication request expired.")));
+    else if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
   };
   const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
   const methodItems = (group: string): EllipsisMenuItem[] =>
@@ -662,7 +677,10 @@ export function ProviderAccount(props: {
           title={
             install?.kind === "offer"
               ? m(msg("Installation failed"))
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? m(msg("Something went wrong"))
                 : m(msg("Sign-in failed"))
           }
@@ -690,12 +708,21 @@ export function ProviderAccount(props: {
           onPress={() => void openSignInPage(url)}
         />
       )}
-      {interaction?.type === "deviceCode" ? (
-        <TextBlock
-          key="device-code"
-          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
-        />
-      ) : null}
+      {interaction?.type === "deviceCode"
+        ? [
+            <TextBlock
+              key="device-code"
+              lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
+            />,
+            <ActionRow
+              key="copy-code"
+              icon="doc.on.doc"
+              title={m(msg("Copy code"))}
+              disabled={disabled}
+              onPress={() => copyText(interaction.userCode)}
+            />,
+          ]
+        : null}
       {interaction?.type === "terminal"
         ? [
             <TextBlock

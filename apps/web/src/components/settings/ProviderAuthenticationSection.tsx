@@ -15,6 +15,8 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  type ProviderSignInError,
+  providerSignInErrorApplies,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -34,7 +36,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState, type ReactNode, type Ref } from "react";
 import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { type ClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useFinishedToast } from "../../hooks/useFinishedToast";
 import { isWebUrl } from "@t3tools/shared/url";
 import { ensureLocalApi } from "../../localApi";
@@ -73,13 +75,7 @@ interface SignInDialogSession {
   readonly methodId: string | null | undefined;
 }
 
-interface SignInAttempt {
-  readonly flowId: string | null;
-  readonly active: boolean;
-  readonly signedIn: boolean;
-}
-
-type SignInError = { readonly message: string } & (SignInAttempt | { readonly linkId: string });
+type SignInError = ProviderSignInError | { readonly message: string; readonly linkId: string };
 
 type AccountAction = "start" | "open" | "respond" | "callback" | "cancel" | "signOut";
 
@@ -216,15 +212,11 @@ export function ProviderAuthenticationSection({
     auth.flowId !== null &&
     auth.flowId !== session.previousFlowId;
 
-  const attempt: SignInAttempt = { flowId: auth?.flowId ?? null, active, signedIn };
-  // A failed sign-out can clear the flow id, and its error must stay.
   const errorApplies =
     error !== null &&
     ("linkId" in error
       ? auth?.phase === "waiting" && error.linkId === draftId
-      : error.active === active &&
-        error.signedIn === signedIn &&
-        (error.flowId === attempt.flowId || (!active && attempt.flowId === null)));
+      : providerSignInErrorApplies(error, auth, signedIn));
   const problem =
     (errorApplies ? error.message : null) ??
     query.error ??
@@ -235,6 +227,10 @@ export function ProviderAuthenticationSection({
 
   function setLinkError(message: string) {
     setError({ linkId: draftId, message });
+  }
+
+  function clearLinkError() {
+    setError((current) => (current !== null && "linkId" in current ? null : current));
   }
 
   function closeDialog() {
@@ -257,7 +253,8 @@ export function ProviderAuthenticationSection({
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setError({
-          ...attempt,
+          signedIn,
+          from: auth,
           message:
             failure instanceof Error
               ? (thrownErrorMessage(failure, m) ?? failure.message)
@@ -265,7 +262,7 @@ export function ProviderAuthenticationSection({
         });
       }
     } catch {
-      setError({ ...attempt, message: gt`Provider sign-in failed. Try again.` });
+      setError({ signedIn, from: auth, message: gt`Provider sign-in failed. Try again.` });
     }
     pendingRef.current = false;
     setPending(null);
@@ -549,6 +546,7 @@ export function ProviderAuthenticationSection({
                         url={url}
                         disabled={disabled}
                         onCopy={() => {
+                          clearLinkError();
                           if (interaction?.type === "browser" && interaction.requiresConsent)
                             void send({ type: "browser", action: "accept" });
                         }}
@@ -558,15 +556,31 @@ export function ProviderAuthenticationSection({
                   ) : null}
                 </div>
                 {interaction?.type === "deviceCode" ? (
-                  <p className="py-2 text-sm text-muted-foreground">
-                    <T>
-                      Enter code{" "}
-                      <code className="select-all font-mono text-foreground">
-                        <Var>{interaction.userCode}</Var>
-                      </code>{" "}
-                      in your browser.
-                    </T>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 py-2 text-sm text-muted-foreground">
+                    <p>
+                      <T>
+                        Enter code{" "}
+                        <code className="select-all font-mono text-foreground">
+                          <Var>{interaction.userCode}</Var>
+                        </code>{" "}
+                        in your browser.
+                      </T>
+                    </p>
+                    <CopyIconButton
+                      value={interaction.userCode}
+                      label={gt`Copy code`}
+                      target={{
+                        target: "sign-in code",
+                        unavailableMessage: msg(
+                          "Clipboard API is unavailable while copying the sign-in code.",
+                        ),
+                        failureMessage: msg("Failed to copy the sign-in code to the clipboard."),
+                      }}
+                      disabled={disabled}
+                      onCopy={clearLinkError}
+                      onError={() => setLinkError(gt`Could not copy the sign-in code.`)}
+                    />
+                  </div>
                 ) : null}
                 {interaction?.type === "terminal" ? (
                   <div className="py-2">
@@ -611,8 +625,8 @@ export function ProviderAuthenticationSection({
                                 );
                                 if (!isAtomCommandInterrupted(result))
                                   setError({
-                                    ...attempt,
-                                    flowId: input.flowId,
+                                    signedIn,
+                                    from: { ...auth, flowId: input.flowId },
                                     message: gt`The provider sign-in terminal is no longer available.`,
                                   });
                               }
@@ -621,7 +635,8 @@ export function ProviderAuthenticationSection({
                             .catch(() => {
                               terminalQueue.current = [];
                               setError({
-                                ...attempt,
+                                signedIn,
+                                from: auth,
                                 message: gt`Could not send input to the provider sign-in terminal.`,
                               });
                             })
@@ -789,9 +804,7 @@ export function SignInStatus({
 /** For a browser other than the one "Open sign-in page" would use. */
 export function CopySignInLinkButton({
   url,
-  disabled = false,
-  onCopy,
-  onError,
+  ...props
 }: {
   readonly url: string;
   readonly disabled?: boolean;
@@ -799,16 +812,44 @@ export function CopySignInLinkButton({
   readonly onError: () => void;
 }) {
   const gt = useGT();
+  return (
+    <CopyIconButton
+      {...props}
+      value={url}
+      label={gt`Copy sign-in link`}
+      target={{
+        target: "Provider sign-in link",
+        unavailableMessage: msg(
+          "Clipboard API is unavailable while copying Provider sign-in link.",
+        ),
+        failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
+      }}
+    />
+  );
+}
+
+function CopyIconButton({
+  value,
+  label: copyLabel,
+  target,
+  disabled = false,
+  onCopy,
+  onError,
+}: {
+  readonly value: string;
+  readonly label: string;
+  readonly target: ClipboardTarget;
+  readonly disabled?: boolean;
+  readonly onCopy?: () => void;
+  readonly onError: () => void;
+}) {
+  const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target: {
-      target: "Provider sign-in link",
-      unavailableMessage: msg("Clipboard API is unavailable while copying Provider sign-in link."),
-      failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
-    },
+    target,
     onCopy: () => onCopy?.(),
     onError,
   });
-  const label = isCopied ? gt`Copied` : gt`Copy sign-in link`;
+  const label = isCopied ? gt`Copied` : copyLabel;
   return (
     <SharedTooltipTrigger
       render={
@@ -819,7 +860,7 @@ export function CopySignInLinkButton({
           disabled={disabled}
           // Copy during the click to retain clipboard activation; consent must still be
           // recorded before use.
-          onClick={() => copyToClipboard(url, undefined)}
+          onClick={() => copyToClipboard(value, undefined)}
         >
           {isCopied ? <CheckIcon /> : <CopyIcon />}
         </Button>

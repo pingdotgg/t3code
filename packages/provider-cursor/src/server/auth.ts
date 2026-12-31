@@ -457,7 +457,10 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
             phase: Exit.isSuccess(result) ? "idle" : "failed",
             message: Exit.isSuccess(result)
               ? "Signed out of Grok Build."
-              : "Grok Build sign-out failed. Try again.",
+              : Option.match(Cause.findErrorOption(result.cause), {
+                  onNone: () => "Grok Build sign-out failed. Try again.",
+                  onSome: (error) => error.detail,
+                }),
           };
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
           if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
