@@ -103,6 +103,8 @@ import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { isTerminalFocused } from "~/lib/terminalFocus";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { registerPageShortcuts } from "~/components/shortcutSheet/shortcutSheetStore";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
@@ -612,6 +614,15 @@ export function IssuesPage() {
     document.addEventListener("keydown", onRightPanelKeyDown);
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
+  const handlesShortcut = useEffectEvent((command: KeybindingCommand) => {
+    if (panelSurface === null) return false;
+    if (command === "thread.copyReference") return readActiveCopyTarget() !== null;
+    return (
+      command === "rightPanel.toggle" || (command === "rightPanel.close" && rightPanelState.isOpen)
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the page what it handles when it opens.
+  useEffect(() => registerPageShortcuts((command) => handlesShortcut(command)), []);
 
   // Every writable scope the workspace has, for the composer.
 

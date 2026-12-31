@@ -50,8 +50,8 @@ export interface ShortcutSheetInput {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly context: Partial<ShortcutMatchContext>;
   readonly page: ShortcutSheetPage;
-  /** Whether the chat or page runs a command itself. App-wide commands are not asked about. */
-  readonly handles: (command: KeybindingCommand) => boolean;
+  /** The commands the chat or page runs itself. App-wide commands may be missing. */
+  readonly handled: ReadonlySet<KeybindingCommand>;
 }
 
 const PLACE_BY_CONDITION: ReadonlyArray<readonly [condition: string, place: ShortcutPlace]> = [
@@ -108,12 +108,12 @@ const CHAT_PREFIXES: ReadonlySet<string> = new Set([
 /** Conditions name focus and panels, not that a chat is on screen, so these are known here. */
 function needsChat(
   command: KeybindingCommand,
-  { page, handles }: Pick<ShortcutSheetInput, "page" | "handles">,
+  { page, handled }: Pick<ShortcutSheetInput, "page" | "handled">,
 ): boolean {
   if (page === "chat" || APP_WIDE_THREAD_COMMANDS.has(command)) return false;
   if (OFF_UNDER_MODAL_COMMANDS.has(command)) return page === "modal";
   const prefixes = page === "sideChat" ? SIDE_CHAT_CHECKED_PREFIXES : CHAT_PREFIXES;
-  return prefixes.has(command.split(".")[0]!) && !handles(command);
+  return prefixes.has(command.split(".")[0]!) && !handled.has(command);
 }
 
 function unmetPlace(
@@ -173,7 +173,7 @@ export function buildShortcutSheet(input: ShortcutSheetInput, platform = navigat
     ...[...bound].filter(
       (command) =>
         command.startsWith("script.") &&
-        (input.page === "app" || input.page === "modal" || input.handles(command)),
+        (input.page === "app" || input.page === "modal" || input.handled.has(command)),
     ),
   ];
   // In the order they are configured; the resolver lists the latest first.

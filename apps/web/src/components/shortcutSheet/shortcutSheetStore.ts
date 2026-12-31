@@ -61,15 +61,21 @@ function withChatScripts(
   return [...scripts.values(), ...kept];
 }
 
-const PANEL_PAGE_COMMANDS: Record<string, ReadonlyArray<KeybindingCommand>> = {
-  "/issues": ["rightPanel.toggle", "thread.copyReference"],
-  "/pull-requests": [
-    "rightPanel.toggle",
-    "rightPanel.toggleMaximized",
-    "thread.copyReference",
-    "pullRequest.copyNumber",
-  ],
-};
+let pageHandles: ((command: KeybindingCommand) => boolean) | null = null;
+
+/** For a page without a chat that runs some of a chat's commands itself, such as Issues. */
+export function registerPageShortcuts(handles: (command: KeybindingCommand) => boolean) {
+  pageHandles = handles;
+  return () => {
+    if (pageHandles === handles) pageHandles = null;
+  };
+}
+
+// Asked once, when the sheet opens: the answer comes from effect events, which cannot run in a render.
+const handledCommands = (
+  keybindings: ResolvedKeybindingsConfig,
+  handles: (command: KeybindingCommand) => boolean,
+) => new Set(keybindings.map((binding) => binding.command).filter(handles));
 
 function readSheetInput(router: AnyRouter): ShortcutSheetInput {
   const { pathname } = router.state.location;
@@ -77,22 +83,25 @@ function readSheetInput(router: AnyRouter): ShortcutSheetInput {
   const modal = isAppModalPage(pathname);
   const chat = modal ? null : focusedChat();
   if (chat) {
+    const keybindings = withChatScripts(primary, chat.scriptKeybindings);
     return {
       page: chat.page,
       context: chat.context,
-      handles: chat.handles,
-      keybindings: withChatScripts(primary, chat.scriptKeybindings),
+      handled: handledCommands(keybindings, chat.handles),
+      keybindings,
     };
   }
   const threadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
   const rightPanelOpen = isRightPanelOpen(threadRef ?? readPagePanelRef(pathname));
-  const pageCommands = PANEL_PAGE_COMMANDS[pathname.replace(/\/$/, "")] ?? [];
   return {
     page: modal ? "modal" : "app",
     keybindings: primary,
-    handles: (command) =>
-      pageCommands.includes(command) ||
-      (rightPanelOpen && (command === "rightPanel.close" || command === "rightPanel.new")),
+    handled: handledCommands(
+      primary,
+      (command) =>
+        !modal &&
+        (pageHandles?.(command) === true || (command === "rightPanel.new" && rightPanelOpen)),
+    ),
     context: {
       ...threadShortcutContext(threadRef),
       rightPanelOpen,
