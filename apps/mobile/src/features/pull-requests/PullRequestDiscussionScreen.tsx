@@ -7,7 +7,11 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  pullRequestCommentInFlight,
+  pullRequestPagedReplies,
+  withPagedReplies,
+} from "@t3tools/client-runtime/state/pull-requests";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -90,6 +94,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   });
   const [extra, setExtra] = useState<readonly PullRequestThreadComment[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
+  const lastPage = useRef<string | null>(null);
   const [working, setBusy] = useState(false);
   const posting = useAtomValue(pullRequestCommentInFlight(target, params.discussionId));
   const busy = working || posting !== undefined;
@@ -132,13 +137,24 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       const submitted = body;
       const response = await reply({
         ...target,
-        input: { ...target.input, threadId: thread.id, body: submitted },
+        input: {
+          ...target.input,
+          threadId: thread.id,
+          body: submitted,
+          loadedComments: paged ? loaded : undefined,
+        },
       });
       if (AsyncResult.isFailure(response)) return response;
       store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
       void store.flush();
       setNotice(gt`Reply posted.`);
       refresh();
+      // The refresh reads the first page only; without its own page, "Load more" returns.
+      const from = lastPage.current;
+      if (paged && from !== null)
+        void readPage(thread.id, from).then((page) => {
+          if (AsyncResult.isFailure(page)) setCursor(from);
+        });
       return response;
     });
   const toggleResolved = () =>
@@ -152,23 +168,30 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       return response;
     });
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
+  const paged = cursor === null && Boolean(thread?.nextCommentsCursor);
+  const readPage = async (threadId: string, from: string) => {
+    const response = await loadMore({
+      ...target,
+      input: { ...target.input, threadId, cursor: from },
+    });
+    if (AsyncResult.isFailure(response)) return response;
+    lastPage.current = from;
+    setExtra((comments) => [...comments, ...response.value.comments]);
+    setCursor(response.value.nextCursor);
+    return response;
+  };
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return undefined;
-      const response = await loadMore({
-        ...target,
-        input: { ...target.input, threadId: thread.id, cursor: nextCursor },
-      });
-      if (AsyncResult.isFailure(response)) return response;
-      setExtra((comments) => [...comments, ...response.value.comments]);
-      setCursor(response.value.nextCursor);
-      return response;
+      return readPage(thread.id, nextCursor);
     });
-  const comments = [
+  const loaded = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
+  const pagedReplies = useAtomValue(pullRequestPagedReplies(target, params.discussionId));
+  const comments = nextCursor ? loaded : withPagedReplies(loaded, pagedReplies);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);

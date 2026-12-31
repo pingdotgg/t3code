@@ -35,6 +35,7 @@ import {
   type PullRequestReviewerCandidateList,
   type PullRequestReviewerRequestInput,
   type PullRequestThreadComment,
+  type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestRefreshEvent,
   type PullRequestRefreshRepository,
@@ -208,6 +209,8 @@ export interface PullRequestPendingEdit {
     readonly threadId: string | undefined;
     readonly entry: LocalPullRequestComment | null;
     readonly known: Set<string>;
+    /** Sent from a view that loaded later pages. The activity has only the first, so the view shows it. */
+    readonly paged?: boolean;
   };
 }
 
@@ -238,18 +241,18 @@ const editableReaders = new WeakMap<object, EditableReader>();
 const editedReaders = new WeakMap<object, object>();
 const uneditedReaders = new WeakMap<object, object>();
 
+const sameEdits = (
+  previous: ReadonlyArray<PullRequestPendingEdit>,
+  next: ReadonlyArray<PullRequestPendingEdit>,
+) => previous.length === next.length && previous.every((edit, index) => edit === next[index]);
+
 const pendingEditsByPullRequest = Atom.family((key: string) => {
   const [environmentId, reference] = JSON.parse(key) as [EnvironmentId, PullRequestRef];
   return Atom.make((get) =>
     get(pullRequestPendingEditsAtom(environmentId)).filter((edit) =>
       samePullRequest(reference, edit.reference),
     ),
-  ).pipe(
-    Atom.withEquality(
-      (previous: ReadonlyArray<PullRequestPendingEdit>, next) =>
-        previous.length === next.length && previous.every((edit, index) => edit === next[index]),
-    ),
-  );
+  ).pipe(Atom.withEquality(sameEdits));
 });
 const noPendingEdits = Atom.make<ReadonlyArray<PullRequestPendingEdit>>([]);
 
@@ -281,6 +284,25 @@ export const pullRequestCommentInFlight = (
   { environmentId, input }: { environmentId: EnvironmentId; input: PullRequestRef },
   threadId?: string,
 ) => commentsInFlight(JSON.stringify([environmentId, pullRequestReference(input), threadId]));
+
+const pagedReplies = Atom.family((key: string) => {
+  const [environmentId, reference, threadId]: [EnvironmentId, PullRequestRef, string] =
+    JSON.parse(key);
+  return Atom.make((get) =>
+    get(pullRequestPendingCommentsAtom(environmentId)).filter(
+      ({ reference: commented, comment }) =>
+        comment?.paged === true &&
+        comment.threadId === threadId &&
+        samePullRequest(reference, commented),
+    ),
+  ).pipe(Atom.withEquality(sameEdits));
+});
+
+/** Replies sent with `loadedComments`, for `withPagedReplies`. */
+export const pullRequestPagedReplies = (
+  { environmentId, input }: { environmentId: EnvironmentId; input: PullRequestRef },
+  threadId: string,
+) => pagedReplies(JSON.stringify([environmentId, pullRequestReference(input), threadId]));
 
 export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
   return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
@@ -435,14 +457,17 @@ function commentsBeside(
  * Which host comment stands for which sent one. Commands return no id, hosts rewrite the text, and a
  * GitHub app comments under another login than the viewer's, so accepted comments match more loosely.
  */
-function hostCopies(value: PullRequestActivity, edits: ReadonlyArray<PullRequestPendingEdit>) {
+function hostCopies(
+  edits: ReadonlyArray<PullRequestPendingEdit>,
+  beside: (threadId: string | undefined) => ReadonlyArray<PullRequestThreadComment>,
+) {
   const copies = new Map<PullRequestPendingEdit, string>();
   const taken = new Set<string>();
   const unknown = new Map(
     edits.flatMap((edit) => {
       const { entry, known, threadId } = edit.comment ?? {};
       if (!entry) return [];
-      return [[edit, commentsBeside(value, threadId).filter(({ id }) => !known?.has(id))] as const];
+      return [[edit, beside(threadId).filter(({ id }) => !known?.has(id))] as const];
     }),
   );
   for (const { anyText = false, anyAuthor = false } of [
@@ -465,6 +490,20 @@ function hostCopies(value: PullRequestActivity, edits: ReadonlyArray<PullRequest
     }
   }
   return copies;
+}
+
+/** Adds the replies in flight behind a thread's loaded comments, until those hold the host's copy. */
+export function withPagedReplies(
+  comments: ReadonlyArray<PullRequestThreadComment>,
+  replies: ReadonlyArray<PullRequestPendingEdit>,
+): ReadonlyArray<PullRequestThreadComment> {
+  if (replies.length === 0) return comments;
+  const copies = hostCopies(replies, () => comments);
+  const added = replies.flatMap((reply) => {
+    const entry = reply.comment?.entry;
+    return !entry || copies.has(reply) ? [] : [entry];
+  });
+  return [...comments, ...added];
 }
 
 function withCommentEdit(
@@ -560,7 +599,7 @@ function editedQuery<A, E>(
       const edits = [
         ...get(pullRequestPendingEditsAtom(reader.environmentId)),
         ...(reader.showsComments ? get(pullRequestPendingCommentsAtom(reader.environmentId)) : []),
-      ].filter((edit) => reader.concerns(edit.reference));
+      ].filter((edit) => !edit.comment?.paged && reader.concerns(edit.reference));
       const value = AsyncResult.value(result);
       if (Option.isNone(value)) return result;
       const next = reader.edit(value.value, edits);
@@ -651,7 +690,10 @@ function settleEdit(
 
 type CommentTarget = {
   readonly environmentId: EnvironmentId;
-  readonly input: PullRequestCommentInput & { readonly threadId?: string };
+  readonly input: PullRequestCommentInput & {
+    readonly threadId?: string;
+    readonly loadedComments?: ReadonlyArray<PullRequestThreadComment> | undefined;
+  };
 };
 
 function settleComments(
@@ -663,15 +705,19 @@ function settleComments(
   const pending = pullRequestPendingCommentsAtom(target.environmentId);
   const sent = registry
     .get(pending)
-    .filter((edit) => samePullRequest(target.input, edit.reference));
+    .filter((edit) => !edit.comment?.paged && samePullRequest(target.input, edit.reference));
   if (sent.length === 0) return;
   const answered = new Set<PullRequestPendingEdit>();
-  for (const [edit] of Option.isSome(shown) ? hostCopies(shown.value, sent) : [])
+  for (const [edit] of Option.isSome(shown)
+    ? hostCopies(sent, (threadId) => commentsBeside(shown.value, threadId))
+    : [])
     if (edit.comment?.entry?.sending === false) answered.add(edit);
   if (answered.size > 0)
     registry.update(pending, (edits) => edits.filter((edit) => !answered.has(edit)));
   const unanswered = sent.filter((edit) => !answered.has(edit));
-  for (const [edit, copy] of hostCopies(answer, unanswered)) {
+  for (const [edit, copy] of hostCopies(unanswered, (threadId) =>
+    commentsBeside(answer, threadId),
+  )) {
     if (edit.comment?.entry) keepSentCommentId(copy, edit.comment.entry.id);
     for (const other of unanswered) if (other !== edit) other.comment?.known.add(copy);
   }
@@ -1908,7 +1954,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         showsComments: true,
         refreshedByServer: true,
         edit: (value, edits) => {
-          const copies = hostCopies(value, edits);
+          const copies = hostCopies(edits, (threadId) => commentsBeside(value, threadId));
           return edits.reduce(
             (current, edit) =>
               withReviewerEdit(
@@ -2038,7 +2084,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       if (!comment?.entry || Option.isNone(shown)) return;
       const { author: viewer, body: sent } = comment.entry;
       for (const { id, author, body } of commentsBeside(shown.value, threadId))
-        if (!author || !sameLogin(author, viewer) || commentText(body) !== commentText(sent))
+        if (
+          !comment.known.has(id) &&
+          (!author || !sameLogin(author, viewer) || commentText(body) !== commentText(sent))
+        )
           comment.known.add(id);
     });
   let commentsSent = 0;
@@ -2046,7 +2095,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     registry: AtomRegistry.AtomRegistry,
     target: CommentTarget,
   ): PullRequestPendingEdit => {
-    const { body, threadId } = target.input;
+    const { body, threadId, loadedComments } = target.input;
     const shown = Option.getOrUndefined(
       loadedValue<PullRequestActivity>(registry, activity(target)),
     );
@@ -2055,21 +2104,36 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     );
     const login = details.find(({ viewer }) => viewer !== undefined)?.viewer;
     const threads = shown === undefined ? [] : pullRequestConversationThreads(shown);
-    const comments = [...(shown?.comments ?? []), ...threads.flatMap((thread) => thread.comments)];
+    const thread = threads.find(({ id }) => id === threadId);
+    const viewer = login === undefined ? null : { login, name: null, avatarUrl: null };
+    let author: PullRequestActor | null = null;
+    const known = new Set<string>();
+    const lists = [shown?.comments, ...threads.map(({ comments }) => comments), loadedComments];
+    for (const list of lists) {
+      for (const comment of list ?? []) {
+        known.add(comment.id);
+        if (author === null && viewer !== null && comment.author !== null)
+          author = sameLogin(comment.author, viewer) ? comment.author : null;
+      }
+    }
     const endIsLoaded =
       threadId === undefined
         ? shown !== undefined && !(shown.topLevelCommentsTruncated ?? shown.commentsTruncated)
-        : threads.some(({ id, nextCommentsCursor }) => id === threadId && !nextCommentsCursor);
-    const viewer = login === undefined ? null : { login, name: null, avatarUrl: null };
+        : thread !== undefined && (loadedComments !== undefined || !thread.nextCommentsCursor);
+    // Behind the last comment even when this device's clock is slow.
+    const last = (
+      threadId === undefined ? shown?.comments : (loadedComments ?? thread?.comments)
+    )?.at(-1);
     const at = Math.max(
       DateTime.nowUnsafe().epochMilliseconds,
-      ...comments.map(({ createdAt }) => Date.parse(createdAt) || 0),
+      Date.parse(last?.createdAt ?? "") || 0,
     );
     return {
       reference: pullRequestReference(target.input),
       comment: {
         threadId,
-        known: new Set(comments.map(({ id }) => id)),
+        known,
+        ...(loadedComments === undefined ? {} : { paged: true }),
         entry:
           viewer === null || !endIsLoaded
             ? null
@@ -2077,9 +2141,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
                 id: `local:${++commentsSent}`,
                 kind: threadId === undefined ? "issue-comment" : "review-comment",
                 author:
-                  [...comments, ...details]
-                    .map(({ author }) => author)
-                    .find((author) => author !== null && sameLogin(author, viewer)) ?? viewer,
+                  author ??
+                  details
+                    .map((detail) => detail.author)
+                    .find((opener) => opener !== null && sameLogin(opener, viewer)) ??
+                  viewer,
                 body,
                 createdAt: DateTime.formatIso(DateTime.makeUnsafe(at)),
                 url: null,
@@ -2633,7 +2699,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       createEnvironmentRpcCommand(runtime, {
         label: "environment-data:pull-requests:reply-to-thread",
         tag: WS_METHODS.pullRequestsReplyToThread,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
+        execute: ({
+          loadedComments: _loadedComments,
+          ...input
+        }: PullRequestThreadReplyInput & Pick<CommentTarget["input"], "loadedComments">) =>
+          routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
         scheduler: commandScheduler,
         concurrency: serialPerEnvironment,
         onSuccess: passOverOtherComments,

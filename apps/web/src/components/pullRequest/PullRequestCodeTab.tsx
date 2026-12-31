@@ -1436,12 +1436,12 @@ function PullRequestCodeTab({
         }
         return result.value;
       }}
-      onReply={async (body) =>
+      onReply={async (body, loadedComments) =>
         settleThreadCommand(
           messages(msg("Reply could not be posted")),
           await replyToThread({
             environmentId,
-            input: { ...reference, threadId: thread.id, body },
+            input: { ...reference, threadId: thread.id, body, loadedComments },
           }),
         )
       }

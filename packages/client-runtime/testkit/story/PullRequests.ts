@@ -25,7 +25,7 @@ import {
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
   type PullRequestCommentInput,
-  type PullRequestThreadReplyInput,
+  type PullRequestThreadComment,
   type PullRequestThreadResolutionInput,
   type PullRequestUpdateInput,
 } from "@t3tools/contracts/pullRequest";
@@ -73,7 +73,9 @@ import {
   editHeldPullRequestListEntries,
   heldPullRequestListEntriesAtom,
   pullRequestHostAnswer,
+  pullRequestPagedReplies,
   pullRequestPendingEditsAtom,
+  withPagedReplies,
   pullRequestPendingEditsFor,
   type PullRequestAnswerHandlers,
 } from "../../src/state/pullRequests.ts";
@@ -450,7 +452,7 @@ type MutationInputs = {
   readonly requestReviewers: RequestReviewersInput;
   readonly setThreadResolution: PullRequestThreadResolutionInput;
   readonly comment: PullRequestCommentInput;
-  readonly replyToThread: PullRequestThreadReplyInput;
+  readonly replyToThread: Parameters<PullRequestAtoms["replyToThread"]["run"]>[1]["input"];
 };
 
 interface MountedAtomEntry {
@@ -1447,6 +1449,21 @@ export const PullRequests = {
         command.run(session.registry, { environmentId: hostRef.environmentId, input }),
         options,
       );
+    });
+  },
+
+  /** What a view that loaded the thread's later pages itself shows. */
+  expectPagedThread(
+    hostRef: HostRef,
+    input: PullRequestRef,
+    threadId: string,
+    loaded: ReadonlyArray<PullRequestThreadComment>,
+    expected: ReadonlyArray<Record<string, unknown>>,
+  ): StoryStep {
+    return expectStep(`paged thread ${threadId} on ${hostRef.environmentId}`, (state) => {
+      const target = { environmentId: hostRef.environmentId, input };
+      const replies = requireClient(state).registry.get(pullRequestPagedReplies(target, threadId));
+      expect(withPagedReplies(loaded, replies)).toMatchObject(expected);
     });
   },
 

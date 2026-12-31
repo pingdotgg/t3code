@@ -217,3 +217,64 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await act(() => sends[2]?.(false));
   await expect.element(reply).toHaveValue("Third");
 });
+
+it("shows a reply behind a discussion loaded to its end, then the host's copy from the last page", async () => {
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("environment");
+  const reference = { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 };
+  const comments = pullRequestPendingCommentsAtom(environmentId);
+  const listed = (id: string, body: string) => ({ ...thread.comments[0]!, id, body });
+  const answer = Promise.withResolvers<boolean>();
+  const pend = (sending: boolean, known: ReadonlyArray<string>) => {
+    const entry = { ...listed("local:1", "My reply"), kind: "review-comment" as const };
+    const local = { ...entry, path: null, reviewState: null, sending } as never;
+    const comment = { threadId: "long", entry: local, known: new Set(known), paged: true };
+    registry.set(comments, [{ reference, comment }]);
+  };
+  const onReply = vi.fn((_body: string, loaded: ReadonlyArray<{ readonly id: string }> = []) => {
+    const known = loaded.map(({ id }) => id);
+    pend(true, known);
+    return answer.promise.then((sent) => {
+      pend(false, known);
+      return sent;
+    });
+  });
+  const pages = [[listed("second", "Second page")]];
+  const onLoadMore = vi.fn(async (_cursor: string) => ({
+    comments: pages.at(-1)!,
+    nextCursor: null,
+  }));
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ReviewThreadCard
+        thread={{ ...thread, id: "long", nextCommentsCursor: "page-2" }}
+        workspaceRoot="/workspace"
+        canReply
+        canResolve={false}
+        canReact={false}
+        environmentId={environmentId}
+        reference={reference}
+        completionScope={null}
+        pending={false}
+        onReply={onReply}
+        onLoadMore={onLoadMore}
+        canEditComment={() => false}
+        onEditComment={async () => false}
+        onToggleResolved={() => {}}
+        onReacted={() => {}}
+      />
+    </RegistryContext.Provider>,
+  );
+  await screen.getByRole("button", { name: /more/i }).click();
+  await expect.element(screen.getByText("Second page")).toBeInTheDocument();
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await screen.getByRole("textbox", { name: "Reply to this conversation" }).fill("My reply");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await expect.element(screen.getByText("Sending…")).toBeInTheDocument();
+
+  pages.push([listed("second", "Second page"), listed("third", "My reply")]);
+  await act(() => answer.resolve(true));
+  await vi.waitFor(() => expect(onLoadMore.mock.calls).toEqual([["page-2"], ["page-2"]]));
+  await expect.element(screen.getByText("Sending…")).not.toBeInTheDocument();
+  expect(screen.getByText("My reply").elements()).toHaveLength(1);
+});

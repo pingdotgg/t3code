@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  pullRequestCommentInFlight,
+  pullRequestPagedReplies,
+  withPagedReplies,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestConversationThreads,
@@ -89,6 +93,7 @@ export function PullRequestDiscussionScreen() {
         );
   const [extra, setExtra] = useState<ReadonlyArray<PullRequestThreadComment>>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
+  const lastPage = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,42 +127,63 @@ export function PullRequestDiscussionScreen() {
       return commandError(result);
     });
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
+  const paged = cursor === null && Boolean(thread?.nextCommentsCursor);
+  const readPage = async (threadId: string, from: string) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      pullRequests.threadComments,
+      { ...target, input: { ...target.input, threadId, cursor: from } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") {
+      lastPage.current = from;
+      setExtra((comments) => [...comments, ...result.value.comments]);
+      setCursor(result.value.nextCursor);
+    }
+    return commandError(result);
+  };
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return null;
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.threadComments,
-        { ...target, input: { ...target.input, threadId: thread.id, cursor: nextCursor } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Success") {
-        setExtra((comments) => [...comments, ...result.value.comments]);
-        setCursor(result.value.nextCursor);
-      }
-      return commandError(result);
+      return readPage(thread.id, nextCursor);
     });
   const reply = async (body: string) => {
     if (!thread || !permissions.canReply) return mNow(msg("You can't reply to this discussion."));
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.replyToThread,
-      { ...target, input: { ...target.input, threadId: thread.id, body } },
+      {
+        ...target,
+        input: {
+          ...target.input,
+          threadId: thread.id,
+          body,
+          loadedComments: paged ? loaded : undefined,
+        },
+      },
       { reportFailure: false },
     );
     const failure = commandError(result);
     if (failure === null) {
       setNotice(mNow(msg("Reply posted.")));
       refresh();
+      // The refresh reads the first page only; without its own page, "Load more" returns.
+      const from = lastPage.current;
+      if (paged && from !== null)
+        void readPage(thread.id, from).then((unread) => {
+          if (unread !== null) setCursor(from);
+        });
     }
     return failure;
   };
 
-  const comments = [
+  const loaded = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+  const pagedReplies = useAtomValue(pullRequestPagedReplies(target, params.discussionId));
+  const comments = nextCursor ? loaded : withPagedReplies(loaded, pagedReplies);
   const canReply = permissions.canReply && thread !== undefined;
   const loadError =
     activityResult._tag === "Failure" && activity === null

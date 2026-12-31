@@ -1390,8 +1390,11 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       const input = { ...ACTION_REFERENCE, body: "Ship it" };
       const refused = new PullRequestOperationError({ operation: "write", detail: "Refused." });
       const comment = PullRequests.mutate(ORIGIN_HOST, "comment", input, { fork: "send" });
-      const reply = (threadId: string) => {
-        const target = { ...input, threadId };
+      const paged = [listed("c1", "Earlier"), listed("c11", "Ship it")];
+      const showsPaged = (loaded: typeof paged, ...comments: Array<Record<string, unknown>>) =>
+        PullRequests.expectPagedThread(ORIGIN_HOST, ACTION_REFERENCE, "cut", loaded, comments);
+      const reply = (threadId: string, loadedComments?: typeof paged) => {
+        const target = { ...input, threadId, loadedComments };
         return PullRequests.mutate(ORIGIN_HOST, "replyToThread", target, { fork: "send" });
       };
       const showsReplies = (...replies: ReadonlyArray<Record<string, unknown>>) => {
@@ -1479,6 +1482,18 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         ...send(refused, reply("cut")),
         showsReplies(),
         ...answers,
+        ...send(null, reply("cut", paged)),
+        showsReplies(),
+        showsPaged(paged, { id: "c1" }, { id: "c11" }, { body: "Ship it", sending: true }),
+        ...answers,
+        ...reads(),
+        showsPaged(paged, { id: "c1" }, { id: "c11" }, { body: "Ship it", sending: false }),
+        showsPaged(
+          [...paged, listed("c12", "Ship it")],
+          { id: "c1" },
+          { id: "c11" },
+          { id: "c12" },
+        ),
         ...send(null, reply("whole")),
         showsReplies({ body: "Ship it", sending: true }),
         PullRequests.configureHost(ORIGIN_HOST, {
