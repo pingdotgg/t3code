@@ -5102,7 +5102,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* backgroundForSteers(state, turn);
           return idle === undefined
             ? undefined
-            : { outcome: idle.outcome, idleID: idle.id, error: idle.error };
+            : {
+                outcome: idle.outcome,
+                idleID: idle.id,
+                error: idle.error,
+                endedAt: DateTime.makeUnsafe(idle.time.created),
+              };
         }),
       );
     });
@@ -5272,6 +5277,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                               class: "provider_error",
                             })
                           : executionFailure(ended.error),
+                      failedAt: ended.endedAt,
                     }
                   : { status: "interrupted" };
             yield* endExecution(

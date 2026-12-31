@@ -3554,13 +3554,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reconnected({}, "failed", { content: [], finish: "error", error }),
         ]);
         const { terminal } = yield* thread.turn("hi");
-        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return assert.fail(terminal.status);
         assert.deepInclude(terminal.failure, {
           class: "usage_limit",
           message: error.message,
           code: error.type,
           resetAt: "2026-10-27T15:25:41.000Z",
         });
+        assert.equal(terminal.failedAt?.epochMilliseconds, 3);
       }),
   );
 
