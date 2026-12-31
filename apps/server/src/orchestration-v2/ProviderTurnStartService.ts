@@ -783,19 +783,39 @@ export const layer: Layer.Layer<
               runtimeRequestStatuses: ["resolved"],
             })
             .pipe(
-              Effect.map(({ turnItems, providerTurns, runtimeRequests }) => {
+              Effect.flatMap(({ turnItems, providerTurns, runtimeRequests }) => {
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
-                if (request?.type === "run_interrupt_request") return request.message;
-                // Claude and Codex end the turn when a tool approval is cancelled, so the person
-                // stopped it. Cancelling a form or a question only answers that.
-                const cancelled = runtimeRequests.some(
+                if (request?.type === "run_interrupt_request") {
+                  return Effect.succeed(request.message);
+                }
+                const cancelled = runtimeRequests.findLast(
                   ({ providerTurnId, decision, kind }) =>
                     decision === "cancel" &&
                     kind !== "mcp-elicitation" &&
                     kind !== "user_input" &&
                     providerTurns.some((turn) => turn.id === providerTurnId),
                 );
-                return cancelled ? RUN_STOPPED_BY_USER_REASON : undefined;
+                const cancelledAt = cancelled?.resolvedAt;
+                if (cancelled === undefined || !cancelledAt) return Effect.undefined;
+                // Cancel ends most approvals' turn, but Codex goes on after a permission request.
+                // A step started since then means something else ended the turn.
+                return projectionStore
+                  .getThreadRecords(input.threadId, ["turnItems"], {
+                    turnItemRunIds: [input.runId],
+                  })
+                  .pipe(
+                    Effect.map(({ turnItems: steps }) =>
+                      steps.some(
+                        ({ providerTurnId, type, startedAt }) =>
+                          providerTurnId === cancelled.providerTurnId &&
+                          type !== "system_notice" &&
+                          startedAt !== null &&
+                          DateTime.isGreaterThan(startedAt, cancelledAt),
+                      )
+                        ? undefined
+                        : RUN_STOPPED_BY_USER_REASON,
+                    ),
+                  );
               }),
               // A missed Stop request leaves a `closeSessionOnStop` session open.
               Effect.retry({ times: 2 }),
