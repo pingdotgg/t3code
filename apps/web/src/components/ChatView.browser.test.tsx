@@ -947,6 +947,56 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
+it("picks the highlighted suggestion by keyboard and pointer, and forgets the highlight when the search changes", async () => {
+  const thread = threadWithHistory("file-suggestions", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const answerQuery = Promise.withResolvers<void>();
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
+    Effect.promise(async () => {
+      if (query) await answerQuery.promise;
+      const paths = query ? ["c.ts", "d.ts"] : ["a.ts", "b.ts", "c.ts", "d.ts"];
+      return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  // Enter inserts the row the editor names, so it must be the one shown as selected.
+  const expectHighlighted = (file: string) =>
+    vi.waitFor(() => {
+      const named = editor.element().getAttribute("aria-activedescendant");
+      const selected = document.querySelectorAll(
+        '[data-composer-command-drawer] [role="option"][aria-selected="true"]',
+      );
+      expect([...selected].map((row) => [row.id, row.textContent])).toEqual([[named, file]]);
+    });
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowDown}{ArrowUp}");
+  await expectHighlighted("c.ts");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) "));
+
+  await insertText("@");
+  await expectHighlighted("a.ts");
+  await page.getByRole("option", { name: "c.ts" }).hover();
+  await expectHighlighted("c.ts");
+  // The old results stay up until the new search answers.
+  await insertText("t");
+  await expectHighlighted("a.ts");
+  await userEvent.keyboard("{Backspace}");
+  await expectHighlighted("a.ts");
+  await insertText("t");
+  answerQuery.resolve();
+  await expectHighlighted("c.ts");
+  await page.getByRole("option", { name: "d.ts" }).click();
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
+  );
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1984,6 +2034,40 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
+it("offers Cite after a touch long press and follows selection handle changes", async () => {
+  await page.viewport(1100, 780);
+  const thread = threadWithHistory("touch-selection", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const answer = page.getByText("Answer 0 for touch-selection.");
+  await expect.element(answer).toBeVisible();
+  const reply = answer.element();
+  const selection = window.getSelection()!;
+  const touch = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
+  reply.dispatchEvent(new PointerEvent("pointerdown", touch));
+  selection.setBaseAndExtent(reply.firstChild!, 0, reply.firstChild!, 6);
+  const menu = new PointerEvent("contextmenu", touch);
+  reply.dispatchEvent(menu);
+  reply.dispatchEvent(new PointerEvent("pointercancel", touch));
+  // Android Chrome shows its Copy bar only when the page leaves this event alone.
+  expect(menu.defaultPrevented).toBe(false);
+  const cite = page.getByRole("button", { name: "Cite selection in composer" });
+  await expect.element(cite).toBeVisible();
+
+  // Chromium moves the selection handles without delivering mouseup.
+  const changed = new Promise<void>((resolve) => {
+    document.addEventListener("selectionchange", () => resolve(), { once: true });
+  });
+  selection.extend(reply.firstChild!, 12);
+  await changed;
+  // Android Chrome sends another contextmenu when the handle is let go.
+  reply.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await expect.element(cite).toBeVisible();
+  await userEvent.click(cite);
+  await expect.element(page.getByLabelText("Comment on selected text")).toHaveFocus();
+  await expect.element(page.getByText("Answer 0 for", { exact: true })).toBeVisible();
+});
+
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("cite-preview", 1);
@@ -2098,4 +2182,34 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-draft", 1);
+  const sideChat = { ...threadWithHistory("side-draft", 0), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
+  using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  const pane = page.getByTestId("side-thread-pane");
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await insertText("unfinished notes");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe("unfinished notes"));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(pane).not.toBeInTheDocument();
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  // regression: #69750
+  await expect.element(pane.getByTestId("composer-editor")).toHaveTextContent("unfinished notes");
+
+  await userEvent.click(pane.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(sideChatRef)).toBe(""));
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.delete"),
+  );
 });

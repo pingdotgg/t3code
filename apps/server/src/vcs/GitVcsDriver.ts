@@ -9,7 +9,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -677,6 +676,11 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       include?: (worktree: string) => boolean,
     ) => Effect.Effect<string[], GitCommandError>;
+    /** The checkout holding this local branch, "" when free, null when Git cannot tell. */
+    readonly readBranchWorktree: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
     /** The path Git registered for the repository's worktree at `worktree`, or null. */
     readonly findWorktreePath: (
       cwd: string,
@@ -1652,6 +1656,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
+  // Null when there is none, or when it cannot be read.
+  const readPreviousCheckpoint = (cwd: string, checkpointRef: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--no-walk",
+        "--format=%H %T %ct %P%n%B",
+        `${checkpointRef}^{commit}`,
+      ],
+      allowNonZeroExit: true,
+    }).pipe(
+      Effect.map((result) => {
+        if (result.exitCode !== 0) return null;
+        const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
+          .slice(0, result.stdout.indexOf("\n"))
+          .split(" ");
+        return commit === "" || tree === ""
+          ? null
+          : { commit, tree, capturedAt, head, message: result.stdout };
+      }),
+      Effect.catch((cause) =>
+        Effect.logWarning("previous checkpoint lookup failed", {
+          cwd,
+          checkpointRef,
+          errorTag: cause._tag,
+        }).pipe(Effect.as(null)),
+      ),
+    );
+
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
@@ -2103,26 +2140,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   } = {
     once: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input: CaptureInput) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
+      const preparing = input.prepareObjectsIn !== undefined;
+      // git add rejects a pathspec naming an ignored folder, and skips that folder anyway. Only a
+      // folder with nested repositories has exclusions, so this rarely starts a process.
       const exclusionPathspecs = excludedPathspecs(
-        input.excludePaths === undefined || input.excludePaths.length === 0
-          ? undefined
-          : yield* filterIgnoredPaths(input.cwd, input.excludePaths),
+        yield* filterIgnoredPaths(input.cwd, input.excludePaths ?? []),
       );
+      // Alone: after a branch switch the reflog and config read below must be at least as new as
+      // this HEAD, or the switch would count as the turn's own edits.
       const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
         yield* resolveCaptureRepository(input.cwd);
-      const preparing = input.prepareObjectsIn !== undefined;
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
-      // Read the reflog alongside scratch index preparation, but finish before staging so a
-      // branch switch during staging still belongs to the next checkpoint.
-      const moves = yield* Effect.forkScoped(
-        preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
-        { startImmediately: true },
-      );
-      const { config, workspaceIgnored } = yield* Effect.all(
+      // On a busy server every process a capture waits for in turn can take a second, so what does
+      // not depend on another answer is read side by side. The reflog has to be read before staging:
+      // a branch switch during staging belongs to the next checkpoint.
+      const { headMoves, config, workspaceIgnored, previous } = yield* Effect.all(
         {
+          headMoves:
+            preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
           config: readCaptureConfig(input.cwd),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
+          // Both where a branch switch is replayed from and the turn's range.
+          previous:
+            input.previousCheckpointRef === undefined
+              ? Effect.succeed(null)
+              : readPreviousCheckpoint(input.cwd, input.previousCheckpointRef),
         },
         { concurrency: "unbounded" },
       );
@@ -2142,6 +2184,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         gitCommonDir,
         `${CHECKPOINT_INDEX_PREFIX}${indexCreatedAt}-${indexId}`,
       );
+      // Once: a removal that failed was already retried and left for a later capture.
+      let privateObjectsRemoved = false;
+      const removePrivateObjects = (directory: string) =>
+        Effect.suspend(() =>
+          privateObjectsRemoved
+            ? Effect.void
+            : Effect.andThen(
+                removeScratch(directory, true, true),
+                Effect.sync(() => {
+                  privateObjectsRemoved = true;
+                }),
+              ),
+        );
       // Isolate bulk-checkin packs so cleanup cannot remove another Git writer's objects.
       const privateObjects = yield* Effect.acquireRelease(
         fileSystem
@@ -2164,7 +2219,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ),
           ),
         (directory) =>
-          removeScratch(directory, true, true).pipe(
+          removePrivateObjects(directory).pipe(
             Effect.ensuring(Effect.sync(() => activeScratch.delete(directory))),
           ),
       );
@@ -2265,6 +2320,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       const cleanupTempIndex = (defer: boolean) =>
         Effect.forEach(tempIndexFiles, (f) => removeScratch(f, false, false, defer), {
+          concurrency: "unbounded",
           discard: true,
         });
 
@@ -2846,7 +2902,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }),
             ),
           );
-        const headMoves = yield* Fiber.join(moves);
         const lastMove = headMoves.at(0);
         // Moves share a second, so the mark also counts how many of that second it has seen.
         const headMark =
@@ -2975,18 +3030,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
         const treeWrittenAt = yield* Clock.currentTimeMillis;
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
-        if (
-          previousTree !== undefined &&
-          previousTree !== treeOid &&
-          (yield* captureIndexes.attributesChanged({
-            cwd: input.cwd,
-            previousTree,
-            tree: treeOid,
-            env: commitEnv,
-          }))
-        ) {
-          return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
-        }
+        const attributesChanged = yield* Effect.cached(
+          previousTree === undefined || previousTree === treeOid
+            ? Effect.succeed(false)
+            : captureIndexes.attributesChanged({
+                cwd: input.cwd,
+                previousTree,
+                tree: treeOid,
+                env: commitEnv,
+              }),
+        );
         // Hard-linked now: the branch-switch start below rewrites the scratch index.
         const keptIndex =
           captureIndex === undefined
@@ -2994,42 +3047,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             : yield* fileSystem.link(tempIndexPath, keptIndexPath).pipe(
                 Effect.as(true),
                 Effect.orElseSucceed(() => false),
-              );
-
-        // Read once: it is both where a branch switch is replayed from and the turn's range.
-        const previousCheckpointRef = input.previousCheckpointRef;
-        const previous =
-          previousCheckpointRef === undefined
-            ? null
-            : yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: [
-                  "-c",
-                  "log.showSignature=false",
-                  "log",
-                  "--no-walk",
-                  "--format=%H %T %ct %P%n%B",
-                  `${previousCheckpointRef}^{commit}`,
-                ],
-                allowNonZeroExit: true,
-              }).pipe(
-                Effect.map((result) => {
-                  if (result.exitCode !== 0) return null;
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
-                    .slice(0, result.stdout.indexOf("\n"))
-                    .split(" ");
-                  return commit === "" || tree === ""
-                    ? null
-                    : { commit, tree, capturedAt, head, message: result.stdout };
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("previous checkpoint lookup failed", {
-                    cwd: input.cwd,
-                    checkpointRef: previousCheckpointRef,
-                    errorTag: cause._tag,
-                  }).pipe(Effect.as(null)),
-                ),
               );
 
         // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a
@@ -3058,6 +3075,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   .toReversed();
                 const landedOn = switches.at(-1)?.to;
                 if (landedOn === undefined) return null;
+                // A stale index rejects the capture below, so nothing read here would be used.
+                if (yield* attributesChanged) return null;
 
                 yield* execute({
                   operation,
@@ -3154,21 +3173,32 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             : previous === null
               ? ""
               : ((yield* resolveHeadCommit(input.cwd)) ?? "");
-        // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
-        const commitTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [
-            ...durableWrite,
-            "commit-tree",
-            treeOid,
-            ...(headExists ? ["-p", parentHead || "HEAD"] : []),
-            ...(turnStart === null ? [] : ["-p", turnStart.commit]),
-            "-m",
-            message,
-          ],
-          env: commitEnv,
-        });
+        // The commit stays in the private store until it is published, so it can be written while
+        // the index is still being checked.
+        const { staleIndex, committed } = yield* Effect.all(
+          {
+            staleIndex: attributesChanged,
+            // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
+            committed: execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...durableWrite,
+                "commit-tree",
+                treeOid,
+                ...(headExists ? ["-p", parentHead || "HEAD"] : []),
+                ...(turnStart === null ? [] : ["-p", turnStart.commit]),
+                "-m",
+                message,
+              ],
+              env: commitEnv,
+            }).pipe(Effect.result),
+          },
+          { concurrency: "unbounded" },
+        );
+        // Before a failed commit: a stale index is rebuilt and captured again.
+        if (staleIndex) return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
+        const commitTreeResult = yield* Effect.fromResult(committed);
         const commitOid = commitTreeResult.stdout.trim();
         if (commitOid.length === 0) {
           return yield* new VcsProcessExitError({
@@ -3194,14 +3224,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         } else {
           setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
         }
-        if (captureIndex !== undefined && keptIndex) {
-          yield* captureIndexes.save({
-            ...captureIndex,
-            indexFile: keptIndexPath,
-            tree: treeOid,
-            excludePaths: input.excludePaths ?? [],
-          });
-        }
+        // Everything is published, so the private copies can go while the index is kept.
+        yield* Effect.all(
+          [
+            removePrivateObjects(privateObjects),
+            captureIndex !== undefined && keptIndex
+              ? captureIndexes.save({
+                  ...captureIndex,
+                  indexFile: keptIndexPath,
+                  tree: treeOid,
+                  excludePaths: input.excludePaths ?? [],
+                })
+              : Effect.void,
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
         if (previous === null) return null;
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
         return {
