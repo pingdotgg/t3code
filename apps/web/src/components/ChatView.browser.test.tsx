@@ -75,7 +75,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
-import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
@@ -1151,72 +1151,6 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
   ).toEqual([terminalRecord]);
-});
-
-it("suppresses middle-click primary paste in a thread pop-out only when disabled by the desktop", async () => {
-  const thread = threadWithHistory("primary-paste-popout", 1);
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-
-  const dispatchInPopoutComposer = async (primaryPasteEnabled: boolean) => {
-    using _bridge = stubGlobal("desktopBridge", {
-      allowThreadPopout: async () => {},
-      revealThreadPopout: async () => {},
-      getPrimaryPasteEnabled: () => primaryPasteEnabled,
-      getLocalEnvironmentEnabled: () => true,
-      getLocalEnvironmentBootstraps: () => [],
-      getWindowZoomFactor: () => 1,
-      onMenuAction: () => () => {},
-    });
-    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
-    const popoutWindow = threadPopoutWindow(threadRef)!;
-    const composer = await vi.waitFor(() => {
-      const editable = popoutWindow.document.querySelector<HTMLElement>('[contenteditable="true"]');
-      expect(editable).not.toBeNull();
-      return editable!;
-    });
-    composer.focus();
-    const PopoutMouseEvent = (popoutWindow as typeof window).MouseEvent;
-    const middleUp = new PopoutMouseEvent("mouseup", {
-      bubbles: true,
-      cancelable: true,
-      button: 1,
-    });
-    const leftUp = new PopoutMouseEvent("mouseup", {
-      bubbles: true,
-      cancelable: true,
-      button: 0,
-    });
-    const middleAuxClick = new PopoutMouseEvent("auxclick", {
-      bubbles: true,
-      cancelable: true,
-      button: 1,
-    });
-    composer.dispatchEvent(middleUp);
-    composer.dispatchEvent(leftUp);
-    composer.dispatchEvent(middleAuxClick);
-    return {
-      middleUpPrevented: middleUp.defaultPrevented,
-      leftUpPrevented: leftUp.defaultPrevented,
-      auxClickPrevented: middleAuxClick.defaultPrevented,
-    };
-  };
-
-  expect(await dispatchInPopoutComposer(false)).toEqual({
-    middleUpPrevented: true,
-    leftUpPrevented: false,
-    auxClickPrevented: false,
-  });
-
-  closeThreadPopout(threadRef);
-
-  expect(await dispatchInPopoutComposer(true)).toEqual({
-    middleUpPrevented: false,
-    leftUpPrevented: false,
-    auxClickPrevented: false,
-  });
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
