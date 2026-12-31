@@ -6,11 +6,12 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
 } from "@t3tools/shared/codexMarkdownDirectives";
 import { splitMarkdownDetails } from "./markdownDetails";
+import { type MarkdownNode } from "@t3tools/client-runtime/markdown-html";
 import {
-  type MarkdownNode,
   markdownReferenceDefinitions,
-} from "@t3tools/client-runtime/markdown-html";
-import { parseMarkdownDocument, withReferenceDefinitions } from "./markdownDocument";
+  parseMarkdownDocument,
+  withReferenceDefinitions,
+} from "./markdownDocument";
 
 function renderedText(node: MarkdownNode, restoreMath: (value: string) => string): string {
   if (

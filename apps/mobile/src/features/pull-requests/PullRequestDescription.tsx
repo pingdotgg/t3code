@@ -11,8 +11,7 @@ import { useContext, useMemo, useState, type ComponentProps, type ReactNode } fr
 import { Platform, ScrollView, View } from "react-native";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
-import { markdownReferenceDefinitions } from "@t3tools/client-runtime/markdown-html";
-import { parseMarkdownDocument } from "../../lib/markdownDocument";
+import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";

@@ -231,8 +231,7 @@ import { copyTextWithHaptic, tryCopyTextWithHaptic } from "../../lib/copyTextWit
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
-import { markdownReferenceDefinitions } from "@t3tools/client-runtime/markdown-html";
-import { withReferenceDefinitions } from "../../lib/markdownDocument";
+import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
   SelectableMarkdownText,

@@ -4,7 +4,6 @@ import {
   type MarkdownEdit,
   markdownHasHtml,
   type MarkdownNode,
-  markdownReferenceDefinitions,
   markdownWithHtml,
   parseMarkdownSource,
   splitLeadingBom,
@@ -971,7 +970,11 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
   return result + markdown.slice(cursor);
 }
 
-const imageParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
+/**
+ * The document split around block & trailing images outside code, the ones apps/mobile draws
+ * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
+ */
+export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
@@ -1032,49 +1035,33 @@ const imageParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
   return parts;
 });
 
-/** Parses only the blocks that can hold a definition: this runs on every streamed chunk. */
-function linkDefinitions(markdown: string): string[] {
-  const blocks: string[] = [];
-  const visit = (line: string, _start: number, code: boolean, boundary?: string) => {
-    if (code || boundary !== undefined) blocks.push(code ? "" : line.trimStart());
-    else blocks.push(`${blocks.pop() ?? ""}\n${line}`);
-  };
-  visitMarkdownLines(markdown, visit, true);
-  return markdownReferenceDefinitions(blocks.filter((block) => block.includes("]:")).join("\n\n"));
+/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+export function markdownReferenceDefinitions(markdown: string): string[] {
+  if (!markdown.includes("]:")) return [];
+  const definitions: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
+    if (fenceMatch !== null) {
+      const marker = fenceMatch[1]!;
+      if (fence === null) fence = marker;
+      else if (
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        line.slice(fenceMatch[0].length).trim() === ""
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence !== null) continue;
+    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
+    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+      definitions.push(stripped.trim());
+    }
+  }
+  return definitions;
 }
-
-const hasHtml = cached(markdownHasHtml);
-
-/** Each piece renders as its own document, so it carries the link definitions it names. */
-function partsWithDefinitions(
-  markdown: string,
-  parts: ReadonlyArray<MarkdownPart>,
-  onlyHtml = false,
-): ReadonlyArray<MarkdownPart> {
-  const definitions = linkDefinitions(markdown);
-  if (definitions.length === 0) return parts;
-  const label = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
-  return parts.map((part) => {
-    if (part.kind !== "markdown" || !part.text.includes("[")) return part;
-    const text = label(part.text);
-    const used = definitions.filter((line) =>
-      text.includes(label(line.slice(0, line.indexOf("]:") + 1))),
-    );
-    if (used.length === 0 || (onlyHtml && !hasHtml(part.text))) return part;
-    return { ...part, text: `${used.join("\n")}\n\n${part.text}` };
-  });
-}
-
-/**
- * The document split around block & trailing images outside code, the ones apps/mobile draws
- * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
- */
-export const markdownParts = cached((markdown) => {
-  const parts = imageParts(markdown);
-  return parts.length > 1 && markdown.includes("]:")
-    ? partsWithDefinitions(markdown, parts, true)
-    : parts;
-});
 
 const TEMPLATE_DIRECTIVE = "::artifact-template{";
 
@@ -1126,12 +1113,18 @@ function splitTemplates(
 }
 
 const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
-  const parts = imageParts(markdown).flatMap((part) =>
-    part.kind === "markdown" ? splitTemplates(part) : [part],
+  const whole = markdownParts(markdown);
+  const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
+  if (!parts.some((part) => part.kind === "template")) return whole;
+  // Each piece renders as its own document, so it carries the reply's link definitions.
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return parts;
+  const prefix = `${definitions.join("\n")}\n\n`;
+  return parts.map((part) =>
+    part.kind === "markdown" && part.text.includes("[")
+      ? { ...part, text: prefix + part.text }
+      : part,
   );
-  return parts.some((part) => part.kind === "template")
-    ? partsWithDefinitions(markdown, parts)
-    : markdownParts(markdown);
 });
 
 /** `markdownParts` of an agent's text, also split around the templates Codex saved. */
@@ -1591,9 +1584,10 @@ function holdsImage(node: MarkdownNode): boolean {
 }
 
 /** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
-function markdownForAndroid(markdown: string, definitions: string): string {
+function markdownForAndroid(markdown: string, definitions: string, block: string): string {
   // Formulas stand aside, so flattening a link cannot read `$a*b*c$` as emphasis.
-  const formulas = markdownMathRanges(markdown);
+  // A label's brackets, which the conversion escaped as `\[1\]`, are none.
+  const formulas = markdownMathRanges(markdown).filter(({ source }) => block.includes(source));
   // The marker is a character the text does not hold, also not as an entity the parser decodes.
   const text = decodeMarkdownString(markdown);
   let code = 0xe000;
@@ -1616,7 +1610,11 @@ function markdownForAndroid(markdown: string, definitions: string): string {
     } else if (node.type === "link" && source[start] === "[") {
       const words = plainText(node).replace(/\s+/g, " ").trim();
       // An image without a name leaves the address, and a link with nothing in it goes.
-      const label = (words || (holdsImage(node) ? node.url : "")).replace(/[\\[\]`|]/g, "\\$&");
+      // A pair of brackets stays as written: escaped, `\[two\]` is a formula.
+      const label = (words || (holdsImage(node) ? node.url : "")).replace(
+        /(\[[^[\]\\`|]*\])|[\\[\]`|]/g,
+        (match, pair) => pair ?? `\\${match}`,
+      );
       // The parsed label ends before the indent or quote marker of a "]" on its own line.
       const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
       const destination = source.slice(source.indexOf("](", labelEnd), end);
@@ -1631,33 +1629,67 @@ function markdownForAndroid(markdown: string, definitions: string): string {
   );
 }
 
-/** Block by block, so a finished block reads the same whatever HTML follows it. */
-function markdownWithAndroidHtml(markdown: string): string {
-  if (!markdownHasHtml(markdown)) return markdown;
-  const [, source] = splitLeadingBom(markdown);
-  const blocks = parseMarkdownSource(markdown).children;
-  // A block is read with the document's definitions, or `[a<b>b</b>]` would lose its address.
-  const definitions = linkDefinitions(markdown)
-    .map((line) => `\n\n${line}`)
-    .join("");
-  const edits = blocks.flatMap((node): MarkdownEdit[] => {
-    const start = source.lastIndexOf("\n", node.position!.start.offset! - 1) + 1;
-    const end = node.position!.end.offset!;
-    const block = source.slice(start, end);
+/** One block's HTML as Markdown. It is read with the reply's definitions, or `[a<b>b</b>]` would lose its address. */
+function blockWithHtml(markdown: string, definitions: string, nativeAutolinks: boolean): string {
+  const convert = (block: string) => {
     const read = block.includes("[") ? markdownWithHtml(block + definitions) : "";
-    const converted =
-      read && read.endsWith(definitions)
-        ? read.slice(0, read.length - definitions.length)
-        : markdownWithHtml(block);
+    return read && read.endsWith(definitions)
+      ? read.slice(0, read.length - definitions.length)
+      : markdownWithHtml(block);
+  };
+  if (nativeAutolinks) return convert(markdown);
+  if (!markdownHasHtml(markdown)) return markdown;
+  const edits = parseMarkdownSource(markdown).children.flatMap((node): MarkdownEdit[] => {
+    const start = node.position!.start.offset! - node.position!.start.column + 1;
+    const end = node.position!.end.offset!;
+    const block = splitLeadingBom(markdown)[1].slice(start, end);
+    const converted = convert(block);
     return converted === block
       ? []
-      : [{ start, end, content: markdownForAndroid(converted, definitions) }];
+      : [{ start, end, content: markdownForAndroid(converted, definitions, block) }];
   });
   return applyMarkdownEdits(markdown, edits);
 }
 
+const blockConverters = [false, true].map((nativeAutolinks) =>
+  cached((definitions) => cached((block) => blockWithHtml(block, definitions, nativeAutolinks))),
+);
+
+/** Only the names: a definition is needed to read a block, never written into it. */
+const blockDefinitions = cached((block) => {
+  let definitions = "";
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "definition") definitions += `\n\n[${node.identifier}]: x`;
+    else if ("children" in node) node.children.forEach(visit);
+  };
+  if (block.includes("]:")) visit(parseMarkdownSource(markdownWithHtml(block)));
+  return definitions;
+});
+
+/** Cut where a block starts, so while a reply streams only the block being written is parsed. */
+function topLevelBlocks(markdown: string): string[] {
+  // Formulas and these tags run past the blank lines a cut is made at.
+  if (/\$\$|\\\[|<(?:\?|!(?!--)|pre|script|style|textarea)/i.test(markdown)) return [markdown];
+  const blocks: string[] = [];
+  let from = 0;
+  let previousEnd = 0;
+  const visit = (line: string, start: number, code: boolean) => {
+    const afterBlank = start > previousEnd + 1 && !markdown.slice(previousEnd, start).trim();
+    if (!code && afterBlank && !/^(?:\s|[-*+](?:\s|$)|\d+[.)])/.test(line)) {
+      blocks.push(markdown.slice(from, start));
+      from = start;
+    }
+    previousEnd = start + line.length;
+  };
+  visitMarkdownLines(markdown, visit, true);
+  return [...blocks, markdown.slice(from)];
+}
+
 function markdownWithNativeHtml(text: string, nativeAutolinks: boolean): string {
-  const markdown = nativeAutolinks ? markdownWithHtml(text) : markdownWithAndroidHtml(text);
+  if (!text.includes("<")) return text;
+  const blocks = topLevelBlocks(text);
+  const convert = blockConverters[Number(nativeAutolinks)]!(blocks.map(blockDefinitions).join(""));
+  const markdown = blocks.map((block) => (block.includes("<") ? convert(block) : block)).join("");
   // remark leaves an `<img>` whose attribute holds a table's `|` as text.
   return HTML_IMAGE.test(markdown) ? markdownWithHtmlImages(markdown) : markdown;
 }

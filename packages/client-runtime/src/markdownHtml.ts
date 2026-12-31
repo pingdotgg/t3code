@@ -951,28 +951,6 @@ export function markdownWithHtml(markdown: string): string {
   return applyMarkdownEdits(markdown, edits);
 }
 
-/** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
-export function markdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  // Flattened as the renderer does it: a raw HTML block hides the definitions inside it.
-  const flattened = markdownWithHtml(markdown);
-  const [, source] = splitLeadingBom(flattened);
-  const definitions: string[] = [];
-  const visit = (node: MarkdownNode, quotes: number) => {
-    if (node.type === "definition") {
-      // A wrapped definition drops its indent and the enclosing quotes' markers, not a literal ">".
-      const wrap = new RegExp(`(?:\\r\\n|\\r|\\n)(?:[ \\t]*>){0,${quotes}}[ \\t]*`, "g");
-      definitions.push(
-        source.slice(node.position?.start.offset, node.position?.end.offset).replace(wrap, " "),
-      );
-    }
-    if (!("children" in node)) return;
-    for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
-  };
-  visit(parseMarkdownSource(flattened), 0);
-  return definitions;
-}
-
 export type MarkdownTextAlign = "left" | "center" | "right";
 
 const MAY_HOLD_ALIGN = /<center\b|\balign\s*=/i;

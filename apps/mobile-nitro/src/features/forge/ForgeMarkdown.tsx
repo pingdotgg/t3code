@@ -1,6 +1,5 @@
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
-import { markdownReferenceDefinitions } from "@t3tools/client-runtime/markdown-html";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliasesInMarkdown,
@@ -39,6 +38,7 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { markdownReferenceDefinitions } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";

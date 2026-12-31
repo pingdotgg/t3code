@@ -1,11 +1,12 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import {
-  markdownReferenceDefinitions,
-  splitMarkdownAlignment,
-} from "@t3tools/client-runtime/markdown-html";
+import { splitMarkdownAlignment } from "@t3tools/client-runtime/markdown-html";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import * as Haptics from "expo-haptics";
-import { markdownTaskItemCount, withReferenceDefinitions } from "../lib/markdownDocument";
+import {
+  markdownReferenceDefinitions,
+  markdownTaskItemCount,
+  withReferenceDefinitions,
+} from "../lib/markdownDocument";
 import { MarkdownImageAlignContext } from "../features/threads/ThreadMarkdownImage";
 import { useGT } from "gt-react-native";
 import {
