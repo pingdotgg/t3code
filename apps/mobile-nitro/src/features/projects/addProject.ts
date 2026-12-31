@@ -163,6 +163,7 @@ export async function openExistingProject(
   environmentId: EnvironmentId,
   path: string,
   cloneRemoteUrl?: string,
+  prompt?: string,
 ): Promise<boolean> {
   const existing = findExistingAddProject({
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
@@ -199,6 +200,7 @@ export async function openExistingProject(
   openNewChatOnProject(navigation, {
     environmentId: existing.environmentId,
     projectId: existing.id,
+    ...(prompt ? { prompt } : {}),
   });
   return true;
 }
