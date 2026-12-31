@@ -282,6 +282,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const threadRoute = rootState?.routes[rootState.index - 1];
     const choosesForOpenDraft = routeDraftId === undefined && isDraftThreadRoute(threadRoute);
     const movedDraftKey = choosesForOpenDraft ? draftKey : (routeDraftId ?? null);
+    let triagePrompt: string | null = null;
     // The playbook and context files exist only on the machine that prepared them.
     if (movedDraftKey !== null && newTaskDraftMovesTriage(movedDraftKey, project.environmentId)) {
       const triage = await prepareTriage(project.environmentId);
@@ -296,10 +297,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         }
         return;
       }
-      const { text } = getComposerDraftSnapshot(movedDraftKey);
-      setComposerDraftText(movedDraftKey, replaceTriagePlaybookLink(text, triage.value.prompt));
+      triagePrompt = triage.value.prompt;
     }
     if (choosesForOpenDraft) {
+      if (draftKey !== null && triagePrompt !== null) {
+        const { text } = getComposerDraftSnapshot(draftKey);
+        setComposerDraftText(draftKey, replaceTriagePlaybookLink(text, triagePrompt));
+      }
       setProject(project);
       root?.goBack();
       return;
@@ -312,6 +316,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             routeDraftId,
             { environmentId: project.environmentId, projectId: project.id },
             signal,
+            triagePrompt,
           ).then(
             (found) => found,
             () => null,

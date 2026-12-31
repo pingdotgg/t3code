@@ -424,6 +424,11 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   const { environmentId: noFiles } = environment("no-files", "reconnecting", {
     environment: { capabilities: {} },
   });
+  const rejectedPaste = addPastedTextAttachment({ key: fromKey, environmentId, text: "late" });
+  moveDraftAttachments(fromKey, "no-files:moving", noFiles);
+  await rejectedPaste;
+  expect(readDraftAttachments("no-files:moving")).toHaveLength(0);
+
   const shareDuringMove = async (from: EnvironmentId, to: EnvironmentId) => {
     const copied = Promise.withResolvers<object>();
     importAttachmentFiles.mockReturnValueOnce(copied.promise);

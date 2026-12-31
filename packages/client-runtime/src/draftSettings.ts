@@ -79,7 +79,7 @@ export function resolveDraftSettings(input: {
 }): { readonly modelSelection: ModelSelection | null; readonly runtimeMode?: RuntimeMode } {
   const { settings, config, projectId, fallbackModelSelection } = input;
   const { modelSelection: pick, runtimeMode } = settings;
-  if (config === null) return { ...settings, modelSelection: pick ?? fallbackModelSelection };
+  if (config === null) return { modelSelection: fallbackModelSelection };
   const modelSelection =
     pick !== undefined && isDraftModelSelectionUsable(config, pick, projectId)
       ? pick

@@ -936,14 +936,22 @@ async function importPastedText(
   }
   const target = readTarget();
   const current = target === null ? EMPTY : readDraftAttachments(target.key);
-  if (
-    target === null ||
-    current.length >= (target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit)
-  ) {
+  let problem: string | null = null;
+  if (target) {
+    const { supportsFiles, fileLimit } = importLimits(target.environmentId);
+    if (current.length >= (target.moved ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : draftLimit)) {
+      problem = mNow(ATTACHMENT_LIMIT_MESSAGE);
+    } else if (!supportsFiles) {
+      problem = mNow(msg("This server does not support file attachments."));
+    } else if (sizeBytes > fileLimit) {
+      problem = fileAttachmentTooLargeMessage(name, fileLimit, mNow);
+    }
+  }
+  if (target === null || problem !== null) {
     void t3Platform()
       .removeCacheFiles(path)
       .catch(() => undefined);
-    if (target) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
+    if (problem !== null) void showAlert(title, problem);
     return true;
   }
   const pasted: DraftAttachment = {

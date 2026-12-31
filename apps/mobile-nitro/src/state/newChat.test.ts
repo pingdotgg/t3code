@@ -98,7 +98,8 @@ vi.mock("./preferences.ts", () => ({
 }));
 vi.mock("./server.ts", () => ({
   serverEnvironment: {
-    configValueAtom: (id: string) => Atom.make(() => configByEnv.get(id) ?? saved.config),
+    configValueAtom: (id: string) =>
+      Atom.make(() => configByEnv.get(id) ?? (id === "env" ? saved.config : null)),
   },
 }));
 vi.mock("./threadOutbox.ts", () => ({
@@ -144,6 +145,7 @@ import {
   beginNewChatFromPullRequest,
   moveUnsentNewChats,
   newChatDraftAtom,
+  newChatMovesTriage,
   newChatSent,
   pendingTasksAtom,
   resetNewChat,
@@ -328,7 +330,13 @@ it("reopens only the unsent draft and moves its content when switching environme
     modelSelection: picks.modelSelection,
   });
   appAtomRegistry.set(settingsOn("other"), picks);
-  updateNewChat({ environmentId: EnvironmentId.make("third") });
+  // A machine with no config cannot put the source machine's picks in its outbox.
+  updateNewChat({
+    environmentId: EnvironmentId.make("third"),
+    projectId: ProjectId.make("project"),
+  });
+  expect((await send({ threadId: "unsent" })).failure).not.toBeNull();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
   expect(appAtomRegistry.get(settingsOn("third"))).toEqual(picks);
   updateNewChat({ environmentId: other, projectId: ProjectId.make("project") });
   enqueueNewChat.mockResolvedValueOnce(null);
@@ -404,6 +412,11 @@ it("prefers content typed on the shown environment over a disabled saved environ
   expect(drafts.readComposerDraft(`${shown}:${threadId}`).text).toBe("");
   expect(drafts.readComposerDraft(`${target}:${threadId}`).text).toBe("Typed on shown");
   expect(drafts.readComposerDraft(`${disabled}:${threadId}`).text).toBe("Old text on disabled");
+
+  drafts.setComposerDraftText(`${target}:${threadId}`, "[triage-playbook.md](/target/playbook)");
+  const active = appAtomRegistry.get(newChatDraftAtom)!;
+  expect(newChatMovesTriage(active, target, disabled)).toBe(false);
+  expect(newChatMovesTriage(active, target, shown)).toBe(true);
 
   // A saved key is a file on its own machine, so a draft that names one stays there.
   const withKey = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
@@ -526,6 +539,20 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   outbox.resolve({ queued: true });
   expect(await shareTarget).not.toBe(sent);
   await sending;
+
+  const source = { ...sent, environmentId: EnvironmentId.make("env") };
+  appAtomRegistry.set(newChatDraftAtom, source);
+  drafts.setNewChatTarget(source, { attachments: [] });
+  const save = Promise.withResolvers<null>();
+  enqueueNewChat.mockReturnValueOnce(save.promise);
+  const pending = sendNewChat(source.threadId, () => send());
+  updateNewChat({ environmentId: EnvironmentId.make("other") });
+  save.resolve(null);
+  expect((await pending).failure).not.toBeNull();
+  drafts.restoreComposerDraft("env:thread", "hello", []);
+  expect(appAtomRegistry.get(pendingTasksAtom("other:thread"))).toContainEqual(
+    expect.objectContaining({ draftKey: "env:thread", title: "hello" }),
+  );
 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);

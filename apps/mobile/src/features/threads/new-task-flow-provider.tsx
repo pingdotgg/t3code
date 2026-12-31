@@ -8,7 +8,7 @@ import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
@@ -204,6 +204,7 @@ type NewTaskFlowContextValue = {
   } | null;
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
+  readonly cancelEnvironmentSwitch: () => void;
   readonly switchingToEnvironmentId: EnvironmentId | null;
   readonly setSelectedModelKey: (
     key: string | null,
@@ -665,18 +666,20 @@ export function NewTaskFlowProvider(
     null,
   );
   const latestSwitchRef = useRef<object | null>(null);
+  const cancelEnvironmentSwitch = useCallback(() => {
+    latestSwitchRef.current = null;
+    setSwitchingToEnvironmentId(null);
+  }, []);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
-      latestSwitchRef.current = null;
-      setSwitchingToEnvironmentId(null);
+      cancelEnvironmentSwitch();
       return true;
     }
     const { draftKey, projectKey } = readFlow();
     const followsTriage =
       draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text);
     if (!isScratchDraft && !followsTriage) {
-      latestSwitchRef.current = null;
-      setSwitchingToEnvironmentId(null);
+      cancelEnvironmentSwitch();
       selectEnvironment(environmentId);
       return true;
     }
@@ -686,6 +689,7 @@ export function NewTaskFlowProvider(
     // A triage draft takes its session along: the playbook and context files
     // exist only on the machine that prepared them.
     const triage = followsTriage ? await prepareTriage(environmentId) : null;
+    if (latestSwitchRef.current !== request) return false;
     const result =
       triage?._tag === "Failure"
         ? triage
@@ -693,12 +697,12 @@ export function NewTaskFlowProvider(
           ? await openScratch({ environmentId, input: {} })
           : null;
     if (latestSwitchRef.current !== request) return false;
-    latestSwitchRef.current = null;
-    setSwitchingToEnvironmentId(null);
-    // A project picked while this waited stands.
-    if (readFlow().projectKey !== projectKey) return false;
+    cancelEnvironmentSwitch();
+    // A draft or project picked while this waited stands.
+    const current = readFlow();
+    if (current.projectKey !== projectKey || current.draftKey !== draftKey) return false;
     if (result === null || result._tag === "Success") {
-      if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
+      if (triage?._tag === "Success" && draftKey !== null) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
@@ -1035,6 +1039,7 @@ export function NewTaskFlowProvider(
         : null,
     selectEnvironment,
     switchEnvironment,
+    cancelEnvironmentSwitch,
     switchingToEnvironmentId,
     setSelectedModelKey,
     setWorkspaceMode,
@@ -1048,10 +1053,7 @@ export function NewTaskFlowProvider(
     clearAttachments,
     setSubmitting: (value: boolean) => {
       // A send takes the draft as it is, so a machine switch still waiting is dropped.
-      if (value) {
-        latestSwitchRef.current = null;
-        setSwitchingToEnvironmentId(null);
-      }
+      if (value) cancelEnvironmentSwitch();
       updateFlow({ submitting: value });
     },
     loadBranches,

@@ -154,27 +154,29 @@ export function useThreadPicks(ref: ThreadRef | null) {
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
   const lastModel = useAtomValue(preferencesAtom, lastModelSelectionOf);
-  const draftProjectId =
-    shell === null && draft !== null && draft.threadId === ref?.threadId ? draft.projectId : null;
-  const projectId = shell?.projectId ?? draftProjectId;
+  const activeDraft = shell === null && draft !== null && draft.threadId === ref?.threadId;
+  const projectId = shell?.projectId ?? (activeDraft ? draft.projectId : null);
   const project = useAtomValue(
     ref && projectId
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const newChat = draftProjectId
-    ? resolveNewChatSettings(config, project, settings, lastModel)
-    : null;
-  const selection: ModelSelection | null = queuedEdit
-    ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
-    : newChat
-      ? newChat.modelSelection
-      : (settings.modelSelection ??
-        (shell
-          ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-              defaultNewThreadModel(config, project, null),
-            )
-          : null));
+  const newChat = activeDraft ? resolveNewChatSettings(config, project, settings, lastModel) : null;
+  let selection: ModelSelection | null;
+  if (queuedEdit) {
+    selection =
+      pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection;
+  } else if (newChat) {
+    selection = newChat.modelSelection;
+  } else {
+    selection =
+      settings.modelSelection ??
+      (shell
+        ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+            defaultNewThreadModel(config, project, null),
+          )
+        : null);
+  }
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {

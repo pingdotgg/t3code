@@ -437,9 +437,14 @@ export function newChatHasContent(
   );
 }
 
-/** A key saved from the draft is a file on its machine, so the draft stays there, as on web. */
-function holdsSavedKey(key: string): boolean {
-  return pastedSecretReferenceFiles(readComposerDraft(key).text).length > 0;
+function canMoveNewChatContent(threadId: ThreadId, fromKey: string, toKey: string): boolean {
+  // A failed outbox save restores the message to its original target. Saved keys also belong
+  // to that machine, and a separate draft at the destination must never be overwritten.
+  return (
+    !sending.has(threadId) &&
+    !draftKeyHasContent(toKey) &&
+    pastedSecretReferenceFiles(readComposerDraft(fromKey).text).length === 0
+  );
 }
 
 /**
@@ -455,7 +460,11 @@ export function newChatMovesTriage(
   return (
     source !== null &&
     source !== environmentId &&
-    !holdsSavedKey(`${source}:${draft.threadId}`) &&
+    canMoveNewChatContent(
+      draft.threadId,
+      `${source}:${draft.threadId}`,
+      `${environmentId}:${draft.threadId}`,
+    ) &&
     isTriagePrompt(readComposerDraft(`${source}:${draft.threadId}`).text)
   );
 }
@@ -498,13 +507,9 @@ export function updateNewChat(
 
   Atom.batch(() => {
     const toKey = nextEnvironmentId === null ? null : `${nextEnvironmentId}:${next.threadId}`;
-    // Never overwrite text or attachments already present on the destination key; leave the old
-    // source draft untouched in Unsent instead.
+    const fromKey = `${fromEnvironmentId}:${current.threadId}`;
     const shouldMoveContent =
-      movedEnvironment &&
-      toKey !== null &&
-      !draftKeyHasContent(toKey) &&
-      !holdsSavedKey(`${fromEnvironmentId}:${current.threadId}`);
+      movedEnvironment && toKey !== null && canMoveNewChatContent(current.threadId, fromKey, toKey);
     if (shouldMoveContent) {
       const fromRef: ScopedThreadRef = {
         environmentId: fromEnvironmentId,
@@ -514,7 +519,6 @@ export function updateNewChat(
         environmentId: nextEnvironmentId,
         threadId: current.threadId,
       };
-      const fromKey = `${fromEnvironmentId}:${current.threadId}`;
       globalVoiceSession.cancel(fromKey);
       // Drop the old target before moving attachments so clearing `fromKey` does not re-persist it.
       forgetNewChatTarget(fromKey);
