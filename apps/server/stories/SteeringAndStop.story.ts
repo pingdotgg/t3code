@@ -981,6 +981,22 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect.each(["steer", "auto"] as const)(
+    "[#70286] a user's %s follow-up sent while the turn starts joins that turn",
+    (deliveryIntent) => {
+      const t = Thread.ref(`startup-${deliveryIntent}`);
+      return story(
+        Story.when(Thread.create(t), Thread.send(t, "first")),
+        Story.call(Provider.startTurn, { threadId: t, text: "first" }),
+        Story.when(Thread.send(t, "follow-up", { deliveryIntent })),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t)),
+        Story.call(Provider.steerTurn, { threadId: t, text: /follow-up$/ }),
+        Story.succeed(Provider.steerTurn),
+      );
+    },
+  );
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(

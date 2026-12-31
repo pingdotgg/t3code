@@ -69,6 +69,26 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect.each(["web", "server"] as const)(
+    "[#70286] a user message sent from %s releases a held queue",
+    (creationSource) => {
+      const story = Story.make({ name: `queue-release-user-${creationSource}` });
+      const t1 = Thread.ref(`queue-release-user-${creationSource}`);
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "queued")),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, ["failed", "queued:held"]),
+        Story.when(Thread.send(t1, "back again", { creationSource, deliveryIntent: "auto" })),
+        Story.turnStarts(t1, "back again"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "queued"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "completed", "completed"]),
+      );
+    },
+  );
+
   it.effect.each(["the reset passes", "the user resumes"] as const)(
     "holds a limited provider's queue through another provider's turn until %s",
     (release) => {
