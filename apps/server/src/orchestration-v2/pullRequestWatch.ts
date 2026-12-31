@@ -26,12 +26,20 @@ import * as Schema from "effect/Schema";
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
+/** How long the reported checks must stay passed before a required one that never reported stops holding the wake. */
+const PULL_REQUEST_WATCH_UNREPORTED_MS = 5 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
-  | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
+  | {
+      readonly kind: "checks-passed";
+      readonly count: number;
+      readonly required: boolean;
+      /** Required checks that have not reported, by name. */
+      readonly unreported?: ReadonlyArray<string>;
+    }
   | {
       readonly kind: "checks-finished";
       readonly passed: number;
@@ -267,7 +275,25 @@ export function evaluatePullRequestWatch(
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const listedChecks = detail.checks.filter((check) => check.placeholder !== true);
+  // A required check can be posted only at merge time, which may be waiting for this agent. Jobs
+  // still to come look the same, so it stops counting only once the others have stayed passed.
+  const reported = listedChecks.filter((check) => check.unreported !== true);
+  const awaitsUnreported =
+    !unread &&
+    reported.length > 0 &&
+    reported.length < listedChecks.length &&
+    reported.every((check) => check.status !== "pending" && check.status !== "action-required") &&
+    !reported.some(isFailedCheck);
+  const unreportedSince = awaitsUnreported
+    ? ((headMoved ? undefined : watch.unreportedSince) ??
+      DateTime.formatIso(DateTime.makeUnsafe(now)))
+    : undefined;
+  const checks =
+    unreportedSince !== undefined &&
+    now - Date.parse(unreportedSince) >= PULL_REQUEST_WATCH_UNREPORTED_MS
+      ? reported
+      : listedChecks;
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
@@ -377,7 +403,13 @@ export function evaluatePullRequestWatch(
         ? watch.checksPending === true && (required.length === 0 || settled)
         : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
-        changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
+        const unreported = listedChecks.filter((check) => !checks.includes(check));
+        changes.push({
+          kind: "checks-passed",
+          count: gate.length,
+          required: required.length > 0,
+          ...(unreported.length > 0 && { unreported: unreported.map((check) => check.name) }),
+        });
       }
       owedChecks =
         required.length > 0
@@ -539,6 +571,7 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
+      ...(unreportedSince !== undefined && { unreportedSince }),
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
@@ -692,10 +725,16 @@ function changeLines(
       ];
     case "checks-awaiting-approval":
       return approvalLines(approvalBatch(change.checks), context.commit);
-    case "checks-passed":
+    case "checks-passed": {
+      const checks = `${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"}`;
+      if (change.unreported === undefined) {
+        return [`- All ${change.count} ${checks} passed${context.commit}.`];
+      }
       return [
-        `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
+        `- All ${change.count} ${checks} that reported passed${context.commit}. Required but not reported yet:`,
+        ...listed(change.unreported, (name) => `  - ${name}`),
       ];
+    }
     case "remarks":
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,

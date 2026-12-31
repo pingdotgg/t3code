@@ -6,6 +6,7 @@ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptS
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  type PullRequestWatchChange,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -1231,6 +1232,81 @@ The guide gains a section called Failed checks.
     return kinds;
   };
 
+  describe("a required check that has not reported", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const mergeGate: PullRequestCheck = {
+      ...required("merge-gate", "pending"),
+      url: null,
+      unreported: true,
+    };
+    const readEveryTwoMinutes = (
+      first: ThreadPullRequestWatch,
+      reads: ReadonlyArray<ReadonlyArray<PullRequestCheck>>,
+    ) => {
+      let current = first;
+      return reads.map((checks, index) => {
+        const { changes, next } = evaluate(
+          current,
+          detail({ checks }),
+          noRemarks,
+          index * 2 * 60_000,
+        );
+        current = next;
+        return { changes, pending: next.checksPending };
+      });
+    };
+
+    it("wakes once when the others have passed and stayed settled", () => {
+      const settled = [required("ci", "success"), mergeGate];
+      const reads = readEveryTwoMinutes(watch(), [
+        [required("ci", "pending"), mergeGate],
+        ...Array.from({ length: 6 }, () => settled),
+        [required("ci", "success"), required("merge-gate", "success")],
+      ]);
+      const partial: PullRequestWatchChange = {
+        kind: "checks-passed",
+        count: 1,
+        required: true,
+        unreported: ["merge-gate"],
+      };
+      assert.deepEqual(
+        reads.map(({ changes }) => changes),
+        [[], [], [], [], [partial], [], [], [{ kind: "checks-passed", count: 2, required: true }]],
+      );
+      assert.deepEqual(
+        reads.map(({ pending }) => pending),
+        [true, true, true, true, false, false, false, false],
+      );
+    });
+
+    it("stays quiet while jobs are still showing up", () => {
+      const missing = (name: string) => ({ ...mergeGate, name });
+      const reads = readEveryTwoMinutes(watch(), [
+        [required("lint", "success"), missing("test"), missing("deploy")],
+        [required("lint", "success"), missing("test"), missing("deploy")],
+        [required("lint", "success"), required("test", "pending"), missing("deploy")],
+        [required("lint", "success"), required("test", "pending"), missing("deploy")],
+        [required("lint", "success"), required("test", "success"), missing("deploy")],
+        [required("lint", "success"), required("test", "success"), missing("deploy")],
+        [required("lint", "success"), required("test", "success"), required("deploy", "success")],
+      ]);
+      assert.deepEqual(
+        reads.map(({ changes }) => changes.map((change) => change.kind)),
+        [[], [], [], [], [], [], ["checks-passed"]],
+      );
+    });
+
+    it("starts its wait over on a new head", () => {
+      const checks = [required("ci", "success"), mergeGate];
+      const first = evaluate(watch(), detail({ checks }), noRemarks, 0).next;
+      const pushed = detail({ checks, headSha: "bbbbbbbbbb" });
+      assert.deepEqual(evaluate(first, pushed, noRemarks, 60 * 60_000).changes, []);
+    });
+  });
+
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
     assert.deepEqual(
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
@@ -1259,6 +1335,26 @@ The guide gains a section called Failed checks.
 });
 
 describe("pullRequestWatchMessage", () => {
+  it("names the required checks that have not reported", () => {
+    const { text, notification } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [{ kind: "checks-passed", count: 2, required: true, unreported: ["merge-gate"] }],
+        currentFailures: [],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    assert.include(
+      text,
+      "- All 2 required checks that reported passed on 0123456. Required but not reported yet:\n  - merge-gate\n",
+    );
+    assert.equal(notification.summary, "#42: checks passed");
+  });
+
   it("is never offered back as a Tab suggestion", () => {
     const { text } = pullRequestWatchMessage({
       number: 42,
