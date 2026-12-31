@@ -73,6 +73,33 @@ it.effect(
         relink("\uFEFFx ![arr[0]](/tmp/fallback.png) y", targets).text,
         "\uFEFFx ![arr[0]](</f.png>) y",
       );
+      const written = [
+        '<img alt="set src=x here" src="/tmp/fallback.png">',
+        "",
+        "![a `[` b](/tmp/fallback.png)",
+        '![a](/tmp/fallback.png "cap \\"q\\"")',
+        '<picture><source media="(prefers-color-scheme: dark)" srcset="/tmp/dark.png 2x"><img src="/tmp/fallback.png"></picture>',
+        "",
+        "> <p>",
+        "> <img",
+        '>   src="/tmp/fallback.png"',
+        "> >",
+      ].join("\n");
+      assert.equal(
+        relink(written, targets).text,
+        [
+          '<img alt="set src=x here" src="/f.png">',
+          "",
+          "![a `[` b](</f.png>)",
+          '![a](</f.png> "cap \\"q\\"")',
+          '<picture><source media="(prefers-color-scheme: dark)" srcset="/a/much/longer/directory/dark.png"><img src="/f.png"></picture>',
+          "",
+          "> <p>",
+          "> <img",
+          '>   src="/f.png"',
+          "> >",
+        ].join("\n"),
+      );
       const nested = `${"<div>".repeat(10_000)}<img src="/tmp/fallback.png">`;
       assert.doesNotThrow(() => relink(nested, targets));
     }),

@@ -506,6 +506,7 @@ interface ImageSourceNode {
 
 interface ChatMarkdownImage {
   readonly source: string;
+  readonly title: string | undefined;
   /** Where the markdown writes it: the image, or the `<picture>` holding a theme variant. */
   readonly start: number | undefined;
   readonly end: number | undefined;
@@ -524,9 +525,11 @@ export function chatMarkdownImages(markdown: string): Array<ChatMarkdownImage> {
   const visit = (node: ImageSourceNode, picture: ImageSourceNode | undefined) => {
     if (node.type === "element" && node.tagName === "img") {
       const properties = node.properties;
+      const title = properties?.dataMarkdownTitle ?? properties?.title;
       const add = (source: string, at: ImageSourceNode) =>
         images.push({
           source,
+          title: typeof title === "string" ? title : undefined,
           start: offset(at.position?.start.offset),
           end: offset(at.position?.end.offset),
         });

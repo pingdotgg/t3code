@@ -6,6 +6,7 @@ import {
 import * as NodeFSP from "node:fs/promises";
 
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import {
   classifyMarkdownImageSource,
   safeDecodeURIComponent,
@@ -110,57 +111,80 @@ export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownP
   Effect.map(({ chatMarkdownImages }) => (text: string, targets: ReadonlyMap<string, string>) => {
     const used = new Set<string>();
     const images = parsed(() => chatMarkdownImages(text))
-      .flatMap(({ source, start, end }) => {
+      .flatMap(({ source, title, start, end }) => {
         const file = targets.get(source);
         return file === undefined || start === undefined || end === undefined
           ? []
-          : [{ source, file, start, end }];
+          : [{ source, title, file, start, end }];
       })
       // Back to front, so earlier offsets still hold.
       .toSorted((left, right) => right.start - left.start);
     let linked = text;
-    const grown: Array<{ readonly at: number; readonly by: number }> = [];
-    for (const { source, file, start, end } of images) {
-      // A picture's span holds its image and every variant, each of which may have resized it.
-      const now = grown.reduce(
-        (sum, { at, by }) => (at >= start && at < end ? sum + by : sum),
-        end,
-      );
-      const written = linked.slice(start, now);
-      const next = rewrite(written, source, viewedImageMarkdownSource(file.replaceAll("\\", "/")));
-      if (next === written) continue;
-      linked = linked.slice(0, start) + next + linked.slice(now);
-      grown.push({ at: start, by: next.length - written.length });
+    for (const { source, title, file, start, end } of images) {
+      const target = viewedImageMarkdownSource(file.replaceAll("\\", "/"));
+      const next = linked.startsWith("![", start)
+        ? linked.slice(0, start) +
+          markdownImage(linked.slice(start, end), target, title) +
+          linked.slice(end)
+        : relinkTag(linked, start, source, target);
+      if (next === linked) continue;
+      linked = next;
       used.add(source);
     }
     return { text: linked, used };
   }),
 );
 
-const ATTRIBUTE = /(\s(src|srcset)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
-
-/** The index after the `]` closing an image's alt text, which may hold balanced brackets. */
+/** The index after the `]` closing an image's alt text. Brackets in code spans do not count. */
 const labelEnd = (image: string): number => {
   let depth = 0;
   for (let index = 1; index < image.length; index++) {
     if (image[index] === "\\") index++;
-    else if (image[index] === "[") depth++;
+    else if (image[index] === "`") {
+      const ticks = /^`+/.exec(image.slice(index))![0];
+      const close = new RegExp(`(?<!\`)${ticks}(?!\`)`, "g");
+      close.lastIndex = index + ticks.length;
+      index = (close.exec(image) ? close.lastIndex : index + ticks.length) - 1;
+    } else if (image[index] === "[") depth++;
     else if (image[index] === "]" && --depth === 0) return index + 1;
   }
   return image.length;
 };
 
-const rewrite = (written: string, source: string, target: string): string => {
-  // Markdown images are rewritten whole: escapes and reference definitions need no matching.
-  if (written.startsWith("![")) return `${written.slice(0, labelEnd(written))}(<${target}>)`;
-  const picture = /^<picture\b/i.test(written);
-  return written.replace(ATTRIBUTE, (match, prefix: string, name: string, value: string) => {
-    // An image's own tag has one source; a picture's variants are told apart by their paths.
-    const bare = value.replace(/^["']|["']$/g, "").replaceAll("&amp;", "&");
-    const matches = picture
-      ? name.toLowerCase() === "srcset" &&
-        safeDecodeURIComponent(bare) === safeDecodeURIComponent(source)
-      : name.toLowerCase() === "src";
-    return matches ? `${prefix}"${target}"` : match;
-  });
+// Rewritten whole, so escapes and reference definitions need no matching.
+const markdownImage = (written: string, target: string, title: string | undefined) =>
+  `${written.slice(0, labelEnd(written))}(<${target}>${
+    title === undefined ? "" : ` "${title.replace(/[\\"]/g, "\\$&")}"`
+  })`;
+
+// A tag inside a blockquote carries the quote's `>` on each line it spans.
+const TAG = /<(?:img|source)(?=[\s/>])(?:\n(?:[ \t]*>)*|"[^"]*"|'[^']*'|[^>"'\n])*>/gi;
+// Every attribute, so that text inside one value is never read as another.
+const ATTRIBUTE = /(\s([^\s"'=<>/]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/g;
+
+/**
+ * Points the first tag at or after `from` that names `source` at `target`. The parser's offsets for
+ * raw HTML fall short inside a blockquote, so the tag is found from the text.
+ */
+const relinkTag = (text: string, from: number, source: string, target: string): string => {
+  const tags = new RegExp(TAG);
+  tags.lastIndex = from;
+  for (let tag = tags.exec(text); tag !== null; tag = tags.exec(text)) {
+    const next = tag[0].replace(ATTRIBUTE, (match, prefix: string, name: string, value: string) => {
+      const attribute = name.toLowerCase();
+      if (attribute !== "src" && attribute !== "srcset") return match;
+      const bare = value.replace(/^["']|["']$/g, "").replaceAll("&amp;", "&");
+      const url = attribute === "src" ? bare : bare.trim().split(/,?\s+|,$/)[0];
+      const read = chatMarkdownImageSource({ src: url })?.classifiedSrc;
+      return read !== undefined && comparable(read) === comparable(source)
+        ? `${prefix}"${target}"`
+        : match;
+    });
+    if (next !== tag[0]) {
+      return text.slice(0, tag.index) + next + text.slice(tag.index + tag[0].length);
+    }
+  }
+  return text;
 };
+
+const comparable = (path: string) => safeDecodeURIComponent(path).replaceAll("\\", "/");

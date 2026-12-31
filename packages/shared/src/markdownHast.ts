@@ -274,6 +274,8 @@ export type ChatMarkdownImageProperties = {
   readonly dataLocalSrc?: unknown;
   readonly dataDarkSrc?: unknown;
   readonly dataLightSrc?: unknown;
+  readonly title?: unknown;
+  readonly dataMarkdownTitle?: unknown;
 };
 
 /** Keep the authored path for file links and normalize Windows separators for classification. */
