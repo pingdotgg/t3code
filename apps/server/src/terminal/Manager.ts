@@ -363,8 +363,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
-  /** PowerShell's cursor query while it is the last output and has no answer. */
-  openCursorQuery: { askedOf: TerminalViewer | null } | null;
+  /** PowerShell's cursor query while it is the last output, and the viewers that owe an answer. */
+  openCursorQuery: { askedOf: Set<TerminalViewer> } | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -397,6 +397,8 @@ interface TerminalGrid {
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
+  /** Reported its size, so its renderer is live and answers queries. */
+  live: boolean;
   answersQueries: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
@@ -2837,8 +2839,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const terminalViewers = new Map<string, Map<string, TerminalViewer>>();
   let anonymousViewerCount = 0;
-  const viewersOf = (session: TerminalSessionState) =>
-    terminalViewers.get(toSessionKey(session.threadId, session.terminalId))?.values() ?? [];
+  const liveViewersOf = (session: TerminalSessionState) =>
+    [
+      ...(terminalViewers.get(toSessionKey(session.threadId, session.terminalId))?.values() ?? []),
+    ].filter((viewer) => viewer.live);
 
   const retainViewer = (sessionKey: string, viewerId: string, grid: TerminalGrid | null) => {
     let viewers = terminalViewers.get(sessionKey);
@@ -2852,7 +2856,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
+      viewers.set(viewerId, {
+        streams: 1,
+        grid,
+        live: false,
+        answersQueries: false,
+        behindStreams: 0,
+      });
     }
   };
 
@@ -3477,7 +3487,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
             platform !== "win32" &&
             /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "")
-              ? { askedOf: [...viewersOf(session)][0] ?? null }
+              ? { askedOf: new Set(liveViewersOf(session)) }
               : null;
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
@@ -4908,7 +4918,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) {
+      const refused = terminalViewers.get(sessionKey)?.get(viewerId ?? "");
+      if (refused && CURSOR_REPORT.test(input.data)) {
+        session.openCursorQuery?.askedOf.delete(refused);
+      }
+      return;
+    }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
     const delivered =
@@ -5125,16 +5141,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
 
   // PowerShell reads no input until its query is answered. A viewer reports its size once it is
-  // live, so unlike in the output it starts with, a query sent then gets an answer.
-  const repeatOpenCursorQuery = Effect.fnUntraced(function* (
-    input: TerminalResizeInput,
-    viewer: TerminalViewer,
-  ) {
+  // live, so unlike in the output it starts with, a query sent then gets an answer. While one that
+  // was asked is still attached its answer may be on the way, and a second would be typed.
+  const repeatOpenCursorQuery = Effect.fnUntraced(function* (input: TerminalResizeInput) {
     const session = Option.getOrUndefined(yield* getSession(input.threadId, input.terminalId));
     const query = session?.openCursorQuery;
     if (!session || !query) return;
-    if (query.askedOf && [...viewersOf(session)].includes(query.askedOf)) return;
-    query.askedOf = viewer;
+    const viewers = liveViewersOf(session);
+    if (viewers.some((viewer) => query.askedOf.has(viewer))) return;
+    query.askedOf = new Set(viewers);
     yield* publishEvent({
       type: "output",
       threadId: session.threadId,
@@ -5153,8 +5168,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
     if (viewer) {
       viewer.grid = { cols: input.cols, rows: input.rows };
+      viewer.live = true;
       yield* applySharedGrid(input.threadId, input.terminalId);
-      return yield* repeatOpenCursorQuery(input, viewer);
+      return yield* repeatOpenCursorQuery(input);
     }
     // A caller that is not attached cannot override the viewers that are.
     if (sharedViewerGrid(sessionKey)) return;
