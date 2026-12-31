@@ -681,11 +681,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const uncached: Array<FindPayload | RenderedDocument> = payloads.filter(
-          (row) =>
-            (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
-            !foldedAnswers.has(row.position),
-        );
+        const uncached = payloads
+          .filter(
+            (row) =>
+              (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
+              !foldedAnswers.has(row.position),
+          )
+          .map((row): FindPayload | RenderedDocument => answeredCards.get(row.position) ?? row);
         if (fileSystem && config && data.visuals?.length) {
           for (const visual of data.visuals) {
             const page = htmlRenderFromToolItem({
@@ -739,11 +741,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const cached = documents.get(row.position);
           if (cached) return cached;
           let rendered: RenderedDocument;
-          const card = "segments" in row ? undefined : answeredCards.get(row.position);
           if ("segments" in row) {
             rendered = row;
-          } else if (card) {
-            rendered = card;
           } else {
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
