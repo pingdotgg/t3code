@@ -431,7 +431,7 @@ export function resolveNewProjectParent(
   resolve: M = mSource,
 ): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
   const trimmed = input.rawPath.trim();
-  // Only Windows drops a space that ends a name; elsewhere `demo ` and `demo` are two folders.
+  // Most Windows programs drop a space that ends a name, so one typed there is taken as a slip.
   const path =
     trimmed === "~" || isWindowsPlatform(input.platform) ? trimmed : input.rawPath.trimStart();
   const problem =
