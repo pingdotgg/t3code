@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isDelegatedAppThread,
   isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
@@ -161,6 +162,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -328,6 +330,26 @@ export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadM
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
 }
+
+/**
+ * The refusal for a delegated launch its account's quota hold would fail right after its task
+ * was created. A wait a start sits out is no refusal.
+ */
+export const blockedLaunchFailure = (
+  launches: DelegateLaunches.DelegateLaunches["Service"],
+  request: Parameters<DelegateLaunches.DelegateLaunches["Service"]["launchBlock"]>[0],
+) =>
+  launches.launchBlock(request).pipe(
+    Effect.map(
+      (refusal) =>
+        refusal &&
+        new OrchestratorMcpFailure({
+          code: "launch_refused",
+          message: `The agent was not started and nothing was created: ${request.instanceId} has reached its usage limit${refusal.reason === "model_usage_limit" ? ` for ${request.model}` : ""}, which resets at ${refusal.retryAt}.`,
+          refusal,
+        }),
+    ),
+  );
 
 export function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
   if (!isThreadManagementError(error)) return failure("orchestration_error", errorMessage(error));
@@ -1920,6 +1942,7 @@ const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+  const delegateLaunches = yield* DelegateLaunches.DelegateLaunches;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
@@ -3804,6 +3827,14 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      const blocked = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* blockedLaunchFailure(delegateLaunches, {
+            instanceId: target.modelSelection.instanceId,
+            model: target.modelSelection.model,
+            cwd: Effect.map(parentWorkspaceCwd(parent), (cwd) => cwd ?? null),
+          });
+      if (blocked) return yield* blocked;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -4808,14 +4839,28 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      const blocked = isDelegatedAppThread(target.thread)
+        ? yield* blockedLaunchFailure(delegateLaunches, {
+            instanceId: target.thread.modelSelection.instanceId,
+            model: target.thread.modelSelection.model,
+            cwd: Effect.map(parentWorkspaceCwd(target), (cwd) => cwd ?? null),
+          })
+        : undefined;
+      // A message to an idle child starts it. One that joins or queues behind a turn starts
+      // nothing, and a repeat of an accepted send returns what that send got.
+      if (blocked && !(yield* threadManagement.hasReceipt(commandId))) {
+        const { runs } = yield* threadManagement
+          .getThreadRecords(input.threadId, ["runs"], {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (runs.length === 0) return yield* blocked;
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.
@@ -5150,6 +5195,7 @@ export const layer: Layer.Layer<
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
+  | DelegateLaunches.DelegateLaunches
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2

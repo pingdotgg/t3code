@@ -21798,6 +21798,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
   });
+  // Another agent's message to a finished child was accepted, and its result stays quiet for the
+  // child's parent. When its run fails before the provider reads it, only the sender can act on
+  // that. The parent hears of its own sends through its task.
+  const notifyUnstartedFollowupSender = Effect.fn("Orchestrator.notifyUnstartedFollowupSender")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "failed") return;
+      const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: [run.userMessageId],
+      });
+      const message = messages[0];
+      const senderThreadId = message?.senderThreadId;
+      if (
+        message === undefined ||
+        senderThreadId === undefined ||
+        senderThreadId === threadId ||
+        thread.lineage.relationshipToParent !== "subagent" ||
+        senderThreadId === thread.lineage.parentThreadId
+      )
+        return;
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["error"],
+        turnItemRunIds: [run.id],
+      });
+      const failed = turnItems.findLast((item) => item.type === "error" && item.neverStarted);
+      if (failed?.type !== "error") return;
+      const sender = yield* projectionStore.getThreadShell(senderThreadId);
+      if (sender === null || sender.archivedAt !== null) return;
+      const key = `${threadId}:${message.id}`;
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:unstarted-followup:${key}`),
+        threadId: senderThreadId,
+        messageId: MessageId.make(`message:unstarted-followup:${key}`),
+        text: `Your message to thread ${threadId} was accepted but its turn never started, so the agent did not read it: ${failed.failure.message} Once that is resolved, send it again with t3_thread_send: "${message.text}"`,
+        notification: {
+          source: { kind: "system" },
+          outcome: "failed",
+          summary: "Message did not start a turn",
+          threads: [{ threadId }],
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+  );
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
   const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
     childThreadId: ThreadId,
@@ -21930,6 +21977,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
+          ),
+        );
+        yield* notifyUnstartedFollowupSender(threadId, run).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to tell a sender its message never started a turn", {
+              threadId,
+              cause,
+            }),
           ),
         );
       }

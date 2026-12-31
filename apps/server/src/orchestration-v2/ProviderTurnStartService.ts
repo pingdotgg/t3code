@@ -939,6 +939,9 @@ export const layer: Layer.Layer<
           completedAt: now,
           updatedAt: now,
           ...input.item,
+          ...(input.item.type === "error" && status === "failed" && run.startedAt === null
+            ? { neverStarted: true as const }
+            : {}),
         };
         const eventPayloads = [
           { type: "turn-item.updated", payload: item },
@@ -4296,6 +4299,7 @@ export const layer: Layer.Layer<
         providerSessionId,
         session: deliverySession,
         run: runningRun,
+        promptRefused: run.startedAt === null ? refusedBeforePrompt : undefined,
         rootNode: runningRootNode,
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },

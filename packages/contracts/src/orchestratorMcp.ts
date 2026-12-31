@@ -1356,6 +1356,14 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 
+/** Why a delegated launch was refused before anything was created for it. */
+export const OrchestratorMcpLaunchRefusal = Schema.Struct({
+  reason: Schema.Literals(["usage_limit", "model_usage_limit"]),
+  /** When the limit resets. */
+  retryAt: IsoDateTime,
+});
+export type OrchestratorMcpLaunchRefusal = typeof OrchestratorMcpLaunchRefusal.Type;
+
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
   {
@@ -1364,6 +1372,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "parent_not_active",
       "provider_unavailable",
       "model_unavailable",
+      "launch_refused",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",
       "task_not_found",
@@ -1378,5 +1387,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** Set with `launch_refused`. */
+    refusal: Schema.optional(OrchestratorMcpLaunchRefusal),
   },
 ) {}

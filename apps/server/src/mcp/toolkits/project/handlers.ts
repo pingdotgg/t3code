@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as DelegateLaunches from "../../../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
@@ -625,6 +626,19 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A blank message is no message: clients that fill every optional field send "".
+      const startsTurn = Boolean(input.message?.trim()) || attachments.length > 0;
+      // A linked environment's task starts here, so its account's hold is known here. Refused
+      // before the launch, neither side has a thread or a task for it.
+      const blocked =
+        !replaying && linkOrigin !== undefined && input.delegatedFrom !== undefined && startsTurn
+          ? yield* OrchestrationMcp.blockedLaunchFailure(yield* DelegateLaunches.DelegateLaunches, {
+              instanceId: modelSelection.instanceId,
+              model: modelSelection.model,
+              cwd: Effect.succeed(cwd ?? null),
+            })
+          : undefined;
+      if (blocked) return yield* blocked;
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -639,8 +653,7 @@ const launchesThread = McpToolAccess.startsThreads(
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
         ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
         workspaceStrategy: strategy ?? { type: "root" },
-        // A blank message is no message: clients that fill every optional field send "".
-        ...(!input.message?.trim() && attachments.length === 0
+        ...(!startsTurn
           ? {}
           : {
               initialMessage: {

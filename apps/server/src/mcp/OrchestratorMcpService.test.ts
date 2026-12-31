@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -72,6 +73,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -93,6 +95,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
@@ -3115,6 +3118,85 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect(
+    "a delegation is refused only once its account refused a turn, never for a full usage reading",
+    () =>
+      Effect.gen(function* () {
+        let dispatched = 0;
+        const resetsAt = "2099-01-01T00:00:00.000Z";
+        const codex = providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+        });
+        // Extra usage or credits can still serve an account whose plan window reads 100%.
+        const providers: ReadonlyArray<ServerProvider> = [
+          {
+            ...codex,
+            usageLimits: {
+              checkedAt: codex.checkedAt,
+              windows: [
+                { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 100, resetsAt },
+              ],
+            },
+          },
+        ];
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const delegate = (clientRequestId: string) =>
+            service
+              .delegateTask(scope, { task: "Review the diff.", clientRequestId })
+              .pipe(Effect.flip);
+          assert.notEqual((yield* delegate("full-window")).code, "launch_refused");
+          assert.equal(dispatched, 1);
+          const now = yield* DateTime.now;
+          yield* (yield* DelegateLaunches.DelegateLaunches).observe(codexInstanceId, {
+            id: TurnItemId.make("item:refused"),
+            providerThreadId: null,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt: resetsAt,
+            },
+          });
+          const refused = yield* delegate("after-refusal");
+          assert.equal(refused.code, "launch_refused");
+          assert.deepEqual(refused.refusal, { reason: "usage_limit", retryAt: resetsAt });
+          assert.equal(dispatched, 1);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers,
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: () => Effect.succeed(parentProjection([])),
+                  dispatch: () =>
+                    Effect.sync(() => {
+                      dispatched++;
+                      return { sequence: 1, storedEvents: [] };
+                    }),
+                }),
+            }).pipe(
+              Layer.provideMerge(
+                Layer.fresh(DelegateLaunches.layer).pipe(
+                  Layer.provide(ProviderInstanceRegistry.layerEmpty),
+                  Layer.provide(ProviderRegistryMock.layer(providers)),
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>

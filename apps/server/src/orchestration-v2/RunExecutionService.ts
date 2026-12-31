@@ -796,6 +796,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
+  /** Whether a failed start means the provider refused the turn before it read the prompt. */
+  readonly promptRefused?: ((error: unknown) => boolean) | undefined;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
@@ -972,6 +974,7 @@ export const layer: Layer.Layer<
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
+        readonly neverStarted?: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
@@ -1278,20 +1281,23 @@ export const layer: Layer.Layer<
                     nodeId: input.rootNode.id,
                     providerInstanceId: input.run.providerInstanceId,
                     occurredAt: completedAt,
-                    payload: makeProviderFailureTurnItem({
-                      ...(input.terminal.failureItemId === undefined
-                        ? {}
-                        : { id: input.terminal.failureItemId }),
-                      driver: input.terminal.driver,
-                      threadId: input.run.threadId,
-                      runId: input.run.id,
-                      nodeId: input.rootNode.id,
-                      providerThreadId: input.terminal.providerThreadId,
-                      providerTurnId: input.terminal.providerTurnId,
-                      itemOrdinal: input.terminal.failureItemOrdinal,
-                      failure: input.terminal.failure,
-                      occurredAt: completedAt,
-                    }),
+                    payload: {
+                      ...makeProviderFailureTurnItem({
+                        ...(input.terminal.failureItemId === undefined
+                          ? {}
+                          : { id: input.terminal.failureItemId }),
+                        driver: input.terminal.driver,
+                        threadId: input.run.threadId,
+                        runId: input.run.id,
+                        nodeId: input.rootNode.id,
+                        providerThreadId: input.terminal.providerThreadId,
+                        providerTurnId: input.terminal.providerTurnId,
+                        itemOrdinal: input.terminal.failureItemOrdinal,
+                        failure: input.terminal.failure,
+                        occurredAt: completedAt,
+                      }),
+                      ...(input.neverStarted ? { neverStarted: true as const } : {}),
+                    },
                   },
                 ]
               : []),
@@ -3195,6 +3201,7 @@ export const layer: Layer.Layer<
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
+                          neverStarted: input.promptRefused?.(Cause.squash(cause)) === true,
                           refreshAfterTurn,
                         }),
                       ),

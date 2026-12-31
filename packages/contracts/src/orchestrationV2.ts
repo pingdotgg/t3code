@@ -2485,6 +2485,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("error"),
       failure: OrchestrationV2ProviderFailure,
       retry: Schema.optional(OrchestrationV2ProviderRetry),
+      /** The run failed before its provider read the prompt, so it did no work. */
+      neverStarted: Schema.optionalKey(Schema.Literal(true)),
     }),
     Schema.Struct({
       ...base,

@@ -69,7 +69,11 @@ const ToolCallResponse = Schema.Struct({
 const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+    Schema.Struct({
+      code: OrchestratorMcpFailure.fields.code,
+      message: Schema.String,
+      refusal: OrchestratorMcpFailure.fields.refusal,
+    }),
   ),
 );
 
@@ -409,6 +413,7 @@ const make = Effect.gen(function* () {
                 new OrchestratorMcpFailure({
                   code: refused.value.code,
                   message: refused.value.message,
+                  refusal: refused.value.refusal,
                 }),
                 "peer_refusal",
               )

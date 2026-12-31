@@ -6,6 +6,7 @@ import {
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -1725,6 +1726,53 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect("a peer's follow-up that never starts is reported to the peer, not the parent", () => {
+    const parent = Thread.ref("unstarted-followup-parent");
+    const child = Thread.ref("unstarted-followup-child");
+    const peer = Thread.ref("unstarted-followup-peer");
+    return noContinueStory(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.runningTurn(peer, "coordinate"),
+      Story.when(
+        Thread.delegate(parent, "build it", { as: child, completionWake: "settled_only" }),
+      ),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.assistantMessage(child, "BUILT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.when(
+        Thread.send(child, "also lint", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: peer,
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: child, text: /also lint/ }),
+      Story.fail(
+        Provider.startTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: call.driver,
+            threadId: call.threadId,
+            providerThreadId: call.providerThreadId,
+            runId: call.runId,
+            cause: new Error("The saved model is no longer offered."),
+            refusedBeforePrompt: true,
+          }),
+      ),
+      Story.runs(child, ["completed", "failed"]),
+      Story.projection(peer, (p) => {
+        const notice = p.messages.find((message) => message.notification?.outcome === "failed");
+        assert.match(notice?.text ?? "", /never started.*also lint/s);
+      }),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[1]?.status, "failed");
+        assert.equal(p.subagents[1]?.completionDelivery?.state, "disposed");
+        assert.lengthOf(p.runs, 1);
+        assert.isFalse(p.messages.some((message) => message.delegatedCompletion !== undefined));
+      }),
+    );
+  });
 
   it.effect("[#65934] the parent's steer into a peer's follow-up wakes the parent", () => {
     const parent = Thread.ref("followup-steered-parent");

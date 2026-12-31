@@ -1,5 +1,6 @@
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpLaunchRefusal } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -372,6 +373,15 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /**
+     * The quota hold that `acquire` would fail a launch for, read before anything is created.
+     * Only a refusal a provider gave sets a hold: a usage reading at 100% can still be served.
+     */
+    readonly launchBlock: (request: {
+      readonly instanceId: ProviderInstanceId;
+      readonly model: string;
+      readonly cwd: Effect.Effect<string | null>;
+    }) => Effect.Effect<OrchestratorMcpLaunchRefusal | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -892,6 +902,24 @@ const make = Effect.gen(function* () {
           }
       }
       return blocked;
+    }),
+    launchBlock: Effect.fn("DelegateLaunches.launchBlock")(function* ({ instanceId, model, cwd }) {
+      // Without a hold nothing can refuse, and the account lookup below reads provider state.
+      if (!accounts.values().some((account) => account.quota?.reset || account.modelResets.size))
+        return undefined;
+      const { key, provider } = yield* accountKey(instanceId, undefined, cwd);
+      const account = accounts.get(launchKey(key, model));
+      if (!account) return undefined;
+      if (provider) updateLogin(account, provider);
+      const now = yield* Clock.currentTimeMillis;
+      const quota = account.quota?.reset ?? 0;
+      const modelQuota = modelReset(account, model);
+      const reset = Math.max(quota, modelQuota);
+      if (reset <= now + MAX_QUOTA_WAIT_MS) return undefined;
+      return {
+        reason: modelQuota > quota ? "model_usage_limit" : "usage_limit",
+        retryAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+      };
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
