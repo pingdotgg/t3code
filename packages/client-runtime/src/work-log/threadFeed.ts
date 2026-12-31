@@ -321,7 +321,11 @@ type ThreadFeedEntryContent =
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
-      readonly agents?: { readonly active: number; readonly total: number };
+      readonly agents?: {
+        readonly runId: RunId | null;
+        readonly active: number;
+        readonly total: number;
+      };
       readonly agentsOnly?: boolean;
       readonly agentsPill?: ThreadFeedDisplay["agentsPill"];
       readonly id: string;
@@ -2526,7 +2530,9 @@ function mobileAgentRows(
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  // A steer gives the fold its own ID, but its agents still belong to the original run.
+  const runId = agents[0]!.projectedItem.item.runId;
+  return { counts: { runId, active, total: agents.length }, visible, toggle, last };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2815,6 +2821,7 @@ export function deriveThreadFeedPresentation(
         row.createdAt !== fold.createdAt ||
         row.historyEndOrdinal !== historyEndOrdinal ||
         row.label !== fold.label ||
+        row.agents?.runId !== agents?.counts.runId ||
         row.agents?.active !== agents?.counts.active ||
         row.agents?.total !== agents?.counts.total ||
         row.expanded !== expanded ||
@@ -3044,15 +3051,14 @@ export function deriveThreadFeedPresentation(
   // Live work belongs on the latest fold. A finished workflow belongs to its own turn.
   const pill = display.agentsPill;
   if (!pill) return result;
+  const live = pill.liveCount > 0;
   const index = result.findLastIndex(
-    (row) => row.type === "run-fold" && (pill.liveCount > 0 || row.runId === pill.settledRunId),
+    (row) =>
+      row.type === "run-fold" &&
+      (live || (pill.settledRunId != null && row.agents?.runId === pill.settledRunId)),
   );
   const fold = result[index];
-  if (
-    fold?.type !== "run-fold" ||
-    (pill.liveCount ? fold.agents?.active === pill.liveCount : !fold.agents)
-  )
-    return result;
+  if (fold?.type !== "run-fold" || (live && fold.agents?.active === pill.liveCount)) return result;
   let counted = pillRows.get(fold);
   if (
     counted?.agentsPill?.liveCount !== pill.liveCount ||

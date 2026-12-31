@@ -83,8 +83,8 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
   useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "badge"));
   const m = useMessages();
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
-  const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
-  const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
+  const shells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
   const hasRunningSubagent = useAtomValue(
     environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
@@ -92,8 +92,8 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
   const { hasSubagents, agentsSegment } = useMemo(() => {
     const family = {
       currentThreadId: threadRef.threadId,
-      projection: subagentsSource,
-      shells: descendantShells,
+      projection,
+      shells,
       excludedChildIds,
     };
     const hasSubagents = hasRunningSubagent || hasAnyThreadSubagents(family);
@@ -101,14 +101,7 @@ export function useThreadAgentsStatus(threadRef: ScopedThreadRef) {
       hasSubagents,
       agentsSegment: hasSubagents ? resolveThreadSubagentsPillSegment(family, m) : null,
     };
-  }, [
-    descendantShells,
-    excludedChildIds,
-    hasRunningSubagent,
-    m,
-    subagentsSource,
-    threadRef.threadId,
-  ]);
+  }, [excludedChildIds, hasRunningSubagent, m, projection, shells, threadRef.threadId]);
   // Progress updates with the same pill text must not invalidate the composer accessory.
   const { label, accessibilityLabel, liveCount, settledRunId } = agentsSegment ?? {};
   return useMemo(
