@@ -59,7 +59,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
-import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
+import { delegatedCompletionText } from "../../apps/server/src/orchestration-v2/NotificationMailbox.ts";
+import {
+  openQuestionsText,
+  remoteQuestionNotice,
+} from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
@@ -116,7 +120,10 @@ import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
-import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
+import {
+  PULL_REQUEST_ENDED_CLOSING,
+  SNOOZED_WAKE_NOTE,
+} from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -441,12 +448,16 @@ export const McpToolUseCase = Schema.Struct({
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    /** true: `prompt` is a pull request wake on a thread snoozed with no end, so T3 adds its note. */
+    snoozedWake: Schema.optional(Schema.Literal(true)),
     remoteQuestion: Schema.optional(
       Schema.Struct({
         taskId: Schema.String,
         environmentId: Schema.String,
         threadId: Schema.String,
         requestId: Schema.String,
+        /** The task has ended, and its completion message or its prior result tells of the question. */
+        taskEnded: Schema.optional(Schema.Literals(["message", "result"])),
       }),
     ),
     priorTurns: Schema.optional(
@@ -1499,10 +1510,13 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const userText =
+  const requestText =
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const userText = testCase.setup.snoozedWake
+    ? `${requestText}\n\n${SNOOZED_WAKE_NOTE}`
+    : requestText;
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
@@ -3903,11 +3917,29 @@ const main = Effect.gen(function* () {
     return yield* Effect.die(new Error("No selected case can run with --arm raw."));
   const selected = yield* Effect.forEach(armCases, (testCase) =>
     Effect.gen(function* () {
+      const question = testCase.setup.remoteQuestion;
+      const leftOpen =
+        question === undefined
+          ? ""
+          : openQuestionsText([
+              {
+                id: question.taskId,
+                status: "completed",
+                remoteChild: question,
+                openQuestionRequestIds: [question.requestId],
+              },
+            ]);
       const priorTurns = yield* Effect.forEach(testCase.setup.priorTurns ?? [], (turn) =>
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.succeed(
+                  question?.taskEnded === "result" &&
+                    isRecord(call.result) &&
+                    call.result.taskId === question.taskId
+                    ? { ...call, result: { ...call.result, next: leftOpen.trimEnd() } }
+                    : call,
+                )
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),
@@ -3915,18 +3947,19 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
-      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
         prompt:
-          question === undefined
+          question === undefined || question.taskEnded === "result"
             ? testCase.prompt
-            : remoteQuestionNotice(
-                question.taskId,
-                question.environmentId,
-                question.threadId,
-                question.requestId,
-              ),
+            : question.taskEnded === "message"
+              ? leftOpen + delegatedCompletionText([question.taskId])
+              : remoteQuestionNotice(
+                  question.taskId,
+                  question.environmentId,
+                  question.threadId,
+                  question.requestId,
+                ),
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,

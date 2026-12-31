@@ -1045,50 +1045,48 @@ export const layer: Layer.Layer<
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* checkpointStore
-                  .diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  })
-                  .pipe(
-                    Effect.map(parseTurnDiffFilesFromNumstat),
-                    Effect.filterOrElse(
-                      (changed) => changed.length === 0,
-                      (changed) =>
-                        checkpointStore.listAuthoredPaths(refs).pipe(
-                          Effect.catch((cause) =>
-                            Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                              scopeId: input.scope.id,
-                              checkpointRef,
-                              cause: String(cause),
-                            }).pipe(Effect.as(null)),
-                          ),
-                          Effect.map((authoredPaths) =>
-                            changed.filter((file) => !isGitImport(file, authoredPaths)),
-                          ),
-                        ),
+              : yield* Effect.all(
+                  [
+                    checkpointStore.diffCheckpoints({
+                      ...refs,
+                      fallbackFromToHead: false,
+                      ignoreWhitespace: false,
+                      format: "numstat",
+                      // An earlier checkpoint can predate a nested folder getting its own scope.
+                      ...(input.excludePaths === undefined
+                        ? {}
+                        : { excludePaths: input.excludePaths }),
+                    }),
+                    checkpointStore.listAuthoredPaths(refs).pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+                          scopeId: input.scope.id,
+                          checkpointRef,
+                          cause: String(cause),
+                        }).pipe(Effect.as(null)),
+                      ),
                     ),
-                    Effect.map((changed) =>
-                      changed.map((file) => ({
+                  ],
+                  { concurrency: 2 },
+                ).pipe(
+                  Effect.map(([diff, authoredPaths]) =>
+                    parseTurnDiffFilesFromNumstat(diff)
+                      .filter((file) => !isGitImport(file, authoredPaths))
+                      .map((file) => ({
                         path: file.path,
-                        kind: "modified" as const,
+                        kind: "modified",
                         additions: file.additions,
                         deletions: file.deletions,
                       })),
-                    ),
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
-                    ),
-                  );
+                  ),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
+                      scopeId: input.scope.id,
+                      checkpointRef,
+                      cause: String(cause),
+                    }).pipe(Effect.as(null)),
+                  ),
+                );
 
           return {
             checkpoint: makeCheckpoint({
