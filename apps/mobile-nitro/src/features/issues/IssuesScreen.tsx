@@ -347,7 +347,6 @@ export function IssuesScreen() {
 
   const [pagesState, setPagesState] = useState<{
     readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
-    /** The pages "Load more" is continuing; an answer for a page no longer here is dropped. */
     readonly loading: ReadonlyMap<EnvironmentId, HeldIssuePage>;
   }>({ map: new Map(), loading: new Map() });
   // The label and assignee filters change on their picker screen; pages past the head go with them.
@@ -677,7 +676,6 @@ export function IssuesScreen() {
   const refresh = () => {
     if (pulledKey !== null || connectedTargets.length === 0) return;
     setPulledKey(listKey);
-    // A machine that is offline cannot read its pages again.
     setPagesState((current) => ({
       map: new Map([...current.map].filter(([id]) => !connectedIds.has(id))),
       loading: new Map(),
