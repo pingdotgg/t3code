@@ -217,6 +217,8 @@ describe("MuseAdapter", () => {
         lastRunOrdinal: null,
         handoffIds: [],
         forkedFrom: null,
+        // Its process is gone, so nothing would report this task's end.
+        pendingBackgroundTasks: [{ taskId: "lost-workflow", kind: "background_task" }],
         createdAt: now,
         updatedAt: now,
       };
@@ -255,6 +257,7 @@ describe("MuseAdapter", () => {
 
         const thread = yield* harness.ensureThread({ existingProviderThread: allocated });
         assert.strictEqual(thread.currentProviderThread().id, allocated.id);
+        assert.deepStrictEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
         assert.notStrictEqual(
           thread.currentProviderThread().nativeThreadRef?.nativeId,
           "missing-session",
@@ -355,11 +358,8 @@ describe("MuseAdapter", () => {
         reports.map((report) => [report.authLabel, report.windows[0]?.usedPercent]),
         [[undefined, 100]],
       );
-      assert.isTrue(
-        harness
-          .turnItems(first.turn)
-          .some((item) => item.type === "error" && item.title === "Usage limit reached"),
-      );
+      // The orchestrator stores the failure row from the terminal event.
+      assert.isFalse(harness.turnItems(first.turn).some((item) => item.type === "error"));
 
       const second = yield* startTurn(thread, fake);
       yield* fake.emit("turn/completed", {
@@ -865,6 +865,43 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("reports an earlier turn's workflow as running after Stop, until it ends", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const first = yield* startTurn(thread, fake);
+      const workflow = { itemId: "flow-1", kind: "workflow", turnId: first.nativeId };
+      yield* fake.emit("item/started", {
+        turnId: first.nativeId,
+        item: { ...workflow, revision: 1, status: "inProgress" },
+      });
+      yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
+      yield* first.turn.awaitTerminal();
+
+      const second = yield* startTurn(thread, fake, "Next");
+      const stop = yield* second.turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* fake.takeCall("turn/interrupt");
+      yield* fake.emit("turn/completed", { turnId: second.nativeId, terminal: "cancelled" });
+      yield* Fiber.join(stop);
+      const stopped = thread.currentProviderThread();
+      assert.lengthOf(stopped.pendingBackgroundTasks ?? [], 1);
+      // Without this answer the server drops the workflow from the thread's list on Stop.
+      const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(stopped);
+      assert.isTrue(isTaskRunning("flow-1"));
+
+      yield* fake.emit("item/completed", {
+        turnId: first.nativeId,
+        item: { ...workflow, revision: 2, status: "completed" },
+      });
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("resumes the requested native session and reads the same session snapshot", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -1168,7 +1205,7 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
-      const { nativeId } = yield* startTurn(thread, fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
       const revisions = [
         { revision: 1, status: "inProgress" },
         { revision: 2, status: "inProgress", subagentId: "" },
@@ -1187,6 +1224,7 @@ describe("MuseAdapter", () => {
         },
       ];
       const listed: Array<{ nativeId: string | null | undefined; roster: Array<string> }> = [];
+      let stored = thread.currentProviderThread();
       for (const fields of revisions) {
         const seen = new Set(harness.eventsOf("turn_item.updated"));
         yield* fake.emit(fields.revision === 1 ? "item/started" : "item/updated", {
@@ -1204,6 +1242,7 @@ describe("MuseAdapter", () => {
           nativeId: item.turnItem.nativeItemRef?.nativeId,
           roster: (roster?.providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
         });
+        if (fields.status === "inProgress") stored = thread.currentProviderThread();
       }
       assert.deepStrictEqual(listed, [
         { nativeId: "sub-1", roster: ["sub-1"] },
@@ -1212,6 +1251,17 @@ describe("MuseAdapter", () => {
         { nativeId: "child-session-1", roster: ["child-session-1"] },
         { nativeId: "child-session-1", roster: [] },
       ]);
+
+      // The next run can start before the server has stored the roster without the subagent.
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      yield* turn.awaitTerminal();
+      assert.lengthOf(stored.pendingBackgroundTasks ?? [], 1);
+      yield* thread.startTurn("Next", { providerThread: stored });
+      const started = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.lastRunOrdinal === 2,
+      );
+      assert.deepStrictEqual(started.providerThread.pendingBackgroundTasks, []);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
