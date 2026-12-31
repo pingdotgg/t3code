@@ -623,8 +623,9 @@ const toolOk = (
   metadata: Record<string, unknown> = {},
   executed = false,
   sid = SESSION,
+  msg = "msg_assistant",
 ) => {
-  const t = toolOf(sid, id);
+  const t = toolOf(sid, id, msg);
   return [
     ev("session.tool.input.started", { ...t, name }),
     ev("session.tool.called", { ...t, name, input, executed }),
@@ -971,6 +972,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
       assert.lengthOf(calls, 3);
       assert.lengthOf(new Set(calls), 3);
+    }),
+  );
+
+  it.effect("keeps a row per call when replies in one turn repeat a call ID", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...toolOk(
+          "call_0",
+          "shell",
+          { command: "echo one" },
+          [{ type: "text", text: "one\n" }],
+          {},
+          false,
+          SESSION,
+          "msg_first",
+        ),
+        ...toolOk(
+          "call_0",
+          "shell",
+          { command: "echo two" },
+          [{ type: "text", text: "two\n" }],
+          {},
+          false,
+          SESSION,
+          "msg_second",
+        ),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const calls = harness.turnItems().flatMap((i) => (i.type === "command_execution" ? [i] : []));
+      assert.lengthOf(calls, 2);
+      assert.lengthOf(new Set(calls.map((i) => i.id)), 2);
+      assert.deepEqual(calls.map((i) => [i.input, i.output]).sort(), [
+        ["echo one", "one\n"],
+        ["echo two", "two\n"],
+      ]);
     }),
   );
 

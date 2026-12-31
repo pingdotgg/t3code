@@ -186,6 +186,7 @@ interface ActiveTurn {
     {
       readonly name: string;
       input: Record<string, unknown>;
+      assistantMessageID?: string;
       canBackground?: boolean;
       /** T3 asked OpenCode to move this call for a steer; the agent was waiting on it. */
       movedForSteer?: boolean;
@@ -1289,7 +1290,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         serverExited?: boolean;
         turn?: ActiveTurn;
         toolId?: string;
-        tool?: { name: string; input: Record<string, unknown> };
+        tool?: { name: string; input: Record<string, unknown>; assistantMessageID?: string };
         command: string;
         running: boolean;
         awaited?: boolean;
@@ -1712,6 +1713,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
+    // Some model servers restart call IDs at zero on each reply, so the reply's message is part of a call's name.
+    const toolNativeId = (turn: ActiveTurn, id: string, assistantMessageID: string | undefined) =>
+      assistantMessageID === undefined
+        ? `${turn.scope}${id}`
+        : `${turn.scope}${assistantMessageID}:${id}`;
+
     const emitTool = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -1790,7 +1797,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const updatedAt = yield* DateTime.now;
       const startedAt = turn.startedAt.get(id) ?? updatedAt;
       const completedAt = status === "running" ? null : updatedAt;
-      const nativeId = `${turn.scope}${id}`;
+      const nativeId = toolNativeId(turn, id, tool.assistantMessageID);
       const settled =
         status === "completed" && openCodeCommandFailed(tool.name, result?.metadata)
           ? "failed"
@@ -2449,7 +2456,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             threadId: shell.turn.input.threadId,
             itemId: idAllocator.derive.turnItemFromProviderItem({
               driver,
-              nativeItemId: `${shell.turn.scope}${shell.toolId}`,
+              nativeItemId: toolNativeId(shell.turn, shell.toolId, shell.tool.assistantMessageID),
             }),
           };
 
@@ -3817,7 +3824,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.closingText = undefined;
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
-          turn.tools.set(event.data.id, { name: event.data.name, input: {} });
+          turn.tools.set(event.data.id, {
+            name: event.data.name,
+            input: {},
+            assistantMessageID: event.data.assistantMessageID,
+          });
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
         case "session.tool.called": {
@@ -4972,7 +4983,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 (id) =>
                   id.startsWith(`${message.id}:`) ||
                   message.content.some(
-                    (part) => part.type === "tool" && id === `${turn.scope}${part.id}`,
+                    (part) =>
+                      part.type === "tool" && id === toolNativeId(turn, part.id, message.id),
                   ),
               ),
           );
@@ -5015,10 +5027,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 continue;
               }
               if (!turn.tools.has(part.id)) {
-                turn.tools.set(part.id, { name: part.name, input: {} });
+                turn.tools.set(part.id, {
+                  name: part.name,
+                  input: {},
+                  assistantMessageID: message.id,
+                });
                 turn.startedAt.set(part.id, yield* DateTime.now);
               }
               const tool = turn.tools.get(part.id)!;
+              tool.assistantMessageID ??= message.id;
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
