@@ -2007,7 +2007,9 @@ const make = Effect.gen(function* () {
       Exit.Exit<{ readonly commitSha: string }, GitCommandError>
     >();
     const repoCommonDirs = new Map<string, string | null>();
-    const getRepoCommonDir = Effect.fnUntraced(function* (repositoryCwd: string) {
+    const getRepoCommonDir = Effect.fn("StorageCleanup.repoCommonDir")(function* (
+      repositoryCwd: string,
+    ) {
       const cached = repoCommonDirs.get(repositoryCwd);
       if (cached !== undefined) return cached;
       const dotGit = path.join(repositoryCwd, ".git");
@@ -2019,7 +2021,9 @@ const make = Effect.gen(function* () {
       repoCommonDirs.set(repositoryCwd, resolved);
       return resolved;
     });
-    const getWorktreeCommonDir = Effect.fnUntraced(function* (worktreePath: string) {
+    const getWorktreeCommonDir = Effect.fn("StorageCleanup.worktreeCommonDir")(function* (
+      worktreePath: string,
+    ) {
       const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
       if (adminDir === null) return null;
       const commondir = yield* fs
@@ -2030,7 +2034,9 @@ const make = Effect.gen(function* () {
         .realPath(path.resolve(adminDir, commondir.trim()))
         .pipe(Effect.orElseSucceed(() => null));
     });
-    const getRepoPrimaryRemote = Effect.fnUntraced(function* (repositoryCwd: string) {
+    const getRepoPrimaryRemote = Effect.fn("StorageCleanup.repoPrimaryRemote")(function* (
+      repositoryCwd: string,
+    ) {
       let cached = repoPrimaryRemotes.get(repositoryCwd);
       if (cached === undefined) {
         cached = yield* Effect.exit(
@@ -2049,7 +2055,9 @@ const make = Effect.gen(function* () {
       }
       return yield* cached;
     });
-    const getRepoProjectHead = Effect.fnUntraced(function* (repositoryCwd: string) {
+    const getRepoProjectHead = Effect.fn("StorageCleanup.repoProjectHead")(function* (
+      repositoryCwd: string,
+    ) {
       let cached = repoProjectHeads.get(repositoryCwd);
       if (cached === undefined) {
         cached = yield* Effect.exit(
@@ -2072,7 +2080,7 @@ const make = Effect.gen(function* () {
       }
       return yield* cached;
     });
-    const getRepoBaseCommit = Effect.fnUntraced(function* (
+    const getRepoBaseCommit = Effect.fn("StorageCleanup.repoBaseCommit")(function* (
       repositoryCwd: string,
       defaultRef: string,
     ) {
