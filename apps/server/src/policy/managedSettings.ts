@@ -547,6 +547,15 @@ export function makeManagedSettings(
         // Compare the requested membership to the lock, not the user's stored list.
         return !Array.isArray(entry.value) || entry.value.includes(group) !== off;
       }
+      if (
+        entry.path === "disabledBuiltInToolGroups" &&
+        isRecord(patch) &&
+        Array.isArray(patch.disabledBuiltInToolGroups)
+      ) {
+        // A direct full-list write was already checked against the lock above; the merge
+        // preserves unknown IDs from storage, so skip the after-check that would flag them.
+        return false;
+      }
       return lockTargets(after, entry).some((target) => {
         const value = getPath(after, target);
         // Removing a project's override of a locked key is harmless; the lock applies either way.

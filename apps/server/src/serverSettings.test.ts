@@ -2121,7 +2121,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         );
         assert.deepEqual(unreadable.disabledBuiltInToolGroups, ["issues"]);
 
-        yield* fs.writeFileString(settingsPath, '{"disabledBuiltInToolGroups":["ci","themes"]}');
+        yield* fs.writeFileString(
+          settingsPath,
+          '{"disabledBuiltInToolGroups":["ci","futureGroup"]}',
+        );
 
         const rejected = yield* service
           .updateSettings({ setBuiltInToolGroupOff: { group: "ci", off: true } })
@@ -2138,7 +2141,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
         assert.deepEqual(allowed.disabledBuiltInToolGroups, ["issues"]);
         const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
-        assert.deepEqual(saved.disabledBuiltInToolGroups, ["ci", "themes"]);
+        assert.deepEqual(saved.disabledBuiltInToolGroups, ["ci", "futureGroup"]);
+
+        const updated = yield* service.updateSettings({
+          disabledBuiltInToolGroups: ["issues"],
+          defaultAutoPull: true,
+        });
+        assert.deepEqual(updated.disabledBuiltInToolGroups, ["issues"]);
+        const stored = yield* fs.readFileString(settingsPath);
+        const persisted = yield* decodeServerSettingsJson(stored);
+        assert.isTrue(persisted.defaultAutoPull);
+        assert.deepEqual(persisted.disabledBuiltInToolGroups, ["ci", "futureGroup"]);
+
+        const conflicting = yield* service
+          .updateSettings({
+            disabledBuiltInToolGroups: ["issues"],
+            setBuiltInToolGroupOff: { group: "issues", off: false },
+          })
+          .pipe(Effect.flip);
+        assert.equal(conflicting.managedSetting, "disabledBuiltInToolGroups");
+        assert.equal(yield* fs.readFileString(settingsPath), stored);
       }).pipe(Effect.provide(layerServerSettings(toolGroupPolicy)));
     });
 
