@@ -485,6 +485,7 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
+  const [hasSelectedText, setHasSelectedText] = useState(false);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
@@ -3238,6 +3239,9 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    const isCopy = matchesKeybindingShortcut(event, COPY_SHORTCUT, navigator.platform);
+    if (isCopy && event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) return;
+
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
       context: { modelPickerOpen: false, editableFocus: true },
@@ -3278,14 +3282,7 @@ function OpenCommandPaletteDialog(props: {
       void copyActiveThreadReference();
       return;
     }
-    // Selected query text keeps the native copy.
-    if (
-      command === null &&
-      !composing &&
-      !event.repeat &&
-      matchesKeybindingShortcut(event, COPY_SHORTCUT, navigator.platform) &&
-      event.currentTarget.selectionStart === event.currentTarget.selectionEnd
-    ) {
+    if (isCopy && command === null && !composing && !event.repeat) {
       const item = settleHighlightedItem(highlightedItemValue);
       if (item?.threadRef) {
         event.preventDefault();
@@ -3693,7 +3690,7 @@ function OpenCommandPaletteDialog(props: {
       aria-label={gt`Command palette`}
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
-      showCopyThreadHint={hasHighlightedThread}
+      showCopyThreadHint={hasHighlightedThread && !hasSelectedText}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
       inputProps={{
@@ -3729,6 +3726,9 @@ function OpenCommandPaletteDialog(props: {
             ? { startAddon: workspaceFolder === null ? <FolderPlusIcon /> : <FolderIcon /> }
             : {}),
         onKeyDown: handleKeyDown,
+        onSelect: ({ currentTarget }) => {
+          setHasSelectedText(currentTarget.selectionStart !== currentTarget.selectionEnd);
+        },
       }}
       mode="none"
       items={resultRows.itemValues}
