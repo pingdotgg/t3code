@@ -10497,7 +10497,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* executeGitWithStableDiagnostics(
       operation,
       input.cwd,
-      ["branch", "--no-track", "--", input.branch, startPoint],
+      ["branch", "--no-track", "--create-reflog", "--", input.branch, startPoint],
       { fallbackErrorDetail },
     );
     const startRef = yield* executeGit(
@@ -12761,6 +12761,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
     "deleteLocalBranch",
   )(function* (input) {
+    if (input.force === true) {
+      const history = yield* executeGit("GitVcsDriver.deleteLocalBranch.history", input.cwd, [
+        "rev-list",
+        "--walk-reflogs",
+        `refs/heads/${input.refName}`,
+        "--",
+      ]);
+      // A rename logs the same commit again. Without a log, nothing shows the branch is unused.
+      if (new Set(history.stdout.split("\n").filter(Boolean)).size !== 1) {
+        yield* Effect.logInfo("kept a branch that moved since it was created", {
+          cwd: input.cwd,
+          branch: input.refName,
+        });
+        return;
+      }
+    }
     yield* executeGit(
       "GitVcsDriver.deleteLocalBranch",
       input.cwd,

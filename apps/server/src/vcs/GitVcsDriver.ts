@@ -251,6 +251,7 @@ export interface GitCommitOptions {
 export interface GitDeleteLocalBranchInput {
   readonly cwd: string;
   readonly refName: string;
+  /** Deletes an unmerged branch too, but keeps one that moved since it was created. */
   readonly force?: boolean;
 }
 
