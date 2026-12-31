@@ -241,8 +241,8 @@ interface ActiveTurn {
   goalShowStarts: number | undefined;
   readonly steers: Map<string, SteerAdmission>;
   readonly settledInbox: Set<string>;
-  /** Set from a server's exit until a new run: the steers it had. The next server never starts on them. */
-  exitedSteers: ReadonlySet<SteerAdmission> | undefined;
+  /** The session's `serverExits` when the turn or its latest run began. */
+  serverExits: number;
   steerReconciliation: Fiber.Fiber<void> | undefined;
   // Reconnects replay finished tools, so each nested html_render / send_to_user takes its record only once.
   readonly takenPages: Set<string>;
@@ -431,6 +431,8 @@ interface SteerAdmission {
   readonly event: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>;
   readonly admitted: Deferred.Deferred<void, ProviderAdapter.ProviderAdapterProtocolError>;
   status: "preparing" | "sent" | "accepted";
+  /** The session's `serverExits` when it was sent. A new server never starts on an older steer. */
+  serverExits: number;
   /** The MCP app notes sent with it. A retry repeats them, since OpenCode knows the steer by its ID. */
   appNotes: AppNotes | undefined;
 }
@@ -1011,6 +1013,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     },
   ) {
     let connection = initial.connection;
+    let serverExits = 0;
     const supportsNativeGoals = () => compareSemverVersions(connection.version, "2.2.5") >= 0;
     nativeGoalSupport = supportsNativeGoals();
     const goalHoldsTurn = (state: ThreadState) =>
@@ -1022,6 +1025,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (!state.strandedSteers.has(id)) return true;
       }
       return goalHoldsTurn(state);
+    };
+    // A steer the current server has or will get starts a run that reads the older ones too.
+    const awaitsNewSteer = (state: ThreadState, turn: ActiveTurn) => {
+      for (const [id, steer] of turn.steers) {
+        if (state.strandedSteers.has(id)) continue;
+        if (steer.status === "preparing" || steer.serverExits === serverExits) return true;
+      }
+      return false;
     };
     let client = connection.client;
     const sessionScope = yield* Effect.scope;
@@ -2188,7 +2199,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       goalShowStarts: undefined,
       steers: new Map(),
       settledInbox: new Set(),
-      exitedSteers: undefined,
+      serverExits,
       steerReconciliation: undefined,
       takenPages: new Set(),
       takenSentMessages: new Map(),
@@ -3090,7 +3101,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const clearHeldEnd = (turn: ActiveTurn) =>
       Effect.suspend(() => {
         turn.heldEnd = undefined;
-        turn.exitedSteers = undefined;
+        turn.serverExits = serverExits;
         return stopSteerReconciliation(turn);
       });
 
@@ -4495,12 +4506,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* Effect.gen(function* () {
               if (!current()) return result;
               for (const id of result.admittedIds) yield* acceptSteer(state, turn, id);
-              const exited = turn.exitedSteers;
-              // A steer sent to the new server starts a run that reads the older ones too.
               if (
                 !result.unread ||
-                exited === undefined ||
-                [...turn.steers.values()].some((steer) => !exited.has(steer))
+                turn.serverExits === serverExits ||
+                awaitsNewSteer(state, turn)
               ) {
                 return result;
               }
@@ -5177,7 +5186,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 error: idle.error,
                 // A message newer than the idle entry belongs to a later run the server's exit cut off.
                 cutOff:
-                  turn.exitedSteers !== undefined &&
+                  turn.serverExits !== serverExits &&
                   recent.find(
                     (message) =>
                       message.type === "idle" ||
@@ -5356,6 +5365,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                           : executionFailure(ended.error),
                     }
                   : { status: "interrupted" };
+            if (
+              ended?.outcome === "succeeded" &&
+              ended.cutOff &&
+              !turn.interrupted &&
+              awaitsNewSteer(state, turn)
+            ) {
+              turn.heldEnd = { ...terminal, marker: { idleID: ended.idleID } };
+              return yield* emitLost(state);
+            }
             yield* endExecution(
               state,
               turn,
@@ -5440,13 +5458,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // The new process discovers its models again.
         listedDirectories.clear();
         discoveryEnds.clear();
-        // Kept on the turn because a retried reconnect no longer sees the exit.
-        for (const { active } of threads.values()) {
-          if (active === undefined) continue;
-          active.exitedSteers = new Set(
-            [...active.steers.values()].filter((steer) => steer.status !== "preparing"),
-          );
-        }
+        serverExits += 1;
       }
       nativeGoalSupport = supportsNativeGoals();
       session = {
@@ -7267,6 +7279,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             admitted,
             event: steer,
             status: "preparing",
+            serverExits,
             appNotes: turn.steers.get(inboxID)?.appNotes,
           };
           turn.steers.set(inboxID, admission);
@@ -7328,6 +7341,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 seenAppNotes(state, turn),
               );
               admission.status = "sent";
+              admission.serverExits = serverExits;
               if (turn.heldEnd?.marker !== undefined && streamFailure === undefined) {
                 yield* reconcileSteers(state, turn, RECONNECT_DELAY);
               }

@@ -3627,6 +3627,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "runs a steer sent to the new server after the old one exited on an earlier steer",
+    () =>
+      Effect.gen(function* () {
+        const nextId = MessageId.make(`message:${threadId}:steer:2`);
+        const nextInbox = `msg_t3_steer_${SESSION}:${nextId}`;
+        const [reading, resume, lookingUp, release] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
+        const skill = {
+          id: "greet",
+          name: "greet",
+          path: `${WORK}/.opencode/skills/greet/SKILL.md`,
+          content: "Say hello.",
+        };
+        let subscriptions = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...steerSeq(STEER_ID, "steered"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...req("skill.list", { "location[directory]": WORK }, dirResp([skill])),
+            ...msgList(
+              [
+                userMsg(STEER_ID, "steered", 4),
+                idleMsg("msg_idle_gap", "succeeded", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+            modelSel(SESSION, "after"),
+            ...steerSeq(nextInbox, "$greet"),
+            execStart(),
+            delivered(nextInbox),
+            textEnded(ASSISTANT, "Both answered"),
+            execOk(),
+          ],
+          {
+            beforeResponse: (path) => {
+              if (path === "/api/event") subscriptions += 1;
+              if (path === "/api/skill")
+                return Deferred.succeed(lookingUp, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                );
+              return subscriptions === 2 && path === "/api/session/active"
+                ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+                : Effect.void;
+            },
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.steer("steered");
+        yield* Deferred.await(reading);
+        const next = yield* turn.steer("$greet", { messageId: nextId }).pipe(Effect.forkScoped);
+        yield* Deferred.await(lookingUp);
+        yield* Deferred.succeed(resume, undefined);
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+        );
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(next);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.include(asstTexts(harness), "Both answered");
+      }),
+  );
+
   it.effect("does not place a steer found in history after the answer it already got", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
