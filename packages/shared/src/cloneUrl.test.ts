@@ -119,6 +119,11 @@ describe("cloneUrlForProtocol", () => {
       "https://github.com/pingdotgg/t3code.git",
     ],
     [
+      "ssh://git@altssh.bitbucket.org:443/ws/repo.git",
+      "https",
+      "https://bitbucket.org/ws/repo.git",
+    ],
+    [
       "ssh://git@github.com:22/pingdotgg/t3code.git",
       "https",
       "https://github.com/pingdotgg/t3code.git",

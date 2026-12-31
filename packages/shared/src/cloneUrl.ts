@@ -12,6 +12,7 @@ const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(
 const SSH_ONLY_HOSTS = new Map([
   ["ssh.github.com", "github.com"],
   ["altssh.gitlab.com", "gitlab.com"],
+  ["altssh.bitbucket.org", "bitbucket.org"],
 ]);
 
 function hasCustomPort(port: string | undefined, defaultPort: number): boolean {
