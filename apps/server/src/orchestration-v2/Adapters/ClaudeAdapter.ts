@@ -6627,6 +6627,8 @@ interface ActiveClaudeTurnContext {
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
   compactionFailure: { readonly message: string | undefined } | null;
+  // Set once this turn has a compaction item, which then carries the outcome.
+  compactionReported: boolean;
   // The title a `session_title_changed` frame reported; a `/rename` result applies it to the thread.
   nativeSessionTitle: string | null;
   // Steers end segments whose usage is excluded from the final result; bill them too, oldest first.
@@ -14969,6 +14971,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (message.subtype === "status" && message.status === "compacting"))
           ) {
             if (message.subtype === "status" && context.compaction?.status === "running") return;
+            context.compactionReported = true;
             // Native compaction owns this turn, even if it finishes before the watcher catches up.
             yield* Deferred.succeed(context.canPrepareCompaction, false);
             const now = yield* DateTime.now;
@@ -15914,10 +15917,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Claude Code echoes /compact's stdout ("Not enough messages to compact.") as a
           // synthetic assistant message. The compaction item reports that outcome; it is not a
-          // reply.
+          // reply. On an empty conversation Claude reports no compaction, only this text.
           if (
             message.type === "assistant" &&
             "local_command_source" in message &&
+            context.compactionReported &&
             isCompactionCommandMessage({ role: "user", ...context.input.message })
           ) {
             return;
@@ -18334,6 +18338,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,
               compactionFailure: null,
+              compactionReported: false,
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
               steersClosed: false,

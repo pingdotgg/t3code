@@ -198,6 +198,7 @@ import {
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
+  isBareMaintenanceCommand,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
@@ -9813,7 +9814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const onlyMaintenanceHistory = [
       ...userMessages,
       ...projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item] : [])),
-    ].every(isNativeMaintenanceCommand)
+    ].every(isBareMaintenanceCommand)
       ? projectionStore
           .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
           .pipe(
@@ -9822,7 +9823,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ProjectionStoreThreadNotFoundError: () => Effect.succeed({ messages: [] }),
             }),
             Effect.map(({ messages }) => [...messages, ...userMessages]),
-            Effect.map((all) => all.length > 0 && all.every(isNativeMaintenanceCommand)),
+            Effect.map((all) => all.length > 0 && all.every(isBareMaintenanceCommand)),
             mapDispatchError(command),
           )
       : Effect.succeed(false);
@@ -9834,7 +9835,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
-      !isNativeMaintenanceCommand(command) &&
+      !isBareMaintenanceCommand(command) &&
       (seedsUntitledThread ||
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.

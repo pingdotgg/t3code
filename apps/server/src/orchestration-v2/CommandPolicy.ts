@@ -78,6 +78,17 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
+/** A maintenance command that says nothing about the thread, so it never names it. */
+export function isBareMaintenanceCommand(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}): boolean {
+  return (
+    message.attachments.length === 0 &&
+    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+  );
+}
+
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -86,8 +97,7 @@ export function isNativeMaintenanceCommand(message: {
     | undefined;
 }): boolean {
   return (
-    isCompactionCommandMessage({ role: "user", ...message }) ||
-    (message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout")
+    isBareMaintenanceCommand(message) || isCompactionCommandMessage({ role: "user", ...message })
   );
 }
 

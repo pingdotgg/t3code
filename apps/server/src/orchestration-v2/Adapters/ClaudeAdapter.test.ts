@@ -8084,6 +8084,27 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows why Claude compacted nothing when it reports no compaction", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const text = "Error: No messages to compact";
+      yield* h.startTurn("/compact Keep auth decisions");
+      yield* h.claude.emitAll([
+        F.assistantText(text, {
+          localCommandSource: `<local-command-stderr>${text}</local-command-stderr>`,
+        }),
+        F.result({ result: text, numTurns: 0, terminalReason: null, localCommand: "compact" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.deepEqual(
+        h.harness
+          .turnItems()
+          .flatMap((item) => (item.type === "assistant_message" ? [item.text] : [])),
+        [text],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "parent limit", parentErrors: ["rate_limit"], expectedLimit: true },
     {

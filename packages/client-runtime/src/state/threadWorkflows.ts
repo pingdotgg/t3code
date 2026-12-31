@@ -304,6 +304,16 @@ export function deriveThreadQueueWorkflowState(
   };
 }
 
+/** Promoting skips a running compaction, but a new message can only queue behind it. */
+export function queueWorkflowTakesSteer(
+  workflow:
+    | Pick<ThreadQueueWorkflowState, "canPromoteToSteer" | "promoteSkipsCompaction">
+    | null
+    | undefined,
+): boolean {
+  return workflow?.canPromoteToSteer === true && !workflow.promoteSkipsCompaction;
+}
+
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
 export function queuedRunMoves(
   queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,

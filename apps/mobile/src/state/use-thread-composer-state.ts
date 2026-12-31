@@ -186,22 +186,20 @@ function selectRunCompaction(activeRunId: string | null) {
         item.type === "user_message" &&
         isCompactionCommandMessage({ role: "user", ...item }),
     );
+    const statuses = rows.flatMap(({ item }) =>
+      item.runId === activeRunId && item.type === "compaction" ? [item.status] : [],
+    );
     return {
       commandActive:
         compactMessage !== undefined &&
-        !rows.some(
-          ({ item }) =>
-            item.runId === activeRunId &&
-            item.type === "compaction" &&
-            (item.status === "completed" ||
-              item.status === "failed" ||
-              item.status === "interrupted" ||
-              item.status === "cancelled"),
+        !statuses.some(
+          (status) =>
+            status === "completed" ||
+            status === "failed" ||
+            status === "interrupted" ||
+            status === "cancelled",
         ),
-      running: rows.some(
-        ({ item }) =>
-          item.runId === activeRunId && item.type === "compaction" && item.status === "running",
-      ),
+      running: statuses.includes("running"),
     };
   };
 }

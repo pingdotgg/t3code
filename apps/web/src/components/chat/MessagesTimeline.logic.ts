@@ -2376,8 +2376,6 @@ export function deriveMessagesTimelineRows(
   // continuing?" question folds into the compaction it asked for.
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
-  // These keep their prompt, which holds the instructions.
-  const instructedCompactionRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2388,12 +2386,6 @@ export function deriveMessagesTimelineRows(
       isBareCompactionMessage(entry.message)
     ) {
       compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
-    } else if (
-      entry.kind === "message" &&
-      entry.message.runId !== null &&
-      isCompactionCommandMessage(entry.message)
-    ) {
-      instructedCompactionRunIds.add(entry.message.runId);
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {
@@ -2549,16 +2541,24 @@ export function deriveMessagesTimelineRows(
     }
 
     // A stopped compaction's own divider already says it stopped.
-    if (
-      timelineEntry.kind === "event" &&
-      (timelineEntry.projectedItem.item.type === "run_interrupt_request" ||
-        (timelineEntry.projectedItem.item.type === "run_interrupt_result" &&
-          timelineEntry.projectedItem.item.runId !== null &&
-          (compactionRuns.has(timelineEntry.projectedItem.item.runId) ||
-            instructedCompactionRunIds.has(timelineEntry.projectedItem.item.runId)) &&
-          compactedRunIds.has(timelineEntry.projectedItem.item.runId)))
-    ) {
-      continue;
+    if (timelineEntry.kind === "event") {
+      const { type, runId } = timelineEntry.projectedItem.item;
+      if (
+        type === "run_interrupt_request" ||
+        (type === "run_interrupt_result" &&
+          runId !== null &&
+          compactedRunIds.has(runId) &&
+          (compactionRuns.has(runId) ||
+            // Instructions keep the prompt visible, so its run is not in compactionRuns.
+            timelineEntries.some(
+              (entry) =>
+                entry.kind === "message" &&
+                entry.message.runId === runId &&
+                isCompactionCommandMessage(entry.message),
+            )))
+      ) {
+        continue;
+      }
     }
 
     if (collapsedEntryIds.has(timelineEntry.id)) {

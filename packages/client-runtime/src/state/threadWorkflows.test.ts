@@ -5,6 +5,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  queueWorkflowTakesSteer,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -234,6 +235,38 @@ describe("thread workflows", () => {
     expect(
       state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
     ).toEqual([["queued", blocked]]);
+  });
+
+  // regression: #69873 Nitro offered Steer while the server could only queue
+  it.each([
+    ["Fix the build", true],
+    ["/compact", false],
+    ["/compact Keep auth decisions", false],
+  ])("promotes a queued message during %s; a new one can steer: %s", (text, takesSteer) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+      ],
+      messages: [{ id: "first", role: "user", text, attachments: [] }],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(queueWorkflowTakesSteer(state)).toBe(takesSteer);
   });
 
   it("marks queued runs that must start their own turn", () => {
