@@ -119,6 +119,8 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 // eCryptfs permits 143-byte names.
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
+// Reading a full history for the cursor position would block every client.
+const CURSOR_HISTORY_LENGTH = 64 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
@@ -673,18 +675,22 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
 }
 
 /**
- * Where the history leaves the cursor, counted from its last absolute move. Relative moves are not
- * followed and lines from before a resize keep their old rows. Null inside a full-screen program.
+ * Where the end of the history leaves the cursor, counted from its last absolute move, or from the
+ * bottom row when that is too far back. Relative moves are not followed and lines from before a
+ * resize keep their old rows. Null inside a full-screen program.
  */
 function cursorPositionReport(session: TerminalSessionState): string | null {
-  const history = session.history.value();
+  const history = session.history.suffix(CURSOR_HISTORY_LENGTH);
+  const isCut = history.length === CURSOR_HISTORY_LENGTH;
   if (history.lastIndexOf("\u001b[?1049h") > history.lastIndexOf("\u001b[?1049l")) return null;
-  const text = history.replace(/\u001b\[\?1049h[^]*?\u001b\[\?1049l/g, "");
-  const move = [...text.matchAll(/\u001b\[(\d*)(?:;(\d*))?H/g)].at(-1);
-  let row = Math.min(Number(move?.[1]) || 1, session.rows);
+  let text = history.replace(/\u001b\[\?1049h[^]*?\u001b\[\?1049l/g, "");
+  // The start of a full-screen program may be cut off.
+  if (isCut) text = text.replace(/^[^]*\u001b\[\?1049l/, "");
+  const move = /^[^]*\u001b\[(\d*)(?:;(\d*))?H/.exec(text);
+  let row = Math.min(Number(move ? move[1] : isCut && session.rows) || 1, session.rows);
   let column = Math.min(Number(move?.[2]) || 1, session.cols);
   const output = text
-    .slice(move ? move.index + move[0].length : 0)
+    .slice(move?.[0].length)
     .replace(/\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[ -?]*[@-~]|[ -/]*[0-Z\\^-~])/g, "");
   for (const char of output) {
     if (char === "\n") row += 1;
@@ -1437,19 +1443,23 @@ export class BoundedTerminalHistory {
     this.cachedValue = "";
   }
 
+  /** The final `length` UTF-16 code units, or everything when there are fewer. */
+  suffix(length: number): string {
+    const parts: string[] = [];
+    for (let index = this.chunks.length - 1; length > 0 && index >= this.start; index -= 1) {
+      const part = this.chunks[index]!.data.slice(-length);
+      parts.push(part);
+      length -= part.length;
+    }
+    return parts.toReversed().join("");
+  }
+
   persistenceUpdate(previous?: TerminalHistoryPersistenceCursor) {
     const offset = this.appendedLength;
     let data: string | undefined;
     if (previous?.generation === this.generation) {
-      let remaining = offset - previous.offset;
-      const tail: string[] = [];
-      for (let index = this.chunks.length - 1; remaining > 0 && index >= this.start; index -= 1) {
-        const chunk = this.chunks[index]!.data;
-        const suffix = chunk.slice(Math.max(0, chunk.length - remaining));
-        tail.push(suffix);
-        remaining -= suffix.length;
-      }
-      if (remaining === 0) data = tail.toReversed().join("");
+      const added = this.suffix(offset - previous.offset);
+      if (added.length === offset - previous.offset) data = added;
     }
     // Keep the on-disk log bounded while amortizing compaction across new output.
     // Readers already cap the plain-text tail by bytes and lines.
