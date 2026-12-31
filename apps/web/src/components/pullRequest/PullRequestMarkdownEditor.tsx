@@ -31,6 +31,7 @@ export function PullRequestMarkdownEditor({
   onSave,
   onCancel,
   onDraftChange,
+  restoreDraft,
 }: {
   readonly value: string;
   readonly cwd: string;
@@ -45,10 +46,12 @@ export function PullRequestMarkdownEditor({
   readonly onSave: (next: string) => void;
   readonly onCancel: () => void;
   readonly onDraftChange?: (next: string) => void;
+  /** Read once on mount: text typed into an earlier mount of this editor, if any was kept. */
+  readonly restoreDraft?: () => string | undefined;
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(() => restoreDraft?.() ?? value);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);

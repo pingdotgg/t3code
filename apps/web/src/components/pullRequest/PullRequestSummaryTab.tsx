@@ -99,7 +99,9 @@ import {
   descriptionDraftInForce,
   settleDescriptionSave,
   startDescriptionSave,
+  unsavedDescriptionEdit,
   type DescriptionDraft,
+  type UnsavedDescriptionEdit,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
@@ -540,9 +542,15 @@ const COMMENT_PAGE = 10;
 interface SummaryView {
   readonly shown: number;
   readonly scrollTop: number;
+  /** Written as the description is typed and read when its editor mounts; nothing subscribes. */
+  readonly edit: UnsavedDescriptionEdit | null;
 }
 // Session-only: switching right-panel tabs unmounts the Summary, which comes back as it was left.
 const summaryViewByScopeKey = new Map<string, SummaryView>();
+const keptBodyScope = (viewKey: string, url: string) => {
+  const edit = summaryViewByScopeKey.get(viewKey)?.edit;
+  return edit ? { url, body: edit.body } : null;
+};
 
 const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
 const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean });
@@ -605,6 +613,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const view = summaryViewByScopeKey.get(viewKey) ?? {
       shown: COMMENT_PAGE,
       scrollTop: 0,
+      edit: null,
     };
     summaryViewByScopeKey.set(viewKey, { ...view, ...patch });
   };
@@ -714,7 +723,14 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const [bodyScope, setBodyScope] = useState<{
     readonly url: string;
     readonly body: string;
-  } | null>(null);
+  } | null>(() => keptBodyScope(viewKey, detail.url));
+  const [bodyScopeViewKey, setBodyScopeViewKey] = useState(viewKey);
+  if (bodyScopeViewKey !== viewKey) {
+    setBodyScopeViewKey(viewKey);
+    // The tab is reused across pull requests: one shown again reopens the edit left unsaved on it.
+    const kept = bodyScope?.url === detail.url ? null : keptBodyScope(viewKey, detail.url);
+    if (kept) setBodyScope(kept);
+  }
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
@@ -833,6 +849,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     if (descriptionSaving) return;
     const savedPullRequestUrl = detail.url;
     if (await saveDescription(body)) {
+      rememberView({ edit: null });
       setBodyScope((current) => (current?.url === savedPullRequestUrl ? null : current));
     }
   };
@@ -1177,8 +1194,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 },
               )}`}
               saving={descriptionSaving}
+              restoreDraft={() => summaryViewByScopeKey.get(viewKey)?.edit?.text}
+              onDraftChange={(text) =>
+                rememberView({ edit: unsavedDescriptionEdit(bodyScope.body, text) })
+              }
               onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
+              onCancel={() => {
+                rememberView({ edit: null });
+                setBodyScope(null);
+              }}
             />
           ) : (
             <div className="flex items-start gap-1" data-pr-description>

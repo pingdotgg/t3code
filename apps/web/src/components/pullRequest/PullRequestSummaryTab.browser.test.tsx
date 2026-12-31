@@ -165,6 +165,8 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
   expect(state.update).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
+  // The unsaved text outlives the tab, so the next test would open on it.
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 });
 
 it("keeps an unsaved description when the panel unmounts and opens again", async () => {
@@ -174,8 +176,17 @@ it("keeps an unsaved description when the panel unmounts and opens again", async
     await userEvent.click(screen.getByRole("button", { name: "Edit description" }));
     await userEvent.fill(screen.getByRole("textbox"), "Unsaved description");
   }
-  await using screen = await render();
-  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+  {
+    await using screen = await render();
+    await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit description" }));
+    await expect.element(screen.getByRole("textbox")).toHaveValue("Original description");
+  }
+  // An untouched editor holds nothing, so a newer host description is not edited from an old one.
+  await using screen = await render({ ...detail, body: "Newer description" });
+  await expect.element(screen.getByText("Newer description")).toBeVisible();
+  expect(screen.container.querySelector("textarea")).toBeNull();
 });
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {

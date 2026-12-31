@@ -101,6 +101,17 @@ export function settleDescriptionSave(
   return { ...draft, saves, body: saved || saves > 0 ? draft.body : null };
 }
 
+/** A description edit kept while its editor is away: the body it opened from and the typed text. */
+export interface UnsavedDescriptionEdit {
+  readonly body: string;
+  readonly text: string;
+}
+
+/** Only typed changes are kept, so an untouched editor reopens from the host's current copy. */
+export function unsavedDescriptionEdit(body: string, text: string): UnsavedDescriptionEdit | null {
+  return text === body ? null : { body, text };
+}
+
 /** Hosts do not support rewriting review summaries through comment mutations. */
 export function canEditPullRequestComment(
   detail: EditingSubject,
