@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   ExternalBrowserInstallError,
   type ExternalBrowserInstallResult,
+  type ExternalBrowsersDisabledError,
   ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
   externalBrowserInstallScriptPath,
@@ -21,6 +22,8 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as ServerConfig from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { requireExternalBrowsers } from "./externalBrowsersLab.ts";
 
 // The extension is built by apps/browser-extension and shipped inside the server, so every
 // environment can hand out the build that speaks its own protocol version.
@@ -100,15 +103,21 @@ export class ExternalBrowserInstaller extends Context.Service<
     /** Unpacks the extension on this machine, for a browser that runs here. */
     readonly install: (
       target: ExternalBrowserTarget,
-    ) => Effect.Effect<ExternalBrowserInstallResult, ExternalBrowserInstallError>;
-    /** Replaces each folder T3 installed with the build this server ships, where it differs. */
+    ) => Effect.Effect<
+      ExternalBrowserInstallResult,
+      ExternalBrowserInstallError | ExternalBrowsersDisabledError
+    >;
+    /**
+     * Replaces each folder T3 installed with the build this server ships, where it differs. Runs
+     * while Labs has the user's browsers off too, so one that returns finds the current build.
+     */
     readonly syncInstalled: Effect.Effect<void>;
     /** The build in the folders T3 installed on this machine, if it installed any. */
     readonly installedVersion: Effect.Effect<string | undefined>;
     /** The zip a browser on another machine downloads. */
     readonly archivePath: (
       target: ExternalBrowserTarget,
-    ) => Effect.Effect<string, ExternalBrowserInstallError>;
+    ) => Effect.Effect<string, ExternalBrowserInstallError | ExternalBrowsersDisabledError>;
   }
 >()("t3/preview/ExternalBrowserInstaller") {}
 
@@ -118,6 +127,11 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
+  const requireEnabled = Effect.provideService(
+    requireExternalBrowsers,
+    ServerSettings.ServerSettingsService,
+    yield* ServerSettings.ServerSettingsService,
+  );
 
   const locate = Effect.fn("ExternalBrowserInstaller.locate")(function* (
     target: ExternalBrowserTarget,
@@ -260,6 +274,7 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
   const install: ExternalBrowserInstaller["Service"]["install"] = Effect.fn(
     "ExternalBrowserInstaller.install",
   )(function* (target) {
+    yield* requireEnabled;
     if (target === "safari" && safariAppExtension !== undefined) {
       const inApp = yield* fileSystem
         .exists(path.join(safariAppExtension, "Contents/Info.plist"))
@@ -310,6 +325,7 @@ const make = Effect.fn("ExternalBrowserInstaller.make")(function* (
   const archivePath: ExternalBrowserInstaller["Service"]["archivePath"] = Effect.fn(
     "ExternalBrowserInstaller.archivePath",
   )(function* (target) {
+    yield* requireEnabled;
     const { archive } = yield* locate(target);
     const found = yield* fileSystem.exists(archive).pipe(Effect.orElseSucceed(() => false));
     return found
@@ -363,6 +379,8 @@ export const routeLayer = HttpRouter.use((router) =>
           Effect.catchTags({
             ExternalBrowserInstallError: (error) =>
               Effect.succeed(HttpServerResponse.text(error.message, { status: 404 })),
+            ExternalBrowsersDisabledError: (error) =>
+              Effect.succeed(HttpServerResponse.text(error.message, { status: 403 })),
           }),
           Effect.provideContext(platform),
         ),
@@ -371,6 +389,7 @@ export const routeLayer = HttpRouter.use((router) =>
         "GET",
         externalBrowserInstallScriptPath(target),
         Effect.gen(function* () {
+          yield* requireExternalBrowsers;
           const origin = Option.getOrUndefined(
             Option.map(requestUrl(yield* HttpServerRequest.HttpServerRequest), (url) => url.origin),
           );
@@ -380,7 +399,12 @@ export const routeLayer = HttpRouter.use((router) =>
                 contentType: "text/x-shellscript; charset=utf-8",
               })
             : HttpServerResponse.text("Bad Request", { status: 400 });
-        }),
+        }).pipe(
+          Effect.catchTags({
+            ExternalBrowsersDisabledError: (error) =>
+              Effect.succeed(HttpServerResponse.text(error.message, { status: 403 })),
+          }),
+        ),
       );
     }
   }),

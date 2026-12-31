@@ -24,6 +24,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -35,8 +36,10 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
+import * as LocalBrowserApp from "./LocalBrowserApp.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const lateThreadId = ThreadId.make("thread-late");
@@ -57,6 +60,7 @@ const agentScope = {
 };
 
 const layerDependencies = Layer.mergeAll(
+  ServerSettings.layerTest({ externalBrowsersEnabled: true }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-external-browser-" }),
   Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(environmentId),
@@ -90,6 +94,7 @@ const openSocket = Effect.fn(function* (
 ) {
   const inbound = yield* Queue.unbounded<string>();
   const sent = yield* Queue.unbounded<ExternalBrowserWsServerMessage>();
+  const closed = yield* Queue.unbounded<number>();
   const socket = Socket.make({
     reader: Effect.succeed({
       pull: Queue.take(inbound).pipe(Effect.map((chunk) => [chunk] as const)),
@@ -97,6 +102,7 @@ const openSocket = Effect.fn(function* (
     }),
     writer: Effect.succeed({
       write: (chunk) => {
+        if (Socket.isCloseEvent(chunk)) return Effect.asVoid(Queue.offer(closed, chunk.code));
         if (typeof chunk !== "string") return Effect.void;
         const frame = decodeServerFrame(chunk);
         // Heartbeat pings interleave with everything else, so the fake drops them.
@@ -125,7 +131,7 @@ const openSocket = Effect.fn(function* (
       os: "mac",
       supportedOperations: ["status", "open", "navigate"],
     });
-  return { send, settle, hello, next: Queue.take(sent), sent, served };
+  return { send, settle, hello, next: Queue.take(sent), sent, closed, served };
 });
 
 const connectExtension = Effect.fn(function* (
@@ -202,6 +208,7 @@ it.effect.each([
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
     const clock = yield* Clock.Clock;
+    const settings = yield* ServerSettings.ServerSettingsService;
     // The socket opens with its own ticket only, so each session comes with one.
     let query = "";
     if (testCase.scopes !== undefined) {
@@ -221,7 +228,11 @@ it.effect.each([
               Layer.mergeAll(
                 Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth),
                 Layer.succeed(SessionStore.SessionStore, sessions),
-                ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
+                Layer.succeed(ServerSettings.ServerSettingsService, settings),
+                LocalBrowserApp.layer.pipe(
+                  Layer.provide(ProcessRunner.layer),
+                  Layer.provide(NodeServices.layer),
+                ),
                 // The sessions were issued on the test clock, so the route reads the same one.
                 Layer.succeed(Clock.Clock, clock),
               ),
@@ -348,6 +359,36 @@ it.effect(
       expect(yield* again.broker.getThreadBinding(threadId)).toBeNull();
       expect((yield* again.gateway.snapshot).offlineHosts).toEqual([]);
     }).pipe(Effect.provide(layerDependencies)),
+);
+
+it.effect("turning the user's browsers off closes their sockets and keeps their pairing", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const { gateway, broker } = yield* startGateway(yield* Effect.scope);
+    const extension = yield* connectExtension(gateway);
+    const { clientId } = extension;
+    yield* gateway.bindThread({ threadId, clientId });
+
+    yield* settings.updateSettings({ externalBrowsersEnabled: false });
+    expect(yield* Queue.take(extension.closed)).toBe(1001);
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(extension.served);
+    expect(yield* gateway.snapshot).toEqual({ hosts: [], offlineHosts: [], threadBindings: [] });
+    expect(yield* broker.listExternalHosts(environmentId)).toEqual([]);
+
+    // One that dials anyway is closed as well, and nothing new can be bound to a browser.
+    const again = yield* openSocket(gateway, "session-1");
+    expect(yield* Queue.take(again.closed)).toBe(1001);
+    const refused = yield* gateway
+      .bindThread({ threadId: lateThreadId, clientId })
+      .pipe(Effect.flip);
+    expect(refused._tag).toBe("ExternalBrowsersDisabledError");
+    yield* gateway.bindThread({ threadId: lateThreadId, clientId: null });
+
+    yield* settings.updateSettings({ externalBrowsersEnabled: true });
+    expect((yield* gateway.snapshot).threadBindings).toEqual([{ threadId, clientId }]);
+    expect((yield* connectExtension(gateway)).clientId).toBe(clientId);
+  }).pipe(Effect.provide(layerDependencies)),
 );
 
 it.effect("the user's decision on a new origin reaches the browser that asked", () =>
