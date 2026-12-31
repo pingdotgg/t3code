@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`158` after `157_LiveWindowReadIndexes`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`162` after `161_RemoteResultIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -52,7 +52,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 1c    | The client half, with `49ade3db01`, `b7bffc0949` and the client half of `dad1199131`                        | Ported, 50 commits  |
 | 2     | Effect 4.2.2, the process-launcher fixes that waited for it, and Claude agents started through the launcher | Ported, 10 commits  |
 | 3a    | The first sixth of the other server and provider fixes, through `2f81838734` (`#60841`)                     | Ported, 147 commits |
-| 3b–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 3b    | The next sixth, through `8d34f6c7cf` (`#61688`)                                                             | Ported, 153 commits |
+| 3c–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
 | 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
@@ -73,10 +74,19 @@ Batch 3 walks 926 candidate commits in upstream order, about 155 per part. Thing
 - Migrations `154` to `157` only add indexes. On a 3 GB copy of a real database they take 0.6 seconds together, with the file already in the page cache.
 - Four commits from before this window came along because fixes build on them: `ba657bf140` (`#49379`), `3aedfe59ee` (`#47519`), `cdfb3c434c` (`#47351`) and `#48775`. `#47519` adds an optional `expectedEndedWatch` to the watch command; older clients can leave it out.
 - After a planned restart, the first message of a new thread is now sent again by itself if the provider had not started it (`#60406`). After a crash it still waits for the user (`ProviderRuntimeRecoveryService.ts`).
-- 59 fixes to the text extraction of attached documents wait for a decision. Upstream later replaced that code: `1a1b2b2166` (`#62893`) reads Office files with `@betteroffice/*`, and `458c6bdc14` (`#62915`) leaves the other formats to the agent. Taking those two makes the 59 fixes moot but adds server dependencies.
-- `7be237cedb` (`#65161`) stops emulating a terminal screen for command output in chat. If it is taken, eight remaining terminal-output fixes are moot, five of them among the 59.
-- `b213ec524a` (`#60257`) is held: it builds on `#48089` and `#48987`, which were never ported.
+- `b213ec524a` (`#60257`) is not taken: it builds on `#48089` and `#48987`, which were never ported.
 - These do not apply because the feature they fix is not here: `cd7033c272` (Google favicons), `b98950ca60` (ElevenLabs), `7a51f7c57b` (machine load warnings), `bef3f4794b` (MP3 to Codex), `f76d90bba9` (held terminal line), `cafb2a9919` (MCP gateway sign-in), `91aefe9295` (missing-workspace recovery), `b082c8812c` and `5a4a5920ec` (moving threads between computers), `5f87471233` (durable settle scripts).
+
+Things to know about 3b:
+
+- Attached Word, Excel and PowerPoint files are now read with `@betteroffice/*` (`1a1b2b2166`, `#62893`), and the agent opens RTF, notebook, EPUB and OpenDocument files itself (`458c6bdc14`, `#62915`). Command output in chat no longer emulates a terminal screen (`7be237cedb`, `#65161`). The fixes to the code these three removed are skipped wherever they come up in batch 3.
+- The server reads the BetterOffice engines from the web client's assets, so `apps/server` and `apps/web` must stay on the same BetterOffice version, and a server started without the built web client cannot extract Office text.
+- Two commits here have no upstream counterpart. One caps the engine's WebAssembly memory at 768 MiB and refuses sheets whose rows the engine would misplace: a 52 KB document with 400,000 short paragraphs took 4 GB before. The other lets `build-exe` bundle BetterOffice, which it could not. Keep both when porting changes to `officeText.ts` and `cli-executable-imports.ts`.
+- Migrations `158` to `161` are upstream's `170` to `173`. On the same 3 GB copy they take 0.3 seconds together.
+- Turn-start snapshots (`#61232`, `#61457`) are in the history but undone by `5367637c20` (`#62672`), taken ahead of its turn: they made every follow-up message wait for a snapshot of the whole folder. An edit made between two turns therefore still shows up in the next turn's diff.
+- When a live Claude session refuses a new model or flag, the thread now resumes in a new process on the picked model (`#61609`). A wakeup scheduled inside the old process is lost, as with other changes that restart the session.
+- Eleven commits from before this window came along because fixes build on them: `#57957`, `#49138`, `#45591`, `#45771`, `#48630`, `#47496`, `#48951`, `#46169`, `#59374`, `#45753` and `#46105`. `#62882` and `#60074` were taken early for the same reason.
+- These do not apply because the feature they fix is not here: `9950cb66e9` (automatic Claude in Chrome), `2fb6728537` (.dmg preview), `18769836d0` (T3 Connect tunnel) and `a8beef1771` (launcher trial refusal).
 
 The port turned up gaps that later batches close:
 
