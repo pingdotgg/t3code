@@ -2253,9 +2253,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           return matches;
         });
         const result = yield* publish.pipe(
-          // If someone else filled the path, leave both their file and our backup intact.
-          Effect.onError(() =>
-            fs.link(backup, executablePath).pipe(Effect.andThen(cleanup), Effect.ignore),
+          Effect.tapError(() =>
+            fs.link(backup, executablePath).pipe(
+              retryWhileWindowsHoldsHandles,
+              Effect.mapError((cause) =>
+                installationError(
+                  "update",
+                  `Could not restore agy.exe. The previous executable is saved at ${backup}.`,
+                  cause,
+                ),
+              ),
+              Effect.andThen(cleanup),
+            ),
           ),
         );
         yield* cleanup;

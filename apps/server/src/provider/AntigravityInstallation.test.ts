@@ -768,6 +768,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "before publish",
     "wrong range",
     "publish denied",
+    "restore busy",
+    "restore failed",
   ] as const)(
     "recovers a standalone Windows update without activating a managed release (%s)",
     (scenario) =>
@@ -777,6 +779,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const path = yield* Path.Path;
         const baseDir = yield* fs.makeTempDirectoryScoped();
         const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
+        const restoring = yield* Deferred.make<void>();
+        let restores = 0;
         const { installation, validations } = yield* makeHarness({
           baseDir,
           platform: "win32",
@@ -784,13 +788,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           fileSystem: FileSystem.FileSystem.of({
             ...fs,
             link: (from, to) => {
+              if (
+                to === executablePath &&
+                from.endsWith(".rollback") &&
+                scenario.startsWith("restore")
+              ) {
+                return Effect.suspend(() => {
+                  if (++restores > 1 && scenario === "restore busy") return fs.link(from, to);
+                  return Deferred.succeed(restoring, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "Busy",
+                          module: "FileSystem",
+                          method: "link",
+                          pathOrDescriptor: to,
+                        }),
+                      ),
+                    ),
+                  );
+                });
+              }
               if (to === executablePath && path.basename(from) === "agy.exe") {
                 if (scenario === "before publish") {
                   return fs
                     .writeFileString(to, "external update")
                     .pipe(Effect.andThen(fs.link(from, to)));
                 }
-                if (scenario === "publish denied") {
+                if (scenario === "publish denied" || scenario.startsWith("restore")) {
                   return Effect.fail(
                     PlatformError.systemError({
                       _tag: "PermissionDenied",
@@ -847,7 +872,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           realExecutablePath: executablePath,
           info: yield* fs.stat(executablePath),
         });
-        const result = yield* installation
+        const attempt = yield* installation
           .recoverDownload({
             executablePath,
             version: previousVersion,
@@ -855,12 +880,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             onProgress: () => Effect.void,
             canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
           })
-          .pipe(Effect.exit);
+          .pipe(Effect.exit, Effect.forkScoped);
+        if (scenario.startsWith("restore")) {
+          yield* Deferred.await(restoring);
+          yield* TestClock.adjust("11 seconds");
+        }
+        const result = yield* Fiber.join(attempt);
+        if (scenario === "restore failed") {
+          expect(Exit.isFailure(result)).toBe(true);
+          const backup = (yield* fs.readDirectory(baseDir)).find((name) =>
+            name.endsWith(".rollback"),
+          );
+          if (!backup) return yield* Effect.die("Missing rollback file");
+          expect(yield* fs.readFileString(path.join(baseDir, backup))).toBe("old");
+          expect(String(result)).toContain(backup);
+          return;
+        }
         if (
           scenario === "checksum" ||
           scenario === "wrong range" ||
           scenario === "locked" ||
           scenario === "before publish" ||
+          scenario === "restore busy" ||
           scenario === "publish denied"
         ) {
           expect(Exit.isFailure(result)).toBe(true);
@@ -953,6 +994,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   it.effect("allows slow progress and resumes after a minute without bytes", () =>
     Effect.gen(function* () {
       const streaming = yield* Deferred.make<void>();
+      const second = yield* Deferred.make<void>();
       const stalled = yield* Deferred.make<void>();
       const ranges: Array<string | undefined> = [];
       const { installation } = yield* makeHarness({
@@ -973,8 +1015,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             completeArchive.subarray(0, 5),
             completeArchive.subarray(5, 10),
           ).pipe(
-            Stream.mapEffect((part) =>
-              Deferred.succeed(streaming, undefined).pipe(
+            Stream.mapEffect((part, index) =>
+              Deferred.succeed(index === 0 ? streaming : second, undefined).pipe(
                 Effect.andThen(Effect.sleep("40 seconds")),
                 Effect.as(part),
               ),
@@ -995,6 +1037,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       yield* installation.start;
       yield* Deferred.await(streaming);
       yield* TestClock.adjust("40 seconds");
+      yield* Deferred.await(second);
       yield* TestClock.adjust("40 seconds");
       yield* Deferred.await(stalled);
       expect(ranges).toEqual([undefined]);
