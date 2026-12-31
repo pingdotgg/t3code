@@ -275,10 +275,7 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  // Codex asks before a tool that is neither read-only nor closed-world, which would leave an
-  // unattended scheduled run waiting for a person before it can read its own prompt.
-  .annotate(Tool.OpenWorld, false);
+  .annotate(Tool.Idempotent, true);
 
 const ThreadUpdateTool = Tool.make("t3_thread_update", {
   description:
