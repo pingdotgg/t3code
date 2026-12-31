@@ -84,30 +84,32 @@ const COPY_CHUNK_BYTES = 1024 * 1024;
  * whole files in memory, and `File.upload` sends only one file per multipart request.
  */
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
-  let assets: ReadonlyArray<DocumentPickerAsset> = [];
-  if (pick) {
-    const { getDocumentAsync } = await import("expo-document-picker");
-    const endHandoff = beginForegroundHandoff();
-    try {
-      const result = await getDocumentAsync({
-        multiple: chooser.multiple,
-        copyToCacheDirectory: true,
-      });
-      assets = result.assets ?? [];
-    } finally {
-      endHandoff();
-    }
-  }
   const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   const body = new File(Paths.cache, `t3-upload-${uuidv4()}`);
+  let assets: ReadonlyArray<DocumentPickerAsset> = [];
   try {
+    if (pick) {
+      const { getDocumentAsync } = await import("expo-document-picker");
+      const endHandoff = beginForegroundHandoff();
+      try {
+        const result = await getDocumentAsync({
+          multiple: chooser.multiple,
+          copyToCacheDirectory: true,
+        });
+        assets = result.assets ?? [];
+      } finally {
+        endHandoff();
+      }
+    }
     const boundary = `t3-${uuidv4()}`;
     const encoder = new TextEncoder();
     body.create();
     const output = body.open(FileMode.WriteOnly);
     try {
       for (const asset of assets) {
-        const name = asset.name.replace(/["\r\n]/g, (character) => encodeURIComponent(character));
+        const name = asset.name.replace(/["\r\n]|\\$/g, (character) =>
+          encodeURIComponent(character),
+        );
         await output.writeBytes(
           encoder.encode(
             `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${asset.mimeType ?? "application/octet-stream"}\r\n\r\n`,
@@ -137,8 +139,8 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     if (response.status < 200 || response.status >= 300)
       throw new Error(response.body || (await getMessages())(msg("The upload was refused.")));
   } finally {
-    if (body.exists) body.delete();
     await removePickerCacheFiles(assets.map((asset) => asset.uri));
+    if (body.exists) body.delete();
   }
 }
 
@@ -314,27 +316,32 @@ function PreviewStreamDocumentView({
   const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [uploadingChooser, setUploadingChooser] = useState<PreviewStreamFileChooser | null>(null);
+  const latestUpload = useRef<PreviewStreamFileChooser | null>(null);
   const fileChooserBusy = fileChooser !== null && uploadingChooser === fileChooser;
   const answerFileChooser = (pick: boolean) => {
     const chooser = fileChooser;
     if (!chooser || fileChooserBusy) return;
+    latestUpload.current = chooser;
     setUploadingChooser(chooser);
     onChoosingFilesChange?.(true);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
     void sendFilesToPage(chooser, pick)
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
-        (cause: unknown) =>
+        (cause: unknown) => {
+          if (!active.current) return;
           Dialog.alert(
             messages(msg("Could not send the files to the page")),
             cause instanceof Error
               ? (errorDisplayMessage(cause, messages) ?? cause.message)
               : undefined,
-          ),
+          );
+        },
       )
       .finally(() => {
         setUploadingChooser((current) => (current === chooser ? null : current));
-        onChoosingFilesChange?.(false);
+        // Another tab's stream or a newer pick may rely on the flag by now.
+        if (active.current && latestUpload.current === chooser) onChoosingFilesChange?.(false);
       });
   };
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
@@ -374,6 +381,7 @@ function PreviewStreamDocumentView({
   );
   const streamEnded = useEffectEvent(() => {
     onStreamingChange?.(false);
+    onChoosingFilesChange?.(false);
     onControl?.(null);
   });
   // The stream lives exactly as long as this view.
