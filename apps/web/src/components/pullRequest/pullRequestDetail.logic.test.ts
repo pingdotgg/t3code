@@ -589,6 +589,29 @@ describe("adding a remark to the chat", () => {
     expect(context?.text).toBe("octocat: Why not reuse the existing parser?");
   });
 
+  it("leaves a reply the host has not taken out of a conversation's words", () => {
+    const reply = (id: string, body: string) => ({
+      id,
+      author: { login: "octocat", name: null, avatarUrl: null },
+      body,
+      createdAt: "2026-07-03T00:00:00Z",
+      url: null,
+    });
+    const thread = {
+      id: "t1",
+      path: "src/main.rs",
+      line: 12,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [reply("c1", "Rename this."), reply("t3-pending:1", "Done, I think.")],
+    };
+
+    expect(buildPullRequestCommentContext(pullRequest, { kind: "thread", thread })?.text).toBe(
+      "octocat: Rename this.",
+    );
+  });
+
   it("gives a GitHub review summary its link and the line comments it posted", () => {
     const url = "https://github.com/pingdotgg/t3code/pull/42";
     const review: PullRequestComment = {

@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -9,13 +9,15 @@ import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
-import { Pressable, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { pullRequestPendingCommentsFor } from "@t3tools/client-runtime/state/pull-requests";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -127,7 +129,35 @@ export function PullRequestReviewSheet({
             body.trim().length > 0 ||
             store.draft.comments.length > 0)
       : permissions.canComment && body.trim().length > 0);
-  const perform = () =>
+  // A comment that shows in the conversation at once needs no waiting sheet. Its text stays in
+  // the draft until the host takes it, so a refusal loses nothing.
+  const pendingComments = useAtomValue(
+    pullRequestPendingCommentsFor(target.environmentId, target.input),
+  );
+  const sending =
+    !reviewing &&
+    pendingComments.some((pending) => pending.threadId === undefined && pending.body === body);
+  const postFromClick = () => {
+    const submitted = store.draft.comment;
+    void comment({ ...target, input: { ...target.input, body } }).then((response) => {
+      if (response._tag === "Failure") {
+        const cause = squashAtomCommandFailure(response);
+        Alert.alert(
+          gt`Could not post the comment`,
+          cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+        );
+        return;
+      }
+      store.update((current) =>
+        current.comment === submitted ? { ...current, comment: "" } : current,
+      );
+      void store.flush();
+      refreshDetail();
+    });
+    navigation.goBack();
+  };
+  const busy = submission.busy || sending;
+  const performAndWait = () =>
     submission.submit(async () => {
       if (!canSubmit)
         throw new Error(gt`Add your feedback and check your permissions before submitting.`);
@@ -155,6 +185,16 @@ export function PullRequestReviewSheet({
       );
       await store.flush();
     }, reviewing);
+  const perform = () =>
+    !reviewing &&
+    canSubmit &&
+    !sending &&
+    composerPullRequests.commentShowsFromClick(appAtomRegistry, {
+      ...target,
+      input: { ...target.input, body },
+    })
+      ? postFromClick()
+      : performAndWait();
   return (
     <SheetContent
       title={reviewing ? gt`Submit review` : gt`Add comment`}
@@ -163,11 +203,11 @@ export function PullRequestReviewSheet({
           ? gt`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`
           : params.repository
       }`}
-      busy={submission.busy}
+      busy={busy}
       footer={
         <Button
           label={
-            submission.busy
+            busy
               ? gt`Submitting…`
               : reviewing
                 ? verdict?.value === "approve"
@@ -179,7 +219,7 @@ export function PullRequestReviewSheet({
           }
           fullWidth
           tone="contrast"
-          loading={submission.busy}
+          loading={busy}
           disabled={!canSubmit || result.isPending || result.error !== null}
           onPress={() => void perform()}
         />
@@ -190,7 +230,7 @@ export function PullRequestReviewSheet({
           options={offered.map((option) => ({ value: option.value, label: m(option.title) }))}
           selected={verdict?.value ?? "comment"}
           onSelect={(value) => {
-            if (!submission.busy) setRequestedVerdict(value);
+            if (!busy) setRequestedVerdict(value);
           }}
           size="compact"
         />
@@ -215,7 +255,7 @@ export function PullRequestReviewSheet({
             : gt`Write a comment…`
         }
         placeholderTextColorClassName="accent-foreground-muted"
-        editable={store.ready && !submission.busy}
+        editable={store.ready && !busy}
         value={body}
         maxLength={65536}
         onChangeText={setBody}
@@ -237,7 +277,7 @@ export function PullRequestReviewSheet({
             <Pressable
               key={draft.id}
               accessibilityRole="button"
-              disabled={submission.busy}
+              disabled={busy}
               onPress={() => {
                 const outdated = draft.headSha !== result.data?.headSha;
                 if (outdated)

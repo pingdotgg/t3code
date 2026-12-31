@@ -204,8 +204,27 @@ export interface PullRequestPendingEdit {
     readonly applied: boolean;
     readonly labels: ReadonlyArray<PullRequestLabel>;
   };
-  /** A comment being sent, or a reply when it names a thread. */
-  readonly comment?: PullRequestThreadComment & { readonly threadId?: string };
+}
+
+/** A comment shown from the click, or a reply when it names a thread. */
+export type PullRequestPendingComment = PullRequestThreadComment & { readonly threadId?: string };
+
+// Apart from the edits above, which every list row and reader of the environment follows: a
+// comment concerns only the conversation of its own pull request.
+const pendingCommentsByPullRequest = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<PullRequestPendingComment>>([]).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+const noPendingComments = Atom.make<ReadonlyArray<PullRequestPendingComment>>([]);
+const pendingCommentsOf = (environmentId: EnvironmentId, reference: PullRequestRef) =>
+  pendingCommentsByPullRequest(JSON.stringify([environmentId, pullRequestReference(reference)]));
+
+export function pullRequestPendingCommentsFor(
+  environmentId: EnvironmentId | null,
+  reference: PullRequestRef | null,
+): Atom.Atom<ReadonlyArray<PullRequestPendingComment>> {
+  return environmentId === null || reference === null
+    ? noPendingComments
+    : pendingCommentsOf(environmentId, reference);
 }
 
 type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
@@ -311,10 +330,8 @@ function withLabelEdit<T extends { readonly labels: ReadonlyArray<PullRequestLab
 
 function withPendingComments(
   activity: PullRequestActivity,
-  edits: ReadonlyArray<PullRequestPendingEdit>,
+  pending: ReadonlyArray<PullRequestPendingComment>,
 ): PullRequestActivity {
-  const pending = edits.flatMap((edit) => edit.comment ?? []);
-  if (pending.length === 0) return activity;
   const replies = pending.filter((comment) => comment.threadId !== undefined);
   const withReplies = <Thread extends PullRequestReviewThread | PullRequestOverviewThread>(
     threads: ReadonlyArray<Thread>,
@@ -1641,14 +1658,29 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
       held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
   );
-  const activity = (target: Parameters<typeof heldActivity>[0]) =>
-    activityReaders(
-      editedQuery(heldActivity(target), {
-        environmentId: target.environmentId,
-        concerns: (reference) => samePullRequest(target.input, reference),
-        edit: withPendingComments,
-      }),
-    );
+  // Kept by the held reader, not in a family: a family lets go of an atom nothing else holds,
+  // and a second atom for the same conversation would be a second reader.
+  const activityWithPending = new WeakMap<object, ReturnType<typeof heldActivity>>();
+  const activity = (target: Parameters<typeof heldActivity>[0]) => {
+    const held = heldActivity(target);
+    let shown = activityWithPending.get(held);
+    if (shown === undefined) {
+      const comments = pendingCommentsOf(target.environmentId, target.input);
+      shown = Atom.writable(
+        (get) => {
+          const result = get(held);
+          const pending = get(comments);
+          return pending.length === 0
+            ? result
+            : AsyncResult.map(result, (value) => withPendingComments(value, pending));
+        },
+        (context, value: Atom.Type<typeof held>) => context.set(held, value),
+        (refresh) => refresh(held),
+      ).pipe(Atom.setIdleTTL(5 * 60_000));
+      activityWithPending.set(held, shown);
+    }
+    return activityReaders(shown);
+  };
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1755,7 +1787,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       readonly environmentId: EnvironmentId;
       readonly input: PullRequestRef & { readonly body: string; readonly threadId?: string };
     },
-  ): PullRequestPendingEdit | null => {
+  ): PullRequestPendingComment | null => {
     const shown = Option.getOrUndefined(
       loadedValue<PullRequestActivity>(registry, heldActivity(target)),
     );
@@ -1776,16 +1808,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       (actor) => actor?.login.toLowerCase() === login,
     ) ?? { login: viewer.viewer, name: null, avatarUrl: null };
     return {
-      reference: pullRequestReference(target.input),
-      comment: {
-        id: `${PENDING_PULL_REQUEST_COMMENT_ID}${(sentComments += 1)}`,
-        author,
-        body,
-        createdAt: DateTime.formatIso(DateTime.nowUnsafe()),
-        url: null,
-        canEdit: false,
-        ...(threadId === undefined ? {} : { threadId }),
-      },
+      id: `${PENDING_PULL_REQUEST_COMMENT_ID}${(sentComments += 1)}`,
+      author,
+      body,
+      createdAt: DateTime.formatIso(DateTime.nowUnsafe()),
+      url: null,
+      canEdit: false,
+      ...(threadId === undefined ? {} : { threadId }),
     };
   };
   /**
@@ -1803,13 +1832,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           const reread = Effect.sync(() => {
             if (registry.getNodes().has(held)) registry.refresh(held);
           });
-          const edit = pendingComment(registry, target);
-          if (edit === null) return Effect.tap(command.run(registry, target), () => reread);
-          const edits = pullRequestPendingEditsAtom(target.environmentId);
+          const comment = pendingComment(registry, target);
+          if (comment === null) return Effect.tap(command.run(registry, target), () => reread);
+          const comments = pendingCommentsOf(target.environmentId, target.input);
           const drop = Effect.sync(() =>
-            registry.update(edits, (current) => current.filter((entry) => entry !== edit)),
+            registry.update(comments, (current) => current.filter((entry) => entry !== comment)),
           );
-          registry.update(edits, (current) => [...current, edit]);
+          registry.update(comments, (current) => [...current, comment]);
           return command
             .run(registry, target)
             .pipe(
@@ -2341,6 +2370,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
+    /** Whether a comment sent now shows before the host answers, so a form may close on it. */
+    commentShowsFromClick: (
+      registry: AtomRegistry.AtomRegistry,
+      target: Parameters<typeof pendingComment>[1],
+    ) => pendingComment(registry, target) !== null,
     replyToThread: showCommentWhileSending(
       createEnvironmentRpcCommand(runtime, {
         label: "environment-data:pull-requests:reply-to-thread",

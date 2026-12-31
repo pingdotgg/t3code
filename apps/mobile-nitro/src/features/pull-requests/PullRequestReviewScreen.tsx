@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { pullRequestPendingCommentsFor } from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,7 +10,7 @@ import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
@@ -19,7 +20,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import {
   PullRequestCompletionSuggestions,
@@ -71,7 +72,16 @@ export function PullRequestReviewScreen() {
     verdict !== undefined && pr !== null
       ? sourceControlClients.get(pr.provider).reviewSummaryRequired(verdict.value)
       : false;
-  const [busy, setBusy] = useState(false);
+  const [submitting, setBusy] = useState(false);
+  // A comment that shows in the conversation at once needs no waiting screen. Its text stays in
+  // the draft until the host takes it, so a refusal loses nothing.
+  const pendingComments = useAtomValue(
+    pullRequestPendingCommentsFor(params.environmentId, target.input),
+  );
+  const sending =
+    !reviewing &&
+    pendingComments.some((comment) => comment.threadId === undefined && comment.body === body);
+  const busy = submitting || sending;
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const canSubmit =
@@ -93,11 +103,40 @@ export function PullRequestReviewScreen() {
       setError(m(msg("Add your feedback and check your permissions before submitting.")));
       return;
     }
+    if (sending) return;
+    const submitted = store.draft;
+    if (
+      !reviewing &&
+      pullRequests.commentShowsFromClick(appAtomRegistry, {
+        ...target,
+        input: { ...target.input, body: submitted.comment },
+      })
+    ) {
+      dismissKeyboard();
+      void runAtomCommand(
+        appAtomRegistry,
+        pullRequests.comment,
+        { ...target, input: { ...target.input, body: submitted.comment } },
+        { reportFailure: false },
+      ).then((result) => {
+        const failure = commandError(result);
+        if (failure !== null) {
+          void showAlert(mNow(msg("Could not post the comment")), failure);
+          return;
+        }
+        store.update((current) =>
+          current.comment === submitted.comment ? { ...current, comment: "" } : current,
+        );
+        void store.flush();
+        appAtomRegistry.refresh(pullRequests.detail(target));
+      });
+      navigation.goBack();
+      return;
+    }
     pending.current = true;
     dismissKeyboard();
     setBusy(true);
     setError(null);
-    const submitted = store.draft;
     void (
       reviewing && verdict
         ? runAtomCommand(

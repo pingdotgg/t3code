@@ -10,6 +10,7 @@ import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import { isPendingPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
@@ -1030,7 +1031,8 @@ function terminologyForUrl(url: string): ChangeRequestTerminology {
 function reviewThreadText(thread: PullRequestReviewThread): string {
   return thread.comments
     .flatMap((comment) => {
-      const body = readableBody(comment.body);
+      // A reply the host has not taken may still be refused.
+      const body = isPendingPullRequestComment(comment) ? null : readableBody(comment.body);
       return body === null ? [] : [`${comment.author?.login ?? "ghost"}: ${body}`];
     })
     .join("\n")
