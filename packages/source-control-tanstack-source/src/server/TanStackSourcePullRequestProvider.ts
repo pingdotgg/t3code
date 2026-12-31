@@ -443,9 +443,7 @@ export const make = Effect.gen(function* () {
             pull.headSha !== undefined &&
             pull.buckets?.conflicts !== undefined,
         );
-        // Rows do not say whose review was requested, so one narrowed listing finds the viewer's.
         const findRequests = input.involvement === "all" && input.brief !== true;
-        // So few rows cost no more to read one by one.
         if (findRequests && complete.length <= states.length) complete = [];
         const requests =
           findRequests && complete.length > 0
