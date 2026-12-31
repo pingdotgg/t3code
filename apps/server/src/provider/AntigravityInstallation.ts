@@ -71,10 +71,15 @@ import {
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";
+const RANGE_BYTES = 4 * 1024 * 1024;
+const DOWNLOAD_IDLE_TIMEOUT = "1 minute";
 const DOWNLOAD_STALLED_RETRIES = 3;
-const isInterruptedTransfer = (error: unknown): error is HttpClientError.HttpClientError =>
-  HttpClientError.isHttpClientError(error) &&
-  (error.reason._tag === "TransportError" || error.reason._tag === "DecodeError");
+const isInterruptedTransfer = (
+  error: unknown,
+): error is HttpClientError.HttpClientError | Cause.TimeoutError =>
+  Cause.isTimeoutError(error) ||
+  (HttpClientError.isHttpClientError(error) &&
+    (error.reason._tag === "TransportError" || error.reason._tag === "DecodeError"));
 const VALIDATION_TIMEOUT = "90 seconds";
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
@@ -1248,37 +1253,129 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   ) {
     let downloadedBytes = 0;
     let lastProgressAt = yield* Clock.currentTimeMillis;
+    const get = (range?: string) => {
+      const request = HttpClientRequest.get(asset.url);
+      return http
+        .execute(range ? HttpClientRequest.setHeader(request, "range", range) : request)
+        .pipe(
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.timeout(DOWNLOAD_IDLE_TIMEOUT),
+        );
+    };
+    const body = (response: HttpClientResponse.HttpClientResponse) =>
+      response.stream.pipe(
+        Stream.timeoutOrElse({
+          duration: DOWNLOAD_IDLE_TIMEOUT,
+          orElse: () => Stream.fail(new Cause.TimeoutError()),
+        }),
+      );
+    // Keep at most four ranges in flight. Ordered emission lets the same sink write the
+    // file sequentially even when later requests complete first.
+    const rangedBody = (first: HttpClientResponse.HttpClientResponse, total: number) =>
+      Stream.range(0, Math.ceil(total / RANGE_BYTES) - 1, 1).pipe(
+        Stream.mapEffect(
+          (index) => {
+            const start = index * RANGE_BYTES;
+            const end = Math.min(start + RANGE_BYTES, total) - 1;
+            const bytes = new Uint8Array(end - start + 1);
+            let offset = start;
+            let initial = index === 0 ? first : undefined;
+            return Effect.gen(function* () {
+              if (offset > end) return bytes;
+              const response = initial ?? (yield* get(`bytes=${offset}-${end}`));
+              initial = undefined;
+              if (
+                response.status !== 206 ||
+                response.headers["content-range"] !== `bytes ${offset}-${end}/${total}`
+              ) {
+                return yield* installationError(
+                  "download",
+                  "Google returned a mismatched Antigravity download range.",
+                );
+              }
+              yield* body(response).pipe(
+                Stream.runForEach((chunk) => {
+                  if (offset + chunk.byteLength > end + 1) {
+                    return Effect.fail(
+                      installationError(
+                        "download",
+                        "The Antigravity range exceeded its requested size.",
+                      ),
+                    );
+                  }
+                  bytes.set(chunk, offset - start);
+                  offset += chunk.byteLength;
+                  return Effect.void;
+                }),
+              );
+              if (offset <= end)
+                return yield* new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.DecodeError({
+                    request: response.request,
+                    response,
+                    description: "Incomplete Antigravity range",
+                  }),
+                });
+              return bytes;
+            }).pipe(
+              Effect.retry({ times: DOWNLOAD_STALLED_RETRIES, while: isInterruptedTransfer }),
+              Effect.mapError(
+                wrapFailure("download", "Could not complete the Antigravity download range."),
+              ),
+            );
+          },
+          { concurrency: 4 },
+        ),
+      );
     const downloadAttempt = Effect.gen(function* () {
       const resumeFrom = (yield* fs.exists(archivePath))
         ? Number((yield* fs.stat(archivePath)).size)
         : 0;
-      const request = HttpClientRequest.get(asset.url);
-      const response = yield* http
-        .execute(
-          resumeFrom > 0
-            ? HttpClientRequest.setHeader(request, "range", `bytes=${resumeFrom}-`)
-            : request,
-        )
-        .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-      // A server that ignores Range answers 200 with the whole file, so start over.
-      const resumed =
-        resumeFrom > 0 &&
+      const split = onStandaloneProgress !== undefined && resumeFrom === 0;
+      const response = yield* get(
+        split ? `bytes=0-${RANGE_BYTES - 1}` : resumeFrom > 0 ? `bytes=${resumeFrom}-` : undefined,
+      );
+      const range =
+        response.status === 206
+          ? /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(response.headers["content-range"] ?? "")
+          : null;
+      const total = Number(range?.[3]);
+      if (
         response.status === 206 &&
-        response.headers["content-range"]?.startsWith(`bytes ${resumeFrom}-`) === true;
+        (!range ||
+          Number(range[1]) !== resumeFrom ||
+          total <= resumeFrom ||
+          total > MAX_DOWNLOAD_BYTES ||
+          Number(range[2]) !== (split ? Math.min(RANGE_BYTES, total) - 1 : total - 1))
+      ) {
+        return yield* installationError(
+          "download",
+          "Google returned a mismatched Antigravity download range.",
+        );
+      }
+      // A server that ignores Range answers 200 with the whole file, so start over.
+      const resumed = resumeFrom > 0 && range !== null;
       downloadedBytes = resumed ? resumeFrom : 0;
       const contentLengthHeader = response.headers["content-length"];
       const parsedTotalBytes =
         contentLengthHeader !== undefined && /^\d+$/u.test(contentLengthHeader.trim())
           ? downloadedBytes + Number.parseInt(contentLengthHeader.trim(), 10)
           : null;
-      const totalBytes =
-        parsedTotalBytes !== null && parsedTotalBytes > 0 && parsedTotalBytes <= MAX_DOWNLOAD_BYTES
+      const totalBytes = range
+        ? total
+        : parsedTotalBytes !== null &&
+            parsedTotalBytes > 0 &&
+            parsedTotalBytes <= MAX_DOWNLOAD_BYTES
           ? parsedTotalBytes
           : null;
       if (!onStandaloneProgress && totalBytes !== null) {
         yield* SubscriptionRef.update(state, (current) => ({ ...current, totalBytes }));
       }
-      yield* response.stream.pipe(
+      const stream: Stream.Stream<
+        Uint8Array,
+        HttpClientError.HttpClientError | Cause.TimeoutError | AntigravityInstallationError
+      > = split && range ? rangedBody(response, total) : body(response);
+      yield* stream.pipe(
         Stream.tap((chunk) =>
           Effect.gen(function* () {
             downloadedBytes += chunk.byteLength;
@@ -1307,6 +1404,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         ),
         Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
       );
+      if (onStandaloneProgress && totalBytes !== null && downloadedBytes < totalBytes) {
+        return yield* new HttpClientError.HttpClientError({
+          reason: new HttpClientError.DecodeError({
+            request: response.request,
+            response,
+            description: "Incomplete Antigravity download",
+          }),
+        });
+      }
     });
     // A dropped connection resumes right away while bytes keep arriving; attempts
     // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.

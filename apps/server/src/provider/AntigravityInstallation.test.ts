@@ -766,6 +766,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "locked",
     "before move",
     "before publish",
+    "wrong range",
     "publish denied",
   ] as const)(
     "recovers a standalone Windows update without activating a managed release (%s)",
@@ -821,7 +822,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
                 : fs.rename(from, to);
             },
           }),
-          ...(scenario === "checksum" ? { body: Stream.make(Buffer.from("truncated")) } : {}),
+          ...(scenario === "wrong range"
+            ? {
+                download: (request: HttpClientRequest.HttpClientRequest) =>
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(archive, {
+                      status: 206,
+                      headers: {
+                        "content-range": `bytes 1-${archive.length}/${archive.length + 1}`,
+                      },
+                    }),
+                  ),
+              }
+            : {}),
+          ...(scenario === "checksum" ? { body: Stream.make(Buffer.alloc(archive.length)) } : {}),
           validate: () =>
             scenario === "changed"
               ? fs.writeFileString(executablePath, "external update").pipe(Effect.orDie)
@@ -843,12 +858,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           .pipe(Effect.exit);
         if (
           scenario === "checksum" ||
+          scenario === "wrong range" ||
           scenario === "locked" ||
           scenario === "before publish" ||
           scenario === "publish denied"
         ) {
           expect(Exit.isFailure(result)).toBe(true);
-          expect(validations).toHaveLength(scenario === "checksum" ? 0 : 1);
+          expect(validations).toHaveLength(
+            scenario === "checksum" || scenario === "wrong range" ? 0 : 1,
+          );
         } else {
           expect(result).toEqual(Exit.succeed(scenario === "success"));
           expect(validations).toHaveLength(1);
@@ -871,6 +889,119 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           expect(yield* fs.readFileString(path.join(baseDir, name))).toBe("old");
         }
       }),
+  );
+
+  it.effect("reassembles out-of-order Windows ranges and only retries missing bytes", () =>
+    Effect.gen(function* () {
+      const size = 4 * 1024 * 1024;
+      const archive = Buffer.alloc(4 * size + 17);
+      for (let i = 0; i < 5; i++)
+        archive.fill(i, i * size, Math.min((i + 1) * size, archive.length));
+      const lastPart = yield* Deferred.make<void>();
+      const ranges: Array<string | undefined> = [];
+      const { installation, baseDir, path, fs } = yield* makeHarness({
+        archive,
+        platform: "win32",
+        download: (request) => {
+          const range = request.headers["range"];
+          ranges.push(range);
+          const match = /^bytes=(\d+)-(\d+)$/u.exec(range ?? "");
+          if (!match)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 400 }));
+          const start = Number(match[1]);
+          const end = Number(match[2]);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: 206,
+              headers: { "content-range": `bytes ${start}-${end}/${archive.length}` },
+            }),
+          );
+          const body = archive.subarray(start, start === size ? start + 10 : end + 1);
+          const stream = Stream.fromEffect(
+            (start === 0
+              ? Deferred.await(lastPart)
+              : start === 3 * size
+                ? Deferred.succeed(lastPart, undefined).pipe(Effect.asVoid)
+                : Effect.void
+            ).pipe(Effect.as(body)),
+          );
+          return Object.defineProperty(response, "stream", { value: stream });
+        },
+      });
+      const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
+      yield* fs.writeFileString(executablePath, "old");
+      const fingerprint = localBinaryFingerprint({
+        realExecutablePath: executablePath,
+        info: yield* fs.stat(executablePath),
+      });
+      expect(
+        yield* installation.recoverDownload({
+          executablePath,
+          version: previousVersion,
+          fingerprint,
+          onProgress: () => Effect.void,
+          canInstall: () => Effect.succeed(true),
+        }),
+      ).toBe(true);
+      expect(ranges).toHaveLength(6);
+      expect(ranges).toContain(`bytes=${size + 10}-${2 * size - 1}`);
+      expect(Buffer.from(yield* fs.readFile(executablePath)).equals(archive)).toBe(true);
+    }),
+  );
+
+  it.effect("allows slow progress and resumes after a minute without bytes", () =>
+    Effect.gen(function* () {
+      const streaming = yield* Deferred.make<void>();
+      const stalled = yield* Deferred.make<void>();
+      const ranges: Array<string | undefined> = [];
+      const { installation } = yield* makeHarness({
+        download: (request) => {
+          ranges.push(request.headers["range"]);
+          if (ranges.length > 1) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(completeArchive.subarray(10), {
+                status: 206,
+                headers: {
+                  "content-range": `bytes 10-${completeArchive.length - 1}/${completeArchive.length}`,
+                },
+              }),
+            );
+          }
+          const stream = Stream.make(
+            completeArchive.subarray(0, 5),
+            completeArchive.subarray(5, 10),
+          ).pipe(
+            Stream.mapEffect((part) =>
+              Deferred.succeed(streaming, undefined).pipe(
+                Effect.andThen(Effect.sleep("40 seconds")),
+                Effect.as(part),
+              ),
+            ),
+            Stream.concat(
+              Stream.fromEffect(
+                Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never)),
+              ),
+            ),
+          );
+          return Object.defineProperty(
+            HttpClientResponse.fromWeb(request, new Response(null)),
+            "stream",
+            { value: stream },
+          );
+        },
+      });
+      yield* installation.start;
+      yield* Deferred.await(streaming);
+      yield* TestClock.adjust("40 seconds");
+      yield* TestClock.adjust("40 seconds");
+      yield* Deferred.await(stalled);
+      expect(ranges).toEqual([undefined]);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect(ranges).toEqual([undefined, "bytes=10-"]);
+    }),
   );
 
   it.effect("resumes a download after the connection drops mid-stream", () =>
