@@ -873,18 +873,12 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     // The SDK can reject with a bare EPIPE before the CLI's stderr arrives, so read what it printed.
     Effect.catchIf(
       (error) => error.reason === "request_failed",
-      (error) =>
+      ({ operation, cause }) =>
         Deferred.await(closed).pipe(
-          Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => undefined),
-          Effect.flatMap(() => {
-            const reason = failureReason(stderr);
-            return reason === "request_failed"
-              ? Effect.fail(error)
-              : Effect.fail(
-                  new CopilotSdkError({ operation: error.operation, reason, cause: error.cause }),
-                );
-          }),
+          Effect.timeoutOption("2 seconds"),
+          Effect.flatMap(
+            () => new CopilotSdkError({ operation, reason: failureReason(stderr), cause }),
+          ),
         ),
     ),
     Effect.catchIf(
