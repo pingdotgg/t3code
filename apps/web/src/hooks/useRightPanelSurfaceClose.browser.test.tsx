@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
@@ -14,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
   shells: new Map<string, unknown>(),
+  deletedThreads: [] as string[],
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -44,13 +46,6 @@ vi.mock("../state/entities", () => ({
   waitForThreadShellRemoval: async () => true,
 }));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
-vi.mock("../composerDraftStore", async () => {
-  const Schema = await import("effect/Schema");
-  return {
-    useComposerDraftStore: () => null,
-    DraftId: Schema.String.pipe(Schema.brand("DraftId")),
-  };
-});
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (_command: unknown, label: string) =>
@@ -59,6 +54,7 @@ vi.mock("../state/use-atom-command", () => ({
       input: { threadId: string; terminalId: string; data?: string };
     }) => {
       const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
+      if (label === "side chat delete") fixture.deletedThreads.push(request.input.threadId);
       if (label === "terminal close" && fixture.failClose) return { _tag: "Failure" };
       if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
       return { _tag: "Success" };
@@ -159,3 +155,18 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+it("does not silently delete an unused side chat that holds unsent text", async () => {
+  const { original, Harness } = setup("all");
+  const sideChatId = ThreadId.make("side-chat-a");
+  fixture.deletedThreads = [];
+  fixture.shells = new Map([[sideChatId, { lineage: { sideChat: true } }]]);
+  useRightPanelStore.setState({ byThreadKey: {} });
+  useRightPanelStore.getState().openThread(original, sideChatId);
+  useComposerDraftStore
+    .getState()
+    .setPrompt({ environmentId: original.environmentId, threadId: sideChatId }, "Unsent question");
+  await using screen = await render(<Harness threadRef={original} />);
+  await screen.getByRole("button", { name: "Close original terminal" }).click();
+  expect(fixture.deletedThreads).toEqual([]);
+});
