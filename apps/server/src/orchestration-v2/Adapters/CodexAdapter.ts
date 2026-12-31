@@ -3195,12 +3195,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly toolsFingerprint: string;
           readonly loadId: string;
         }
-        // One entry for each request that loaded the thread, or may have, in the order recorded.
-        // A request takes back only its own.
-        const threadLoads = new Map<string, Map<object, ThreadLoad>>();
+        // One entry for each request that loaded the thread, or may have. A request takes back only
+        // its own. Codex runs them in the order sent, which is not always the order recorded.
+        interface LoadRequest {
+          readonly order: number;
+        }
+        const threadLoads = new Map<string, Map<LoadRequest, ThreadLoad>>();
         /** The first load's settings, which an in-place resume cannot change, with every server. */
         const loadedConfig = (threadId: string): ThreadLoad | undefined => {
-          const loads = [...(threadLoads.get(threadId)?.values() ?? [])];
+          const loads = [...(threadLoads.get(threadId) ?? [])]
+            .toSorted(([a], [b]) => a.order - b.order)
+            .map(([, load]) => load);
           const [first] = loads;
           return first === undefined
             ? undefined
@@ -3226,7 +3231,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           },
         });
         const recordLoad = (
-          request: object,
+          request: LoadRequest,
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
@@ -3234,7 +3239,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           loadId: string,
         ) => {
           beginMcpStartupLoad(id);
-          const loads = threadLoads.get(id) ?? new Map<object, ThreadLoad>();
+          const loads = threadLoads.get(id) ?? new Map<LoadRequest, ThreadLoad>();
           threadLoads.set(id, loads);
           loads.set(request, {
             servers: new Set(names.all),
@@ -10600,7 +10605,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(
-                          response,
+                          { order: 0 },
                           response.thread.id,
                           mcpServerNames,
                           backgroundCompaction,
@@ -12172,7 +12177,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
               recordLoad(
-                response,
+                { order: 0 },
                 response.thread.id,
                 mcpServerNames,
                 forkBackgroundCompaction,
