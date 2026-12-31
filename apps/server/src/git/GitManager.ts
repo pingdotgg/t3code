@@ -1646,17 +1646,60 @@ export const make = Effect.gen(function* () {
     behindCount: 0,
     aheadOfDefaultCount: 0,
   };
+  type PreloadedHostingConfig = {
+    readonly prEpoch: number;
+    readonly localEpoch: number;
+    readonly readAtMs: number;
+    readonly entries: ReadonlyArray<readonly [key: string, value: string | undefined]>;
+  };
+  const localStatusEpochByCwd = new Map<string, number>();
+  const localStatusEpoch = (cwd: string) => localStatusEpochByCwd.get(cwd) ?? 0;
+  const readHostingConfigForLocalStatus = Effect.fn("GitManager.readHostingConfigForLocalStatus")(
+    function* (cwd: string) {
+      const readAtMs = yield* Clock.currentTimeMillis;
+      const result = yield* gitCore
+        .execute({
+          operation: "GitManager.readHostingConfig",
+          cwd,
+          args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..+\\..+)$"],
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      // Exit 1 means no key matched; anything else falls back to the individual reads.
+      if (result === null || result.exitCode > 1 || result.stdoutTruncated) return null;
+      const entries = result.stdout.split("\0").map((entry) => {
+        const parts = entry.split(/\n([^]*)/, 2);
+        return [parts[0] ?? "", parts[1]] as const;
+      });
+      return { readAtMs, entries };
+    },
+  );
   const readLocalStatus = Effect.fn("readLocalStatus")(function* (
     cwd: string,
     includeBranchChanges: boolean,
   ) {
+    const prEpochBefore = prLookupEpoch(cwd);
+    const localEpochBefore = localStatusEpoch(cwd);
     const details = yield* gitCore
-      .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges })
+      .statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges,
+        includeHostingConfig: true,
+      })
       .pipe(
         Effect.catchIf(isNotGitRepositoryError, () => Effect.succeed(nonRepositoryStatusDetails)),
       );
+    const preloadedHostingConfig: PreloadedHostingConfig | undefined =
+      details.hostingConfig !== undefined
+        ? {
+            prEpoch: prEpochBefore,
+            localEpoch: localEpochBefore,
+            readAtMs: details.hostingConfig.readAtMs,
+            entries: details.hostingConfig.entries,
+          }
+        : undefined;
     const hosting = details.hasOriginRemote
-      ? yield* resolveHostingForLocalStatus(cwd, details.branch)
+      ? yield* resolveHostingForLocalStatus(cwd, details.branch, preloadedHostingConfig)
       : {};
 
     return {
@@ -1681,12 +1724,13 @@ export const make = Effect.gen(function* () {
   const localStatusWithoutBranchChangesCache = yield* makeLocalStatusResultCache(false);
   const invalidateLocalStatusResultCache = (cwd: string) =>
     normalizeStatusCacheKey(cwd).pipe(
-      Effect.flatMap((cacheKey) =>
-        Effect.all([
+      Effect.flatMap((cacheKey) => {
+        localStatusEpochByCwd.set(cacheKey, localStatusEpoch(cacheKey) + 1);
+        return Effect.all([
           Cache.invalidate(localStatusResultCache, cacheKey),
           Cache.invalidate(localStatusWithoutBranchChangesCache, cacheKey),
-        ]),
-      ),
+        ]);
+      }),
     );
   const prLookupEpochByCwd = new Map<string, number>();
   const prLookupEpoch = (cwd: string) => prLookupEpochByCwd.get(cwd) ?? 0;
@@ -2177,13 +2221,19 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return handle?.context?.provider ?? provider;
   });
-  const resolveHostingForLocalStatus = (cwd: string, branch: string | null) =>
+  const resolveHostingForLocalStatus = (
+    cwd: string,
+    branch: string | null,
+    preloaded?: PreloadedHostingConfig,
+  ) =>
     Effect.suspend(() => {
+      const prEpoch = prLookupEpoch(cwd);
+      const currentLocalEpoch = localStatusEpoch(cwd);
       const reads: SharedPrLookupGitReads = {
         open: true,
         queriedProvider: false,
         cwd,
-        epoch: prLookupEpoch(cwd),
+        epoch: prEpoch,
         remotes: undefined,
         configValues: new Map(),
         remoteUrls: new Map(),
@@ -2191,18 +2241,14 @@ export const make = Effect.gen(function* () {
       // One config read answers both the branch's remote and that remote's URL.
       const preload = Effect.gen(function* () {
         if (branch === null) return;
-        const readAtMs = yield* Clock.currentTimeMillis;
-        const result = yield* gitCore
-          .execute({
-            operation: "GitManager.readHostingConfig",
-            cwd,
-            args: ["config", "-z", "--get-regexp", "^(branch\\..*\\.remote|remote\\..+\\..+)$"],
-            allowNonZeroExit: true,
-          })
-          .pipe(Effect.orElseSucceed(() => null));
-        // Exit 1 means no key matched; anything else falls back to the individual reads.
-        if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
-        const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
+        const loaded =
+          preloaded !== undefined &&
+          preloaded.prEpoch === prEpoch &&
+          preloaded.localEpoch === currentLocalEpoch
+            ? { readAtMs: preloaded.readAtMs, entries: preloaded.entries }
+            : yield* readHostingConfigForLocalStatus(cwd);
+        if (loaded === null) return;
+        const { readAtMs, entries } = loaded;
         const branchKey = `branch.${branch}.remote`;
         const remote = trimAsciiWhitespace(
           entries.findLast(([key]) => key === branchKey)?.[1] ?? "",

@@ -1392,6 +1392,15 @@ it.effect("resolves a branch's base once while its refs and branch config are un
             )
           : delegate.spawn(command);
       });
+      let baseResolutions = 0;
+      const tracer = Tracer.make({
+        span: (options) => {
+          if (options.name === "resolveBaseBranchForNoUpstream") {
+            baseResolutions += 1;
+          }
+          return new Tracer.NativeSpan(options);
+        },
+      });
       const driver = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
@@ -1402,20 +1411,28 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "feature"]);
       const lookups = () => {
-        const count = spawnedArgs.filter((args) =>
-          args.includes("branch.feature/x.t3-merge-base-ref"),
-        ).length;
-        spawnedArgs.length = 0;
+        const count = baseResolutions;
+        baseResolutions = 0;
         return count;
       };
+      const configListSpawns = () =>
+        spawnedArgs.filter(
+          (args) => args.includes("config") && args.includes("--list") && args.includes("-z"),
+        ).length;
+      const individualBaseConfigSpawns = () =>
+        spawnedArgs.filter((args) => args.includes("branch.feature/x.t3-merge-base-ref")).length;
       spawnedArgs.length = 0;
 
       // One thread switch: two local status reads and the two diff preview passes.
-      yield* driver.statusDetailsLocal(cwd);
-      yield* driver.statusDetailsLocal(cwd);
-      const tracked = yield* driver.getReviewDiffPreview({ cwd, trackedOnly: true });
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
+      const tracked = yield* driver
+        .getReviewDiffPreview({ cwd, trackedOnly: true })
+        .pipe(Effect.withTracer(tracer));
       assert.isDefined(tracked.completionToken);
       assert.equal(lookups(), 1);
+      assert.equal(individualBaseConfigSpawns(), 0);
+      spawnedArgs.length = 0;
       // The complete pass adds only the untracked listing to the tracked pass it follows.
       const complete = yield* driver.getReviewDiffPreview({
         cwd,
@@ -1450,17 +1467,21 @@ it.effect("resolves a branch's base once while its refs and branch config are un
 
       // Git for Windows' no-op `fetch --dry-run` touches a refs directory without moving a ref.
       NodeFS.utimesSync(`${cwd}/.git/refs/heads`, 1_893_456_000, 1_893_456_000);
-      yield* driver.statusDetailsLocal(cwd);
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
       assert.equal(lookups(), 0);
 
       yield* git(cwd, ["config", "branch.feature/x.t3-merge-base-ref", "refs/heads/main"]);
-      yield* driver.statusDetailsLocal(cwd);
+      spawnedArgs.length = 0;
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
       assert.equal(lookups(), 1);
+      // Stale cache recomputation reuses the snapshot read for staleness checking.
+      assert.equal(configListSpawns(), 1);
+      assert.equal(individualBaseConfigSpawns(), 0);
 
       const includeDir = yield* makeTmpDir();
       const includedConfig = `${includeDir}/included.gitconfig`;
       yield* git(cwd, ["config", "include.path", includedConfig]);
-      yield* driver.statusDetailsLocal(cwd);
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
       lookups();
       yield* git(cwd, [
         "config",
@@ -1469,8 +1490,10 @@ it.effect("resolves a branch's base once while its refs and branch config are un
         "branch.feature/x.t3-merge-base",
         "main",
       ]);
-      yield* driver.statusDetailsLocal(cwd);
+      spawnedArgs.length = 0;
+      yield* driver.statusDetailsLocal(cwd).pipe(Effect.withTracer(tracer));
       assert.equal(lookups(), 1);
+      assert.equal(configListSpawns(), 1);
 
       // A fallback forced by a failed remote lookup is resolved again once git recovers.
       yield* git(cwd, [
@@ -1482,14 +1505,858 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       ]);
       yield* git(cwd, ["config", "--unset", "branch.feature/x.t3-merge-base-ref"]);
       failRemoteLookup = true;
-      yield* driver.getReviewDiffPreview({ cwd });
+      yield* driver.getReviewDiffPreview({ cwd }).pipe(Effect.withTracer(tracer));
       failRemoteLookup = false;
       lookups();
-      yield* driver.getReviewDiffPreview({ cwd });
-      yield* driver.getReviewDiffPreview({ cwd });
+      yield* driver.getReviewDiffPreview({ cwd }).pipe(Effect.withTracer(tracer));
+      yield* driver.getReviewDiffPreview({ cwd }).pipe(Effect.withTracer(tracer));
       assert.equal(lookups(), 1);
     }),
   ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reuses the base-branch inputs snapshot without extra git config or ref spawns", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedArgs.push(command.args.map(String));
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-snap-remote-");
+      yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", "main"]);
+      yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+      yield* git(cwd, ["checkout", "-b", "Base/Branch", "main"]);
+      yield* writeTextFile(cwd, "base.txt", "base\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "base"]);
+      yield* git(cwd, ["checkout", "-b", "Feature/MixedCase", "Base/Branch"]);
+      yield* writeTextFile(cwd, "feat.txt", "feat\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "feat"]);
+
+      // Two commits ahead of origin/main, one commit ahead of Base/Branch.
+      spawnedArgs.length = 0;
+      const remoteDetails = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(remoteDetails.aheadCount, 2);
+      assert.equal(remoteDetails.aheadOfDefaultCount, 2);
+      assert.equal(
+        spawnedArgs.filter((args) => args.includes("config") && args.includes("--get")).length,
+        0,
+      );
+      assert.equal(
+        spawnedArgs.filter((args) => args.includes("remote") && args.includes("get-url")).length,
+        0,
+      );
+      // Only the winning ref is validated via show-ref to confirm its object exists in the ODB.
+      assert.equal(spawnedArgs.filter((args) => args.includes("show-ref")).length, 1);
+      // Both resolvePrimaryDefaultBranchName and findBaseBranchForNoUpstream reuse the snapshot
+      // without spawning a separate rev-parse --verify refs/remotes/origin/HEAD.
+      assert.equal(
+        spawnedArgs.filter(
+          (args) =>
+            args.includes("rev-parse") &&
+            args.includes("--verify") &&
+            args.includes("refs/remotes/origin/HEAD"),
+        ).length,
+        0,
+      );
+
+      // Mixed-case branch config subsection selects Base/Branch (1 ahead vs 2 for origin/main).
+      yield* git(cwd, ["config", "branch.Feature/MixedCase.t3-merge-base", "Base/Branch"]);
+      spawnedArgs.length = 0;
+      const customBase = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(customBase.aheadCount, 1);
+      assert.equal(
+        spawnedArgs.filter(
+          (args) => args.includes("config") && args.includes("--list") && args.includes("-z"),
+        ).length,
+        1,
+      );
+      assert.equal(
+        spawnedArgs.filter((args) => args.includes("config") && args.includes("--get")).length,
+        0,
+      );
+
+      // Dangling origin/HEAD falls through to origin/main instead of using the deleted ref.
+      yield* git(cwd, ["config", "--unset", "branch.Feature/MixedCase.t3-merge-base"]);
+      yield* git(cwd, [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/deleted-default",
+      ]);
+      const danglingHead = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(danglingHead.aheadCount, 2);
+
+      // A loose dangling symref shadowing a packed ref is not treated as an existing ref.
+      yield* git(cwd, ["pack-refs", "--all"]);
+      yield* git(cwd, [
+        "symbolic-ref",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/missing-target",
+      ]);
+      const shadowedPacked = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(shadowedPacked.aheadCount, 2);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("falls back past missing-object and malformed refs in base-branch snapshots", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-missing-obj-remote-");
+      yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", "main"]);
+      yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* writeTextFile(cwd, "topic.txt", "topic\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "topic"]);
+
+      // Loose ref pointing to a missing object must not be selected over valid local main.
+      const looseOriginMain = NodePath.join(cwd, ".git", "refs", "remotes", "origin", "main");
+      NodeFS.writeFileSync(looseOriginMain, `${"1".repeat(40)}\n`);
+      const looseStatus = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(looseStatus.aheadCount, 1);
+      const looseReview = yield* driver.getReviewDiffPreview({ cwd });
+      assert.equal(
+        looseReview.sources.find((source) => source.kind === "branch-range")?.baseRef,
+        "main",
+      );
+
+      // Leading whitespace before an OID is rejected by Git and must also fall back.
+      const mainOid = (yield* git(cwd, ["rev-parse", "main"])).trim();
+      NodeFS.writeFileSync(looseOriginMain, ` ${mainOid}\n`);
+      yield* git(cwd, ["config", "branch.topic.description", "bust-cache-1"]);
+      const leadingSpaceStatus = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(leadingSpaceStatus.aheadCount, 1);
+
+      // Packed ref pointing to a missing object must also fall back to valid local main.
+      NodeFS.rmSync(looseOriginMain, { force: true });
+      const packedRefsPath = NodePath.join(cwd, ".git", "packed-refs");
+      NodeFS.writeFileSync(
+        packedRefsPath,
+        `# pack-refs with: peeled fully-peeled sorted\n${"1".repeat(40)} refs/remotes/origin/main\n`,
+      );
+      yield* git(cwd, ["config", "branch.topic.description", "bust-cache-2"]);
+      const packedStatus = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(packedStatus.aheadCount, 1);
+      const packedReview = yield* driver.getReviewDiffPreview({ cwd });
+      assert.equal(
+        packedReview.sources.find((source) => source.kind === "branch-range")?.baseRef,
+        "main",
+      );
+
+      // Leading whitespace before `ref:` in remote HEAD and wrong-width 64-char loose OIDs in a
+      // SHA-1 repo are rejected by Git and must fall back to local main instead of choosing them.
+      NodeFS.rmSync(packedRefsPath, { force: true });
+      const mainOid2 = (yield* git(cwd, ["rev-parse", "main"])).trim();
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/custom-default", "HEAD"]);
+      const remoteHeadPath = NodePath.join(cwd, ".git", "refs", "remotes", "origin", "HEAD");
+      NodeFS.writeFileSync(remoteHeadPath, " ref: refs/remotes/origin/custom-default\n");
+      yield* git(cwd, ["config", "branch.topic.description", "bust-cache-3"]);
+      const leadingRefSpace = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(leadingRefSpace.aheadCount, 1);
+
+      // Add a local branch matching the malformed remote HEAD target so accepting the wrong-width
+      // loose OID would select local `custom-default` (0 ahead) instead of falling back to `main`.
+      yield* git(cwd, ["branch", "custom-default", "HEAD"]);
+      NodeFS.writeFileSync(remoteHeadPath, "ref: refs/remotes/origin/custom-default\n");
+      const customDefaultPath = NodePath.join(
+        cwd,
+        ".git",
+        "refs",
+        "remotes",
+        "origin",
+        "custom-default",
+      );
+      NodeFS.writeFileSync(customDefaultPath, `${mainOid2}${"0".repeat(24)}\n`);
+      yield* git(cwd, ["config", "branch.topic.description", "bust-cache-4"]);
+      const wrongWidthOid = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(wrongWidthOid.aheadCount, 1);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("falls back for worktree-only remote.origin.url when choosing the base branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      const wtDir = NodePath.join(yield* makeTmpDir("git-vcs-driver-wt-origin-"), "wt");
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+      yield* git(cwd, ["worktree", "add", "-b", "topic", wtDir, "main"]);
+      yield* writeTextFile(wtDir, "topic.txt", "topic\n");
+      yield* git(wtDir, ["add", "."]);
+      yield* git(wtDir, ["commit", "-m", "topic"]);
+      yield* git(wtDir, [
+        "config",
+        "--worktree",
+        "remote.origin.url",
+        "https://example.com/wt.git",
+      ]);
+      yield* git(wtDir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+      const details = yield* driver.statusDetailsRemote(wtDir, { refreshUpstream: false });
+      assert.equal(details.hasPrimaryRemote, false);
+      assert.equal(details.aheadCount, 1);
+
+      // Conditional include (`includeIf.onbranch:topic`) exposing a local-scoped origin only in
+      // this worktree must also fall back instead of bypassing common-dir remote detection.
+      const condCfgDir = yield* makeTmpDir("git-vcs-driver-includeif-");
+      const condCfg = NodePath.join(condCfgDir, "origin.gitconfig");
+      NodeFS.writeFileSync(condCfg, '[remote "origin"]\n\turl = https://example.com/cond.git\n');
+      yield* git(wtDir, ["config", "--worktree", "--unset", "remote.origin.url"]);
+      yield* git(cwd, ["config", "includeIf.onbranch:topic.path", condCfg]);
+      const condDetails = yield* driver.statusDetailsRemote(wtDir, { refreshUpstream: false });
+      assert.equal(condDetails.hasPrimaryRemote, false);
+      assert.equal(condDetails.aheadCount, 1);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "rejects push expectedBranch mismatch even when a tag named HEAD makes HEAD ambiguous",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* makeGitVcsDriverCore();
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-ambig-head-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "base"]);
+        yield* writeTextFile(cwd, "base.txt", "base\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "base"]);
+        yield* git(cwd, ["branch", "--set-upstream-to=main", "base"]);
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* writeTextFile(cwd, "topic.txt", "topic\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "topic"]);
+        yield* git(cwd, ["branch", "--set-upstream-to=base", "topic"]);
+        yield* git(cwd, ["tag", "HEAD"]);
+
+        const pushExit = yield* driver
+          .pushCurrentBranch(cwd, null, { remoteName: "origin", expectedBranch: "base" })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(pushExit));
+        const remoteRefs = yield* git(cwd, ["ls-remote", "--heads", remote]);
+        assert.isFalse(remoteRefs.includes("refs/heads/base"));
+
+        // Non-push statusDetailsRemote must also reject ambiguous HEAD combined output and match
+        // standalone `rev-parse --symbolic-full-name HEAD` (null branch, not the shifted `base`).
+        const status = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(status.branch, null);
+
+        // Embedded newlines in a worktree path must not spoof revision lines in combined rev-parse.
+        yield* git(cwd, ["tag", "-d", "HEAD"]);
+        if ((yield* HostProcess.Platform) !== "win32") {
+          const nlRoot = yield* makeTmpDir("git-vcs-driver-nl-");
+          const nlWt = NodePath.join(nlRoot, "new\nabs\nrefs", "wt");
+          NodeFS.mkdirSync(NodePath.dirname(nlWt), { recursive: true });
+          yield* git(cwd, ["worktree", "add", "-b", "nl-topic", nlWt, "main"]);
+          const nlStatus = yield* driver.statusDetailsRemote(nlWt, { refreshUpstream: false });
+          assert.equal(nlStatus.branch, "nl-topic");
+          yield* git(cwd, ["worktree", "remove", "--force", nlWt]);
+
+          // Trailing carriage return in a POSIX repository directory name must not collide with
+          // an adjacent sibling repository lacking the carriage return.
+          const crRoot = yield* makeTmpDir("git-vcs-driver-cr-");
+          const plainRepo = NodePath.join(crRoot, "project");
+          const crRepo = NodePath.join(crRoot, "project\r");
+          NodeFS.mkdirSync(plainRepo);
+          NodeFS.mkdirSync(crRepo);
+          yield* initRepoWithCommit(plainRepo);
+          yield* initRepoWithCommit(crRepo);
+          yield* writeTextFile(crRepo, "cr-only.txt", "cr\n");
+          yield* git(crRepo, ["add", "."]);
+          yield* git(crRepo, ["commit", "-m", "cr-only-commit"]);
+          yield* driver.statusDetailsRemote(crRepo, { refreshUpstream: false });
+          const commits = yield* driver.getReviewBranchCommits({ cwd: crRepo });
+          assert.isTrue(commits.commits.some((commit) => commit.subject === "cr-only-commit"));
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "revalidates Wave 1 snapshots and speculative merge base when config, refs, or base move during status",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let gateStatus = false;
+        let reached = yield* Deferred.make<void>();
+        let release = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            gateStatus &&
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("status") &&
+            command.args.includes("--porcelain=2")
+          ) {
+            return Deferred.succeed(reached, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(delegate.spawn(command)),
+            );
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* writeTextFile(cwd, "a.txt", "1\n2\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "mid"]);
+        const midOid = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        yield* writeTextFile(cwd, "b.txt", "3\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "tip"]);
+
+        // Case M1: Config changes mid-flight while status is gated.
+        yield* git(cwd, ["branch", "configured-base", midOid]);
+        gateStatus = true;
+        const fiber1 = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* git(cwd, ["config", "branch.topic.t3-merge-base", "configured-base"]);
+        yield* Deferred.succeed(release, undefined);
+        const res1 = yield* Fiber.join(fiber1);
+        assert.equal(res1.aheadCount, 1);
+        assert.equal(res1.branchChanges?.baseRef, "configured-base");
+        assert.equal(res1.branchChanges?.insertions, 1);
+
+        // Case M1b (main checkout config.worktree & nested relative include.path):
+        yield* git(cwd, ["config", "--unset", "branch.topic.t3-merge-base"]);
+        yield* git(cwd, ["config", "extensions.worktreeConfig", "true"]);
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberWorktreeCfg = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* git(cwd, ["config", "--worktree", "branch.topic.t3-merge-base", "configured-base"]);
+        yield* Deferred.succeed(release, undefined);
+        const resWorktreeCfg = yield* Fiber.join(fiberWorktreeCfg);
+        assert.equal(resWorktreeCfg.aheadCount, 1);
+        assert.equal(resWorktreeCfg.branchChanges?.baseRef, "configured-base");
+        assert.equal(resWorktreeCfg.branchChanges?.insertions, 1);
+        yield* git(cwd, ["config", "--worktree", "--unset", "branch.topic.t3-merge-base"]);
+
+        // Nested relative include.path (a.gitconfig -> ./b.gitconfig) edited mid-flight:
+        const incDir = yield* makeTmpDir("git-vcs-driver-nested-inc-");
+        const incA = NodePath.join(incDir, "a.gitconfig");
+        const incB = NodePath.join(incDir, "b.gitconfig");
+        NodeFS.writeFileSync(incB, "");
+        NodeFS.writeFileSync(incA, "[include]\n\tpath = ./b.gitconfig\n");
+        yield* git(cwd, ["config", "include.path", incA]);
+        // Warm once so `incB` is in known origins, then mutate `incB` mid-flight.
+        gateStatus = false;
+        yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        gateStatus = true;
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberNestedInc = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        NodeFS.writeFileSync(incB, '[branch "topic"]\n\tt3-merge-base = configured-base\n');
+        yield* Deferred.succeed(release, undefined);
+        const resNestedInc = yield* Fiber.join(fiberNestedInc);
+        assert.equal(resNestedInc.aheadCount, 1);
+        assert.equal(resNestedInc.branchChanges?.baseRef, "configured-base");
+        assert.equal(resNestedInc.branchChanges?.insertions, 1);
+        yield* git(cwd, ["config", "--unset", "include.path"]);
+
+        // Absent global config created mid-flight must invalidate Wave 1 snapshot:
+        const globalCfgDir = yield* makeTmpDir("git-vcs-driver-global-absent-");
+        const absentGlobalCfg = NodePath.join(globalCfgDir, "gitconfig");
+        const hostEnv = yield* HostProcess.Environment;
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberGlobal = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...hostEnv,
+              GIT_CONFIG_GLOBAL: absentGlobalCfg,
+            }),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(reached);
+        NodeFS.writeFileSync(
+          absentGlobalCfg,
+          '[branch "topic"]\n\tt3-merge-base = configured-base\n',
+        );
+        yield* Deferred.succeed(release, undefined);
+        const resGlobal = yield* Fiber.join(fiberGlobal);
+        assert.equal(resGlobal.aheadCount, 1);
+        assert.equal(resGlobal.branchChanges?.baseRef, "configured-base");
+
+        // Command-scoped `file:` origin (via GIT_CONFIG_COUNT include.path) mutated mid-flight:
+        const cmdCfgDir = yield* makeTmpDir("git-vcs-driver-cmd-include-");
+        const cmdCfgFile = NodePath.join(cmdCfgDir, "cmd.gitconfig");
+        NodeFS.writeFileSync(cmdCfgFile, "[user]\n\tname = CmdScope\n");
+        const cmdEnv = {
+          ...hostEnv,
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "include.path",
+          GIT_CONFIG_VALUE_0: cmdCfgFile,
+        };
+        // Warm once so cmdCfgFile is tracked in known origins, then mutate mid-flight on next read.
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const warmCmdFiber = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.provideService(HostProcess.Environment, cmdEnv), Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(warmCmdFiber);
+
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberCmd = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.provideService(HostProcess.Environment, cmdEnv), Effect.forkChild);
+        yield* Deferred.await(reached);
+        NodeFS.writeFileSync(
+          cmdCfgFile,
+          '[user]\n\tname = CmdScope\n[branch "topic"]\n\tt3-merge-base = configured-base\n',
+        );
+        yield* Deferred.succeed(release, undefined);
+        const resCmd = yield* Fiber.join(fiberCmd);
+        assert.equal(resCmd.aheadCount, 1);
+        assert.equal(resCmd.branchChanges?.baseRef, "configured-base");
+
+        // Quoted include.path with legitimate trailing whitespace created mid-flight (POSIX):
+        if ((yield* HostProcess.Platform) !== "win32") {
+          const trailingDir = yield* makeTmpDir("git-vcs-driver-trailing-space-");
+          const trailingFile = NodePath.join(trailingDir, "extra.cfg ");
+          yield* git(cwd, ["config", "include.path", trailingFile]);
+          // Warm once while absent so declared target is remembered, then create mid-flight.
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const warmTrailFiber = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(warmTrailFiber);
+
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const fiberTrail = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          NodeFS.writeFileSync(
+            trailingFile,
+            '[branch "topic"]\n\tt3-merge-base = configured-base\n',
+          );
+          yield* Deferred.succeed(release, undefined);
+          const resTrail = yield* Fiber.join(fiberTrail);
+          assert.equal(resTrail.aheadCount, 1);
+          assert.equal(resTrail.branchChanges?.baseRef, "configured-base");
+          yield* git(cwd, ["config", "--unset", "include.path"]);
+        }
+
+        // Removing `origin` mid-flight must refresh `hasOriginRemote` AND invalidate static caches
+        // so subsequent polls do not return stale true from warmed caches:
+        const originRemoteDir = yield* makeTmpDir("git-vcs-driver-rm-origin-");
+        yield* git(originRemoteDir, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", originRemoteDir]);
+        // Warm primaryRemoteExistsCache and defaultBranchCache via lightweight local status first.
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const warmStaticFiber = yield* driver
+          .statusDetailsLocal(cwd, { includeDivergence: false, includeBranchChanges: false })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* Deferred.succeed(release, undefined);
+        const warmedStatic = yield* Fiber.join(warmStaticFiber);
+        assert.equal(warmedStatic.hasOriginRemote, true);
+
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberRmOrigin = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* git(cwd, ["remote", "remove", "origin"]);
+        yield* Deferred.succeed(release, undefined);
+        const resRmOrigin = yield* Fiber.join(fiberRmOrigin);
+        assert.equal(resRmOrigin.hasOriginRemote, false);
+
+        // Next poll after removal must not revive stale cached remote presence:
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiberAfterRmOrigin = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* Deferred.succeed(release, undefined);
+        const resAfterRmOrigin = yield* Fiber.join(fiberAfterRmOrigin);
+        assert.equal(resAfterRmOrigin.hasOriginRemote, false);
+
+        // Removed include.path targets must be forgotten so they do not accumulate stat calls:
+        const obsoleteDir = yield* makeTmpDir("git-vcs-driver-obsolete-inc-");
+        const obsoletePaths: Array<string> = [];
+        for (let i = 0; i < 8; i++) {
+          const file = NodePath.join(obsoleteDir, `obsolete-${i}.gitconfig`);
+          NodeFS.writeFileSync(file, `[user]\n\tname = Obs${i}\n`);
+          obsoletePaths.push(file);
+          yield* git(cwd, ["config", "--add", "include.path", file]);
+        }
+        // Poll once with includes active, then remove them and poll once to drop remembered origins.
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const activeIncFiber = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(activeIncFiber);
+
+        yield* git(cwd, ["config", "--unset-all", "include.path"]);
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const pruneIncFiber = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(pruneIncFiber);
+
+        const obsoleteSet = new Set(obsoletePaths);
+        const statSpy = vi.spyOn(NodeFS.promises, "stat");
+        try {
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const postPruneFiber = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(postPruneFiber);
+          const obsoleteStats = statSpy.mock.calls.filter(([target]) =>
+            obsoleteSet.has(String(target)),
+          );
+          assert.equal(obsoleteStats.length, 0);
+        } finally {
+          statSpy.mockRestore();
+        }
+
+        // Replacing active includes with a valid ~user include (which sets hasNonFileOrigin)
+        // must also drop the obsolete remembered targets immediately (POSIX):
+        if ((yield* HostProcess.Platform) !== "win32") {
+          for (const file of obsoletePaths) {
+            yield* git(cwd, ["config", "--add", "include.path", file]);
+          }
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const rearmIncFiber = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(rearmIncFiber);
+
+          yield* git(cwd, ["config", "--unset-all", "include.path"]);
+          yield* git(cwd, [
+            "config",
+            "include.path",
+            `~${NodeOS.userInfo().username}/nonexistent-t3-test.gitconfig`,
+          ]);
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const pruneNonFileFiber = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(pruneNonFileFiber);
+
+          const nonFileStatSpy = vi.spyOn(NodeFS.promises, "stat");
+          try {
+            reached = yield* Deferred.make<void>();
+            release = yield* Deferred.make<void>();
+            const postNonFileFiber = yield* driver
+              .statusDetailsLocal(cwd, { includeBranchChanges: true })
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(reached);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(postNonFileFiber);
+            const obsoleteStats = nonFileStatSpy.mock.calls.filter(([target]) =>
+              obsoleteSet.has(String(target)),
+            );
+            assert.equal(obsoleteStats.length, 0);
+          } finally {
+            nonFileStatSpy.mockRestore();
+            yield* git(cwd, ["config", "--unset-all", "include.path"]);
+          }
+        }
+
+        // Case M2: Base branch advances mid-flight after speculative merge-base started.
+        reached = yield* Deferred.make<void>();
+        release = yield* Deferred.make<void>();
+        const fiber2 = yield* driver
+          .statusDetailsLocal(cwd, { includeBranchChanges: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        yield* git(cwd, ["update-ref", "refs/heads/main", midOid]);
+        yield* Deferred.succeed(release, undefined);
+        const res2 = yield* Fiber.join(fiber2);
+        assert.equal(res2.aheadCount, 1);
+        assert.equal(res2.branchChanges?.insertions, 1);
+        gateStatus = false;
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not walk loose ref directories on lightweight statusDetailsLocal reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const baseFs = yield* FileSystem.FileSystem;
+      let refDirReads = 0;
+      const countingFs = FileSystem.makeNoop({
+        ...baseFs,
+        readDirectoryEntries: (dir) => {
+          if (dir.includes("/refs/heads") || dir.includes("/refs/remotes")) {
+            refDirReads += 1;
+          }
+          return baseFs.readDirectoryEntries(dir);
+        },
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(FileSystem.FileSystem, countingFs),
+      );
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-lightweight-remote-");
+      yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", "main"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/group/a", "HEAD"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/group/b", "HEAD"]);
+
+      refDirReads = 0;
+      const details = yield* driver.statusDetailsLocal(cwd, {
+        includeDivergence: false,
+        includeBranchChanges: false,
+        includeHostingConfig: true,
+      });
+      assert.isTrue(details.isRepo);
+      assert.isDefined(details.hostingConfig);
+      assert.equal(refDirReads, 0);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not let an active branch-diff backoff suppress renamed-branch fallback", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let failBranchDiff = false;
+      let renameAfterStatus = false;
+      let repoCwd = "";
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (
+          failBranchDiff &&
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("diff-index") &&
+          !command.args.includes(repoHeadOid)
+        ) {
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          );
+        }
+        if (
+          renameAfterStatus &&
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("status") &&
+          command.args.includes("--porcelain=2")
+        ) {
+          renameAfterStatus = false;
+          return delegate.spawn(command).pipe(
+            Effect.tap((handle) =>
+              handle.exitCode.pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    NodeChildProcess.spawnSync("git", ["branch", "-m", "topic", "topic-renamed"], {
+                      cwd: repoCwd,
+                    });
+                  }),
+                ),
+              ),
+            ),
+          );
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      repoCwd = cwd;
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* writeTextFile(cwd, "topic.txt", "line1\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "topic"]);
+      const repoHeadOid = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+      yield* writeTextFile(cwd, "topic.txt", "line1\nline2\n");
+
+      // First read records a diff failure backoff for (headOid, mergeBase).
+      failBranchDiff = true;
+      const failed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+      assert.isUndefined(failed.branchChanges);
+
+      // Next read renames the branch right after status; fallback to HEAD must bypass the stale backoff.
+      failBranchDiff = false;
+      renameAfterStatus = true;
+      const recovered = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+      assert.equal(recovered.branchChanges?.baseRef, null);
+      assert.equal(recovered.branchChanges?.insertions, 1);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("ignores global remote.origin.url when choosing the primary remote from snapshot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const globalConfigDir = yield* makeTmpDir("git-vcs-driver-global-cfg-");
+      const globalConfig = NodePath.join(globalConfigDir, "gitconfig");
+      NodeFS.writeFileSync(globalConfig, '[remote "origin"]\n\turl = xyz\n');
+      const hostEnv = yield* HostProcess.Environment;
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...hostEnv,
+          GIT_CONFIG_GLOBAL: globalConfig,
+        }),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["remote", "add", "alpha", "https://example.com/alpha.git"]);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* writeTextFile(cwd, "topic.txt", "topic\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "topic"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/alpha/main", "HEAD"]);
+
+      const details = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(details.aheadCount, 0);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preserves multi-valued branch.merge upstream tracking in base-branch snapshot", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const driver = yield* makeGitVcsDriverCore();
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["remote", "add", "origin", "https://example.com/origin.git"]);
+      yield* git(cwd, ["checkout", "-b", "base"]);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
+      yield* writeTextFile(cwd, "topic.txt", "topic\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "topic"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+      yield* git(cwd, ["config", "branch.topic.t3-merge-base", "base"]);
+      yield* git(cwd, ["config", "branch.base.remote", "origin"]);
+      yield* git(cwd, ["config", "branch.base.merge", "refs/heads/trunk"]);
+      yield* git(cwd, ["config", "--add", "branch.base.merge", ""]);
+
+      const details = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      assert.equal(details.aheadCount, 0);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "preserves divergence error precedence when requireUpstreamDivergence is set alongside metadata failure or interruption",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let metaFailureMode: "error" | "interrupt" = "error";
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            if (command.args.includes("rev-list") && command.args.includes("--left-right")) {
+              return delegate.spawn(
+                ChildProcess.make("git", [
+                  "rev-parse",
+                  "--verify",
+                  "refs/heads/does-not-exist-xyz",
+                ]),
+              );
+            }
+            if (command.args.includes("remote") && !command.args.includes("add")) {
+              return metaFailureMode === "interrupt"
+                ? Effect.interrupt
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "Unknown",
+                      module: "ChildProcess",
+                      method: "spawn",
+                    }),
+                  );
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-div-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", "main"]);
+
+        for (const mode of ["error", "interrupt"] as const) {
+          metaFailureMode = mode;
+          const exit = yield* driver
+            .statusDetailsRemote(cwd, { refreshUpstream: false, requireUpstreamDivergence: true })
+            .pipe(Effect.exit);
+          if (!Exit.isFailure(exit)) {
+            assert.fail(`expected failure for mode=${mode}`);
+          }
+          const failure = Cause.findErrorOption(exit.cause);
+          if (!Option.isSome(failure)) {
+            assert.fail(`expected GitCommandError failure for mode=${mode}`);
+          }
+          assert.equal(failure.value.operation, "GitVcsDriver.statusDetailsRemote.divergence");
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
 );
 
 describe("pullCurrentBranch", () => {

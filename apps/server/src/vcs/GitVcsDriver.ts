@@ -126,9 +126,15 @@ export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToComm
   }
 }
 
+export interface GitLocalStatusHostingConfig {
+  readonly readAtMs: number;
+  readonly entries: ReadonlyArray<readonly [key: string, value: string | undefined]>;
+}
+
 export interface GitStatusDetails {
   isRepo: boolean;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
+  hostingConfig?: GitLocalStatusHostingConfig;
   hasOriginRemote: boolean;
   isDefaultBranch: boolean;
   branch: string | null;
@@ -150,6 +156,8 @@ export interface GitLocalStatusOptions {
   readonly includeNumstat?: boolean;
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
   readonly fullStatCheck?: boolean;
+  /** Include filtered branch/remote config from the status config read for hosting resolution. */
+  readonly includeHostingConfig?: boolean;
 }
 
 export interface GitRemoteStatusDetails {
