@@ -206,7 +206,7 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
-  if (!/[[#*`_-]/.test(markdown)) return markdown;
+  if (!/[[#*`_-]|^[ \t]*\+[ \t]/m.test(markdown)) return markdown;
   return (
     markdown
       // Brackets that are no link are matched and kept whole: retrying from each `[` is quadratic.
@@ -214,7 +214,7 @@ function markdownText(markdown: string): string {
         /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
         (match, label: string, destination?: string) => (destination === undefined ? match : label),
       )
-      .replace(/^[ \t]*[-*][ \t]+/gm, "")
+      .replace(/^[ \t]*[-*+][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
       // Odd parts are code spans, where `*` and `_` are literal.
       .split(/(`[^`\n]+`)/)
