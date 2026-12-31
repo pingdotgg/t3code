@@ -203,11 +203,39 @@ describe("HtmlRenderDocument", () => {
     const html =
       injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
       parent.postMessage("Preview loaded", "*");
+      let lastModifiedEscape = null;
       document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || document.body.dataset.escaped) return;
+        if (event.key !== "Escape") return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+          lastModifiedEscape = {
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+          };
+          return;
+        }
+        if (document.body.dataset.escaped) return;
         event.preventDefault();
         document.body.dataset.escaped = "true";
         parent.postMessage("Preview handled Escape", "*");
+      });
+      document.addEventListener("keyup", (event) => {
+        if (event.key !== "Escape" || lastModifiedEscape === null) return;
+        parent.postMessage({ modifiedEscape: lastModifiedEscape }, "*");
+        lastModifiedEscape = null;
+      });
+      window.addEventListener("message", ({ data }) => {
+        if (data !== "post-modified-escape") return;
+        parent.postMessage(
+          {
+            jsonrpc: "2.0",
+            method: "t3/notifications/keydown",
+            params: { key: "Escape", code: "Escape", ctrlKey: true },
+          },
+          "*",
+        );
+        parent.postMessage("Modified Escape posted", "*");
       });
     </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -226,6 +254,28 @@ describe("HtmlRenderDocument", () => {
     await expect.element(frame).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Modified Escape chords must not be forwarded as unhandled Escape to close the dialog.
+    for (const [modifiers, expected] of [
+      [1, { altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }],
+      [2, { altKey: false, ctrlKey: true, metaKey: false, shiftKey: false }],
+      [4, { altKey: false, ctrlKey: false, metaKey: true, shiftKey: false }],
+      [8, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: true }],
+    ] as const) {
+      for (const type of ["rawKeyDown", "keyUp"] as const) {
+        await cdp().send("Input.dispatchKeyEvent", {
+          type,
+          modifiers,
+          key: "Escape",
+          code: "Escape",
+          windowsVirtualKeyCode: 27,
+        });
+      }
+      await vi.waitFor(() => expect(reported).toHaveBeenCalledWith({ modifiedEscape: expected }));
+    }
+    (frame.element() as HTMLIFrameElement).contentWindow?.postMessage("post-modified-escape", "*");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Modified Escape posted"));
     expect(onClose).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
