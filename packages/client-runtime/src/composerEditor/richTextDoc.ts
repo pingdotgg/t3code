@@ -1831,8 +1831,12 @@ function backspaceAcrossList(editor: Editor): boolean {
   const itemType = listItemTypeAt($from);
   if (itemType && $from.index(-1) === 0) {
     const lift: Command = ({ commands, tr }) => {
+      const before = tr.selection.$from;
       const moved = commands.liftListItem(itemType);
-      if (moved) alignListItemWithSiblings(tr, itemType);
+      if (moved) {
+        alignListItemWithSiblings(tr, itemType);
+        if (before.depth > tr.selection.$from.depth) renumberAdoptedOrderedList(tr, before);
+      }
       return moved;
     };
     // can() skips the schema check and can accept tasks with no parent list to lift into.

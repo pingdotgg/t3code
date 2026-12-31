@@ -281,6 +281,9 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
+      {...(props.captured
+        ? {}
+        : { appLinkContext: { environmentId: props.environmentId, cwd: markdownDirectory } })}
       fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
       onLinkPress={onLinkPress}
       renderImage={renderImage}

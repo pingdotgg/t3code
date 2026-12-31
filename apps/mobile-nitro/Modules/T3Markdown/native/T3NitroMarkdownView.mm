@@ -92,12 +92,15 @@ static id _Nullable T3ParseJSON(NSString *json)
   return data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
 }
 
-/** A link icon by its path in the bundled `icons` folder; the fork's icon loader reads it as a file. */
+/** The renderer loads signed app icons over HTTP and bundled icons from disk. */
 static NSString *T3IconPath(id name)
 {
   NSString *relative = T3String(name);
   if (relative.length == 0) {
     return @"";
+  }
+  if ([relative hasPrefix:@"https://"] || [relative hasPrefix:@"http://"]) {
+    return relative;
   }
   static NSString *root;
   static dispatch_once_t once;

@@ -41,6 +41,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import androidx.recyclerview.widget.RecyclerView
 import com.margelo.nitro.app.t3platform.canWriteClipboard
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1071,8 +1072,6 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     }
     selectionView = view
     selectionTable = table
-    // Else the table scrolls a cut-off cell into view as it takes focus, and its text moves under the finger.
-    view.revealOnFocusHint = false
     table.showSelection(view, cell)
     if (selectAt(view, formula, cellX, cellY)) table.forwardTouch(view) else endSelection()
   }
@@ -1106,6 +1105,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     view.setLinkTextColor(style.linkColor)
     view.highlightColor = withAlpha(style.linkColor, 0x55)
     view.setTextIsSelectable(true)
+    // A scroll to reveal the focused text would move it under a still finger, which reads as a drag.
+    view.revealOnFocusHint = false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       view.textSelectHandleLeft?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleLeft(it) }
       view.textSelectHandleRight?.mutate()?.let { it.setTint(style.linkColor); view.setTextSelectHandleRight(it) }
@@ -1174,6 +1175,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       val text = view.text as Spannable
       Selection.setSelection(text, text.getSpanStart(formula), text.getSpanEnd(formula))
     }
+    // RecyclerView ignores revealOnFocusHint, so stop the scroll that focus started.
+    var ancestor = parent
+    while (ancestor != null && ancestor !is RecyclerView) ancestor = ancestor.parent
+    (ancestor as? RecyclerView)?.stopScroll()
     return true
   }
 
