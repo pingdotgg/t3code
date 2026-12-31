@@ -130,4 +130,55 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       assert.strictEqual(electronApp.relaunches, 1);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
+
+  it.live("installs with passwordless sudo when pkexec has no authentication agent", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-headless-" });
+      const bin = path.join(dir, "bin");
+      const installedPath = path.join(dir, "installed");
+      yield* fileSystem.makeDirectory(bin);
+      const tools = {
+        pkexec:
+          'echo "Error executing command as another user: No authentication agent found." >&2\nexit 127',
+        sudo: '[ "$1" = -n ] || exit 1\nshift\nexec "$@"',
+        dpkg: `echo "$@" > '${installedPath}'`,
+        "apt-get": "exit 1",
+      };
+      for (const [name, script] of Object.entries(tools)) {
+        yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+        yield* fileSystem.chmod(path.join(bin, name), 0o755);
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          vi.stubEnv("PATH", `${bin}:${inheritedPath}`);
+          vi.stubEnv("DISPLAY", undefined);
+          vi.stubEnv("WAYLAND_DISPLAY", undefined);
+        }),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+
+      const installerPath = path.join(dir, "t3-code_1.0.1_amd64.deb");
+      autoUpdater.logger = null;
+      Object.assign(autoUpdater, {
+        quitAndInstallCalled: false,
+        downloadedUpdateHelper: {
+          file: installerPath,
+          downloadedFileInfo: { isAdminRightsRequired: false },
+        },
+      });
+      const quit = yield* Deferred.make<void>();
+      electronApp.onQuit = () => Deferred.doneUnsafe(quit, Effect.void);
+
+      const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+      yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+      yield* Deferred.await(quit);
+
+      assert.strictEqual(
+        (yield* fileSystem.readFileString(installedPath)).trim(),
+        `-i ${installerPath}`,
+      );
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
 });
