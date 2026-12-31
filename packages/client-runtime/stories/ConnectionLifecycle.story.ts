@@ -968,6 +968,35 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("recovers a platform bearer after its initial credential write fails", () => {
+    const platformBearer = Story.Host.define("env-plat-bearer-retry", {
+      label: "Platform Bearer Retry",
+      httpBaseUrl: "https://plat-bearer-retry.example.test",
+      acceptedBearerTokens: ["plat-tok-1"],
+    });
+
+    return Story.make({
+      name: "platform-bearer-retry-after-credential-write-failure",
+      hosts: [platformBearer],
+    })(
+      Connection.injectStorageFault({
+        hook: "credentialPut",
+        message: "keychain locked",
+      }),
+      Connection.setPlatformBearer(platformBearer, { token: "plat-tok-1" }),
+      Story.Client.awaitPhase(
+        platformBearer,
+        "blocked",
+        (state) =>
+          state.lastFailure?._tag === "ConnectionBlockedError" &&
+          state.lastFailure.reason === "authentication",
+      ),
+      Connection.injectStorageFault({ hook: "credentialPut", clear: true }),
+      Connection.setPlatformBearer(platformBearer, { token: "plat-tok-1" }),
+      Story.Client.awaitConnected(platformBearer, { minGeneration: 1 }),
+    );
+  });
+
   it.effect(
     "rotates platform-managed bearer tokens live without dropping WS and rolls back failed storage writes",
     () => {
