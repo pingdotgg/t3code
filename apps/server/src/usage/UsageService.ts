@@ -91,6 +91,8 @@ import {
   ownRecords,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
+  LOAD_CHUNK_BYTES,
+  makeScanCacheSplitter,
   makeScanCacheWriter,
   SCAN_CACHE_FILE_NAME,
   scanCacheBase,
@@ -181,24 +183,6 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
-
-function decodeSnapshot(document: unknown, pool: Map<string, UsageRecord>) {
-  const files = decodeScanCache(document, transcriptFormats, pool);
-  const saved = document as {
-    readonly baseId?: unknown;
-    readonly files?: unknown;
-    readonly order?: unknown;
-  } | null;
-  const paths =
-    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
-  return {
-    files,
-    paths: paths ?? [],
-    order: saved?.order,
-    id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete: paths?.length === files.size,
-  };
-}
 
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({
@@ -1037,33 +1021,73 @@ export const make = Effect.gen(function* () {
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
-        );
-      const saved = yield* readDocument(scanCachePath);
-      let document = saved === "unreadable" ? null : saved;
-      const current = document !== null;
       // A changes file is self-contained. Rejoin its Claude copies with the
       // snapshot so restarts never turn them back into separate full records.
       const pool = new Map<string, UsageRecord>();
-      const snapshot = decodeSnapshot(document, pool);
-      let decoded = snapshot.files;
-      let complete = snapshot.complete;
-      if (snapshot.id !== undefined) {
+      const readSnapshot = Effect.fn("UsageService.readSnapshot")(
+        function* (filePath: string) {
+          // One handle for both passes: another server may replace the file in between.
+          const file = yield* fileSystem.open(filePath);
+          const splitter = makeScanCacheSplitter();
+          for (;;) {
+            const chunk = yield* file.readAlloc(LOAD_CHUNK_BYTES);
+            if (Option.isNone(chunk)) break;
+            splitter.push(chunk.value);
+          }
+          const document = yield* decodeScanCacheFile(Buffer.concat(splitter.header).toString());
+          const files: ScanCache = new Map();
+          const paths: string[] = [];
+          for (const [start, end] of splitter.ranges) {
+            const bytes = yield* file.readAlloc(end - start, { position: BigInt(start) });
+            const entries = yield* decodeScanCacheFile(
+              `{${Buffer.from(Option.getOrElse(bytes, () => new Uint8Array())).toString()}}`,
+            );
+            for (const filePath of Object.keys(entries as object)) paths.push(filePath);
+            decodeScanCache(
+              { ...(document as object), files: entries },
+              transcriptFormats,
+              pool,
+              files,
+            );
+          }
+          const saved = document as { readonly baseId?: unknown; readonly order?: unknown } | null;
+          return {
+            document,
+            files,
+            paths,
+            order: saved?.order,
+            id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
+            complete: paths.length === files.size,
+          };
+        },
+        Effect.scoped,
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        (effect, filePath) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not load a saved usage scan", { filePath, cause }).pipe(
+                Effect.as("unreadable" as const),
+              ),
+            ),
+          ),
+      );
+      const saved = yield* readSnapshot(scanCachePath);
+      const snapshot = saved === "unreadable" ? null : saved;
+      let document: unknown = snapshot?.document ?? null;
+      const current = document !== null;
+      let decoded: ScanCache = snapshot?.files ?? new Map();
+      let complete = snapshot?.complete ?? false;
+      if (snapshot?.id !== undefined) {
         const loaded = scanCacheBase(snapshot.id, decoded, snapshot.paths);
         if (complete) base = loaded;
-        const changes = yield* readDocument(changesPath);
-        if (changes !== null && changes !== "unreadable") {
-          const patch = decodeSnapshot(changes, pool);
+        const patch = yield* readSnapshot(changesPath);
+        if (patch !== null && patch !== "unreadable") {
           if (patch.id === snapshot.id) {
             for (const [path, entry] of patch.files) decoded.set(path, entry);
             const restored = loaded.restoreOrder(decoded, patch);
             complete = complete && patch.complete && restored !== undefined;
             decoded = restored ?? decoded;
-            document = changes;
+            document = patch.document;
           }
         }
       }
@@ -1071,30 +1095,29 @@ export const make = Effect.gen(function* () {
       // older version's changes file holds usage its snapshot lacks, deleted transcripts included.
       // One that could not be read stays on disk with its snapshot, and is merged on a later start,
       // after this version's cache was saved without it.
+      let merged = false;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         const hasChanges = LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some(
           (name) => name === fileName,
         );
         if (document !== null && !hasChanges) break;
         const legacyPath = path.join(config.stateDir, fileName);
-        let legacyDocument = yield* readDocument(legacyPath);
-        if (legacyDocument === null) continue;
-        if (legacyDocument === "unreadable") {
+        const legacy = yield* readSnapshot(legacyPath);
+        if (legacy === null) continue;
+        if (legacy === "unreadable") {
           unmergedLegacyPaths.add(legacyPath);
           continue;
         }
-        const legacy = decodeSnapshot(legacyDocument, pool);
+        let legacyDocument = legacy.document;
         for (const [path, entry] of legacy.files) {
           if (decoded.has(path)) continue;
           decoded.set(path, entry);
-          cacheDirty = true;
+          merged = true;
         }
-        const changes =
-          legacy.id === undefined ? null : yield* readDocument(`${legacyPath}.changes`);
-        if (changes === "unreadable") {
+        const patch = legacy.id === undefined ? null : yield* readSnapshot(`${legacyPath}.changes`);
+        if (patch === "unreadable") {
           unmergedLegacyPaths.add(legacyPath);
-        } else if (changes !== null) {
-          const patch = decodeSnapshot(changes, pool);
+        } else if (patch !== null) {
           if (patch.id === legacy.id) {
             for (const [path, entry] of patch.files) {
               // An entry scanned again since the legacy snapshot is newer than the changes file.
@@ -1103,16 +1126,21 @@ export const make = Effect.gen(function* () {
                 decoded.set(path, entry);
               }
             }
-            legacyDocument = changes;
-            cacheDirty = true;
+            legacyDocument = patch.document;
+            merged = true;
           }
         }
         if (document === null) {
           document = legacyDocument;
-          cacheDirty = true;
+          merged = true;
         }
       }
-      for (const [path, entry] of decoded) setFileCache(path, entry);
+      for (const [path, entry] of decoded) {
+        setFileCache(path, entry);
+        yield* Effect.yieldNow;
+      }
+      // Not before every file is merged: a shutdown during the load would save an empty cache.
+      if (merged) cacheDirty = true;
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
       const sources = decodeCachedSources(document);
