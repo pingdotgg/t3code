@@ -246,6 +246,22 @@ export const make = Effect.gen(function* () {
       Effect.andThen(Effect.sync(() => lastSeen.delete(pullKey(input)))),
     );
 
+  // Only before a write: a detail read forgets too, and must still share its request with the checks.
+  const forgetChangeRequestReads: PullRequestProviderApi["forgetChangeRequestReads"] = (scope) =>
+    scope?.beforeWrite !== true
+      ? Effect.void
+      : Cache.keys(pulls).pipe(
+          Effect.flatMap((keys) =>
+            Effect.forEach(
+              Array.from(keys).filter((key) =>
+                key.endsWith(`\n${scope.repository}\n${scope.number}`),
+              ),
+              (key) => Cache.invalidate(pulls, key),
+              { discard: true },
+            ),
+          ),
+        );
+
   /** `dependents` of the fresh pull request, started early from the last-seen version. */
   const withPull = Effect.fn("OriginPullRequestProvider.withPull")(function* <A>(
     input: ProviderRepositoryRef & { readonly number: number },
@@ -718,6 +734,8 @@ export const make = Effect.gen(function* () {
         }),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
+
+    forgetChangeRequestReads,
 
     getChangeRequestChecks: (input) =>
       withPull(input, (pullRequest) => listChecks({ ...input, sha: pullRequest.head.sha })).pipe(

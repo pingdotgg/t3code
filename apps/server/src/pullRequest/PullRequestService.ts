@@ -3084,7 +3084,13 @@ const make = Effect.gen(function* () {
         const requireUnchangedBody =
           body === undefined || expectedBody === undefined
             ? Effect.void
-            : (project.api.forgetChangeRequestReads?.(ref) ?? Effect.void).pipe(
+            : (
+                project.api.forgetChangeRequestReads?.({
+                  repository: ref.repository,
+                  number: ref.number,
+                  beforeWrite: true,
+                }) ?? Effect.void
+              ).pipe(
                 Effect.andThen(project.api.getChangeRequest(ref)),
                 Effect.provideService(SourceControlRateLimit.Interactive, true),
                 Effect.mapError(toPullRequestError("update")),
@@ -3093,12 +3099,20 @@ const make = Effect.gen(function* () {
                   // A retry of a save that did land finds its own text there.
                   return onHost === comparableBody(expectedBody) || onHost === comparableBody(body)
                     ? Effect.void
-                    : Effect.fail(
-                        new PullRequestOperationError({
-                          operation: "update",
-                          detail:
-                            "The description changed on the host since it was loaded, so this edit was not saved. Reopen it and make the edit again.",
-                        }),
+                    : // Cached details still hold the old body, which would refuse the next try too.
+                      resolveCanonicalRef(input).pipe(
+                        Effect.flatMap(({ project, ref }) =>
+                          invalidateRefAndEmit(ref, "invalidate", { project, inputRef: input }),
+                        ),
+                        Effect.andThen(
+                          Effect.fail(
+                            new PullRequestOperationError({
+                              operation: "update",
+                              detail:
+                                "The description changed on the host since it was loaded, so this edit was not saved. Reopen it and make the edit again.",
+                            }),
+                          ),
+                        ),
                       );
                 }),
               );

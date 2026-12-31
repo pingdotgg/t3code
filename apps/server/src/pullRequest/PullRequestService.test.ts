@@ -172,6 +172,8 @@ it.effect("refuses a description edit that started from a body the host no longe
     yield* service.update({ ...ref, body: ticked, expectedBody: loaded });
     assert.strictEqual(hostBody, ticked);
 
+    const reads = [ref, { ...ref, allowStale: false }];
+    for (const read of reads) assert.strictEqual((yield* service.detail(read)).body, ticked);
     const remote = "- [x] One\n- [x] Two\n\nTeammate note";
     hostBody = remote;
     const error = yield* Effect.flip(
@@ -179,6 +181,10 @@ it.effect("refuses a description edit that started from a body the host no longe
     );
     assert.include(error.message, "The description changed on the host");
     assert.strictEqual(hostBody, remote);
+
+    for (const read of reads) assert.strictEqual((yield* service.detail(read)).body, remote);
+    yield* service.update({ ...ref, body: "Redone", expectedBody: remote });
+    assert.strictEqual(hostBody, "Redone");
   }),
 );
 

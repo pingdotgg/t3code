@@ -524,6 +524,8 @@ export interface PullRequestProviderApi {
   readonly forgetChangeRequestReads?: (scope?: {
     readonly repository: string;
     readonly number?: number;
+    /** The next read decides a write, so a copy shared only between simultaneous reads goes too. */
+    readonly beforeWrite?: boolean;
   }) => Effect.Effect<void>;
 
   readonly getChangeRequestPreview?: (
