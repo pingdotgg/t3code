@@ -119,7 +119,7 @@ interface ActiveConnector {
   readonly config: RelayManagedEndpointRuntimeConfig;
   readonly startedAtMillis: number;
   readonly registered: Deferred.Deferred<void>;
-  readonly rootCaRetryUntil: Ref.Ref<number>;
+  readonly rootCaRetryUntilNanos: Ref.Ref<bigint>;
   readonly metricsAddress: Deferred.Deferred<string>;
   readonly protocol: Ref.Ref<string | null>;
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
@@ -512,7 +512,7 @@ export const make = Effect.gen(function* () {
 
   // Replacing a tunnel cannot repair the shared root CA download. Resume recovery if retries go quiet.
   const waitingForRootCa = Effect.fnUntraced(function* (connector: ActiveConnector) {
-    return (yield* Clock.currentTimeMillis) < (yield* Ref.get(connector.rootCaRetryUntil));
+    return (yield* Clock.monotonicTimeNanos) < (yield* Ref.get(connector.rootCaRetryUntilNanos));
   });
 
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
@@ -1015,10 +1015,10 @@ export const make = Effect.gen(function* () {
           case "warning":
             if (/\bBootstrap request failed\b.*\berror="fetch \/v1\/root-ca:/u.test(line)) {
               return Effect.gen(function* () {
-                const now = yield* Clock.currentTimeMillis;
+                const now = yield* Clock.monotonicTimeNanos;
                 yield* Ref.set(
-                  connector.rootCaRetryUntil,
-                  now + Duration.toMillis(CONNECTOR_REGISTRATION_TIMEOUT),
+                  connector.rootCaRetryUntilNanos,
+                  now + Duration.toNanosUnsafe(CONNECTOR_REGISTRATION_TIMEOUT),
                 );
                 yield* Effect.logWarning("Relay client reported a transport warning", attributes);
               });
@@ -1217,7 +1217,7 @@ export const make = Effect.gen(function* () {
                   config,
                   startedAtMillis: yield* Clock.currentTimeMillis,
                   registered: yield* Deferred.make<void>(),
-                  rootCaRetryUntil: yield* Ref.make(0),
+                  rootCaRetryUntilNanos: yield* Ref.make(0n),
                   metricsAddress: yield* Deferred.make<string>(),
                   protocol: yield* Ref.make<string | null>(null),
                   automaticHttp2: http2,
