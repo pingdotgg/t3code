@@ -843,7 +843,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         Effect.map(DelegateLaunches.DelegateLaunches, (real) => ({
           ...real,
           quotaFor: (provider: ServerProvider) =>
-            Effect.succeed((model: string) => options?.quotaFor?.(provider.instanceId, model)),
+            Effect.succeed((model?: string) =>
+              model === undefined ? undefined : options?.quotaFor?.(provider.instanceId, model),
+            ),
         })),
       ),
     ),
