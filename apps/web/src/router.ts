@@ -9,7 +9,7 @@ export function getRouter(history: RouterHistory) {
     routeTree,
     history: observeNavigationBlockers(history),
     context: {},
-    // A guest has no session, so a preloaded app page and /pair would redirect to each other forever.
+    // A guest cannot open app pages, so preloading one only sends requests to the owner's server.
     defaultPreload: isGuestPage() ? false : "intent",
   });
 }
