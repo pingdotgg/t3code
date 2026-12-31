@@ -1,3 +1,4 @@
+import { parseUrl } from "@t3tools/shared/url";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AudioLinesIcon, PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
@@ -7,6 +8,7 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { focusFullscreenVideo } from "../../lib/videoFullscreenFocus";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -58,6 +60,7 @@ export function MediaVideoPlayer({
     revision: string | null;
   } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [noCorsSrc, setNoCorsSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [audioOnlySrc, setAudioOnlySrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -65,6 +68,11 @@ export function MediaVideoPlayer({
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
+  const requestCors =
+    src !== noCorsSrc &&
+    src !== null &&
+    /^https?:/i.test(src) &&
+    parseUrl(src)?.origin !== window.location.origin;
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const audioOnly = !onOpen && !failed && src !== null && audioOnlySrc === src;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
@@ -83,20 +91,36 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    // A thread pop-out has its own document.
+    const document = video.ownerDocument;
     const pauseWhenHidden = () => {
-      // Native fullscreen can hide the inline page while this video is still visible.
-      const fullscreen =
+      // Native fullscreen and picture-in-picture show this video while its page is hidden.
+      const shownOutsidePage =
+        document.pictureInPictureElement === video ||
         document.fullscreenElement?.contains(video) ||
         ("webkitDisplayingFullscreen" in video && video.webkitDisplayingFullscreen === true);
-      if (document.hidden && !fullscreen) video.pause();
+      if (document.hidden && !shownOutsidePage) video.pause();
+    };
+    const onFullscreenChange = () => {
+      pauseWhenHidden();
+      focusFullscreenVideo(video);
+    };
+    // Chromium's "Back to tab" leaves picture-in-picture just before the tab counts as visible.
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+    const pauseIfStillHidden = () => {
+      clearTimeout(leaveTimer);
+      leaveTimer = setTimeout(pauseWhenHidden, 500);
     };
     document.addEventListener("visibilitychange", pauseWhenHidden);
-    document.addEventListener("fullscreenchange", pauseWhenHidden);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
+    video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
     return () => {
       document.removeEventListener("visibilitychange", pauseWhenHidden);
-      document.removeEventListener("fullscreenchange", pauseWhenHidden);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
+      video.removeEventListener("leavepictureinpicture", pauseIfStillHidden);
+      clearTimeout(leaveTimer);
       video.pause();
       // Pausing leaves the download open. React can reattach the ref in the same commit.
       queueMicrotask(() => {
@@ -186,8 +210,9 @@ export function MediaVideoPlayer({
         </span>
       ) : src !== null && !failed ? (
         <video
-          key={loadAttempt}
+          key={`${loadAttempt}:${requestCors}`}
           ref={attachVideo}
+          crossOrigin={requestCors ? "anonymous" : undefined}
           src={src}
           aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}
@@ -224,6 +249,11 @@ export function MediaVideoPlayer({
           onEnded={() => setPlaying(false)}
           onError={() => {
             setAudioOnlySrc(null);
+            // External hosts can allow playback without allowing canvas access.
+            if (requestCors && !actionsSource?.asset) {
+              setNoCorsSrc(src);
+              return;
+            }
             setPlaying(false);
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);

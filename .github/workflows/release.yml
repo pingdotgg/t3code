@@ -846,7 +846,7 @@ jobs:
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.release_channel == 'nightly' }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
-    timeout-minutes: 45
+    timeout-minutes: 12
     continue-on-error: true
     permissions:
       contents: read
@@ -866,11 +866,21 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Takes about 10 seconds, but has hung for 18 minutes, and checkout has no time limit.
       - name: Checkout
+        id: checkout
         if: steps.key.outputs.present == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
+        with: &nitro_checkout
           ref: ${{ needs.preflight.outputs.ref }}
+
+      - name: Retry checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: *nitro_checkout
 
       - name: Drop checkout credentials
         if: steps.key.outputs.present == 'true'
@@ -880,6 +890,7 @@ jobs:
         id: build
         if: steps.key.outputs.present == 'true'
         continue-on-error: true
+        timeout-minutes: 7
         uses: ./.github/actions/build-nitro-android
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
@@ -918,7 +929,7 @@ jobs:
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.previous_tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 8
+    timeout-minutes: 13
     continue-on-error: true
     permissions:
       # GitHub's generate-notes endpoint needs write access.
@@ -945,7 +956,7 @@ jobs:
 
       - name: Write release notes
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

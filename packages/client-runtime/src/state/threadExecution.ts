@@ -15,6 +15,7 @@ import {
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  SKILL_REQUIRES_NEW_TURN_CODE,
   OrchestrationV2DispatchCommandError,
   orchestrationV2RunWorkStartedAt,
   WORKSPACE_MISSING_ERROR_CODE,
@@ -989,6 +990,40 @@ export function deriveThreadPendingBackgroundTasks(
   });
 }
 
+const noBackgroundWorkItems = (): ThreadStructure["turnItems"] => [];
+
+// Each client's activity line and details choose their last match differently, so this keeps
+// every row any of them can match, in projection order.
+export function makeBackgroundWorkTurnItemsSelector(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+) {
+  if (tasks.length === 0) return noBackgroundWorkItems;
+  const itemKeys = new Set<string>();
+  const subagentIds = new Set<string>();
+  for (const task of tasks) {
+    itemKeys.add(task.nativeItemId ?? task.taskId);
+    if (task.itemId !== undefined) itemKeys.add(task.itemId);
+    else subagentIds.add(task.taskId);
+  }
+
+  let previous: ThreadStructure["turnItems"] | undefined;
+  let matches: ThreadStructure["turnItems"] = [];
+  return (structure: ThreadStructure | null) => {
+    const items = structure?.turnItems;
+    if (items !== previous) {
+      previous = items;
+      matches =
+        items?.filter(
+          (item) =>
+            itemKeys.has(item.id) ||
+            (item.nativeItemRef?.nativeId != null && itemKeys.has(item.nativeItemRef.nativeId)) ||
+            (item.type === "subagent" && subagentIds.has(item.subagentId)),
+        ) ?? [];
+    }
+    return matches;
+  };
+}
+
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: M = mSource,
@@ -1082,6 +1117,27 @@ export function splitPendingBackgroundWork(
 }
 
 const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+export function queuedSkillRestart(
+  error: unknown,
+  activeRun: OrchestrationV2ThreadProjection["runs"][number] | null | undefined,
+  resolve: M,
+) {
+  if (
+    !isDispatchCommandError(error) ||
+    error.code !== SKILL_REQUIRES_NEW_TURN_CODE ||
+    !activeRun?.activeAttemptId
+  ) {
+    return null;
+  }
+  return {
+    input: { targetRunId: activeRun.id, restartForSkillAttemptId: activeRun.activeAttemptId },
+    title: resolve(msg("Skill cannot be steered without a new turn")),
+    message: resolve(msg("This provider doesn't allow sending skills in a steer.")),
+    confirmText: resolve(msg("Stop turn and send")),
+    cancelText: resolve(msg("Keep queued")),
+  };
+}
 
 /** Whether the server rejected a command until the thread's background work is stopped. */
 export function isBackgroundWorkRefusal(error: unknown): boolean {
