@@ -1417,6 +1417,40 @@ describe("document preview contents", () => {
     ]);
   });
 
+  it("shows the bold header row a PowerPoint table takes from its template in an ODP preview", async () => {
+    const JSZip = (await import("jszip")).default;
+    const cell = (value: string) =>
+      `<table:table-cell><text:p><text:span text:style-name="plain">${value}</text:span></text:p></table:table-cell>`;
+    const table = (firstRow: boolean) =>
+      `<table:table table:template-name="{medium}" table:use-first-row-styles="${firstRow}">
+        <table:table-row>${cell("Title")}${cell("Department")}</table:table-row>
+        <table:table-row>${cell("Nurse")}${cell("Health")}</table:table-row>
+      </table:table>`;
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles><office:styles>
+          <style:style style:family="table-cell" style:name="head"><style:text-properties fo:font-weight="bold"/></style:style>
+          <table:table-template table:name="{medium}"><table:first-row table:style-name="head"/></table:table-template>
+        </office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content><office:automatic-styles>
+          <style:style style:family="text" style:name="plain"><style:text-properties fo:font-family="Calibri"/></style:style>
+        </office:automatic-styles><office:body><office:presentation>
+          <draw:page>${table(true)}</draw:page><draw:page>${table(false)}</draw:page>
+        </office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    const bold = (html: string) =>
+      [...html.matchAll(/<strong>(.*?)<\/strong>/g)].map((match) =>
+        match[1]!.replace(/<[^>]+>/g, ""),
+      );
+    if (result.type !== "document") throw new Error("Expected slides");
+    expect(result.pages.map((page) => bold(page.html))).toEqual([["Title", "Department"], []]);
+  });
+
   it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
     const archive = new JSZip()
       .file(
