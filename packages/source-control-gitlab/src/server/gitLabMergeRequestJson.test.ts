@@ -2,6 +2,7 @@ import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  decodeProjectMergeCapabilitiesJson,
   decodeAwardEmojiJson,
   decodeGraphqlListSupportJson,
   decodeMergeRequestGraphqlListJson,
@@ -48,6 +49,20 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
   return result.success;
 }
+
+describe("decodeProjectMergeCapabilitiesJson", () => {
+  it.each(["merge", "ff", "rebase_merge"])(
+    "offers only squash when the project requires it with %s",
+    (method) => {
+      const settings = JSON.stringify({ merge_method: method, squash_option: "always" });
+      expect(expectSuccess(decodeProjectMergeCapabilitiesJson(settings))).toEqual({
+        merge: false,
+        rebase: false,
+        squash: true,
+      });
+    },
+  );
+});
 
 describe("decodeMergeRequestListJson", () => {
   it("reads a merge request as a change request", () => {
