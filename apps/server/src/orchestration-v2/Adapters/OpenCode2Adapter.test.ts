@@ -19,11 +19,12 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  ProviderReplayEntry,
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type ProviderReplayEntry,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -3569,6 +3570,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70081] adds no tool row for an answered question after a reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({}, "succeeded", {
+          content: [
+            {
+              type: "tool",
+              id: "call_question",
+              name: "question",
+              executed: false,
+              state: {
+                status: "completed",
+                input: { questions: [{ question: "Which color?", header: "Color", options: [] }] },
+                content: [{ type: "text", text: "User has answered your questions: Red" }],
+                metadata: {},
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+            { type: "text", text: "Red it is." },
+          ],
+        }),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Red it is."]);
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .filter((item) => item.nativeItemRef?.nativeId?.endsWith(":call_question"))
+          .map((item) => item.type),
+        [],
+      );
+    }),
+  );
+
   it.effect(
     "reports a background subagent lost with the OpenCode server after its parent's turn",
     () =>
@@ -4389,6 +4425,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("does not emit items again that settled before a reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...subagentStart(SESSION, "call_subagent", CHILD, "Work", false),
+        ev(
+          "session.tool.success",
+          {
+            ...toolOf(SESSION, "call_subagent"),
+            content: [{ type: "text", text: "Done." }],
+            metadata: { sessionID: CHILD, status: "completed" },
+            executed: true,
+          },
+          undefined,
+          2,
+        ),
+        textEnded("msg_assistant_gap", "Before the gap."),
+        ...toolOk("call_before", "shell", { command: "echo BEFORE" }, [
+          { type: "text", text: "BEFORE" },
+        ]),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [
+            {
+              type: "tool",
+              id: "call_subagent",
+              name: "subagent",
+              executed: true,
+              state: {
+                status: "completed",
+                input: { description: "Work", prompt: "work" },
+                content: [{ type: "text", text: "Done." }],
+                metadata: { sessionID: CHILD, status: "completed" },
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+            { type: "text", text: "Before the gap." },
+            {
+              type: "tool",
+              id: "call_before",
+              name: "shell",
+              executed: false,
+              state: {
+                status: "completed",
+                input: { command: "echo BEFORE" },
+                content: [{ type: "text", text: "BEFORE" }],
+                metadata: {},
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+          ],
+        }),
+        ...openRequests(),
+        textEnded("msg_assistant_after", "Arrived after."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const settled = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.status !== "completed"
+            ? []
+            : turnItem.type === "assistant_message"
+              ? [turnItem.text]
+              : turnItem.type === "command_execution"
+                ? [turnItem.input]
+                : [turnItem.type],
+        );
+      assert.deepEqual(settled, ["subagent", "Before the gap.", "echo BEFORE", "Arrived after."]);
+    }),
   );
 
   it.effect("closes every streamed block when the server died mid-response", () =>
@@ -7002,5 +7109,73 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("marks an edit stopped at an unanswered permission, but not one approved first", () =>
+    Effect.gen(function* () {
+      const editTool = (id: string) => [
+        ev("session.tool.input.started", {
+          sessionID: SESSION,
+          assistantMessageID: ASSISTANT,
+          id,
+          name: "edit",
+        }),
+        ev("session.tool.called", {
+          sessionID: SESSION,
+          assistantMessageID: ASSISTANT,
+          id,
+          name: "edit",
+          input: { filePath: `${WORK}/a.ts`, oldString: "a", newString: "b" },
+        }),
+      ];
+      const editAsk = (id: string, toolId: string) => ({
+        id,
+        sessionID: SESSION,
+        action: "edit",
+        resources: [`${WORK}/a.ts`],
+        save: [] as Array<string>,
+        source: { type: "tool", messageID: ASSISTANT, id: toolId },
+      });
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...editTool("call_unanswered"),
+          ev("permission.asked", editAsk("per_unanswered", "call_unanswered")),
+          ...interruptSeq(),
+          execInt(),
+          ...promptSeq(),
+          execStart(),
+          ...editTool("call_approved"),
+          ev("permission.asked", editAsk("per_approved", "call_approved")),
+          ...permReply("per_approved", SESSION, "once"),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        { supervised: true },
+      );
+
+      const first = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      yield* first.awaitRequest();
+      yield* first.interrupt();
+      assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+
+      const second = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const approved = yield* second.awaitRequest();
+      yield* second.respond({ requestId: approved.id, decision: "accept" });
+      yield* second.interrupt();
+      assert.equal((yield* second.awaitTerminal()).status, "interrupted");
+
+      const stoppedEdits = harness
+        .events()
+        .flatMap((e) =>
+          e.type === "turn_item.updated" &&
+          e.turnItem.type === "file_change" &&
+          e.turnItem.status === "interrupted"
+            ? [e.turnItem.toolNonExecutionKind]
+            : [],
+        );
+      assert.deepEqual(stoppedEdits, [TOOL_STOPPED_AWAITING_APPROVAL, undefined]);
+    }),
   );
 });
