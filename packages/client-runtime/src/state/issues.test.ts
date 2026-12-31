@@ -257,6 +257,20 @@ describe("createMergedIssueListAtoms offline", () => {
       // Connected, its query has yet to answer: the rows stay rather than blink out.
       registry.set(connected, true);
       expect(registry.get(listing).answers).toEqual([[laptop, saved]]);
+
+      // Back with the first page it held before it dropped: a new object, once, so the pages
+      // "Load more" laid over the old one are read again.
+      const live: IssueListResult = { ...saved, nextCursors: { "github.com acme/app": "2" } };
+      registry.set(lists[laptop]!, AsyncResult.success(live));
+      const before = registry.get(listing).answers[0]![1];
+      registry.set(connected, false);
+      expect(registry.get(listing).answers).toEqual([[laptop, saved]]);
+      registry.set(connected, true);
+      const after = registry.get(listing).answers[0]![1];
+      expect(after).toEqual(live);
+      expect(after).not.toBe(before);
+      registry.set(lists[desktop]!, AsyncResult.initial(true));
+      expect(registry.get(listing).answers[0]![1]).toBe(after);
     } finally {
       registry.dispose();
     }

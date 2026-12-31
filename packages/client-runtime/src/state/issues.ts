@@ -708,8 +708,13 @@ export function createMergedIssueListAtoms<E>({
   };
 }) {
   const empty = Atom.make(NO_ISSUE_LISTS).pipe(Atom.withLabel("issues:merged-list:empty"));
-  const family = Atom.family((key: string) =>
-    Atom.make((get): MergedIssueList => {
+  const family = Atom.family((key: string) => {
+    // An environment that was away may answer with the very first page it held before, while the
+    // pages past it changed. Its answer is handed on as a new object once, so the pages held
+    // under the old one are read again.
+    const away = new Set<EnvironmentId>();
+    const reissued = new Map<EnvironmentId, readonly [IssueListResult, IssueListResult]>();
+    return Atom.make((get): MergedIssueList => {
       const answers: Array<readonly [EnvironmentId, IssueListResult]> = [];
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
@@ -726,20 +731,33 @@ export function createMergedIssueListAtoms<E>({
           readingSaved ||= saved.waiting;
           const value = saved.waiting ? held : AsyncResult.getOrElse(saved, () => null);
           if (value !== null) answers.push([target.environmentId, value]);
+          away.add(target.environmentId);
+          reissued.delete(target.environmentId);
           continue;
         }
         const result = get(list(target));
         isPending ||= result.waiting;
         awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
-        const value = Option.getOrNull(AsyncResult.value(result)) ?? held;
+        let value = Option.getOrNull(AsyncResult.value(result));
+        if (value !== null && !result.waiting && away.has(target.environmentId)) {
+          const [from, copy] = reissued.get(target.environmentId) ?? [value, { ...value }];
+          if (from === value) {
+            reissued.set(target.environmentId, [from, copy]);
+            value = copy;
+          } else {
+            away.delete(target.environmentId);
+            reissued.delete(target.environmentId);
+          }
+        }
+        value ??= held;
         if (value !== null) answers.push([target.environmentId, value]);
       }
       // A storage read is over in a moment and must not hide a failure that is already known.
       awaitingFirstAnswer ||= readingSaved && failure === null;
       return { answers, failure, isPending, awaitingFirstAnswer };
-    }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),
-  );
+    }).pipe(Atom.withLabel(`issues:merged-list:${key}`));
+  });
   const asked = (registry: AtomRegistry.AtomRegistry, targets: ReadonlyArray<IssueListTarget>) =>
     offline === undefined
       ? targets

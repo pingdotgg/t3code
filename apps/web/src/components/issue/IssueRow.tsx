@@ -1,6 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { formatCount } from "@t3tools/shared/usageFormat";
-import { useGT } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -46,7 +45,6 @@ function IssueRowImpl({
   onSelect: (entry: IssueRowTarget) => void;
   onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
-  const gt = useGT();
   const locale = useFormattingLocale();
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
@@ -118,7 +116,6 @@ function IssueRowImpl({
                   {environmentLabel}
                 </span>
               ) : null}
-              {entry.saved ? <span className="shrink-0">{gt`Offline`}</span> : null}
               {entry.labels.length > 0 ? (
                 <span className="hidden min-w-0 items-center gap-1 @xl/issue-row-meta:flex">
                   {entry.labels.slice(0, 3).map((label, index) => (

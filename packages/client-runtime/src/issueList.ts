@@ -19,8 +19,6 @@ import type { EnvironmentProject } from "./state/shell.ts";
 
 export interface EnvironmentIssueEntry extends IssueListEntry {
   readonly environmentId: EnvironmentId;
-  /** Read from the list its environment last saved, which has not answered since. */
-  readonly saved: boolean;
 }
 
 /** Rows from every environment that answered, with any continuation pages laid over them. */
@@ -292,7 +290,7 @@ export function groupIssues(
       // Environments holding the same repository answer the same issue; the first one keeps it.
       if (listed.has(entry.url)) continue;
       listed.add(entry.url);
-      group.rows.push({ ...entry, environmentId, saved: "saved" in page.answer });
+      group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {
       const project = projects.find(

@@ -109,7 +109,6 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
-  const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
@@ -122,15 +121,6 @@ function IssueRow(props: Rows["issue"]) {
       author={entry.author}
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
-      {...(entry.saved
-        ? {
-            meta: (
-              <Text fontSize={11} color={theme.tertiary}>
-                {m(msg({ context: "connection status" })`Offline`)}
-              </Text>
-            ),
-          }
-        : {})}
       updatedAt={entry.updatedAt}
       title={entry.title}
       labels={entry.labels}
@@ -620,7 +610,6 @@ export function IssuesScreen() {
         isContentEqualByType: {
           issue: (left, right) =>
             left.data.selected === right.data.selected &&
-            left.data.entry.saved === right.data.entry.saved &&
             left.data.entry.url === right.data.entry.url &&
             left.data.entry.updatedAt === right.data.entry.updatedAt &&
             left.data.entry.state.name === right.data.entry.state.name &&

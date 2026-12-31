@@ -306,7 +306,6 @@ describe("groupIssues", () => {
     const held = holdIssuePages(answers, new Map());
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
-    expect(group!.rows.map((row) => row.saved)).toEqual([true, false]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
   });
 });
