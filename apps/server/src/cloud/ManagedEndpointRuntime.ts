@@ -58,6 +58,7 @@ export type CloudManagedEndpointRuntimeStatus =
 
 /** What the running cloudflared reports about itself. `null` fields are not known yet. */
 export interface ConnectorFacts {
+  readonly rootCa?: "timeout" | "connect" | undefined;
   readonly pid: number;
   readonly readyConnections: number | null;
   /** The public tunnel hostname from the remote config cloudflared receives once it connects. */
@@ -126,6 +127,7 @@ interface ActiveConnector {
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
   readonly automaticHttp2: boolean;
   readonly superseded: Ref.Ref<ActiveConnector | null>;
+  rootCa?: () => ConnectorFacts["rootCa"];
 }
 
 // An instantly failing relay client otherwise respawns ~100 times/sec and exhausts V8 via tracing.
@@ -292,6 +294,7 @@ export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
+  const clock = yield* Clock.Clock;
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const connectedOrConfiguredAtRef = yield* Ref.make(0);
@@ -949,6 +952,15 @@ export const make = Effect.gen(function* () {
           tunnelName: connector.config.tunnelName,
           output,
         };
+        if (line.includes("Bootstrap request failed; retrying")) {
+          const error = line.split('error="fetch /v1/root-ca:')[1];
+          let kind: ConnectorFacts["rootCa"];
+          if (error?.includes(":443: connectex:")) kind = "connect";
+          if (error?.includes("context deadline exceeded")) kind = "timeout";
+          const until = clock.monotonicTimeNanosUnsafe() + Duration.toNanosUnsafe("1 minute");
+          if (connector.rootCa?.() !== kind) Queue.offerUnsafe(readinessChanges, undefined);
+          connector.rootCa = () => (clock.monotonicTimeNanosUnsafe() < until ? kind : undefined);
+        }
         switch (classifyRelayClientOutput(line)) {
           case "connected": {
             rejectedRegistrations = 0;
@@ -1308,11 +1320,13 @@ export const make = Effect.gen(function* () {
     if (!active || !(yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
       return null;
     }
+    const rootCa = () => (Deferred.isDoneUnsafe(active.registered) ? undefined : active.rootCa?.());
     const pid = Number(active.child.pid);
     const protocol = yield* Ref.get(active.protocol);
     if (!(yield* Deferred.isDone(active.metricsAddress))) {
       return {
         pid,
+        rootCa: rootCa(),
         readyConnections: null,
         hostname: null,
         origin: null,
@@ -1332,6 +1346,7 @@ export const make = Effect.gen(function* () {
     const hostnameRule = config?.config.ingress?.find((rule) => rule.hostname);
     return {
       pid,
+      rootCa: hostnameRule ? undefined : rootCa(),
       readyConnections: ready?.readyConnections ?? null,
       hostname: hostnameRule?.hostname ?? null,
       origin: hostnameRule?.service ?? null,

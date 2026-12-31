@@ -169,6 +169,14 @@ export function classifyReachability(
       "Restart T3 Code so the tunnel uses the port the server listens on.",
     );
   }
+  if (connector.rootCa && facts.edgeReachable && !endpoint) {
+    const verb = connector.rootCa === "connect" ? "couldn't connect" : "timed out while trying";
+    return fail(
+      "connector_not_ready",
+      `cloudflared ${verb} to download Cloudflare's root certificate.`,
+      "Check that the host's network and firewall allow the current cloudflared executable to reach api.cftunnel.com over HTTPS (TCP 443).",
+    );
+  }
   if (facts.connectorStalled) {
     return fail(
       "connector_not_ready",
@@ -335,6 +343,7 @@ const isRuntimeConnectTunnel = Schema.is(RuntimeConnectTunnel);
 export interface CheckedTunnel {
   readonly configured: boolean;
   readonly connectorPid: number | null;
+  readonly rootCa?: ManagedEndpointRuntime.ConnectorFacts["rootCa"];
 }
 
 export class ConnectReachability extends Context.Service<
@@ -653,6 +662,7 @@ const make = Effect.gen(function* () {
     const tunnel: CheckedTunnel = {
       configured: facts.managedTunnelConfigured,
       connectorPid: facts.connector?.pid ?? null,
+      rootCa: facts.edgeReachable ? facts.connector?.rootCa : undefined,
     };
     const hostname = facts.connector?.hostname ?? null;
     const now = yield* DateTime.now;
@@ -778,6 +788,8 @@ const make = Effect.gen(function* () {
     latest: Effect.fn("ConnectReachability.latest")(function* (tunnel) {
       const latest = Option.getOrNull(yield* SubscriptionRef.get(latestRef));
       if (latest === null || latest.tunnel.configured !== tunnel.configured) return Option.none();
+      const { rootCa, connectorPid: pid } = latest.tunnel;
+      if (rootCa && (pid !== tunnel.connectorPid || rootCa !== tunnel.rootCa)) return Option.none();
       if (latest.tunnel.connectorPid === tunnel.connectorPid) return Option.some(latest.result);
       // The runtime keeps restarting a connector that cannot connect. A new process alone does
       // not fix what the check found.

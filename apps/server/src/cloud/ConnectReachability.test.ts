@@ -252,6 +252,32 @@ describe("ConnectReachability latest result", () => {
     }),
   );
 
+  it.effect("caches a bootstrap diagnosis only for the same connector and fresh failure", () => {
+    const rootCa = "timeout" as const;
+    const layer = reachabilityLayer(
+      Effect.die("unexpected HTTP request"),
+      () => Effect.succeed(false),
+      {
+        connector: { ...notConnected, rootCa },
+      },
+    );
+    return Effect.gen(function* () {
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      const result = yield* reachability.check;
+      expect(result).toMatchObject({
+        cause: "connector_not_ready",
+        reason: expect.stringContaining("timed out"),
+      });
+      const tunnel = { configured: true, connectorPid: notConnected.pid, rootCa };
+      for (const change of [
+        { rootCa: "connect" },
+        { connectorPid: notConnected.pid + 1 },
+      ] as const) {
+        expect(Option.isNone(yield* reachability.latest({ ...tunnel, ...change }))).toBe(true);
+      }
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps a failure across cloudflared restarts until the tunnel changes", () => {
     let changed = false;
     const layer = reachabilityLayer(
@@ -260,6 +286,7 @@ describe("ConnectReachability latest result", () => {
       {
         connector: {
           ...notConnected,
+          rootCa: "timeout",
           tunnelChanged: Effect.sync(() => changed),
         },
         probe: () => ["ECONNREFUSED"],

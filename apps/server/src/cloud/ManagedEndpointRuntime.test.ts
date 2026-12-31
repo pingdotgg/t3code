@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -30,6 +31,8 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
+import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import { makeManagedTunnelRecovery } from "./managedTunnelStartup.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -650,6 +653,103 @@ describe("CloudManagedEndpointRuntime", () => {
       }),
     ),
   );
+  it.effect("reports and expires a cloudflared HTTPS bootstrap diagnosis", () =>
+    withObservedOutput((observed) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        let edgeReachable = true;
+        const reachability = Context.get(
+          yield* Layer.build(
+            ConnectReachability.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ManagedEndpointRuntime.CloudManagedEndpointRuntime, runtime),
+                  emptySecretStoreLayer.pipe(
+                    Layer.tap((context) =>
+                      Context.get(context, ServerSecretStore.ServerSecretStore).set(
+                        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+                        new TextEncoder().encode(JSON.stringify(tunnelConfig)),
+                      ),
+                    ),
+                  ),
+                  Layer.succeed(HttpClient.HttpClient, unusedHttpClient),
+                  Layer.succeed(ConnectReachability.TcpConnector, () =>
+                    Effect.sync(() => (edgeReachable ? true : ["ECONNREFUSED"])),
+                  ),
+                  Layer.succeed(SpawnExecutableResolution, () => undefined),
+                  Layer.succeed(HostProcess.Platform, "linux"),
+                  Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, fixture.spawner),
+                ),
+              ),
+            ),
+          ),
+          ConnectReachability.ConnectReachability,
+        );
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        const emit = (line: string) =>
+          fixture.emit(0, line).pipe(Effect.andThen(awaitObserved(observed, line)));
+        const latest = runtime.inspectConnector.pipe(
+          Effect.flatMap((connector) =>
+            reachability.latest({
+              ...connector,
+              configured: true,
+              connectorPid: connector?.pid ?? null,
+            }),
+          ),
+        );
+        const warning = (error: string) =>
+          String.raw`2026-12-31T13:30:17Z WRN Bootstrap request failed; retrying error="fetch /v1/root-ca: Get \"https://api.cftunnel.com/v1/root-ca\": ${error}"` +
+          "\n";
+        const timeout = warning(
+          "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+        );
+        yield* emit(timeout);
+        const failure = yield* reachability.check;
+        expect(failure).toMatchObject({
+          cause: "connector_not_ready",
+          reason: "cloudflared timed out while trying to download Cloudflare's root certificate.",
+          fix: expect.stringContaining("TCP 443"),
+        });
+        expect(Option.getOrNull(yield* latest)).toEqual(failure);
+        yield* TestClock.adjust(Duration.seconds(61));
+        expect(Option.isNone(yield* latest)).toBe(true);
+
+        yield* emit(
+          warning(
+            "dial tcp 192.0.2.1:443: connectex: Tentativo di accesso al socket con modalità non consentite dalle rispettive autorizzazioni di accesso.",
+          ),
+        );
+        expect(yield* reachability.check).toMatchObject({
+          cause: "connector_not_ready",
+          reason: "cloudflared couldn't connect to download Cloudflare's root certificate.",
+        });
+        edgeReachable = false;
+        expect(yield* reachability.check).toMatchObject({ cause: "edge_unreachable" });
+        edgeReachable = true;
+        for (const line of [
+          warning("dial tcp 192.0.2.1:7844: connectex: unrelated socket failure"),
+          warning("connection reset by peer"),
+          'WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"\n',
+        ]) {
+          yield* emit(timeout);
+          yield* emit(line);
+          expect(yield* reachability.check).toMatchObject({
+            cause: "connector_not_ready",
+            reason: "cloudflared has not connected to Cloudflare yet.",
+          });
+        }
+        yield* emit(timeout);
+        expect(yield* reachability.check).toMatchObject({
+          reason: failure.status === "unreachable" ? failure.reason : "",
+        });
+        yield* fixture.observe(runtime, 0);
+        expect(Option.isNone(yield* latest)).toBe(true);
+      }),
+    ),
+  );
+
   // One UDP stall: each connection logs two idle timeouts, then registers again.
   const quicStall = (indexes: ReadonlyArray<number>) =>
     indexes
