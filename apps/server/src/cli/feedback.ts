@@ -16,6 +16,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 import {
+  automaticFeedbackNote,
   FEEDBACK_CLI_CLIENT_LABEL,
   FEEDBACK_OFF_MESSAGE,
   FeedbackInput,
@@ -39,6 +40,19 @@ import {
 /** The server hides the feedback tools from every session while the setting is off. */
 const feedbackOff = ({ tool }: { readonly tool: string }) =>
   Effect.fail(new ThreadToolFailedError({ tool, detail: FEEDBACK_OFF_MESSAGE }));
+
+/** Only a report approved in a thread card sends its text, so any other says what was sent. */
+const withDeliveryNote = <R extends { readonly userRequested: boolean; readonly sent: boolean }>(
+  report: R,
+) =>
+  report.userRequested
+    ? report
+    : {
+        ...report,
+        note: report.sent
+          ? `${automaticFeedbackNote(true)} To review and send the full text, ask your agent in a thread to send this feedback.`
+          : automaticFeedbackNote(false),
+      };
 
 class FeedbackListError extends Schema.TaggedError<FeedbackListError>()("FeedbackListError", {
   cause: Schema.Defect(),
@@ -93,7 +107,7 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
     Effect.fn("cli.feedback.list")(
       function* (flags) {
         const reports = yield* listReports(flags);
-        if (flags.json) return yield* printJson(reports);
+        if (flags.json) return yield* printJson(reports.map(withDeliveryNote));
         for (const report of reports) {
           yield* Console.log(
             [
@@ -102,7 +116,7 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
               report.kind,
               report.subject || "-",
               report.userRequested ? "approved" : "unprompted",
-              report.sent ? "sent" : "local",
+              report.sent ? (report.userRequested ? "sent" : "sent without text") : "local",
             ].join("  "),
           );
           yield* Console.log(`  expected: ${report.expected}`);
@@ -163,7 +177,7 @@ export const feedbackCommand = Command.make("feedback", {
           { kind, subject, expected, actual, workaround },
           FeedbackSubmitResult,
         );
-        yield* printJson(report);
+        yield* printJson(withDeliveryNote(report));
       }),
     ).pipe(Effect.catchTags({ ThreadToolMissingError: feedbackOff }), reportThreadErrors),
   ),
