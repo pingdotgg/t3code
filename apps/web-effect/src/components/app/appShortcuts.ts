@@ -3,7 +3,10 @@ import type * as Html from "effect/ui/html/Html";
 import type * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 
 import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
-import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
+import {
+  isShortcutBlockedByOpenLayer,
+  openFloatingLayer,
+} from "../composer/promptEditor/typeToFocus.ts";
 import { scriptRunCommands } from "../thread/lastInvokedScripts.ts";
 import { AppMessage } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
@@ -114,7 +117,9 @@ export function shortcutOf(
   );
   return command === null ||
     HISTORY.has(command) !== (phase === "capture") ||
-    isShortcutBlockedByOpenLayer(command)
+    isShortcutBlockedByOpenLayer(command) ||
+    // apps/web's pull request search: a menu or dialog keeps focus over the page's search.
+    (command === "chat.find" && model.route._tag === "PullRequests" && openFloatingLayer() !== null)
     ? undefined
     : AppMessage.PressedShortcut({ command });
 }
