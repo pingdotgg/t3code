@@ -1,5 +1,5 @@
-// HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys and empty-string
-// tool enums, and add the upstream token on the last hop.
+// HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys and the tool schemas
+// Gemini refuses, and add the upstream token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -7,10 +7,8 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Pull from "effect/Pull";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -23,14 +21,7 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { mayHoldQuotedKeys, unwrapQuotedArgumentKeys } from "./antigravityToolCall.ts";
-import {
-  isJsonContentType,
-  isSseContentType,
-  isToolsListContentType,
-  sanitizeSseToolsListStream,
-  stripEmptyEnumsFromToolsListResponse,
-  toolsListRequestIds,
-} from "./antigravityToolSchema.ts";
+import { mayListTools, withoutEmptyEnumValues } from "./antigravityToolSchema.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -39,7 +30,6 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-const MAX_TOOLS_LIST_RESPONSE_BYTES = 8 * 1024 * 1024;
 const SESSION_HEADER = "mcp-session-id";
 
 const isForwardedRequestHeader = (name: string) =>
@@ -63,20 +53,6 @@ class RequestTooLarge {
   readonly _tag = "RequestTooLarge";
 }
 
-class ResponseStreamError {
-  readonly _tag = "ResponseStreamError";
-}
-
-const concatBytes = (chunks: ReadonlyArray<Uint8Array>, size: number) => {
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
-};
-
 /** Reads at most `MAX_REQUEST_BYTES`, whatever Content-Length claims. */
 const readBounded = (request: HttpServerRequest.HttpServerRequest) =>
   Effect.suspend(() => {
@@ -91,90 +67,17 @@ const readBounded = (request: HttpServerRequest.HttpServerRequest) =>
           return Effect.void;
         }),
       ),
-      Effect.map(() => concatBytes(chunks, size)),
+      Effect.map(() => {
+        const body = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          body.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return body;
+      }),
     );
   });
-
-/** Buffers a response stream up to `maxBytes`, falling back to a lossless stream if exceeded. */
-const readBoundedStream = Effect.fn("McpGatewayHttp.readBoundedStream")(function* <E>(
-  stream: Stream.Stream<Uint8Array, E>,
-  maxBytes: number,
-) {
-  const pull = yield* Stream.toPull(stream);
-  const chunks: Array<Uint8Array> = [];
-  let size = 0;
-  while (true) {
-    const next = yield* Pull.catchDone(pull, () => Effect.undefined);
-    if (next === undefined) {
-      return { _tag: "complete" as const, bytes: concatBytes(chunks, size) };
-    }
-    for (const chunk of next) {
-      size += chunk.byteLength;
-      chunks.push(chunk);
-    }
-    if (size > maxBytes) {
-      return {
-        _tag: "overflow" as const,
-        stream: Stream.concat(Stream.fromIterable(chunks), Stream.fromPull(Effect.succeed(pull))),
-      };
-    }
-  }
-});
-
-const sanitizeStdioResponse = Effect.fn("McpGatewayHttp.sanitizeStdioResponse")(function* (
-  response: HttpServerResponse.HttpServerResponse,
-  requestIds: ReadonlySet<string>,
-) {
-  if (response.status < 200 || response.status >= 300) return response;
-  if (response.body._tag === "Uint8Array") {
-    const contentType = response.body.contentType ?? response.headers["content-type"];
-    if (!isToolsListContentType(contentType)) return response;
-    const rewritten = stripEmptyEnumsFromToolsListResponse(
-      response.body.body,
-      contentType,
-      requestIds,
-    );
-    return rewritten === undefined
-      ? response
-      : HttpServerResponse.setBody(
-          HttpServerResponse.removeHeader(response, "content-length"),
-          HttpBody.uint8Array(rewritten, contentType),
-        );
-  }
-  if (response.body._tag === "Stream") {
-    const contentType = response.body.contentType ?? response.headers["content-type"];
-    if (isSseContentType(contentType)) {
-      return HttpServerResponse.setBody(
-        HttpServerResponse.removeHeader(response, "content-length"),
-        HttpBody.stream(
-          sanitizeSseToolsListStream(
-            response.body.stream,
-            requestIds,
-            MAX_TOOLS_LIST_RESPONSE_BYTES,
-          ),
-          contentType,
-        ),
-      );
-    }
-    if (!isJsonContentType(contentType)) return response;
-    const buffered = yield* readBoundedStream(
-      response.body.stream.pipe(Stream.mapError(() => new ResponseStreamError())),
-      MAX_TOOLS_LIST_RESPONSE_BYTES,
-    );
-    if (buffered._tag === "overflow") {
-      return HttpServerResponse.setBody(
-        HttpServerResponse.removeHeader(response, "content-length"),
-        HttpBody.stream(buffered.stream, contentType),
-      );
-    }
-    const rewritten = stripEmptyEnumsFromToolsListResponse(buffered.bytes, contentType, requestIds);
-    return HttpServerResponse.setBody(
-      HttpServerResponse.removeHeader(response, "content-length"),
-      HttpBody.uint8Array(rewritten ?? buffered.bytes, contentType),
-    );
-  }
-  return response;
-});
 
 const decodeMethod = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ method: Schema.String })),
@@ -264,7 +167,7 @@ const makeHandler = Effect.gen(function* () {
     }
 
     let body: Uint8Array | undefined;
-    let sanitizeListIds: ReadonlySet<string> | undefined;
+    let relay = (response: HttpServerResponse.HttpServerResponse) => response;
     if (method === "POST") {
       const declared = Number(request.headers["content-length"] ?? "0");
       if (declared > MAX_REQUEST_BYTES) return HttpServerResponse.empty({ status: 413 });
@@ -274,13 +177,12 @@ const makeHandler = Effect.gen(function* () {
       );
       if (Option.isNone(read)) return HttpServerResponse.empty({ status: 413 });
       body = read.value;
-      const quoted = mayHoldQuotedKeys(body);
-      const listRequestIds = toolsListRequestIds(body);
-      if (quoted || listRequestIds !== undefined) {
+      const listsTools = mayListTools(body);
+      if (listsTools || mayHoldQuotedKeys(body)) {
         const instances = deriveProviderInstanceConfigMap(yield* settings.getSettings);
         if (instances[scope.thread.providerInstanceId]?.driver === "antigravity") {
-          if (quoted) body = unwrapQuotedArgumentKeys(body);
-          sanitizeListIds = listRequestIds;
+          body = unwrapQuotedArgumentKeys(body);
+          if (listsTools) relay = withoutEmptyEnumValues;
         }
       }
     }
@@ -294,10 +196,7 @@ const makeHandler = Effect.gen(function* () {
         !(yield* stillAllowed(threadId, route))
       )
         return HttpServerResponse.empty({ status: 404 });
-      const stdioResponse = yield* route.handle(method, sessionId, body);
-      return sanitizeListIds === undefined
-        ? stdioResponse
-        : yield* sanitizeStdioResponse(stdioResponse, sanitizeListIds);
+      return relay(yield* route.handle(method, sessionId, body));
     }
     const { upstream } = route;
     const forwarded: Record<string, string> = {};
@@ -415,54 +314,16 @@ const makeHandler = Effect.gen(function* () {
     for (const [header, value] of Object.entries(response.headers)) {
       if (value !== undefined && isForwardedResponseHeader(header)) headers[header] = value;
     }
-    const upstreamStream = response.stream.pipe(Stream.interruptWhen(route.ended));
-    const contentType = headers["content-type"];
-    const declaredLength = Number(response.headers["content-length"] ?? "0");
-    if (sanitizeListIds !== undefined && response.status >= 200 && response.status < 300) {
-      if (isSseContentType(contentType)) {
-        return HttpServerResponse.stream(
-          sanitizeSseToolsListStream(
-            upstreamStream,
-            sanitizeListIds,
-            MAX_TOOLS_LIST_RESPONSE_BYTES,
-          ),
-          {
-            status: response.status,
-            headers,
-            ...(contentType ? { contentType } : {}),
-          },
-        );
-      }
-      if (isJsonContentType(contentType) && !(declaredLength > MAX_TOOLS_LIST_RESPONSE_BYTES)) {
-        const buffered = yield* readBoundedStream(upstreamStream, MAX_TOOLS_LIST_RESPONSE_BYTES);
-        if (!(yield* route.active)) return revokedResponse;
-        if (buffered._tag === "overflow") {
-          return HttpServerResponse.stream(buffered.stream, {
-            status: response.status,
-            headers,
-            ...(contentType ? { contentType } : {}),
-          });
-        }
-        const rewritten = stripEmptyEnumsFromToolsListResponse(
-          buffered.bytes,
-          contentType,
-          sanitizeListIds,
-        );
-        return HttpServerResponse.uint8Array(rewritten ?? buffered.bytes, {
+    return relay(
+      HttpServerResponse.stream(
+        // Revoking the credential or changing settings ends a stream already open.
+        response.stream.pipe(Stream.interruptWhen(route.ended)),
+        {
           status: response.status,
           headers,
-          ...(contentType ? { contentType } : {}),
-        });
-      }
-    }
-    return HttpServerResponse.stream(
-      // Revoking the credential or changing settings ends a stream already open.
-      upstreamStream,
-      {
-        status: response.status,
-        headers,
-        ...(contentType ? { contentType } : {}),
-      },
+          ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
+        },
+      ),
     );
   }).pipe(
     Effect.catch((cause) =>

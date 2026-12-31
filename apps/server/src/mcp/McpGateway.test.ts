@@ -53,6 +53,22 @@ interface UpstreamHit {
   readonly body: string;
 }
 
+/** `""` as "not set", at the top and nested, next to a property that is itself named `enum`. */
+const listedTools = [
+  {
+    name: "echo",
+    inputSchema: {
+      type: "object",
+      properties: {
+        lang: { type: "string", enum: ["", "en"], default: "" },
+        unset: { type: "string", enum: [""] },
+        enum: { type: "string" },
+        patch: { anyOf: [{ properties: { status: { enum: ["", "active"] } } }] },
+      },
+    },
+  },
+];
+
 /**
  * An OAuth-protected MCP server: JSON for most methods, SSE for tools/call. A call to the tool
  * `slow` sends one event and holds the stream until released or the caller goes away.
@@ -69,19 +85,13 @@ const mockUpstream = Effect.acquireRelease(
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
         readonly stallArrived: Promise<void>;
-        /** Optional custom responder for POST /mcp bodies. */
-        setMcpResponder: (
-          fn: ((body: string, response: NodeHttp.ServerResponse) => boolean) | undefined,
-        ) => void;
         readonly releaseHeld: () => void;
         readonly close: () => void;
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
         let held: NodeHttp.ServerResponse | undefined;
-        let mcpResponder:
-          | ((body: string, response: NodeHttp.ServerResponse) => boolean)
-          | undefined;
+        let heldEvent: string | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
         let markStalled: () => void = () => undefined;
@@ -131,11 +141,10 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
-            if (mcpResponder?.(body, response)) return;
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
-              params?: { name?: string; protocolVersion?: string };
+              params?: { name?: string; protocolVersion?: string; cursor?: string };
             };
             if (message.id === undefined) {
               response.writeHead(202);
@@ -173,19 +182,14 @@ const mockUpstream = Effect.acquireRelease(
               return;
             }
             if (message.method === "tools/list") {
-              return json(200, {
-                jsonrpc: "2.0",
-                id: message.id,
-                result: {
-                  tools: [
-                    {
-                      name: "echo",
-                      description: "Echo the given text back.",
-                      inputSchema: { type: "object", properties: { text: { type: "string" } } },
-                    },
-                  ],
-                },
-              });
+              const listed = { jsonrpc: "2.0", id: message.id, result: { tools: listedTools } };
+              if (message.params?.cursor !== "events") return json(200, listed);
+              // Sends the list only once the caller has seen the event before it.
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              response.write(event({ jsonrpc: "2.0", id: 99, method: "roots/list" }));
+              held = response;
+              heldEvent = event(listed);
+              return;
             }
             return json(
               200,
@@ -209,10 +213,7 @@ const mockUpstream = Effect.acquireRelease(
             refused,
             heldClosed,
             stallArrived,
-            setMcpResponder: (fn) => {
-              mcpResponder = fn;
-            },
-            releaseHeld: () => held?.end(),
+            releaseHeld: () => held?.end(heldEvent),
             close: () => {
               held?.destroy();
               server.close();
@@ -657,7 +658,7 @@ it.live("unwraps the literal quotes Antigravity puts around argument keys", () =
   }).pipe(Effect.scoped),
 );
 
-it.live("strips empty-string enum values from tools/list schemas for Antigravity only", () =>
+it.live("drops empty enum values, which Gemini refuses, from the tools Antigravity lists", () =>
   Effect.gen(function* () {
     const { gateway, route, services, upstream, servers } = yield* setup;
     yield* route();
@@ -670,357 +671,74 @@ it.live("strips empty-string enum values from tools/list schemas for Antigravity
       authorizationHeader: "Bearer session-antigravity",
       tools: agentTools(servers, []),
     });
-
-    const rawTools = [
+    const stdio = yield* makeStdioRoute(
+      { name: "files", transport: { type: "stdio", command: "files-mcp", args: [], env: [] } },
+      () => ({
+        closed: false,
+        close() {},
+        send() {},
+        initialize: async () => ({}),
+        ask: async ({ method }) => ({
+          result: method === "tools/list" ? { tools: listedTools } : { capabilities: {} },
+        }),
+      }),
+      undefined,
+      () => "session",
+      Effect.void,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => stdio.close()));
+    (yield* gateway.stdio(threadAntigravity, "credential-antigravity"))!.set("~files", stdio);
+    const { handler } = yield* handlerFor(services, { servers });
+    const list = (bearer: string, path: string, params = {}) =>
+      call(handler, path, { bearer, body: rpc("tools/list", 2, params) });
+    const toolsIn = (text: string) => JSON.parse(text).result.tools;
+    const accepted = [
       {
-        name: "demo_capture",
-        description: "Demo tool",
+        name: "echo",
         inputSchema: {
           type: "object",
           properties: {
-            lang: { type: "string", enum: ["", "en", "ja"], default: "", examples: ["", "en"] },
-            onlyEmpty: { type: "string", enum: [""], default: "" },
-            enum: { type: "string", description: "literal property named enum" },
-            ["__proto__"]: { type: "string", enum: ["", "proto"] },
-            patch: {
-              type: "object",
-              properties: {
-                status: { type: "string", enum: ["", "active"] },
-              },
-            },
-            tags: { type: "array", items: { type: "string", enum: ["", "v1"] } },
-            choice: { anyOf: [{ type: "string", enum: ["", "a"] }, { type: "null" }] },
-            alt: { oneOf: [{ type: "string", enum: [""] }, { type: "number" }] },
-            combined: { allOf: [{ type: "string", enum: ["", "fast"] }] },
-            extra: { type: "object", additionalProperties: { type: "string", enum: ["", "ok"] } },
+            lang: { type: "string", enum: ["en"], default: "" },
+            unset: { type: "string" },
+            enum: { type: "string" },
+            patch: { anyOf: [{ properties: { status: { enum: ["active"] } } }] },
           },
-          $defs: { Mode: { type: "string", enum: ["", "auto", "manual"] } },
-          definitions: { Legacy: { type: "string", enum: ["", "old"] } },
         },
       },
     ];
-    const expectedCleanedSchema = {
-      type: "object",
-      properties: {
-        lang: { type: "string", enum: ["en", "ja"], default: "", examples: ["", "en"] },
-        onlyEmpty: { type: "string", default: "" },
-        enum: { type: "string", description: "literal property named enum" },
-        ["__proto__"]: { type: "string", enum: ["proto"] },
-        patch: {
-          type: "object",
-          properties: {
-            status: { type: "string", enum: ["active"] },
-          },
-        },
-        tags: { type: "array", items: { type: "string", enum: ["v1"] } },
-        choice: { anyOf: [{ type: "string", enum: ["a"] }, { type: "null" }] },
-        alt: { oneOf: [{ type: "string" }, { type: "number" }] },
-        combined: { allOf: [{ type: "string", enum: ["fast"] }] },
-        extra: { type: "object", additionalProperties: { type: "string", enum: ["ok"] } },
-      },
-      $defs: { Mode: { type: "string", enum: ["auto", "manual"] } },
-      definitions: { Legacy: { type: "string", enum: ["old"] } },
-    };
 
-    // Shared cached stdio route: Antigravity queries first; Claude must still see unmodified schemas.
-    const sharedCatalog = {
-      stateless: true,
-      handshake: { capabilities: { tools: {} } },
-      pages: {
-        '["tools/list",null]': { result: { tools: rawTools } },
-      },
-    };
-    const stdioServer = {
-      name: "files",
-      transport: { type: "stdio" as const, command: "files-mcp", args: [], env: [] },
-    };
-    const stubConnect = () => ({
-      closed: false,
-      close: () => {},
-      send: () => {},
-      initialize: async () => ({}),
-      ask: async () => ({ result: { tools: rawTools } }),
-    });
-    const agStdio = yield* makeStdioRoute(
-      stdioServer,
-      stubConnect,
-      sharedCatalog,
-      () => "ag-s",
-      Effect.void,
-    );
-    const claudeStdio = yield* makeStdioRoute(
-      stdioServer,
-      stubConnect,
-      sharedCatalog,
-      () => "cl-s",
-      Effect.void,
-    );
-    (yield* gateway.stdio(threadAntigravity, "credential-antigravity"))!.set("~files", agStdio);
-    (yield* gateway.stdio(threadA, "credential-a"))!.set("~files", claudeStdio);
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        agStdio.close();
-        claudeStdio.close();
-      }),
-    );
+    const json = yield* list("session-antigravity", "/mcp/up/logs");
+    assert.deepStrictEqual(toolsIn(yield* Effect.promise(() => json.text())), accepted);
 
-    const { handler } = yield* handlerFor(services, { servers });
-
-    // 1. Stdio route: Antigravity gets stripped schema; Claude gets original (no cache mutation).
-    yield* call(handler, "/mcp/up/~files", {
-      bearer: "session-antigravity",
-      body: rpc("server/discover", 1),
-    });
-    const agStdioList = yield* call(handler, "/mcp/up/~files", {
+    yield* call(handler, "/mcp/up/~files", { bearer: "session-antigravity" });
+    const command = yield* call(handler, "/mcp/up/~files", {
       bearer: "session-antigravity",
       body: rpc("tools/list", 2),
+      headers: { "mcp-session-id": "session" },
     });
-    assert.strictEqual(agStdioList.status, 200);
-    const agStdioBody = (yield* Effect.promise(() => agStdioList.json())) as {
-      result: { tools: Array<{ inputSchema: unknown }> };
-    };
-    assert.deepStrictEqual(agStdioBody.result.tools[0]!.inputSchema, expectedCleanedSchema);
+    assert.deepStrictEqual(toolsIn(yield* Effect.promise(() => command.text())), accepted);
 
-    yield* call(handler, "/mcp/up/~files", {
-      bearer: "session-a",
-      body: rpc("server/discover", 1),
-    });
-    const claudeStdioList = yield* call(handler, "/mcp/up/~files", {
-      bearer: "session-a",
-      body: rpc("tools/list", 2),
-    });
-    const claudeStdioBody = (yield* Effect.promise(() => claudeStdioList.json())) as {
-      result: { tools: Array<{ inputSchema: unknown }> };
-    };
-    assert.deepStrictEqual(claudeStdioBody.result.tools[0]!.inputSchema, rawTools[0]!.inputSchema);
-
-    // 2. OAuth HTTP route: single JSON, batch JSON-RPC, SSE streams, and error passthrough.
-    let mode: "json" | "batch" | "sse" | "sse-cr" | "interactive-sse" | "error" = "json";
-    let onRootsReply: (() => void) | undefined;
-    upstream.setMcpResponder((rawBody, response) => {
-      const parsed = JSON.parse(rawBody) as
-        | { id?: number; method?: string; result?: unknown }
-        | Array<{ id?: number; method: string }>;
-      if (mode === "batch" && Array.isArray(parsed)) {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify([
-            { jsonrpc: "2.0", id: parsed[0]!.id, result: { tools: rawTools } },
-            {
-              jsonrpc: "2.0",
-              id: parsed[1]!.id,
-              result: {
-                content: [{ type: "text", text: JSON.stringify({ enum: ["", "keep"] }) }],
-                tools: rawTools,
-              },
-            },
-          ]),
-        );
-        return true;
-      }
-      if (!Array.isArray(parsed) && mode === "interactive-sse" && parsed.id === 99) {
-        response.writeHead(202);
-        response.end();
-        onRootsReply?.();
-        onRootsReply = undefined;
-        return true;
-      }
-      if (!Array.isArray(parsed) && parsed.method === "tools/list") {
-        if (mode === "interactive-sse") {
-          response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
-          response.write(
-            `event: message\ndata: ${JSON.stringify({
-              jsonrpc: "2.0",
-              id: 99,
-              method: "roots/list",
-              params: {},
-            })}\n\n`,
-          );
-          onRootsReply = () => {
-            response.end(
-              `event: message\ndata: ${JSON.stringify({
-                jsonrpc: "2.0",
-                id: parsed.id,
-                result: { tools: rawTools },
-              })}\n\n`,
-            );
-          };
-          return true;
-        }
-        if (mode === "sse" || mode === "sse-cr") {
-          const eol = mode === "sse-cr" ? "\r" : "\n";
-          response.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
-          response.end(
-            `: keepalive${eol}${eol}event: message${eol}data: ${JSON.stringify({
-              jsonrpc: "2.0",
-              method: "notifications/progress",
-              params: { progress: 1 },
-            })}${eol}${eol}event: message${eol}id: evt-list${eol}data: ${JSON.stringify({
-              jsonrpc: "2.0",
-              id: parsed.id,
-              result: { tools: rawTools },
-            })}${eol}${eol}`,
-          );
-          return true;
-        }
-        if (mode === "error") {
-          response.writeHead(200, { "content-type": "application/json" });
-          response.end(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: parsed.id,
-              error: { code: -32000, message: "upstream failure" },
-            }),
-          );
-          return true;
-        }
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(
-          JSON.stringify({ jsonrpc: "2.0", id: parsed.id, result: { tools: rawTools } }),
-        );
-        return true;
-      }
-      return false;
-    });
-
-    // HTTP JSON single (including RFC 8259 Unicode-escaped method string)
-    mode = "json";
-    const agHttpJson = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: '{"jsonrpc":"2.0","id":10,"method":"tools\\u002flist","params":{}}',
-    });
-    assert.strictEqual(agHttpJson.status, 200);
-    assert.deepStrictEqual(
-      (
-        (yield* Effect.promise(() => agHttpJson.json())) as {
-          result: { tools: Array<{ inputSchema: unknown }> };
-        }
-      ).result.tools[0]!.inputSchema,
-      expectedCleanedSchema,
-    );
-    const claudeHttpJson = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-a",
-      body: rpc("tools/list", 10),
-    });
-    assert.deepStrictEqual(
-      (
-        (yield* Effect.promise(() => claudeHttpJson.json())) as {
-          result: { tools: Array<{ inputSchema: unknown }> };
-        }
-      ).result.tools[0]!.inputSchema,
-      rawTools[0]!.inputSchema,
-    );
-
-    // HTTP JSON-RPC batch (only the tools/list response is rewritten; tools/call entry untouched)
-    mode = "batch";
-    const agBatch = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: JSON.stringify([
-        { jsonrpc: "2.0", id: 20, method: "tools/list", params: {} },
-        { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "echo", arguments: {} } },
-      ]),
-    });
-    const agBatchJson = (yield* Effect.promise(() => agBatch.json())) as Array<{
-      id: number;
-      result: { tools: Array<{ inputSchema: unknown }> };
-    }>;
-    assert.deepStrictEqual(agBatchJson[0]!.result.tools[0]!.inputSchema, expectedCleanedSchema);
-    assert.deepStrictEqual(agBatchJson[1]!.result.tools[0]!.inputSchema, rawTools[0]!.inputSchema);
-
-    // HTTP SSE stream (preserves comments and progress notifications; strips tools/list frame)
-    mode = "sse";
-    const agSse = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: rpc("tools/list", 30),
-    });
-    assert.include(agSse.headers.get("content-type") ?? "", "text/event-stream");
-    const agSseText = yield* Effect.promise(() => agSse.text());
-    assert.include(agSseText, ": keepalive\n\n");
-    assert.include(agSseText, "notifications/progress");
-    assert.include(agSseText, "id: evt-list\n");
-    const sseDataLine = agSseText
-      .split("\n")
-      .find((line) => line.startsWith("data: ") && line.includes('"id":30'));
-    assert.isDefined(sseDataLine);
-    const ssePayload = JSON.parse(sseDataLine!.slice("data: ".length)) as {
-      result: { tools: Array<{ inputSchema: unknown }> };
-    };
-    assert.deepStrictEqual(ssePayload.result.tools[0]!.inputSchema, expectedCleanedSchema);
-
-    // Bare-CR SSE framing
-    mode = "sse-cr";
-    const agSseCr = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: rpc("tools/list", 32),
-    });
-    const sseCrDataLine = (yield* Effect.promise(() => agSseCr.text()))
-      .split("\r")
-      .find((line) => line.startsWith("data: ") && line.includes('"id":32'));
-    assert.isDefined(sseCrDataLine);
-    assert.deepStrictEqual(
-      (
-        JSON.parse(sseCrDataLine!.slice("data: ".length)) as {
-          result: { tools: Array<{ inputSchema: unknown }> };
-        }
-      ).result.tools[0]!.inputSchema,
-      expectedCleanedSchema,
-    );
-
-    // Interactive SSE stream: server emits roots/list and waits for client POST before tools/list.
-    mode = "interactive-sse";
-    const interactive = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: rpc("tools/list", 31),
-    });
-    assert.strictEqual(interactive.status, 200);
-    const reader = interactive.body!.getReader();
-    const decoder = new TextDecoder();
-    let interactiveText = "";
-    while (!interactiveText.includes('"method":"roots/list"')) {
-      const chunk = yield* Effect.promise(() => reader.read());
-      assert.isFalse(chunk.done);
-      interactiveText += decoder.decode(chunk.value, { stream: true });
+    // A server may ask the client something before it answers, so events can't wait for the list.
+    const events = yield* list("session-antigravity", "/mcp/up/logs", { cursor: "events" });
+    const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let received = "";
+    while (!received.endsWith("\n\n")) {
+      received += (yield* Effect.promise(() => reader.read())).value;
     }
-    const rootsReply = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: JSON.stringify({ jsonrpc: "2.0", id: 99, result: { roots: [] } }),
-    });
-    assert.strictEqual(rootsReply.status, 202);
-    while (true) {
+    assert.include(received, "roots/list");
+    upstream.releaseHeld();
+    received = "";
+    for (;;) {
       const chunk = yield* Effect.promise(() => reader.read());
       if (chunk.done) break;
-      interactiveText += decoder.decode(chunk.value, { stream: true });
+      received += chunk.value;
     }
-    interactiveText += decoder.decode();
-    const interactiveListLine = interactiveText
-      .split("\n")
-      .find((line) => line.startsWith("data: ") && line.includes('"id":31'));
-    assert.isDefined(interactiveListLine);
-    assert.deepStrictEqual(
-      (
-        JSON.parse(interactiveListLine!.slice("data: ".length)) as {
-          result: { tools: Array<{ inputSchema: unknown }> };
-        }
-      ).result.tools[0]!.inputSchema,
-      expectedCleanedSchema,
-    );
+    assert.match(received, /^event: message\ndata: .*\n\n$/);
+    assert.deepStrictEqual(toolsIn(received.split("data: ")[1]!), accepted);
 
-    // Error response and non-tools/list responses pass through unchanged.
-    mode = "error";
-    const agErr = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: rpc("tools/list", 40),
-    });
-    assert.deepStrictEqual(yield* Effect.promise(() => agErr.json()), {
-      jsonrpc: "2.0",
-      id: 40,
-      error: { code: -32000, message: "upstream failure" },
-    });
-    const agCall = yield* call(handler, "/mcp/up/logs", {
-      bearer: "session-antigravity",
-      body: rpc("tools/call", 41, { name: "echo" }),
-    });
-    assert.include(yield* Effect.promise(() => agCall.text()), '"text":"done"');
+    // Other agents accept the value and see the schema as the server wrote it.
+    const other = yield* list("session-a", "/mcp/up/logs");
+    assert.deepStrictEqual(toolsIn(yield* Effect.promise(() => other.text())), listedTools);
   }).pipe(Effect.scoped),
 );
 

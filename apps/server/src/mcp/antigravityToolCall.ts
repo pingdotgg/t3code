@@ -13,6 +13,10 @@ const keepNumberText = (_key: string, value: unknown, context?: { source?: strin
     ? RawJson.rawJSON(context.source)
     : value;
 
+export const parseKeepingNumbers = (text: string): unknown => JSON.parse(text, keepNumberText);
+export const isJsonObject = (value: unknown): value is { readonly [key: string]: unknown } =>
+  Predicate.isReadonlyObject(value) && !Array.isArray(value) && !RawJson.isRawJSON(value);
+
 const decodeQuotedKey = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
 const unwrapKey = (key: string) =>
   key.startsWith('"') && key.endsWith('"')
@@ -21,7 +25,7 @@ const unwrapKey = (key: string) =>
 
 const unwrapKeys = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(unwrapKeys);
-  if (!Predicate.isReadonlyObject(value) || RawJson.isRawJSON(value)) return value;
+  if (!isJsonObject(value)) return value;
   const entries = Object.entries(value).map(([key, entry]) => [key, unwrapKeys(entry)] as const);
   const unwrapped = entries.map(([key, entry]) => [unwrapKey(key), entry] as const);
   // Two keys that would become one stay as sent, so no value is lost.
@@ -31,8 +35,8 @@ const unwrapKeys = (value: unknown): unknown => {
 };
 
 const rewrite = Option.liftThrowable((text: string) => {
-  const message: unknown = JSON.parse(text, keepNumberText);
-  if (!Predicate.isReadonlyObject(message) || message.method !== "tools/call") return undefined;
+  const message = parseKeepingNumbers(text);
+  if (!isJsonObject(message) || message.method !== "tools/call") return undefined;
   const { params } = message;
   if (!Predicate.isReadonlyObject(params)) return undefined;
   return new TextEncoder().encode(
