@@ -24,6 +24,9 @@ const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
+// The row's height and icons are fixed, so past this scale a short model name no longer fits.
+export const COMPOSER_LABEL_MAX_FONT_SCALE = 1.6;
+
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -40,8 +43,8 @@ export function ComposerInlineControl(props: {
   /** Tuck the label, small, into the empty top right corner of the icon. */
   readonly labelInIconCorner?: boolean;
   readonly suffix?: ReactNode;
-  /** Truncate the suffix before the label. */
-  readonly suffixShrinksFirst?: boolean;
+  /** The suffix truncates before the label, and the label stops growing where both outgrow the row. */
+  readonly keepsLabelWhole?: boolean;
   /** Icons after the suffix. They keep their room when it truncates. */
   readonly trailing?: ReactNode;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
@@ -72,6 +75,7 @@ export function ComposerInlineControl(props: {
         labelColor,
         className,
       )}
+      maxFontSizeMultiplier={1.4}
       numberOfLines={1}
     >
       {text}
@@ -132,6 +136,9 @@ export function ComposerInlineControl(props: {
                 props.size === "large" ? "text-base" : "text-sm",
                 labelColor,
               )}
+              maxFontSizeMultiplier={
+                props.keepsLabelWhole ? COMPOSER_LABEL_MAX_FONT_SCALE : undefined
+              }
               numberOfLines={1}
             >
               {props.label}
@@ -144,7 +151,7 @@ export function ComposerInlineControl(props: {
             className={cn(
               "min-w-0 shrink",
               // Its gap goes with it, or an empty suffix would still take room from the label.
-              props.suffixShrinksFirst && "-ml-2 shrink-[1000] overflow-hidden pl-2",
+              props.keepsLabelWhole && "-ml-2 shrink-[1000] overflow-hidden pl-2",
             )}
           >
             {props.suffix}

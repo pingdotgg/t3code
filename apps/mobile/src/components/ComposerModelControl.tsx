@@ -10,7 +10,7 @@ import { splitModelVersion } from "@t3tools/client-runtime/provider-clients";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
-import { ComposerInlineControl } from "./ComposerToolbar";
+import { COMPOSER_LABEL_MAX_FONT_SCALE, ComposerInlineControl } from "./ComposerToolbar";
 import { SymbolView } from "./ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
@@ -94,7 +94,7 @@ export function ComposerModelControl(props: {
       label={model.name}
       raisedText={model.version}
       iconOnly={props.iconOnly}
-      suffixShrinksFirst
+      keepsLabelWhole
       suffix={
         detail ? (
           <Text
@@ -103,6 +103,7 @@ export function ComposerModelControl(props: {
                 ? "text-sm text-foreground-muted"
                 : "text-xs text-foreground-muted"
             }
+            maxFontSizeMultiplier={COMPOSER_LABEL_MAX_FONT_SCALE}
             numberOfLines={1}
           >
             {detail}
