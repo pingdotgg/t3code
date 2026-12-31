@@ -545,9 +545,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
-    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    if (isBackgroundWorkRefusal(error)) {
       showBackgroundWork();
+      return;
     }
+    void showAlert(
+      m(msg("Could not resume thread")),
+      errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+    );
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
