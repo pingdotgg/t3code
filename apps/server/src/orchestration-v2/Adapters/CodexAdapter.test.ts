@@ -1359,11 +1359,16 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     { since: "a late refusal and another lost resume", reloads: 1 },
     // But it refuses an archived thread before loading it.
     { since: "a late archived refusal", reloads: 0 },
+    { since: "an archived refusal and a late unarchive", reloads: 0 },
+    { since: "an archived refusal and a refused unarchive", reloads: 0 },
+    { since: "an archived refusal and an overloaded unarchive", reloads: 0 },
+    { since: "an archived refusal and an unanswered unarchive", reloads: 0 },
   ])(
     "keeps the settings of the resume that may have loaded the thread: after $since",
     ({ since, reloads }) =>
       Effect.gen(function* () {
         const archived = since === "a late archived refusal";
+        const unarchives = since.startsWith("an archived refusal and");
         const loseAgain = since === "a late refusal and another lost resume";
         const late = yield* Deferred.make<void>();
         let compaction = false;
@@ -1374,8 +1379,26 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
               if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method === "thread/unarchive" && unarchives) {
+                if (since.endsWith("unanswered unarchive")) return Effect.never;
+                const answer = since.endsWith("late unarchive")
+                  ? fallback()
+                  : Effect.fail(
+                      since.endsWith("refused unarchive")
+                        ? codexRpcError(method, -32603, "rollout path missing")
+                        : codexRpcError(method, -32001, "Server overloaded; retry later."),
+                    );
+                return Deferred.await(late).pipe(Effect.andThen(answer));
+              }
               if (method !== "thread/resume") return fallback();
               resumes += 1;
+              if (resumes === 1 && unarchives) {
+                return Effect.sleep("115 seconds").pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32600, "session x is archived")),
+                  ),
+                );
+              }
               if (resumes === 1) {
                 return Deferred.await(late).pipe(
                   Effect.andThen(
@@ -1407,7 +1430,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         yield* lose;
         if (since === "an unload") yield* unload;
         compaction = true;
-        if (archived || loseAgain) {
+        if (archived || unarchives || loseAgain) {
           yield* Deferred.succeed(late, undefined);
           yield* TestClock.adjust("1 second");
         }
@@ -1493,6 +1516,58 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       yield* TestClock.adjust("61 seconds");
       assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
       assert.isUndefined(harness.session.listenerLoadId?.(providerThread));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a late unarchive keeps the listener owner of a resume lost since", () =>
+    Effect.gen(function* () {
+      const unarchived = yield* Deferred.make<void>();
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "late-unarchive-owner",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+            if (method === "thread/unarchive") {
+              return Deferred.await(unarchived).pipe(Effect.andThen(fallback()));
+            }
+            if (method !== "thread/resume") return fallback();
+            resumes += 1;
+            if (resumes === 1) {
+              return Effect.sleep("115 seconds").pipe(
+                Effect.andThen(Effect.fail(codexRpcError(method, -32600, "session x is archived"))),
+              );
+            }
+            return resumes === 2 ? Effect.never : fallback();
+          },
+        },
+      });
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resume = thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      for (const _lost of ["refused as archived", "never answered"]) {
+        const lost = yield* resume;
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+      }
+      yield* Deferred.succeed(unarchived, undefined);
+      yield* TestClock.adjust("1 second");
+      // Codex can have run the second one after the unarchive, so its shells keep that owner.
+      const load = harness.session.listenerLoadId?.(yield* thread.resume());
+      assert.isString(load);
+      const owners = controller
+        .requests()
+        .filter(({ method }) => method === "thread/resume")
+        .map(
+          ({ params }) =>
+            (params as { config: Record<string, unknown> }).config[
+              "shell_environment_policy.set.T3CODE_LISTENER_OWNER"
+            ],
+        );
+      assert.lengthOf(owners, 3);
+      const owner = `${encodeURIComponent(harness.session.providerSessionId)}/${load}`;
+      assert.deepEqual(owners.slice(1), [owner, owner]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

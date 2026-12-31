@@ -9675,13 +9675,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 // Nobody waits for a lost one any more, so it sends nothing further.
-                const resend = Effect.suspend(() => {
-                  if (sent.lost === undefined) return resume;
+                const resend = Effect.suspend(() =>
+                  sent.lost === undefined ? resume : Effect.fail(cause),
+                );
+                if (sent.lost !== undefined) {
                   // Codex refuses an archived thread before loading it, so nothing was loaded.
                   if (isCodexArchivedError(cause)) loadedConfig.delete(threadId);
-                  return Effect.fail(cause);
-                });
-                if (sent.lost !== undefined) return resend;
+                  return resend;
+                }
                 if (isCodexArchivedError(cause)) {
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
                     // The retried resume can still fail, and the thread is unarchived either way.
@@ -9747,8 +9748,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return yield* loading.pipe(
             withLoadDeadline("thread/resume", threadId, (fiber) => {
               if (!nativeResumes.has(sent)) return Fiber.interrupt(fiber);
-              // It may have loaded the thread. A later resume keeps the settings recorded here.
-              record();
+              // Unanswered, it may have loaded the thread, so a later resume keeps its settings.
+              if (sent.inFlight) record();
               sent.lost = fiber;
               return Effect.void;
             }),
