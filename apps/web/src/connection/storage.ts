@@ -114,11 +114,37 @@ function hasCatalogWebLocks(): boolean {
 
 function withCatalogWebLock<A>(use: Effect.Effect<A, ConnectionTransientError>) {
   if (!hasCatalogWebLocks()) return use;
-  return Effect.tryPromise({
-    try: (signal) =>
-      navigator.locks.request(CATALOG_LOCK_NAME, { signal }, () => Effect.runPromise(use)),
-    catch: (cause) => (isConnectionTransientError(cause) ? cause : catalogError("save", cause)),
-  });
+  return Effect.acquireUseRelease(
+    Effect.callback<() => void, ConnectionTransientError>((resume, signal) => {
+      let resolveRelease: (() => void) | undefined;
+      let released = false;
+      const release = () => {
+        released = true;
+        resolveRelease?.();
+      };
+      try {
+        const request = navigator.locks.request(CATALOG_LOCK_NAME, { signal }, () => {
+          const releasedPromise = new Promise<void>((resolve) => {
+            resolveRelease = resolve;
+            if (released) resolve();
+          });
+          resume(Effect.succeed(release));
+          return releasedPromise;
+        });
+        void request.catch((cause) => {
+          const error = isConnectionTransientError(cause)
+            ? (cause as ConnectionTransientError)
+            : catalogError("save", cause);
+          resume(Effect.fail<ConnectionTransientError>(error));
+        });
+      } catch (cause) {
+        resume(Effect.fail(catalogError("save", cause)));
+      }
+      return Effect.sync(release);
+    }),
+    () => use,
+    (release) => Effect.sync(release),
+  );
 }
 
 const CATALOG_FAILURE = {
@@ -526,7 +552,7 @@ function modifyDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   key: IDBValidKey,
-  modify: (stored: unknown) => string,
+  modify: (stored: unknown, quarantine: (raw: string) => void) => string,
 ) {
   return Effect.callback<string, ConnectionTransientError>((resume) => {
     try {
@@ -546,7 +572,10 @@ function modifyDatabaseValueOnConnection(
       const read = store.get(key);
       read.addEventListener("success", () => {
         try {
-          next = modify(read.result);
+          const quarantine = (raw: string) => {
+            store.put(raw, `${String(key)}:corrupt:${Date.now()}`);
+          };
+          next = modify(read.result, quarantine);
           store.put(next, key);
         } catch (cause) {
           resume(Effect.fail(catalogError("write", cause)));
@@ -637,7 +666,7 @@ export interface CatalogBackend {
   ) => Effect.Effect<void, ConnectionTransientError>;
   /** Atomically reads, transforms, and writes one catalog value when the backend supports it. */
   readonly modify?: (
-    transform: (raw: string | null) => string,
+    transform: (raw: string | null, quarantine?: (raw: string) => void) => string,
   ) => Effect.Effect<string, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
@@ -675,8 +704,11 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
     write: (raw) => writeDatabaseValue(database, CATALOG_STORE_NAME, CATALOG_KEY, raw),
     modify: (transform) =>
       withDatabase(database, (opened) =>
-        modifyDatabaseValueOnConnection(opened, CATALOG_STORE_NAME, CATALOG_KEY, (value) =>
-          transform(typeof value === "string" ? value : null),
+        modifyDatabaseValueOnConnection(
+          opened,
+          CATALOG_STORE_NAME,
+          CATALOG_KEY,
+          (value, quarantine) => transform(typeof value === "string" ? value : null, quarantine),
         ),
       ),
     quarantine: (raw) =>
@@ -755,18 +787,24 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
         backend.modify === undefined
           ? updateFromStored
           : Effect.gen(function* () {
-              const raw = yield* backend.modify!((stored) => {
+              let corruptCause: unknown;
+              const raw = yield* backend.modify!((stored, quarantine) => {
                 let current = EMPTY_CONNECTION_CATALOG_DOCUMENT;
                 if (stored !== null && stored.trim() !== "") {
                   try {
                     current = decodeConnectionCatalogDocumentSync(stored);
-                  } catch {
-                    // Keep a malformed document from blocking a user update. The normal read path
-                    // quarantines it when the catalog is next loaded.
+                  } catch (cause) {
+                    corruptCause = cause;
+                    quarantine?.(stored);
                   }
                 }
                 return encodeConnectionCatalogDocumentSync(transform(current));
               });
+              if (corruptCause !== undefined) {
+                yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
+                  error: String(corruptCause),
+                });
+              }
               const next = yield* decodeCatalog(raw);
               yield* Ref.set(state, Option.some(next));
             });
