@@ -1,8 +1,8 @@
 // CDP input follows shared window focus; send directly to unfocused guests to avoid typing into the app.
 
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { webContents as electronWebContents } from "electron";
 
 import trackCompositionScript from "./trackComposition.js?raw";
 import saveHostFocusScript from "./saveHostFocus.js?raw";
@@ -149,16 +149,6 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
 export const trackHostComposition = (host: Electron.WebContents) =>
   host.executeJavaScript(trackCompositionScript);
 
-/** Where the person was in another tab's page; focus() on its webview reaches only the outer page. */
-const heldFrames = new WeakMap<Electron.WebContents, Electron.WebFrameMain | null>();
-const HELD_FIELD = "globalThis.__t3PreviewHeldField";
-
-/** Never awaited: a busy page would hold up the press. */
-const runInHeldFrame = (host: Electron.WebContents, script: string) => {
-  const frame = heldFrames.get(host);
-  if (frame && !frame.isDestroyed()) frame.executeJavaScript(script).catch(() => {});
-};
-
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
@@ -169,31 +159,27 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  const moved: unknown = await host.executeJavaScript(
-    saveHostFocusScript.replace("__guestId__", String(webContents.id)),
-  );
-  if (moved === true) {
-    heldFrames.set(host, host.focusedFrame === host.mainFrame ? null : host.focusedFrame);
-    runInHeldFrame(
-      host,
-      `{ let field = document.activeElement; while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement; ${HELD_FIELD} = field; } 0`,
-    );
-  }
+  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
-      const returnedToPage: unknown = await host.executeJavaScript(
+      const personPage: unknown = await host.executeJavaScript(
         restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
       );
-      if (returnedToPage === true) {
-        // The person may have moved on by the time a busy page runs this.
-        const deadline = Effect.runSync(Clock.currentTimeMillis) + 500;
-        runInHeldFrame(
-          host,
-          `if (Date.now() < ${deadline}) ${HELD_FIELD}?.focus({ preventScroll: true }); 0`,
-        );
+      if (typeof personPage === "number") {
+        // webview.focus() would blur a field inside a frame. A press without a button, outside
+        // the page, moves the keyboard too, and the page sees no event.
+        electronWebContents
+          .fromId(personPage)
+          ?.debugger.sendCommand("Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x: -1,
+            y: -1,
+            button: "none",
+          })
+          .catch(() => {});
       }
     }
   }

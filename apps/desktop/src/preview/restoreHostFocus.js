@@ -4,28 +4,26 @@
   if (index < 0) return;
   state.presses.splice(index, 1);
   const current = document.activeElement;
-  let returnedToPage = false;
+  // Another tab's page the person was in; the caller hands it the keyboard.
+  let personPage;
   try {
     if (current?.tagName === "WEBVIEW" && current.getWebContentsId() === guestId) {
-      const page = state.saved?.tagName === "WEBVIEW";
-      // One webview's focus() leaves the keys with another until that one lets go.
-      if (page) current.blur();
-      // Another tab may have closed or gone behind since; its keys then go nowhere.
-      if (state.saved?.isConnected && !(page && state.saved.ariaHidden === "true")) {
-        state.saved.focus({ preventScroll: true });
-        returnedToPage = page && document.activeElement === state.saved;
-      }
+      if (state.saved?.tagName === "WEBVIEW") {
+        // The clicked page keeps the keys until it lets go, also when the person's tab is gone.
+        current.blur();
+        if (state.saved.isConnected && state.saved.ariaHidden !== "true")
+          personPage = state.saved.getWebContentsId();
+      } else if (state.saved?.isConnected) state.saved.focus({ preventScroll: true });
     }
   } catch {}
-  if (state.presses.length > 0) return returnedToPage;
+  if (state.presses.length > 0) return personPage;
   delete globalThis.__t3PreviewFocus;
   // The field's focus event can arrive after this returns; stay until it does.
   state.restored = true;
-  if (state.hidden && document.activeElement === state.saved) return returnedToPage;
+  if (state.hidden && document.activeElement === state.saved) return personPage;
   state.stopHiding();
-  if (!state.hidden) return returnedToPage;
+  if (!state.hidden) return personPage;
   // Focus did not come back, so the field really lost it.
   state.saved.dispatchEvent(new FocusEvent("blur"));
   state.saved.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-  return returnedToPage;
 })(__guestId__);
