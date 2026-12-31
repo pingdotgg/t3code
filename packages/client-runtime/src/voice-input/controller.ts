@@ -757,7 +757,7 @@ export class VoiceInputController {
 
       const postProcessingAbortController = new AbortController();
       const cleanup =
-        transcript.trim().length > 0
+        knownTranscript === undefined && transcript.trim().length > 0
           ? this.dependencies.postProcess?.(transcript, {
               signal: postProcessingAbortController.signal,
               draft: capturedDraft,
@@ -801,12 +801,14 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
-        this.retryRecording = {
-          uri: recordingUri,
-          ownerKey: capturedDraft.ownerKey,
-          transcription,
-          transcript,
-        };
+        if (transcript.trim().length > 0) {
+          this.retryRecording = {
+            uri: recordingUri,
+            ownerKey: capturedDraft.ownerKey,
+            transcription,
+            transcript,
+          };
+        }
         this.setError(
           msg("The draft changed while voice input was running. The transcript was not added."),
           "retry",

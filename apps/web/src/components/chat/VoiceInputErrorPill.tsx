@@ -44,7 +44,7 @@ export function VoiceInputErrorPill(props: {
   const errorLabel = props.errorCode ? VOICE_ERROR_LABELS[props.errorCode] : undefined;
   const action = openSettings
     ? { label: gt`Open voice settings`, text: gt`Settings` }
-    : props.errorCode === "transcription-failed"
+    : props.errorCode === "transcription-failed" || props.errorCode === "draft-changed"
       ? {
           label: gt`Retry transcription`,
           text: gt({ context: "verb, retries transcription" })`Retry`,
