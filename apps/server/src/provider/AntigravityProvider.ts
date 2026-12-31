@@ -53,6 +53,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
+import { antigravityLimitResetAt } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -401,7 +402,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
-  const usageRead = yield* FiberHandle.make();
+  const usageRead = yield* FiberHandle.make<void, never>();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
@@ -895,6 +896,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+      }),
+      usageLimitResetAt: Effect.fn("AntigravityProvider.usageLimitResetAt")(function* (model) {
+        if (usesCredentials) return null;
+        // Reuses a recent read, so repeated refusals do not each launch agy, which takes seconds.
+        yield* refreshUsage(true).pipe(
+          Effect.andThen(FiberHandle.awaitEmpty(usageRead)),
+          Effect.timeout("10 seconds"),
+          Effect.ignore,
+        );
+        const { draft } = yield* SubscriptionRef.get(metadata);
+        const now = yield* Clock.currentTimeMillis;
+        return antigravityLimitResetAt(draft.usageLimits?.windows ?? [], model, now);
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

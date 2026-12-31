@@ -28,6 +28,8 @@ export interface ManagedServerProvider {
   readonly refreshUsage?: (options?: {
     readonly fresh?: boolean;
   }) => Effect.Effect<void, ServerSettingsError>;
+  /** When the account's own limits let `model` run again, for a refusal that gave no reset time. */
+  readonly usageLimitResetAt?: (model: string | null) => Effect.Effect<string | null>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**
    * Merge windows by ID and set any authLabel; an update with no window leaves the snapshot
