@@ -5417,17 +5417,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isListedThreadLineage(member.lineage),
     );
     const nowMs = DateTime.toEpochMillis(now);
-    // As the client shows it: a wait marked for the user after the snooze wakes the member.
-    const asleep = (member: (typeof members)[number]) =>
-      isSnoozed(member, nowMs) &&
-      !(member.pendingBackgroundTasks ?? []).some(
-        (task) =>
-          task.needsUserAction === true &&
-          (member.snoozedAt == null ||
-            task.needsUserActionAt === undefined ||
-            DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
-      );
-    if (members.length === 0 || !members.every(asleep)) return null;
+    if (members.length === 0 || !members.every((member) => isSnoozed(member, nowMs))) return null;
     return members.reduce(
       (latest, member) => DateTime.max(latest, member.snoozedUntil!),
       members[0]!.snoozedUntil!,
@@ -6297,19 +6287,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       const blocker = blockingRequestExists
-        ? "is waiting on an approval or question. Answer it before settling."
+        ? "This thread is waiting on an approval or question. Answer it before settling."
         : runningRunExists
-          ? "is still running. Stop it before settling."
+          ? "This thread is still running. Stop it before settling."
           : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
+            ? "This thread has a queued message. Send it or remove it from the queue before settling."
             : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+              ? "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
               : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} ${blocker}`,
+          cause: blocker,
         });
       }
 
