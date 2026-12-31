@@ -266,55 +266,55 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   );
 
   return (
-    <DescriptionDismissedContext value={dismissedItemId !== null}>
-      <Command
-        autoHighlight={false}
-        mode="none"
-        virtualized
-        onItemHighlighted={(highlightedValue, { reason }) => {
-          const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
-          if (reason === "pointer" && itemId !== null && itemId !== activeItemId) {
-            onPointerHighlight(itemId);
+    <Command
+      autoHighlight={false}
+      mode="none"
+      virtualized
+      onItemHighlighted={(highlightedValue, { reason }) => {
+        const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
+        if (reason === "pointer" && itemId !== null && itemId !== activeItemId) {
+          onPointerHighlight(itemId);
+          return;
+        }
+        pointerHighlightedItemIdRef.current = null;
+        setHighlightedItem(itemId);
+      }}
+    >
+      <ComposerBanner.Surface
+        ref={listRef}
+        className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
+        data-composer-command-drawer="true"
+        onScrollCapture={(event) => {
+          // Keeping the highlighted row in view must not close the tooltip it just opened.
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.scrollTop === highlightScrollTopRef.current
+          ) {
             return;
           }
-          pointerHighlightedItemIdRef.current = null;
-          setHighlightedItem(itemId);
+          setDescriptionDismissed(true);
         }}
       >
-        <ComposerBanner.Surface
-          ref={listRef}
-          className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
-          data-composer-command-drawer="true"
-          onScrollCapture={(event) => {
-            // Keeping the highlighted row in view must not close the tooltip it just opened.
-            if (
-              event.target instanceof HTMLElement &&
-              event.target.scrollTop === highlightScrollTopRef.current
-            ) {
-              return;
+        {props.items.length > 0 ? (
+          <CommandList
+            id={props.listId}
+            aria-label={
+              props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
             }
-            setDescriptionDismissed(true);
-          }}
-        >
-          {props.items.length > 0 ? (
-            <CommandList
-              id={props.listId}
-              aria-label={
-                props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
+            className="min-h-0 scroll-pb-6"
+            scrollAreaClassName="max-h-72"
+          >
+            <CommandGroup
+              ref={
+                virtualized
+                  ? (node) =>
+                      setScrollElement(
+                        node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
+                      )
+                  : undefined
               }
-              className="min-h-0 scroll-pb-6"
-              scrollAreaClassName="max-h-72"
             >
-              <CommandGroup
-                ref={
-                  virtualized
-                    ? (node) =>
-                        setScrollElement(
-                          node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
-                        )
-                    : undefined
-                }
-              >
+              <DescriptionDismissedContext value={dismissedItemId !== null}>
                 {virtualized ? (
                   <LegendList<ComposerCommandItem>
                     scrollElement={scrollElement}
@@ -329,29 +329,29 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                 ) : (
                   props.items.map((item, index) => renderRow({ item, index }))
                 )}
-              </CommandGroup>
-            </CommandList>
-          ) : (
-            <div className="px-5 pt-3.5 pb-7">
-              <p className="text-secondary-label text-xs">
-                {props.isLoading
-                  ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
-                    ? gt`Searching workspace skills...`
-                    : props.triggerKind === "pull-request"
-                      ? gt`Finding pull request...`
-                      : gt`Searching workspace files...`
-                  : (props.emptyStateText ??
-                    (props.triggerKind === "skill"
-                      ? gt`No skills found. Try / to browse provider commands.`
-                      : props.triggerKind === "path"
-                        ? gt`No matching files or folders.`
-                        : gt`No matching command.`))}
-              </p>
-            </div>
-          )}
-        </ComposerBanner.Surface>
-      </Command>
-    </DescriptionDismissedContext>
+              </DescriptionDismissedContext>
+            </CommandGroup>
+          </CommandList>
+        ) : (
+          <div className="px-5 pt-3.5 pb-7">
+            <p className="text-secondary-label text-xs">
+              {props.isLoading
+                ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
+                  ? gt`Searching workspace skills...`
+                  : props.triggerKind === "pull-request"
+                    ? gt`Finding pull request...`
+                    : gt`Searching workspace files...`
+                : (props.emptyStateText ??
+                  (props.triggerKind === "skill"
+                    ? gt`No skills found. Try / to browse provider commands.`
+                    : props.triggerKind === "path"
+                      ? gt`No matching files or folders.`
+                      : gt`No matching command.`))}
+            </p>
+          </div>
+        )}
+      </ComposerBanner.Surface>
+    </Command>
   );
 });
 
@@ -478,11 +478,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        {props.isActive ? (
-          <HighlightedDescription item={props.item} />
-        ) : (
-          <span {...descriptionSpanProps(props.item)}>{props.item.description}</span>
-        )}
+        <ItemDescription item={props.item} isActive={props.isActive} />
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}
@@ -494,31 +490,38 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   );
 });
 
-const descriptionSpanProps = (item: ComposerCommandItem) => ({
-  dir: item.type === "path" ? "ltr" : "auto",
-  className: "min-w-0 flex-1 truncate text-left text-secondary-label text-xs",
-});
-
-/** The description with its tooltip. Only the highlighted row can open one, so only it mounts one. */
-function HighlightedDescription({ item }: { item: ComposerCommandItem }) {
-  const dismissed = use(DescriptionDismissedContext);
+/** Only the highlighted row can open a tooltip, so the others mount none once theirs has faded out. */
+function ItemDescription({ item, isActive }: { item: ComposerCommandItem; isActive: boolean }) {
+  // Read conditionally: a dismissal must not re-render the other rows.
+  const dismissed = isActive && use(DescriptionDismissedContext);
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [truncated, setTruncated] = useState(false);
+  const [popupMounted, setPopupMounted] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
   useLayoutEffect(() => {
     const description = descriptionRef.current;
-    if (!description) return;
+    if (!isActive || !description) return;
     const measure = () => setTruncated(description.scrollWidth > description.clientWidth);
     measure();
     return observeResize(description, measure);
-  }, []);
+  }, [isActive]);
 
+  const open = isActive && truncated && !dismissed;
+  if (open && !popupMounted) setPopupMounted(true);
+
+  const spanProps = {
+    dir: item.type === "path" ? "ltr" : "auto",
+    className: "min-w-0 flex-1 truncate text-left text-secondary-label text-xs",
+  };
+  if (!isActive && !popupMounted) return <span {...spanProps}>{item.description}</span>;
   return (
-    <Tooltip open={truncated && !dismissed}>
-      <TooltipTrigger
-        tabIndex={-1}
-        render={<span ref={descriptionRef} {...descriptionSpanProps(item)} />}
-      >
+    <Tooltip
+      open={open}
+      onOpenChangeComplete={(opened) => {
+        if (!opened) setPopupMounted(false);
+      }}
+    >
+      <TooltipTrigger tabIndex={-1} render={<span ref={descriptionRef} {...spanProps} />}>
         {item.description}
       </TooltipTrigger>
       <TooltipPopup dir={item.type === "path" ? "ltr" : undefined}>{item.description}</TooltipPopup>

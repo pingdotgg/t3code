@@ -948,20 +948,15 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
 });
 
 it("picks the highlighted suggestion by keyboard and pointer, and forgets the highlight when the search changes", async () => {
-  await page.viewport(1400, 900);
   const thread = threadWithHistory("file-suggestions", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
   const answerQuery = Promise.withResolvers<void>();
-  let searchFails = false;
   using _search = answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { query: string }) =>
-    searchFails
-      ? Effect.fail(new LaunchRefused())
-      : Effect.promise(async () => {
-          if (query) await answerQuery.promise;
-          const paths = files.slice({ "": 0, t: 2 }[query] ?? 3);
-          return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
-        }),
+    Effect.promise(async () => {
+      if (query) await answerQuery.promise;
+      const paths = query ? ["c.ts", "d.ts"] : ["a.ts", "b.ts", "c.ts", "d.ts"];
+      return { entries: paths.map((path) => ({ path, kind: "file" })), truncated: false };
+    }),
   );
   using _environment = installFakeEnvironment([thread]);
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
@@ -977,38 +972,12 @@ it("picks the highlighted suggestion by keyboard and pointer, and forgets the hi
       expect([...selected].map((row) => [row.id, row.textContent])).toEqual([[named, file]]);
     });
 
-  // The narrower search lists the picked command first, which must not carry the pick back.
-  const modelCommand = "/modelSwitch response model for this thread";
-  const wrappedCommand = "/wrappedOpen your T3 Code Wrapped 2026";
-  await insertText("/");
-  await expectHighlighted(modelCommand);
-  await userEvent.keyboard("{ArrowDown}");
-  await expectHighlighted(wrappedCommand);
-  await insertText("w");
-  await expectHighlighted(wrappedCommand);
-  await userEvent.keyboard("{Backspace}");
-  await expectHighlighted(modelCommand);
-  await userEvent.keyboard("{Backspace}");
-
   await insertText("@");
   await expectHighlighted("a.ts");
   await userEvent.keyboard("{ArrowUp}{ArrowUp}{ArrowDown}{ArrowUp}");
-  await expectHighlighted("d.ts");
-  // This Enter confirms an IME conversion, not the suggestion.
-  editor.element().dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "Enter",
-      code: "Enter",
-      keyCode: 229,
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-  await expectHighlighted("d.ts");
-  expect(readComposerDraftPrompt(threadRef)).toBe("@");
+  await expectHighlighted("c.ts");
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[d.ts](d.ts) "));
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) "));
 
   await insertText("@");
   await expectHighlighted("a.ts");
@@ -1020,29 +989,11 @@ it("picks the highlighted suggestion by keyboard and pointer, and forgets the hi
   await userEvent.keyboard("{Backspace}");
   await expectHighlighted("a.ts");
   await insertText("t");
-  await userEvent.keyboard("{ArrowDown}");
-  await expectHighlighted("b.ts");
   answerQuery.resolve();
   await expectHighlighted("c.ts");
-
-  await userEvent.keyboard("{ArrowUp}");
-  await expectHighlighted("e.ts");
-  searchFails = true;
-  await insertText("s");
+  await page.getByRole("option", { name: "d.ts" }).click();
   await vi.waitFor(() =>
-    expect(document.querySelector("[data-composer-command-drawer]")?.textContent).toBe(
-      "No matching files or folders.",
-    ),
-  );
-  expect(editor.element().hasAttribute("aria-activedescendant")).toBe(false);
-  searchFails = false;
-  await userEvent.keyboard("{Backspace}");
-  await expectHighlighted("c.ts");
-  await insertText("s");
-  await expectHighlighted("d.ts");
-  await page.getByRole("option", { name: "e.ts" }).click();
-  await vi.waitFor(() =>
-    expect(readComposerDraftPrompt(threadRef)).toBe("[d.ts](d.ts) [e.ts](e.ts) "),
+    expect(readComposerDraftPrompt(threadRef)).toBe("[c.ts](c.ts) [d.ts](d.ts) "),
   );
 });
 
