@@ -1421,6 +1421,8 @@ type VoiceRange = {
   readonly replaced: Slice;
   readonly typedAfterPreview: boolean;
   readonly edited: boolean;
+  /** The first words below a closing code block brought this line with them. */
+  readonly ownLine: boolean;
   readonly words: ReturnType<typeof voicePreviewText>["words"];
 };
 
@@ -1472,15 +1474,11 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                   words: [],
                 };
               }
-              const typed = right > to;
-              // Text typed after words below a code block keeps their line out of the code.
-              const leavesCode = typed && !tr.doc.resolve(from).sameParent(tr.doc.resolve(to));
               return {
                 ...range,
-                from: leavesCode ? tr.doc.resolve(to).start() : from,
+                from,
                 to,
-                words: leavesCode ? [] : range.words,
-                typedAfterPreview: range.typedAfterPreview || typed,
+                typedAfterPreview: range.typedAfterPreview || right > to,
               };
             });
           },
@@ -1522,7 +1520,30 @@ function voiceDraft(state: EditorState) {
       tr.replace(tr.mapping.map(range.from), tr.mapping.map(range.to), range.replaced);
     }
   }
+  // Their own line goes with the words unless the user put something on, above or below it.
+  for (const range of ranges) {
+    const $line = tr.doc.resolve(tr.mapping.map(range.from));
+    if (!range.ownLine || !$line.parent.isTextblock || $line.parent.content.size) continue;
+    const [start, end] = [$line.before(), $line.after()];
+    if (tr.doc.resolve(start).nodeBefore?.type.spec.code && !tr.doc.resolve(end).nodeAfter) {
+      tr.delete(start, end);
+    }
+  }
   return tr;
+}
+
+/** The draft without live words, and where an editor position lands in its Markdown. */
+function voiceDraftMap(state: EditorState) {
+  const draft = voiceDraft(state);
+  const { doc } = draft ?? state;
+  const map = serializeEditorDoc(doc);
+  const offsetAt = (pos: number) => {
+    const at = draft?.mapping.map(pos) ?? pos;
+    // A removed line below a code block leaves its caret past the closing fence, not in the code.
+    if (draft && at === doc.content.size) return map.value.length;
+    return flatToMarkdown(map, pmToFlat(map, at));
+  };
+  return { map, offsetAt };
 }
 
 function stripVoiceLivePreviewState(state: EditorState): EditorState {
@@ -1562,7 +1583,11 @@ function attachVoiceLivePreview(
     const wasVisible = before.bottom > box.top && before.top < box.bottom;
     const tr = state.tr.setMeta("addToHistory", false).setMeta(SILENT_SELECTION_META, true);
     const positions = draft?.mapping.invert();
+    // An offset past the closing fence maps into the code, so point it at the words' line instead.
+    const lineBelowCode =
+      draft?.doc.lastChild?.type.spec.code && !state.doc.lastChild?.type.spec.code;
     const editorPos = (offset: number) => {
+      if (lineBelowCode && offset === map.value.length) return TextSelection.atEnd(state.doc).to;
       const pos = flatToPm(map, markdownToFlat(map, offset));
       return clampInlinePos(state.doc, positions?.map(pos) ?? pos);
     };
@@ -1570,20 +1595,32 @@ function attachVoiceLivePreview(
     const ranges = transcriptRanges(text, anchors).map(({ anchor, start, end }, i) => {
       const old = previous?.[i];
       const { start: left, end: offset } = resolveTranscriptRange(anchor, map.value);
-      const existing = old && (old.from !== old.to || old.replaced.size) ? old : null;
-      const from = tr.mapping.map(existing?.from ?? editorPos(left));
-      const to = tr.mapping.map(existing?.to ?? editorPos(offset));
+      const existing =
+        old && (old.from !== old.to || old.replaced.size || old.ownLine) ? old : null;
+      let from = tr.mapping.map(existing?.from ?? editorPos(left));
+      let to = tr.mapping.map(existing?.to ?? editorPos(offset));
       const replaced = existing?.replaced ?? tr.doc.slice(from, to);
       const shared = occupied.has(offset);
       if (!anchor.edited && start !== end) occupied.add(offset);
-      // An offset past the closing fence maps into the code, so these words need their own line below.
-      const belowCode =
+      const startsLine =
+        !existing &&
         !replaced.size &&
         !shared &&
         start !== end &&
         offset === map.value.length &&
         tr.doc.resolve(from).parent.type.spec.code &&
         anchor.appendBoundary?.(map.value, text.slice(start, end)) === "line";
+      if (startsLine) {
+        const { anchor: selected, head } = tr.selection;
+        const line = tr.doc.resolve(from).after();
+        tr.insert(line, state.schema.nodes.paragraph!.create());
+        // Like any insertion at the end, a caret or a select-all moves along with the words.
+        if (head === from) {
+          const start = selected === head ? line + 1 : selected;
+          tr.setSelection(TextSelection.create(tr.doc, start, line + 1));
+        }
+        from = to = line + 1;
+      }
       const split = Math.max(start, Math.min(end, preview.committed.length));
       const next = voicePreviewText(
         anchor.edited
@@ -1595,12 +1632,7 @@ function attachVoiceLivePreview(
               ? ""
               : map.value.slice(anchor.appendBoundary ? 0 : Math.max(0, offset - 16), offset),
           after: replaced.size || shared ? "" : map.value.slice(offset, offset + 16),
-          // Two characters, like the two positions between the code and the next line.
-          separator: belowCode
-            ? "\n\n"
-            : shared && start !== end
-              ? text.slice(0, start).match(/\s+$/u)?.[0]
-              : undefined,
+          separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
           typedAfterPreview: !!anchor.typedAfterPreview,
           appendBoundary: anchor.appendBoundary,
           locale,
@@ -1609,15 +1641,8 @@ function attachVoiceLivePreview(
       );
       // Keep the unmodified prefix in place. ProseMirror maps the real caret
       // and any selection through just the updated suffix.
-      const current = tr.doc.textBetween(from, to, "\n\n");
-      if (belowCode && from === to) {
-        const { anchor: selected, head } = tr.selection;
-        const words = state.schema.text(next.text.slice(2));
-        tr.insert(from + 1, state.schema.nodes.paragraph!.create(null, words));
-        if (head === from) {
-          tr.setSelection(TextSelection.create(tr.doc, selected, from + next.text.length));
-        }
-      } else if (!existing && replaced.size) {
+      const current = tr.doc.textBetween(from, to);
+      if (!existing && replaced.size) {
         tr.insertText(next.text, from, to);
         tr.setSelection(TextSelection.create(tr.doc, from + next.text.length));
       } else if (current !== next.text) {
@@ -1633,6 +1658,7 @@ function attachVoiceLivePreview(
         words: next.words,
         typedAfterPreview: !!anchor.typedAfterPreview,
         edited: !!anchor.edited,
+        ownLine: startsLine || !!existing?.ownLine,
         step: tr.steps.length,
       };
     });
@@ -1686,16 +1712,11 @@ function attachVoiceLivePreview(
     if (!moved && (!transaction.docChanged || !ranges)) return;
     const { anchors, preview, setAnchors } = readVoicePreview(ownerKey);
     if (!anchors.length || !setAnchors) return;
-    const draft = voiceDraft(editor.state);
-    const map = serializeEditorDoc(draft?.doc ?? doc);
-    const offsetAt = (pos: number) =>
-      flatToMarkdown(map, pmToFlat(map, draft?.mapping.map(pos) ?? pos));
+    const { map, offsetAt } = voiceDraftMap(editor.state);
     const next = anchors.map((anchor, i) => {
       const range = ranges?.[i];
       if (!range || !transaction.docChanged) return anchor;
-      const offset = doc.resolve(range.from).sameParent(doc.resolve(range.to))
-        ? offsetAt(range.from)
-        : map.value.length;
+      const offset = offsetAt(range.from);
       return {
         ...anchor,
         text: map.value,
@@ -1866,20 +1887,14 @@ function ComposerPromptEditorTiptapInner(
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
     if (transaction.getMeta(voiceLivePreviewPluginKey) !== undefined) return;
-    const draft = voiceDraft(updated.state) ?? updated.state;
-    const map = serializeEditorDoc(draft.doc);
+    const { map, offsetAt } = voiceDraftMap(updated.state);
     const contextIds = literalText ? [] : [...map.contextIds];
-    const { from, to } = draft.selection;
-    const fromFlat = pmToFlat(map, from);
-    const toFlat = pmToFlat(map, to);
+    const { from, to } = updated.state.selection;
     const nextValue = map.value;
-    const nextExpandedCursor = Math.max(
-      0,
-      Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
-    );
+    const nextExpandedCursor = Math.max(0, Math.min(map.value.length, offsetAt(from)));
     const nextSelectionRange = {
-      start: Math.min(nextExpandedCursor, flatToMarkdown(map, toFlat)),
-      end: Math.max(nextExpandedCursor, flatToMarkdown(map, toFlat)),
+      start: Math.min(nextExpandedCursor, offsetAt(to)),
+      end: Math.max(nextExpandedCursor, offsetAt(to)),
     };
     const previousSelectionRange = selectionRangeRef.current;
     selectionRangeRef.current = nextSelectionRange;
@@ -2659,11 +2674,9 @@ function ComposerPromptEditorTiptapInner(
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
     if (!editor) return snapshot;
-    const draft = voiceDraft(editor.state) ?? editor.state;
-    const map = serializeEditorDoc(draft.doc);
-    const { from, to } = draft.selection;
-    const fromFlat = pmToFlat(map, from);
-    const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
+    const { map, offsetAt } = voiceDraftMap(editor.state);
+    const { from, to } = editor.state.selection;
+    const expandedCursor = Math.max(0, Math.min(map.value.length, offsetAt(from)));
     const next: typeof snapshot = {
       value: map.value,
       cursor: collapseExpandedComposerCursor(
@@ -2675,10 +2688,9 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };
-    const toFlat = pmToFlat(map, to);
     selectionRangeRef.current = {
-      start: Math.min(next.expandedCursor, flatToMarkdown(map, toFlat)),
-      end: Math.max(next.expandedCursor, flatToMarkdown(map, toFlat)),
+      start: Math.min(next.expandedCursor, offsetAt(to)),
+      end: Math.max(next.expandedCursor, offsetAt(to)),
     };
     snapshotRef.current = next;
     return next;
