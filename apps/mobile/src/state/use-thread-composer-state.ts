@@ -830,6 +830,7 @@ export function useThreadComposerState(input: {
         clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
         const started = await starting;
         if (AsyncResult.isSuccess(started) && started.value) {
+          pending.dropArchived();
           scheduleUnusedComposerAttachmentCleanup(attachments);
         } else if (!pending.isArchived()) {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.

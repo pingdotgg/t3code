@@ -1042,22 +1042,43 @@ async function loadPersistedComposerState(): Promise<
 
 // Side chats bypass the outbox. Keep the command on disk while the fork is pending,
 // without putting it back in the editor or combining it with a new message.
-const unsentSideChats = new Map<string, { readonly draft: ComposerDraft; archived: boolean }>();
+interface UnsentSideChat {
+  readonly draft: ComposerDraft;
+  archived?: ComposerDraft;
+}
+const unsentSideChats = new Map<string, UnsentSideChat>();
 
 export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
-  const pending = { draft, archived: false };
+  const pending: UnsentSideChat = { draft };
   unsentSideChats.set(key, pending);
   return {
     onSent: () => {
       if (unsentSideChats.get(key) !== pending) return;
       unsentSideChats.delete(key);
       schedulePersistComposerState();
-      void flushComposerDrafts().catch((error) => {
-        console.warn("[composer-drafts] failed to persist a sent draft", error);
-      });
     },
     /** Sign-out put the question with its account's drafts, so a failed start must not restore it. */
-    isArchived: () => pending.archived,
+    isArchived: () => pending.archived !== undefined,
+    /** Only after the start succeeded: a rejected one leaves the question with its account. */
+    dropArchived: () => {
+      if (!pending.archived) return;
+      // The same object, so a draft that replaced it stays even with equal text.
+      const drop = (drafts: Record<string, ComposerDraft>) =>
+        drafts[key] === pending.archived ? clearComposerDraftContentState(drafts, key) : drafts;
+      const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+      appAtomRegistry.set(composerCloudDraftsAtom, {
+        ...cloud,
+        signedOut: Object.fromEntries(
+          Object.entries(cloud.signedOut).map(([id, saved]) => [
+            id,
+            { ...saved, drafts: drop(saved.drafts) },
+          ]),
+        ),
+      });
+      // Signing back in first moves the archived copy to the live drafts.
+      updateComposerDrafts(drop);
+      schedulePersistComposerState();
+    },
   };
 }
 
@@ -1489,7 +1510,7 @@ export async function archiveCloudComposerDrafts(
       savedDrafts[key] = draft;
       const pending = unsentSideChats.get(key);
       // A newer draft was archived in its place, so a failed start still has to restore it.
-      if (pending) pending.archived = draft !== current[key];
+      if (pending && draft !== current[key]) pending.archived = draft;
       unsentSideChats.delete(key);
       delete remaining[key];
     }

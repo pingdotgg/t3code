@@ -283,6 +283,12 @@ it("saves the side command and context only until dispatch, separate from newer 
   expect(await saved()).toEqual({ text: "Next question" });
   clearComposerDraft(key);
   sent();
+  const messageSent = keepUnsentMessage(key, "Update the docs", []);
+  const sideSent = keepUnsentMessage(key, text, [record], { onlyIfEmpty: true });
+  expect(await saved()).toEqual({ text: "Update the docs" });
+  messageSent();
+  expect(await saved()).toMatchObject({ text });
+  sideSent();
   expect(await saved()).toBeUndefined();
 });
 

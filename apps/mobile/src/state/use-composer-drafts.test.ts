@@ -1141,21 +1141,40 @@ describe("mobile composer drafts", () => {
     expect(await saved()).toBeUndefined();
   });
 
-  it("signing out keeps a pending side question with its own account", async () => {
+  it("signing out keeps a pending side question with its account until it is sent", async () => {
     const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => load.mockRestore());
     const environmentId = EnvironmentId.make("cloud-environment");
-    const key = `${environmentId}:thread-1`;
     await waitForComposerDraftsLoaded();
-    setComposerDraftText(key, "/side Why?");
-    const pending = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
-    clearComposerDraftContent(key);
-    await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
-    expect(pending.isArchived()).toBe(true);
+    const start = (id: string) => {
+      const key = `${environmentId}:${id}`;
+      setComposerDraftText(key, "/side Why?");
+      const pending = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
+      clearComposerDraftContent(key);
+      return { key, pending };
+    };
+    const signOut = () =>
+      archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
+    const sent = start("sent");
+    const rejected = start("rejected");
+    const replaced = start("replaced");
+    const late = start("late");
+    await signOut();
+    for (const { pending } of [sent, rejected]) pending.onSent();
+    sent.pending.dropArchived();
+    expect(rejected.pending.isArchived()).toBe(true);
     await restoreCloudComposerDrafts("account-b");
-    expect(getComposerDraftSnapshot(key).text).toBe("");
+    expect(getComposerDraftSnapshot(rejected.key).text).toBe("");
     await restoreCloudComposerDrafts("account-a");
-    expect(getComposerDraftSnapshot(key).text).toBe("/side Why?");
+    expect(getComposerDraftSnapshot(sent.key).text).toBe("");
+    expect(getComposerDraftSnapshot(rejected.key).text).toBe("/side Why?");
+    setComposerDraftText(replaced.key, "Keep this");
+    await signOut();
+    replaced.pending.dropArchived();
+    late.pending.dropArchived();
+    await restoreCloudComposerDrafts("account-a");
+    expect(getComposerDraftSnapshot(replaced.key).text).toBe("Keep this");
+    expect(getComposerDraftSnapshot(late.key).text).toBe("");
     await clearComposerDraftsEnvironment(environmentId);
   });
 

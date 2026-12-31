@@ -249,9 +249,13 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, text, records, onlyIfEmpty } of [...unsentMessages].reverse()) {
-        // Merged with a side command, a newer message would be sent as part of its question.
-        if (onlyIfEmpty && !isEmptyComposerDraft(current[key])) continue;
+      const newestFirst = [...unsentMessages].reverse();
+      for (const { key, text, records, onlyIfEmpty } of newestFirst) {
+        if (!onlyIfEmpty) current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
+      }
+      // Last, because one draft cannot hold a side command and a message for this thread.
+      for (const { key, text, records, onlyIfEmpty } of newestFirst) {
+        if (!onlyIfEmpty || !isEmptyComposerDraft(current[key])) continue;
         current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
       }
       const drafts = Object.fromEntries(

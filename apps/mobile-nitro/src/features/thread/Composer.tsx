@@ -1512,14 +1512,10 @@ export const Composer = memo(function Composer(props: {
       messageSent = keepUnsentMessage(draftKey, `/side ${reviewComments.text}`, sideRecords, {
         onlyIfEmpty: true,
       });
-      if (reviewComments.context !== undefined) void flushComposerDrafts();
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
-        onSent: () => {
-          messageSent();
-          void flushComposerDrafts();
-        },
+        onSent: messageSent,
         attachments: references,
         draftAttachments: sending,
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
