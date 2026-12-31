@@ -157,3 +157,51 @@ it.live(
       ),
     ),
 );
+
+it.live("a press on the right panel's edge as the panel appears starts a drag, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* step(() => page.viewport(1800, 900));
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+    const toggle = () =>
+      document.querySelector<HTMLElement>('button[aria-label^="Toggle right panel"]');
+    yield* step(() => poll(toggle).not.toBeNull());
+    // The press lands as the handle is added to the page, before the panel has painted.
+    const pressed = yield* step(
+      () =>
+        new Promise<{ readonly x: number; readonly start: number }>((resolve) => {
+          const observer = new MutationObserver(() => {
+            const edge = handle();
+            if (edge === null) return;
+            observer.disconnect();
+            const box = edge.getBoundingClientRect();
+            const x = box.left + box.width / 2;
+            const at = { pointerId: 1, pointerType: "mouse", bubbles: true, clientY: box.top };
+            edge.dispatchEvent(
+              new PointerEvent("pointerdown", { ...at, button: 0, cancelable: true, clientX: x }),
+            );
+            resolve({ x, start: Math.round(edge.parentElement!.getBoundingClientRect().width) });
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+          toggle()!.click();
+        }),
+    );
+    const edge = handle()!;
+    const at = { pointerId: 1, pointerType: "mouse", bubbles: true, clientY: 0, buttons: 1 };
+    edge.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: pressed.x - 100 }));
+    edge.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: pressed.x - 100 }));
+    yield* step(() =>
+      poll(() => JSON.parse(localStorage.getItem(widthKey) ?? "null")).toBe(pressed.start + 100),
+    );
+    expect(panelWidth()).toBe(pressed.start + 100);
+  }).pipe(
+    Effect.provide(
+      makeBrowserApp({ url: "/local/thread-1", storage: { local: closedPanels } }).pipe(
+        Layer.merge(appHostLayer),
+      ),
+    ),
+  ),
+);

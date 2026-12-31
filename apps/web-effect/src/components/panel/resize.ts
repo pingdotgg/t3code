@@ -24,6 +24,9 @@ export const TrackResizeDrag = Mount.makeStream(
       /** The largest share of the window the target may take; 0 for no cap. */
       maxFraction: Schema.Number,
     },
+    // Starts with the commit that adds the handle, as apps/web's handlers do: a press on it in
+    // that frame otherwise finds no listener yet.
+    beforeCommit: true,
   },
   (handle: HTMLElement, initial, changes) =>
     Stream.callback<number>((queue) =>
