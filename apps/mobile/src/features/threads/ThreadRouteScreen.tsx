@@ -1407,8 +1407,10 @@ function ThreadRouteContent(
     Dialog.confirm({
       title: gt`Stop agent?`,
       message: gt`Stop ${{ label: selectedThread.title }}?`,
+      cancelText: gt`Keep running`,
       confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
+      icon: "stop",
       onConfirm: () => void stopConfirmedRun(stopTarget),
     });
   };

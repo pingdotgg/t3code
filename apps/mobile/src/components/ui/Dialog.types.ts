@@ -4,6 +4,8 @@ export type ConfirmDialogRequest = {
   readonly cancelText?: string;
   readonly confirmText: string;
   readonly destructive?: boolean;
+  /** Android's icon for a destructive action; a trash can unless set. */
+  readonly icon?: "stop";
   readonly onConfirm: () => void;
   readonly onCancel?: () => void;
 };

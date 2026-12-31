@@ -149,7 +149,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
-  confirm,
+  confirmAlert,
   copyText,
   isListScrolling,
   showAlert,
@@ -526,10 +526,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const runId = runControls.interruptibleRunId;
     if (runId === null) return;
     if (!confirmedStopRunIds.current.has(runId)) {
-      const confirmed = await confirm({
+      const confirmed = await confirmAlert({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
-        confirmText: m(msg({ context: "verb, confirm button" })`Stop`),
+        cancelTitle: m(msg("Keep running")),
+        confirmTitle: m(msg({ context: "verb, confirm button" })`Stop`),
         destructive: true,
       });
       if (!confirmed) return;

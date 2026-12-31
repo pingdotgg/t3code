@@ -140,11 +140,12 @@ export function showAlert(
 export async function confirmAlert(input: {
   readonly title: string;
   readonly message: string;
+  readonly cancelTitle?: string;
   readonly confirmTitle: string;
   readonly destructive?: boolean;
 }): Promise<boolean> {
   const index = await showAlert(input.title, input.message, [
-    { title: m(msg("Cancel")), style: "cancel" },
+    { title: input.cancelTitle ?? m(msg("Cancel")), style: "cancel" },
     { title: input.confirmTitle, style: input.destructive === true ? "destructive" : "default" },
   ]);
   return index === 1;

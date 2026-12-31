@@ -19,7 +19,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
-import { confirmAction, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 
 // A row can be a list cell that unmounts as it scrolls away, so a Stop that has not settled is
@@ -75,12 +75,13 @@ export function useSubagentStop(props: {
   const stop = async () => {
     setStopPending(stopKey, true);
     try {
-      const confirmed = await confirmAction({
+      const confirmed = await confirmAlert({
         title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
         message: workflow
           ? m(msg`Every running agent in ${{ label }} stops.`)
           : m(msg`Stop ${{ label }}?`),
-        actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
+        cancelTitle: m(msg("Keep running")),
+        confirmTitle: m(msg({ context: "verb, confirm button" })`Stop`),
         destructive: true,
       });
       if (!confirmed) return;
