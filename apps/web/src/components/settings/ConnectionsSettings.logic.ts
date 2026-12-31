@@ -1,11 +1,4 @@
-import {
-  routeHttpBaseUrl,
-  type ConnectionCatalogEntry,
-  type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
-import { connectedPairingEndpoints } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { parseUrl } from "@t3tools/shared/url";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
@@ -264,33 +257,6 @@ export function isServerNetworkAccessible(input: {
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
   return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
-}
-
-/**
- * Addresses a connected environment's pairing link can point at.
- * A desktop-managed WSL2 backend in NAT mode connects over a host-only distro IP that other
- * devices cannot reach, so drop that origin while keeping Tailscale and T3 Connect addresses.
- */
-export function resolveConnectedPairingEndpoints(
-  input: {
-    readonly entry: ConnectionCatalogEntry;
-    readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
-    readonly prepared: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
-    readonly connectHttpBaseUrl: string | undefined;
-    readonly isDesktopLocal: boolean;
-  },
-  resolve: MessageResolver = mSource,
-): ReadonlyArray<AdvertisedEndpoint> {
-  const endpoints = connectedPairingEndpoints(input, resolve);
-  if (!input.isDesktopLocal) return endpoints;
-  const localAddress = routeHttpBaseUrl({
-    target: input.entry.target,
-    profile: input.entry.profile,
-  });
-  const localOrigin = localAddress === null ? null : (parseUrl(localAddress)?.origin ?? null);
-  return localOrigin === null
-    ? endpoints
-    : endpoints.filter((endpoint) => parseUrl(endpoint.httpBaseUrl)?.origin !== localOrigin);
 }
 
 /** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */

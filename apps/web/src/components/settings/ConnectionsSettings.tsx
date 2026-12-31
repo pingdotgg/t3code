@@ -1,4 +1,6 @@
+import { routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import {
+  connectedPairingEndpoints,
   delegatableScopes,
   endpointDefaultPreferenceKey,
   environmentAccessLists,
@@ -28,7 +30,6 @@ import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contr
 import { allowsPreviewTunnel, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { Discovery } from "@t3tools/client-runtime/relay";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import {
   isAtomCommandInterrupted,
@@ -37,7 +38,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import * as Atom from "effect/reactivity/Atom";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -46,7 +46,6 @@ import {
   isServerNetworkAccessible,
   isWslSettingsRowVisible,
   isTailscaleDetectionSkipped,
-  resolveConnectedPairingEndpoints,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
@@ -165,7 +164,6 @@ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
-const EMPTY_RELAY_DISCOVERY_ATOM = Atom.make(Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
 
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
 const BACKEND_VALUE_DEFAULT_WSL = "backend:default-wsl";
@@ -483,14 +481,10 @@ function ConnectionsSettingsContent({
   const accessPreparedConnection = Option.getOrNull(
     usePreparedConnection(connectedAccessEnvironmentId),
   );
-  const accessConnectHttpBaseUrl = useAtomValue(
+  const accessConnectHttpBaseUrl = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (state) =>
     connectedAccessEnvironmentId === null
-      ? EMPTY_RELAY_DISCOVERY_ATOM
-      : relayEnvironmentDiscovery.stateValueAtom,
-    (state) =>
-      connectedAccessEnvironmentId === null
-        ? undefined
-        : state.environments.get(connectedAccessEnvironmentId)?.environment.endpoint.httpBaseUrl,
+      ? undefined
+      : state.environments.get(connectedAccessEnvironmentId)?.environment.endpoint.httpBaseUrl,
   );
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
@@ -745,8 +739,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
-  // Remote environments use their own connected/reported endpoints. For the primary machine with
-  // T3 Connect on, its server also listens on network addresses when desktop network access is off.
+  // The desktop's addresses are only this machine's. With T3 Connect on, this machine's server also
+  // listens on its network addresses when the desktop's network access is off, so the desktop has
+  // none to offer while the server reports them.
   const usesConnectedAddresses =
     !isPrimaryAccess ||
     (visibleDesktopAdvertisedEndpoints.every((endpoint) => endpoint.status === "unavailable") &&
@@ -754,13 +749,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       resolveCurrentOriginPairingUrl("", window.location.href) === null);
   const pairingEndpoints =
     usesConnectedAddresses && accessEnvironment
-      ? resolveConnectedPairingEndpoints(
+      ? connectedPairingEndpoints(
           {
             entry: accessEnvironment.entry,
             directEndpoints: accessEnvironment.serverConfig?.directEndpoints,
             prepared: accessPreparedConnection,
             connectHttpBaseUrl: accessConnectHttpBaseUrl,
-            isDesktopLocal: isDesktopLocalConnectionTarget(accessEnvironment.entry.target),
+            hostOnlyHttpBaseUrl: isDesktopLocalConnectionTarget(accessEnvironment.entry.target)
+              ? routeHttpBaseUrl(accessEnvironment.entry)
+              : null,
           },
           m,
         )
