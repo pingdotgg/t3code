@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkNeedsAttention } from "@t3tools/client-runtime/environments-map";
 import {
   linkBackBlockLabel,
   linkBatchFailureLabel,
@@ -232,9 +233,9 @@ function LinkedEnvironmentRow({
               tooltipText={status}
               dotClassName={
                 health.kind === "reachable"
-                  ? health.expiresInDays === null && health.sessionWarning === undefined
-                    ? "bg-success"
-                    : "bg-warning"
+                  ? linkNeedsAttention(health)
+                    ? "bg-warning"
+                    : "bg-success"
                   : health.kind === "expired" || health.kind === "failing"
                     ? "bg-destructive"
                     : "bg-muted-foreground/30"

@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { linkNeedsAttention } from "@t3tools/client-runtime/environments-map";
 import {
   type LinkDraft,
   peerLinkStatusText,
@@ -200,10 +201,7 @@ export function LinkedEnvironmentsList(props: {
         const { link } = item;
         const health = peerLinkHealth(link, now);
         const status = peerLinkStatusText(health, m);
-        const healthy =
-          health.kind === "reachable" &&
-          health.expiresInDays === null &&
-          health.sessionWarning === undefined;
+        const healthy = !linkNeedsAttention(health);
         return (
           <ListRow
             icon={LINK_SYMBOL}

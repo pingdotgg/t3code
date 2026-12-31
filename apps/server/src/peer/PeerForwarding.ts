@@ -320,7 +320,7 @@ const make = Effect.gen(function* () {
           status: link.status,
           access: link.access,
           expiresAt: DateTime.formatIso(link.expiresAt),
-          lastError: link.lastError,
+          lastError: [link.lastError, link.sessionWarning].filter(Boolean).join(" ") || null,
         })),
         notListed: notListedHint((yield* environment.getDescriptor).label),
       };

@@ -29,6 +29,8 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
+  /** A recent problem on a link that still answers. Older clients read any `lastError` as failing. */
+  sessionWarning: Schema.optionalKey(Schema.String),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 

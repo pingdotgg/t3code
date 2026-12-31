@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkNeedsAttention } from "@t3tools/client-runtime/environments-map";
 import {
   type LinkDraft,
   peerLinkStatusText,
@@ -228,10 +229,7 @@ function LinkRow(props: {
   const { link } = props;
   const health = peerLinkHealth(link, props.now);
   const status = peerLinkStatusText(health, m);
-  const healthy =
-    health.kind === "reachable" &&
-    health.expiresInDays === null &&
-    health.sessionWarning === undefined;
+  const healthy = !linkNeedsAttention(health);
   return (
     <GroupedRow
       icon="link"
