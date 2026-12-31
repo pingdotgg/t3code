@@ -1,0 +1,73 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { expect, it } from "vite-plus/test";
+
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
+import { createModelFavorites } from "./modelFavorites.ts";
+
+const environmentId = EnvironmentId.make("remote");
+const provider = ProviderInstanceId.make("codex");
+const connected = (generation: number) =>
+  AsyncResult.success({
+    ...AVAILABLE_CONNECTION_STATE,
+    phase: "connected" as const,
+    generation,
+  });
+
+it("shows a choice made while disconnected and saves only the last one after reconnecting", async () => {
+  const registry = AtomRegistry.make();
+  const settingsAtom = Atom.keepAlive(
+    Atom.make<ServerSettings | null>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] }),
+  );
+  // The state still says connected when the first request finds the socket gone.
+  const connectionAtom = Atom.keepAlive(Atom.make(connected(1)));
+  let online = false;
+  const saved: ServerSettingsPatch[] = [];
+  const favorites = createModelFavorites({
+    updateSettings: {
+      label: "update-settings",
+      run: (_registry, { input }) =>
+        Effect.suspend(() => {
+          if (!online) {
+            return Effect.fail(
+              new EnvironmentRpcUnavailableError({ environmentId, message: "not connected" }),
+            );
+          }
+          saved.push(input.patch);
+          return Effect.succeed(applyServerSettingsPatch(registry.get(settingsAtom)!, input.patch));
+        }),
+    },
+    settingsValueAtom: () => settingsAtom,
+    connectionStateAtom: () => connectionAtom,
+  });
+  const starred = () =>
+    registry.get(favorites.settingsAtom(environmentId))?.favorites?.map(({ model }) => model);
+  const toggle = (model: string) =>
+    favorites.toggle(registry, { environmentId, providers: [], row: { provider, model } });
+
+  const choices = [toggle("sol"), toggle("luna"), toggle("luna"), toggle("luna")];
+  expect(starred()).toEqual(["sol", "luna"]);
+
+  online = true;
+  registry.set(connectionAtom, connected(2));
+  const results = await Promise.all(choices);
+
+  expect(results.map((result) => result?._tag ?? null)).toEqual(["Success", null, null, "Success"]);
+  expect(saved.flatMap((patch) => patch.setModelFavorites ?? [])).toEqual([
+    { provider, model: "sol", favorite: true },
+    { provider, model: "luna", favorite: true },
+  ]);
+  expect(starred()).toEqual(["sol", "luna"]);
+  registry.dispose();
+});

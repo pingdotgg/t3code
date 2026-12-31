@@ -254,6 +254,16 @@ export function outstandingModelWrites(
   return waiting.length === writes.length ? writes : waiting;
 }
 
+/** The settings with the changes they have not shown yet; `settings` itself when there are none. */
+export const applyModelWrites = (
+  settings: ServerSettings,
+  writes: ReadonlyArray<ModelPreferenceWrite>,
+): ServerSettings =>
+  outstandingModelWrites(writes, settings).reduce(
+    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
+    settings,
+  );
+
 /** Notes the reply. A write that failed, with null settings, is dropped: the old lists show again. */
 export const settleModelWrite = (
   writes: ReadonlyArray<ModelPreferenceWrite>,
@@ -282,12 +292,8 @@ export function providerModelLists({
   legacyFavorites,
 }: ProviderModelsInput) {
   const { instanceId } = description.row;
-  const current = writes.reduce(
-    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
-    settings,
-  );
   const { favorites, providerModelPreferences } = resolveModelPreferences(
-    current,
+    applyModelWrites(settings, writes),
     legacyFavorites === undefined ? {} : { favorites: legacyFavorites },
   );
   const preferences = providerModelPreferences[instanceId];

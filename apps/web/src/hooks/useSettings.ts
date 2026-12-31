@@ -1,5 +1,5 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useRef, useSyncExternalStore, use } from "react";
+import { useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -47,6 +48,7 @@ import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import { modelFavorites } from "~/state/modelFavorites";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
@@ -441,6 +443,17 @@ export async function prepareModelPreferencesPatch(
   return { ...modelPreferencesMigrationPatch(settings, getClientSettings()), ...patch };
 }
 
+function reportModelPreferencesFailure(result: AtomCommandResult<unknown, unknown>, m: M): void {
+  if (!AsyncResult.isFailure(result) || isAtomCommandInterrupted(result)) return;
+  const error = squashAtomCommandFailure(result);
+  toastManager.add({
+    type: "error",
+    title: m(msg("Model preferences not saved")),
+    description:
+      error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
+  });
+}
+
 export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const settings = useAtomValue(
@@ -461,31 +474,17 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       return;
     }
     const result = await save({ environmentId, input: { patch: prepared } });
-    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: m(msg("Model preferences not saved")),
-        description:
-          error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
-      });
-    }
+    reportModelPreferencesFailure(result, m);
     return result;
   };
 }
 
-/** Send the desired state so two clients adding a favorite do not cancel each other. */
 export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const registry = use(RegistryContext);
-  const pendingFavorites = useRef(
-    new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
-  );
-  const save = useUpdateEnvironmentModelPreferences(environmentId);
   return async (provider: ProviderInstanceId, model: string) => {
     if (!environmentId) return;
-    const settingsAtom = serverEnvironment.settingsValueAtom(environmentId);
-    const settings = registry.get(settingsAtom);
+    const settings = registry.get(serverEnvironment.settingsValueAtom(environmentId));
     if (!settings) return;
     if (settings.favorites === null) {
       try {
@@ -499,51 +498,20 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
         return;
       }
     }
-    const currentSettings = registry.get(settingsAtom) ?? settings;
-    const favorites = resolveModelPreferences(currentSettings, getClientSettings()).favorites;
-    const key = JSON.stringify([environmentId, provider, model]);
-    const previous = pendingFavorites.current.get(key);
-    // Keep the acknowledged choice until the config stream catches up with the RPC reply.
-    const previousFavorite =
-      previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
-        ? previous.favorite
-        : favorites.some((favorite) => favorite.provider === provider && favorite.model === model);
-    const pending = {
-      favorite: !previousFavorite,
-      settings: currentSettings,
-      pending: true,
-    };
-    pendingFavorites.current.set(key, pending);
-    const result = await save({
-      setModelFavorites: [{ provider, model, favorite: pending.favorite }],
+    const result = await modelFavorites.toggle(registry, {
+      environmentId,
+      row: { provider, model },
+      providers: [],
+      legacyFavorites: getClientSettings().favorites,
     });
-    if (
-      result &&
-      AsyncResult.isSuccess(result) &&
-      registry.get(settingsAtom)?.favorites === currentSettings.favorites
-    ) {
-      pending.pending = false;
-    }
-    if (pending.pending && pendingFavorites.current.get(key) === pending) {
-      if (
-        previous &&
-        !previous.pending &&
-        registry.get(settingsAtom)?.favorites === previous.settings.favorites
-      ) {
-        pendingFavorites.current.set(key, previous);
-      } else {
-        pendingFavorites.current.delete(key);
-      }
-    }
+    if (result !== null) reportModelPreferencesFailure(result, m);
   };
 }
 
 const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
 export function useEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
-  const settings = useAtomValue(
-    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
-  );
+  const settings = useAtomValue(modelFavorites.settingsAtom(environmentId));
   const legacy = useClientSettings(selectLegacyModelPreferences);
   return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
 }
