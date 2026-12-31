@@ -69,6 +69,10 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it("routes SVG file links to the file screen", () => {
+    expect(resolveMarkdownMediaPreview("/repo/docs/diagram.svg", input)?.kind).toBe("file");
+  });
+
   it.each([["src/main.ts:42", "/repo/src/main.ts", 42]])(
     "keeps positioned links on the file route: %s",
     (href, path, line) => {
