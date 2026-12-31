@@ -2,6 +2,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
+  blockedGoalReopensSettlement,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
@@ -382,13 +383,7 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
-  // Goals have no blocked-at stamp. A later manual settlement acknowledges this run.
-  const wakeSettled =
-    thread.settledOverride === "settled" &&
-    blockedGoalNeedsAttention(thread) &&
-    (thread.settledAt == null ||
-      thread.latestRunCompletedAt == null ||
-      DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.settledAt));
+  const wakeSettled = blockedGoalReopensSettlement(thread);
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
   // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
   // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.

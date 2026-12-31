@@ -69,8 +69,8 @@ describe("projectThreadAwarenessV2", () => {
       })?.phase,
     ).toBe("running");
     expect(
-      projectThreadAwarenessV2({ ...input, thread: { ...thread, settledAt: updatedAt } }),
-    ).toBeNull();
+      projectThreadAwarenessV2({ ...input, thread: { ...thread, settledAt: updatedAt } })?.phase,
+    ).toBe("waiting_for_input");
     expect(
       projectThreadAwarenessV2({
         ...input,

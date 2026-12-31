@@ -22,6 +22,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
+import { settle } from "./threadShellUpdates.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -661,6 +662,16 @@ describe("v2 thread shell lists", () => {
     });
     expect(settled.settledOverride).toBeNull();
     expect(resolveThreadListRowStatus(settled)).toBe("action");
+    const automatic = {
+      ...thread,
+      settledOverride: "settled" as const,
+      settledAt: thread.latestRunCompletedAt,
+    };
+    expect(presentThreadShell(environmentId, automatic).settledOverride).toBeNull();
+    const later = DateTime.makeUnsafe(now);
+    const dismissed = settle(automatic, later, false);
+    expect(dismissed.settledAt).toEqual(later);
+    expect(presentThreadShell(environmentId, dismissed).settledOverride).toBe("settled");
     const followUp = presentThreadShell(environmentId, {
       ...thread,
       pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],

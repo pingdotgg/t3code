@@ -3283,6 +3283,55 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("settling a returned blocked goal acknowledges the run only once", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:resettle-blocked");
+    const run = yield* finishedThreadToSettle(threadId, false);
+    const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    yield* TestClock.setTime(DateTime.toEpochMillis(completedAt) + 1000);
+    const settle = (id: string, settledAt?: DateTime.Utc) =>
+      orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(id),
+        threadId,
+        ...(settledAt ? { settledAt } : {}),
+      });
+    yield* settle("first", completedAt);
+    yield* store.apply({
+      id: EventId.make("event:late-goal"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: completedAt,
+      payload: {
+        id: ProviderThreadId.make("provider:late-goal"),
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: run.ordinal,
+        lastRunOrdinal: run.ordinal,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: completedAt,
+        updatedAt: completedAt,
+        goal: { objective: "Ship", status: "blocked" },
+      },
+    });
+    const acknowledgedAt = yield* DateTime.now;
+    yield* settle("acknowledge");
+    assert.deepEqual((yield* store.getThread(threadId)).settledAt, acknowledgedAt);
+    yield* TestClock.adjust("1 second");
+    yield* settle("repeat");
+    assert.deepEqual((yield* store.getThread(threadId)).settledAt, acknowledgedAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("background work blocks settling when an automatic message is queued after it", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

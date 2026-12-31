@@ -14993,7 +14993,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
                         OR ${indexedField("$.lineage.sideChat")} IS NOT 1
                       )
-                      AND (${mayBeLiveSql})
+                      AND (
+                        ${mayBeLiveSql}
+                        OR EXISTS (
+                          SELECT 1 FROM orchestration_v2_projection_provider_threads goal_provider
+                          WHERE goal_provider.provider_thread_id = t.active_provider_thread_id
+                            AND goal_provider.thread_id = t.thread_id
+                            AND CASE WHEN json_valid(goal_provider.payload_json)
+                              THEN json_extract(goal_provider.payload_json, '$.goal.status') = 'blocked'
+                              ELSE 0 END
+                        )
+                      )
                     )
                     OR (
                       ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'

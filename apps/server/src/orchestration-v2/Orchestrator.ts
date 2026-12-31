@@ -160,6 +160,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  blockedGoalReopensSettlement,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
@@ -6204,6 +6205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let refreshBlockedSettlement = false;
     if (command.type === "thread.settle") {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -6238,6 +6240,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               latestRunLimit: queuedRuns.length + 1,
             })).runs.findLast((run) => run.status !== "queued")
           : projection.runs.at(-1);
+      refreshBlockedSettlement =
+        command.settledAt === undefined &&
+        blockedGoalReopensSettlement({
+          goal:
+            projection.providerThreads.find(
+              (provider) => provider.id === projection.thread.activeProviderThreadId,
+            )?.goal ?? null,
+          settledOverride: projection.thread.settledOverride,
+          settledAt: projection.thread.settledAt,
+          latestRunCompletedAt: latestStartedRun?.completedAt ?? null,
+        });
       const queuedMessages = yield* projectionStore
         .getMessagesById(
           command.threadId,
@@ -6709,7 +6722,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
-            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
+            thread.settledOverride === "settled" &&
+            thread.settledAt !== null &&
+            !wasPinned &&
+            !refreshBlockedSettlement;
           return {
             ...thread,
             settledOverride: "settled",

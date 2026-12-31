@@ -11,6 +11,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
+  blockedGoalReopensSettlement,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -228,14 +229,10 @@ function resolveThreadAwarenessPhaseV2(
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
-  // Match the inbox: a settlement at or after completion dismisses the goal,
-  // but never a real request above or other background work below.
   if (
-    blockedGoalNeedsAttention(thread) &&
-    (thread.settledOverride !== "settled" ||
-      thread.settledAt == null ||
-      thread.latestRunCompletedAt == null ||
-      DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.settledAt))
+    thread.settledOverride === "settled"
+      ? blockedGoalReopensSettlement(thread)
+      : blockedGoalNeedsAttention(thread)
   ) {
     return "waiting_for_input";
   }

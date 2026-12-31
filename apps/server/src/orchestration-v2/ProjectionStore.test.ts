@@ -12200,6 +12200,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         yield* createRun(idleOldId, "completed", beforeCutoff);
 
+        const blockedId = ThreadId.make("thread:awareness-catchup:blocked");
+        yield* createThread(blockedId, beforeCutoff, {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: blockedId,
+        });
+        yield* createRun(blockedId, "completed", beforeCutoff);
+        yield* store.apply({
+          id: EventId.make("event:awareness-catchup:blocked"),
+          type: "provider-thread.updated",
+          threadId: blockedId,
+          occurredAt: beforeCutoff,
+          payload: makeProviderThread(
+            blockedId,
+            ProviderThreadId.make("provider:blocked"),
+            beforeCutoff,
+            {
+              goal: { objective: "Ship", status: "blocked" },
+            },
+          ),
+        });
+
         yield* createThread(exactCutoffId, cutoff, {
           parentThreadId: null,
           relationshipToParent: null,
@@ -12394,6 +12416,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           matched.map((thread) => thread.id),
           [
+            blockedId,
             delegatedDeliveryParentId,
             ThreadId.make("thread:awareness-catchup:pr-watched-first"),
             ThreadId.make("thread:awareness-catchup:pr-watched-second"),
@@ -12418,6 +12441,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           `EXPLAIN QUERY PLAN ${candidateQuery}`,
           candidateParams,
         )).map((row) => row.detail);
+        assert.isTrue(
+          plan.some((detail) => detail.includes("SEARCH goal_provider")),
+          `Expected indexed active provider lookup, got: ${plan.join(" | ")}`,
+        );
         // One walk of the active index builds each live-work list once.
         assert.lengthOf(
           plan.filter((detail) =>
