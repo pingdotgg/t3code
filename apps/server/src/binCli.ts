@@ -145,7 +145,7 @@ function makeSubcommandEntries(): ReadonlyArray<CliSubcommand | LazySubcommandDe
     },
     {
       name: "start",
-      description: "Same as `t3`.",
+      description: "Same as `agentvela`.",
       unlisted: true,
       load: () => import("./cli/serverCommand.ts").then((m) => m.startCommand),
     },

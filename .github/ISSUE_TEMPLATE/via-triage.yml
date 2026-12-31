@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This structure is what `t3 triage` agents follow. Keep one problem per issue
+        This structure is what `agentvela triage` agents follow. Keep one problem per issue
         and redact secrets and home directory paths from anything you paste.
 
   - type: textarea
@@ -37,7 +37,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Version the bug happened on (not the `t3 triage` CLI version), or unknown.
+      description: Version the bug happened on (not the `agentvela triage` CLI version), or unknown.
       placeholder: 0.0.33
     validations:
       required: true

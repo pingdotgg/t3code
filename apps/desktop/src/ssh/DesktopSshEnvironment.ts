@@ -102,7 +102,7 @@ export const resolveDesktopSshCliRunner = (
       disableArchiveDownload: true,
       archiveDownloadDisabledMessage:
         options.updatePolicy.message ??
-        "Remote t3 archive download is disabled by managed policy. Install t3 on the remote host and try again.",
+        "Remote agentvela archive download is disabled by managed policy. Install agentvela on the remote host and try again.",
     };
   }
   const releaseBaseUrl =

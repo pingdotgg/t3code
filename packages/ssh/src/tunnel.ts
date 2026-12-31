@@ -1424,7 +1424,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   const disableArchiveDownload = input?.disableArchiveDownload === true;
   const archiveDownloadDisabledMessage =
     input?.archiveDownloadDisabledMessage?.trim() ||
-    "Remote t3 archive download is disabled by managed policy. Install t3 on the remote host and try again.";
+    "Remote agentvela archive download is disabled by managed policy. Install agentvela on the remote host and try again.";
   const releaseBaseUrl = disableArchiveDownload
     ? ""
     : cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(/\/v$/u, "");
