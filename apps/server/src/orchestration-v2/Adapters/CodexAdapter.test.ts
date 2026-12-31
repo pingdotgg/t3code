@@ -1392,6 +1392,50 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("ends a lost resume that an older one, without a deadline, is answered after", () =>
+    Effect.gen(function* () {
+      const late = yield* Deferred.make<void>();
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "older-resume-answered-late",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+            if (method === "mcpServerStatus/list" && resumes === 0) {
+              return Effect.fail(codexRpcError(method, -32600, "thread not found: idle"));
+            }
+            if (method !== "thread/resume") return fallback();
+            resumes += 1;
+            if (resumes === 2) return Effect.never;
+            return resumes === 1
+              ? Deferred.await(late).pipe(Effect.andThen(fallback()))
+              : fallback();
+          },
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const renames = () =>
+        controller.requests().filter(({ method }) => method === "thread/name/set").length;
+      const listing = yield* harness.session
+        .mcpApps!.listTools({ providerThread: thread.currentProviderThread(), server: "docs" })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.equal(resumes, 1);
+      const lost = yield* thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* other.applyTitle("New title");
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+      yield* Deferred.succeed(late, undefined);
+      yield* Fiber.join(listing);
+      assert.equal(renames(), 0);
+      yield* thread.resume();
+      yield* TestClock.adjust("1 second");
+      assert.equal(renames(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["the resume", "the probe"] as const)(
     "fails a resume when its session closes during %s",
     (during) =>

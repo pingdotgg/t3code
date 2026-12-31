@@ -9649,7 +9649,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }),
             ),
             Effect.tap(() => endUnanswered),
-            Effect.tap(() => Effect.sync(() => unansweredResumes.delete(threadId))),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                // A later one that was lost still waits for an answer that ends it.
+                if ((unansweredResumes.get(threadId)?.order ?? 0) <= order) {
+                  unansweredResumes.delete(threadId);
+                }
+              }),
+            ),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
               decodeCodexChildModel(response).pipe(
