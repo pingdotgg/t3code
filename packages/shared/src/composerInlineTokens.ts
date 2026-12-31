@@ -114,11 +114,13 @@ const FILE_LINK_OPEN_REGEX = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
+// A raw `](` in a destination starts another link, so the link before it is unclosed.
+const FILE_LINK_DESTINATION_CHAR = String.raw`(?:[^)\]\s]|\](?!\())`;
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `(${FILE_LINK_DESTINATION_CHAR}+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+const FILE_LINK_DESTINATION_RUN_REGEX = new RegExp(`${FILE_LINK_DESTINATION_CHAR}*`, "uy");
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -154,7 +156,7 @@ function stripTrailingMentionPunctuation(path: string): string {
 }
 
 // Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
-// to the same `)` or whitespace from every mark. A destination that failed there fails the same
+// to the same `)`, `](` or whitespace from every mark. A destination that failed there fails the same
 // way for each later link whose destination starts before it, so those are skipped.
 function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
