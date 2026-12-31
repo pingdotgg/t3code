@@ -12443,6 +12443,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        // The steer's item stays pending, so the orchestrator sends it as the next turn once this
+        // run ends.
+        const dropUnreadSteer = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          uuid: string,
+        ) {
+          const dropped = context.pendingSteers.get(uuid);
+          if (dropped === undefined) return;
+          context.pendingSteers.delete(uuid);
+          // The follow-up turn sends the same files and notes again.
+          if (
+            dropped.appContextOffered !== undefined &&
+            context.appContextOffered === dropped.appContextOffered
+          ) {
+            context.appContextOffered = dropped.appContextBefore;
+          }
+          if (dropped.pdfReservation.delivered && !dropped.pdfReservation.refunded) {
+            dropped.pdfReservation.refund();
+            yield* persistAttachmentBudget(context.nativeThreadId);
+          }
+        });
+
         const markSteersAccepted = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           message: SDKMessage,
@@ -12470,28 +12492,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.type !== "result",
             );
           }
-          // Claude removed the steer before reading it. Its item stays pending, so the orchestrator
-          // sends it as the next turn once this run ends.
-          const dropped =
-            lifecycle !== null &&
-            (lifecycle.state === "cancelled" ||
-              lifecycle.state === "discarded" ||
-              lifecycle.state === "refused")
-              ? context.pendingSteers.get(lifecycle.uuid)
-              : undefined;
-          if (dropped === undefined || lifecycle === null) return;
-          context.pendingSteers.delete(lifecycle.uuid);
-          // The follow-up turn sends the same files and notes again.
           if (
-            dropped.appContextOffered !== undefined &&
-            context.appContextOffered === dropped.appContextOffered
-          ) {
-            context.appContextOffered = dropped.appContextBefore;
-          }
-          if (dropped.pdfReservation.delivered && !dropped.pdfReservation.refunded) {
-            dropped.pdfReservation.refund();
-            yield* persistAttachmentBudget(context.nativeThreadId);
-          }
+            lifecycle === null ||
+            !context.pendingSteers.has(lifecycle.uuid) ||
+            (lifecycle.state !== "cancelled" &&
+              lifecycle.state !== "discarded" &&
+              lifecycle.state !== "refused")
+          )
+            return;
+          yield* dropUnreadSteer(context, lifecycle.uuid);
           if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
             yield* finalizeActiveTurn({
               context,
@@ -16161,6 +16170,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         providerTurnId: context.providerTurnId,
                         nativeThreadId: context.nativeThreadId,
                       });
+                      for (const uuid of context.pendingSteers.keys()) {
+                        yield* dropUnreadSteer(context, uuid);
+                      }
                       yield* finalizeActiveTurn({
                         context,
                         status: "completed",

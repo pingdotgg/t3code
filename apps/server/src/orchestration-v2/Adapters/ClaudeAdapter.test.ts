@@ -12648,6 +12648,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           how === "dropped" ? "completed" : "interrupted",
         );
         assert.equal(h.lastProviderTurn().turnTokenUsage?.outputTokens, 20);
+        // A pending steer is sent again as the next turn.
+        assert.equal(
+          h.harness.eventsOf("steer.updated").at(-1)?.status,
+          how === "dropped" ? "pending" : "cancelled",
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
