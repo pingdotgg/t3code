@@ -4353,47 +4353,96 @@ describe("PiRpc early process exit", () => {
 });
 
 describe("PiRpc teardown", () => {
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "returns once the pi process group exits instead of waiting out the grace",
-    () =>
-      Effect.gen(function* () {
-        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const childExit = yield* Deferred.make<
-          ChildProcessSpawner.ExitCode,
-          PlatformError.PlatformError
-        >();
-        const spawner = ChildProcessSpawner.make((command) =>
-          realSpawner
-            .spawn(command)
-            .pipe(
-              Effect.tap((handle) =>
-                handle.exitCode.pipe(Deferred.into(childExit), Effect.forkDetach),
-              ),
+  /** Runs `script` as Pi. `lines` is its stdout, still readable after the connection's scope closed. */
+  const openChild = Effect.fn("PiTest.openChild")(function* (script: string) {
+    const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const childExit = yield* Deferred.make<
+      ChildProcessSpawner.ExitCode,
+      PlatformError.PlatformError
+    >();
+    const pid = yield* Deferred.make<number>();
+    const lines = yield* Queue.unbounded<string>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      realSpawner.spawn(command).pipe(
+        Effect.tap((handle) =>
+          Effect.all([
+            Deferred.succeed(pid, Number(handle.pid)),
+            handle.exitCode.pipe(Deferred.into(childExit), Effect.forkDetach),
+            handle.stdout.pipe(
+              Stream.decodeText(),
+              Stream.splitLines,
+              Stream.runForEach((line) => Queue.offer(lines, line)),
+              Effect.forkDetach,
             ),
-        );
-        const scope = yield* Scope.make();
-        const connection = yield* makePiRpcConnection({
-          command: process.execPath,
-          args: [
-            "-e",
-            'process.on("SIGTERM",()=>process.exit(0));process.stdin.resume();' +
-              'process.stdout.write(\'{"type":"ready"}\\n\');',
-          ],
-          cwd: undefined,
-          env: {},
-        }).pipe(
-          Scope.provide(scope),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
-        assert.equal((yield* Queue.take(connection.events))["type"], "ready");
+          ]),
+        ),
+        Effect.map((handle) => ChildProcessSpawner.makeHandle({ ...handle, stdout: Stream.never })),
+      ),
+    );
+    const scope = yield* Scope.make();
+    const connection = yield* makePiRpcConnection({
+      command: process.execPath,
+      args: ["-e", `process.stdin.resume();${script};console.log("ready")`],
+      cwd: undefined,
+      env: {},
+    }).pipe(
+      Scope.provide(scope),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    assert.equal(yield* Queue.take(lines), "ready");
+    return { connection, scope, childExit, lines, pid: yield* Deferred.await(pid) };
+  });
+  // Like Pi, this cleans up on the first SIGTERM and exits at once on a second. SIGUSR2 drives it.
+  const finishingPi = (onUsr2: string) =>
+    'let signaled=false;process.on("SIGTERM",()=>{if(signaled)process.exit(9);signaled=true;' +
+    `console.log("finishing")});process.on("SIGUSR2",()=>{${onUsr2}})`;
+  const posixTest = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
 
-        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
-        yield* Deferred.await(childExit);
-        yield* TestClock.adjust(Duration.millis(999));
-        const closedBeforeGrace = closing.pollUnsafe() !== undefined;
-        yield* TestClock.adjust(Duration.seconds(1));
-        yield* Fiber.join(closing);
-        assert.isTrue(closedBeforeGrace);
-      }).pipe(Effect.provide(NodeServices.layer)),
+  posixTest("returns once the pi process group exits instead of waiting out the grace", () =>
+    Effect.gen(function* () {
+      const { scope, childExit } = yield* openChild('process.on("SIGTERM",()=>process.exit(0))');
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.await(childExit);
+      yield* TestClock.adjust(Duration.millis(999));
+      const closedBeforeGrace = closing.pollUnsafe() !== undefined;
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(closing);
+      assert.isTrue(closedBeforeGrace);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  posixTest("lets a Pi still finishing complete after the caller has moved on", () =>
+    Effect.gen(function* () {
+      const pi = yield* openChild(finishingPi("process.exit(0)"));
+      const terminating = yield* pi.connection.terminate.pipe(Effect.forkChild);
+      assert.equal(yield* Queue.take(pi.lines), "finishing");
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(terminating);
+      const closing = yield* Scope.close(pi.scope, Exit.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(closing);
+      process.kill(pi.pid, "SIGUSR2");
+      assert.equal(yield* Deferred.await(pi.childExit), 0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  posixTest("kills a hung Pi after 20 seconds and only then runs afterExit", () =>
+    Effect.gen(function* () {
+      const pi = yield* openChild(finishingPi('console.log("alive")'));
+      const closing = yield* Scope.close(pi.scope, Exit.void).pipe(Effect.forkChild);
+      assert.equal(yield* Queue.take(pi.lines), "finishing");
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* Fiber.join(closing);
+      yield* TestClock.adjust(Duration.millis(18_999));
+      process.kill(pi.pid, "SIGUSR2");
+      assert.equal(yield* Queue.take(pi.lines), "alive");
+      const released = yield* Deferred.make<void>();
+      yield* pi.connection.afterExit(Deferred.succeed(released, undefined).pipe(Effect.asVoid));
+      assert.isFalse(yield* Deferred.isDone(released));
+      yield* TestClock.adjust(Duration.millis(1));
+      yield* Deferred.await(released);
+      const killed = yield* Deferred.await(pi.childExit).pipe(Effect.flip);
+      assert.include(String(killed.cause), "SIGKILL");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
