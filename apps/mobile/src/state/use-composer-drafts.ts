@@ -87,7 +87,11 @@ import {
   registerComposerAttachmentUnusedHandler,
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
-import type { DraftComposerAttachment, FileBackedComposerAttachment } from "../lib/composerImages";
+import type {
+  DraftComposerAttachment,
+  DraftComposerFileAttachment,
+  FileBackedComposerAttachment,
+} from "../lib/composerImages";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
 import {
@@ -1694,12 +1698,12 @@ const fileDigests = new WeakMap<DraftComposerAttachment, string>();
 
 /**
  * Await before appending picked files: an edited file can keep its name and size, so only its
- * contents tell it from a repeat. Reads files only when two look the same, so other picks never wait.
+ * contents tell it from a repeat. Undefined when no two look the same, so other picks never wait.
  */
-export async function digestLookalikeFiles(
+export function digestLookalikeFiles(
   draftKey: string,
   incoming: ReadonlyArray<DraftComposerAttachment>,
-): Promise<void> {
+): Promise<void> | undefined {
   const files = [...getComposerDraftSnapshot(draftKey).attachments, ...incoming].filter(
     (attachment) => attachment.type === "file",
   );
@@ -1708,10 +1712,13 @@ export async function digestLookalikeFiles(
       !fileDigests.has(file) &&
       files.some((other) => other !== file && looksLikeSameAttachment(other, file)),
   );
-  if (lookalikes.length === 0) return;
+  return lookalikes.length === 0 ? undefined : digestFiles(lookalikes);
+}
+
+async function digestFiles(files: ReadonlyArray<DraftComposerFileAttachment>): Promise<void> {
   const { File, Paths } = await import("expo-file-system");
   await Promise.all(
-    lookalikes.map(async (file) => {
+    files.map(async (file) => {
       try {
         const uri =
           resolveOwnedComposerAttachmentFileUri(file.fileUri, Paths.document.uri) ?? file.fileUri;

@@ -147,6 +147,7 @@ it.each(["available", "full", "duplicate"] as const)(
             questionAttachmentTarget: question,
             attachmentTargetKey: question,
             attachmentDraftTarget: question,
+            composerDraftTarget: question,
             fileStagingLimit: null,
             indirectUploadRoute: null,
             promptRef: { current: "" },
@@ -245,6 +246,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
+    composerDraftTarget: target,
     fileStagingLimit: null,
     indirectUploadRoute: null,
     promptRef: { current: "" },
@@ -291,54 +293,62 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(composerImagesRef.current).toHaveLength(2);
 });
 
-it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {
-  const target = DraftId.make("intake-distinct-files");
-  const store = useComposerDraftStore.getState();
-  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
-  let intake!: Intake;
-  await using _screen = await render(
-    <Harness
-      input={{
-        isPasteAsTextShortcutTaken: () => false,
-        activeThreadId: ThreadId.make("thread"),
-        activePendingProgress: null,
-        activePendingIsResponding: false,
-        pendingUserInputs: [],
-        supportsQuestionAttachments: false,
-        isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
-        questionAttachmentTarget: null,
-        attachmentTargetKey: target,
-        attachmentDraftTarget: target,
-        fileStagingLimit: 1024 * 1024,
-        indirectUploadRoute: null,
-        promptRef: { current: "" },
-        composerImagesRef: { current: [] },
-        composerFilesRef: { current: [] },
-        composerEditorRef: { current: null },
-        isRevertingCheckpointRef: { current: false },
-        setThreadError: () => {},
-        countReservedAttachments: () => 0,
-        addComposerImage: (image) => [image.id],
-        addComposerImagesToDraft: () => [],
-        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
-        removeComposerImageFromDraft: () => {},
-        insertAttachmentReferences: () => false,
-      }}
-      ready={(value) => {
-        intake = value;
-      }}
-    />,
-  );
-  const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
-  await act(() => intake.addComposerAttachments([notes("abc")]));
-  await act(() => intake.addComposerAttachments([notes("abc")]));
-  await act(() => intake.addComposerAttachments([notes("xyz")]));
-  await act(() => intake.addComposerAttachments([notes("def"), notes("def")]));
+it.each(["message", "question answer"])(
+  "keeps a file whose bytes differ from a held %s file with the same name, type and size",
+  async (kind) => {
+    const target = DraftId.make(`intake-distinct-files-${kind}`);
+    const store = useComposerDraftStore.getState();
+    using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+    let intake!: Intake;
+    await using _screen = await render(
+      <Harness
+        input={{
+          isPasteAsTextShortcutTaken: () => false,
+          activeThreadId: ThreadId.make("thread"),
+          activePendingProgress: null,
+          activePendingIsResponding: false,
+          pendingUserInputs: [],
+          supportsQuestionAttachments: false,
+          isLiteralPendingAnswer: false,
+          projectSelectionRequired: false,
+          questionAttachmentTarget: kind === "message" ? null : target,
+          attachmentTargetKey: target,
+          attachmentDraftTarget: target,
+          composerDraftTarget: target,
+          fileStagingLimit: 1024 * 1024,
+          indirectUploadRoute: null,
+          promptRef: { current: "" },
+          composerImagesRef: { current: [] },
+          composerFilesRef: { current: [] },
+          composerEditorRef: { current: null },
+          isRevertingCheckpointRef: { current: false },
+          setThreadError: () => {},
+          countReservedAttachments: () => 0,
+          addComposerImage: (image) => [image.id],
+          addComposerImagesToDraft: () => [],
+          addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+          removeComposerImageFromDraft: () => {},
+          insertAttachmentReferences: () => false,
+        }}
+        ready={(value) => {
+          intake = value;
+        }}
+      />,
+    );
+    const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+    await act(() => intake.addComposerAttachments([notes("abc")]));
+    await act(() => intake.addComposerAttachments([notes("abc")]));
+    await act(() => intake.addComposerAttachments([notes("xyz")]));
+    await act(() => intake.addComposerAttachments([notes("def"), notes("def")]));
 
-  const files = store.getComposerDraft(target)?.files ?? [];
-  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["abc", "xyz", "def"]);
-});
+    const files = store.getComposerDraft(target)?.files ?? [];
+    expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual([
+      "abc",
+      "xyz",
+      "def",
+    ]);
+  },
+);
 
 it("keeps an edited copy of a file restored after reload without its bytes", async () => {
   const target = DraftId.make("intake-restored-file");
@@ -372,6 +382,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
+        composerDraftTarget: target,
         fileStagingLimit: 1024 * 1024,
         indirectUploadRoute: null,
         promptRef: { current: "" },
@@ -419,6 +430,7 @@ it("names folded pastes from the draft's current files", async () => {
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
+    composerDraftTarget: target,
     fileStagingLimit: 1024 * 1024,
     indirectUploadRoute: null,
     promptRef: { current: "" },
@@ -528,6 +540,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
+    composerDraftTarget: target,
     fileStagingLimit: limit,
     indirectUploadRoute: null,
     promptRef: { current: "" },
@@ -665,6 +678,7 @@ it.each([
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
+        composerDraftTarget: target,
         fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES + limit,
         indirectUploadRoute: null,
         promptRef,
@@ -743,6 +757,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
+        composerDraftTarget: target,
         fileStagingLimit: limit,
         indirectUploadRoute: null,
         promptRef: { current: "" },

@@ -10,7 +10,11 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
-import { changeQuestionAttachmentPreparation } from "./question-attachments";
+import { appAtomRegistry } from "./atom-registry";
+import {
+  changeQuestionAttachmentPreparation,
+  questionAttachmentPreparationAtom,
+} from "./question-attachments";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -89,6 +93,25 @@ export function appendUnsentQuestionAttachments(
     appendReference: true,
     insertion: { text, start: text.length, end: text.length },
     ...options,
+  });
+}
+
+/**
+ * Await before moving a question's attachments, so a file the thread already holds takes no slot.
+ * Undefined when none look alike; resolves to false when the question closed meanwhile.
+ */
+export function compareQuestionFilesWithThread(
+  key: string,
+  threadKey: string,
+): Promise<boolean> | undefined {
+  const comparing = digestLookalikeFiles(threadKey, getComposerDraftSnapshot(key).attachments);
+  if (!comparing) return undefined;
+  // Counted as preparing, so the answer cannot be sent or changed to another option meanwhile.
+  changeQuestionAttachmentPreparation(key, 1);
+  return comparing.then(() => {
+    const open = key in appAtomRegistry.get(questionAttachmentPreparationAtom);
+    changeQuestionAttachmentPreparation(key, -1);
+    return open;
   });
 }
 

@@ -26,7 +26,7 @@ function ToastMessage({ message }: { readonly message: string | Msg }) {
 
 /**
  * Returns attachments to a draft. A chip of one the draft already holds points to the held one, and
- * a file that only looks like a held one is kept beside it when the text has its chip.
+ * a file that only looks like a held one is kept beside it: it can be an edited copy.
  * Any past the per-message limit lose their chips and are named in a toast.
  */
 export function restoreDraftAttachments(
@@ -67,12 +67,12 @@ export function restoreDraftAttachments(
     }
     for (const file of skippedFiles) {
       const { contextId } = fileContextReference(file);
-      if (!chips.has(contextId)) continue;
       const held = store
         .getComposerDraft(target)
         ?.files.find((other) => isSameAttachmentFile(other, file));
-      if (held) heldReferences.set(contextId, fileContextReference(held));
-      else {
+      if (held) {
+        if (chips.has(contextId)) heldReferences.set(contextId, fileContextReference(held));
+      } else {
         store.addFiles(target, [file], {
           allowDuplicates: true,
           onCapacityExceeded: onFileCapacityExceeded,

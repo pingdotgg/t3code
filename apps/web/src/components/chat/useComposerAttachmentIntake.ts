@@ -28,7 +28,10 @@ import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { type PendingUserInput } from "../../session-logic";
-import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
+import {
+  changeQuestionAttachmentPreparation,
+  holdQuestionAttachmentPreparation,
+} from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
@@ -97,6 +100,8 @@ export function useComposerAttachmentIntake(input: {
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
+  /** The message's own draft, which takes a question's attachments when an option replaces them. */
+  readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
   readonly indirectUploadRoute: IndirectUploadRoute | null;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
@@ -162,6 +167,7 @@ export function useComposerAttachmentIntake(input: {
     questionAttachmentTarget,
     attachmentTargetKey,
     attachmentDraftTarget,
+    composerDraftTarget,
     fileStagingLimit,
     indirectUploadRoute,
     existingAttachmentNames,
@@ -436,8 +442,7 @@ export function useComposerAttachmentIntake(input: {
       }
     }
     // The draft drops a file whose name, type and size match one it holds. Only those files are
-    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
-    // answer keeps the drop: an option picked during the read sets its attachments aside.
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped.
     const heldFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
     const heldFileIds = new Set(heldFiles.map((f) => f.id));
     const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
@@ -446,38 +451,54 @@ export function useComposerAttachmentIntake(input: {
     );
     // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
     const keepDistinctFiles = async (fallbacks: Promise<void>) => {
-      if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
-      await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
-        await fallbacks;
-        let storedAll = true;
-        for (const file of repeatedFiles) {
-          // Another paste can add a match during a read, so read until none is left unread.
-          const compared = new Set<string>();
-          const nextHeld = () =>
-            getComposerDraft(attachmentDraftTarget)?.files.find(
-              (held) =>
-                !compared.has(held.id) && composerFileDedupKey(held) === composerFileDedupKey(file),
-            );
-          let held = nextHeld();
-          let drop = false;
-          while (held && !drop) {
-            compared.add(held.id);
-            // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
-            drop =
-              held.file !== null &&
-              file.file !== null &&
-              (await composerFilesHaveSameBytes(held.file, file.file));
-            held = nextHeld();
+      if (repeatedFiles.length === 0) return fallbacks;
+      const question = questionAttachmentTarget
+        ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
+        : null;
+      await pendingDraftWork
+        .stageAttachment(attachmentTargetKey, async () => {
+          await fallbacks;
+          let storedAll = true;
+          for (const file of repeatedFiles) {
+            // Another paste can add a match during a read, so read until none is left unread.
+            const compared = new Set<string>();
+            const nextHeld = () =>
+              getComposerDraft(attachmentDraftTarget)?.files.find(
+                (held) =>
+                  !compared.has(held.id) &&
+                  composerFileDedupKey(held) === composerFileDedupKey(file),
+              );
+            let held = nextHeld();
+            let drop = false;
+            while (held && !drop) {
+              compared.add(held.id);
+              // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
+              drop =
+                held.file !== null &&
+                file.file !== null &&
+                (await composerFilesHaveSameBytes(held.file, file.file));
+              held = nextHeld();
+            }
+            if (drop) continue;
+            // An option picked during the read moved the question's attachments to the message.
+            if (question && !question.owns()) {
+              useComposerDraftStore.getState().addFiles(composerDraftTarget, [file], {
+                allowDuplicates: true,
+                appendReference: true,
+                addition,
+                onCapacityExceeded: () => setThreadError(threadId, attachmentLimitError),
+              });
+              continue;
+            }
+            // Another paste may have taken the last slot during the read.
+            if (addLateFiles([file], { allowDuplicates: true, insertChips: true }).length === 0) {
+              setThreadError(threadId, attachmentLimitError);
+              storedAll = false;
+            }
           }
-          if (drop) continue;
-          // Another paste may have taken the last slot during the read.
-          if (addLateFiles([file], { allowDuplicates: true, insertChips: true }).length === 0) {
-            setThreadError(threadId, attachmentLimitError);
-            storedAll = false;
-          }
-        }
-        return storedAll;
-      });
+          return storedAll;
+        })
+        .finally(() => question?.release());
     };
 
     const applyLocalPathFallbacks = async () => {

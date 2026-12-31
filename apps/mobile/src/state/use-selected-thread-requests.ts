@@ -9,6 +9,7 @@ import {
 } from "./question-attachments";
 import {
   appendUnsentQuestionAttachments,
+  compareQuestionFilesWithThread,
   moveQuestionAttachmentsToThread,
   resolveQuestionImagePreparations,
 } from "./question-attachment-preparation";
@@ -319,39 +320,49 @@ export function useSelectedThreadRequests() {
       selectedThreadShell.id,
       requestId,
     );
-    // The option replaces the custom answer, which can be attachments alone. Left on the
-    // question they would be sent with the option, so they move to the thread's own draft,
-    // and the option is not taken while they cannot: still being prepared, or no room.
-    if (question.allowCustomAnswer !== false) {
-      const key = questionAttachmentDraftKey(
-        selectedThreadShell.environmentId,
-        selectedThreadShell.id,
-        requestId,
-        question.id,
-      );
-      if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) {
-        Dialog.alert(m(msg("Attachments are not ready")));
-        return;
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+    const key = questionAttachmentDraftKey(
+      selectedThreadShell.environmentId,
+      selectedThreadShell.id,
+      requestId,
+      question.id,
+    );
+    const isPreparing = () =>
+      (appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0;
+    const takeOption = () => {
+      // The option replaces the custom answer, which can be attachments alone. Left on the
+      // question they would be sent with the option, so they move to the thread's own draft,
+      // and the option is not taken while they cannot: still being prepared, or no room.
+      if (question.allowCustomAnswer !== false) {
+        if (isPreparing()) {
+          Dialog.alert(m(msg("Attachments are not ready")));
+          return;
+        }
+        if (!moveQuestionAttachmentsToThread(key, threadKey)) {
+          Dialog.alert(m(msg("Too many attachments")));
+          return;
+        }
       }
-      if (
-        !moveQuestionAttachmentsToThread(
-          key,
-          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
-        )
-      ) {
-        Dialog.alert(m(msg("Too many attachments")));
-        return;
+      // The typed text is the user's own words: keep it in the thread's draft, not nowhere.
+      const displaced = setUserInputDraftOption(requestKey, question, value);
+      if (displaced) {
+        setComposerDraftText(
+          threadKey,
+          appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, [displaced]),
+        );
       }
+    };
+    const comparing =
+      question.allowCustomAnswer === false || isPreparing()
+        ? undefined
+        : compareQuestionFilesWithThread(key, threadKey);
+    if (!comparing) {
+      takeOption();
+      return;
     }
-    // The typed text is the user's own words: keep it in the thread's draft, not nowhere.
-    const displaced = setUserInputDraftOption(requestKey, question, value);
-    if (displaced) {
-      const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-      setComposerDraftText(
-        threadKey,
-        appendUnsentAnswers(getComposerDraftSnapshot(threadKey).text, [displaced]),
-      );
-    }
+    void comparing.then((open) => {
+      if (open) takeOption();
+    });
   };
 
   const onChangeUserInputCustomAnswer = (

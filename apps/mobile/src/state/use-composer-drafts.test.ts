@@ -198,6 +198,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import {
   appendUnsentQuestionAttachments,
+  compareQuestionFilesWithThread,
   moveQuestionAttachmentsToThread,
 } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -820,6 +821,35 @@ describe("mobile composer drafts", () => {
     expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
     expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
+
+    // A file the full thread already holds needs no room, so it never blocks the move.
+    const file = (id: string, name: string) => ({
+      id,
+      type: "file" as const,
+      name,
+      mimeType: "text/plain",
+      sizeBytes: 3,
+      fileUri: `file:///${id}.txt`,
+    });
+    const fullThreadKey = "environment-1:full-files-thread";
+    const fullQuestionKey = "environment-1:full-files-question";
+    const cleanup = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+      cleanup.resolve();
+      return undefined;
+    });
+    const held = Array.from({ length: 100 }, (_, index) =>
+      file(`held-${index}`, `notes-${index}.txt`),
+    );
+    appAtomRegistry.set(composerDraftsAtom, {
+      ...appAtomRegistry.get(composerDraftsAtom),
+      [fullThreadKey]: { text: "", attachments: held },
+      [fullQuestionKey]: { text: "", attachments: [file("again", "notes-0.txt")] },
+    });
+    expect(await compareQuestionFilesWithThread(fullQuestionKey, fullThreadKey)).toBe(true);
+    expect(moveQuestionAttachmentsToThread(fullQuestionKey, fullThreadKey)).toBe(true);
+    expect(getComposerDraftSnapshot(fullThreadKey).attachments).toEqual(held);
+    await cleanup.promise;
   });
 
   it("releases a selected file when replaced by attachment", async () => {
