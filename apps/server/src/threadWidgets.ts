@@ -180,6 +180,8 @@ const make = Effect.gen(function* () {
         names.filter((name) => name.endsWith(".json")),
         (name) =>
           fileSystem.readFileString(path.join(directory, name)).pipe(
+            // Virus scanners and backups lock files for a moment on Windows.
+            Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 20 }),
             Effect.flatMap((json) =>
               decodeStored(json).pipe(
                 Effect.filterOrFail(
@@ -453,7 +455,7 @@ const make = Effect.gen(function* () {
             Stream.fromEffect(
               all(threadId).pipe(
                 Effect.tapError((error) => Effect.logWarning(error.message, { cause: error })),
-                // oxlint-disable-next-line t3code/no-unbounded-retry -- clients do not subscribe again after a failure, so this waits out a locked file
+                // oxlint-disable-next-line t3code/no-unbounded-retry -- clients do not subscribe again after a failure, so this waits out a file locked for longer than one read does
                 Effect.retry(readRetry),
               ),
             ),
