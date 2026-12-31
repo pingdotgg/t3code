@@ -1076,6 +1076,24 @@ const make = Effect.gen(function* () {
     { readonly layoutStarted: boolean; readonly hadBranch: ReadonlySet<string> }
   >();
 
+  /** Why `branch` could not be checked out again in place of `checkout`, or null when it could. */
+  const rebuildBlocked = Effect.fnUntraced(
+    function* (checkout: TaskFolderCheckout, branch: string) {
+      if ((yield* git.currentBranch(checkout.worktreePath)) === branch) return null;
+      const { refs } = yield* gitDriver.listRefs({
+        cwd: checkout.repositoryPath,
+        refKind: "local",
+        query: branch,
+        // The query also matches longer names, and a page could end before the exact one.
+        limit: Number.MAX_SAFE_INTEGER,
+        refresh: true,
+      });
+      const holder = refs.find((ref) => ref.name === branch)?.worktreePath ?? null;
+      return holder === null ? null : "the thread's branch is checked out in another folder";
+    },
+    Effect.catch((cause) => Effect.succeed(failureDetail(cause))),
+  );
+
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
     input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
@@ -1088,15 +1106,23 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
-      input.inspect?.(checkout, phase) ??
-      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
     // A project's own layout command rebuilds every checkout on the thread's branch.
-    const resumeBranch =
+    const layoutRebuilds =
       input.resumeBranch !== undefined &&
-      (yield* worktreeLayout(taskFolder.projectRoot))?.create === undefined
-        ? input.resumeBranch
-        : undefined;
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create !== undefined;
+    const resumeBranch = layoutRebuilds ? undefined : input.resumeBranch;
+    const rebuildBranch = layoutRebuilds ? (input.resumeBranch ?? null) : null;
+    const inspect = Effect.fnUntraced(function* (
+      checkout: TaskFolderCheckout,
+      phase: "teardown" | "remove",
+    ) {
+      const inspected = yield* (
+        input.inspect?.(checkout, phase) ??
+        Effect.succeed({ keep: null, force: input.force, allowUntracked: false })
+      );
+      if (inspected.keep !== null || rebuildBranch === null) return inspected;
+      return { ...inspected, keep: yield* rebuildBlocked(checkout, rebuildBranch) };
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
