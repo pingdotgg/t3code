@@ -149,6 +149,7 @@ function odfStyleMarks(
       "style:text-line-through-style",
       "style:text-position",
       "fo:text-transform",
+      "fo:font-variant",
     ])
       found[key] ??= properties[key]?.trim();
     // Word turns a line off with its type alone, leaving out its style.
@@ -190,6 +191,10 @@ function odfStyleMarks(
       found["fo:text-transform"] === undefined
         ? undefined
         : found["fo:text-transform"] === "uppercase",
+    smallCaps:
+      found["fo:font-variant"] === undefined
+        ? undefined
+        : found["fo:font-variant"] === "small-caps",
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -233,12 +238,14 @@ async function odfHtml(
   caps = false,
   subLists = new Map<string, OdfSubEnds>(),
   boxLists = new Map<string, OdfSubEnds>(),
+  smallCaps = false,
 ): Promise<string> {
+  // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+  const caseMark = symbol ? "" : caps ? "data-odf-caps" : smallCaps ? "data-odf-small-caps" : "";
   const decorate = (value: string) =>
     decorations.reduceRight(
       (inner, mark) => `<${mark}>${inner}</${mark}>`,
-      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
-      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
+      caseMark ? `<span ${caseMark}>${value}</span>` : value,
     );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
@@ -315,7 +322,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists, boxLists)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists, boxLists, smallCaps)}`;
   }
   if (
     [
@@ -409,6 +416,7 @@ async function odfHtml(
   const inherited = drawing ? [] : decorations;
   const childSymbol = style?.symbol ?? (!drawing && symbol);
   const childCaps = style?.caps ?? (!drawing && caps);
+  const childSmallCaps = style?.smallCaps ?? (!drawing && smallCaps);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -446,6 +454,7 @@ async function odfHtml(
       // Writer counts the lists in text boxes and shapes apart from those in the body.
       node.name.startsWith("draw:") ? boxLists : subLists,
       boxLists,
+      childSmallCaps,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
