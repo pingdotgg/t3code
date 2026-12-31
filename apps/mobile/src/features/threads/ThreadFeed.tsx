@@ -5610,7 +5610,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : {})}
             onReady={() => {
               if (!jumpToMessageId && !anchoredEndSpace && !isDraggingRef.current) {
-                androidEndScroll?.request(listRef.current, false);
+                androidEndScroll?.request(listRef.current);
               }
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);

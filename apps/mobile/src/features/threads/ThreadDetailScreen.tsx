@@ -1760,13 +1760,12 @@ function ThreadDetailBody(
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
-    if (androidEndScroll) {
-      androidEndScroll.request(listRef.current, !reduceMotion);
-      return;
-    }
-    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
-      freeze.set(false);
-    });
+    const settleAndroidEndScroll = androidEndScroll?.trackListScroll();
+    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false })
+      .catch(() => {
+        freeze.set(false);
+      })
+      .then(() => settleAndroidEndScroll?.(listRef.current));
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
