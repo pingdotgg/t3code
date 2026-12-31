@@ -16,6 +16,8 @@ import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
+  HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -32,6 +34,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -278,7 +281,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
-    readonly forwardHtmlEscape?: boolean;
+    readonly htmlRenderScript?: string;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -337,18 +340,31 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.forwardHtmlEscape &&
+    asset.htmlRenderScript &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(asset.path);
+    const modifiedAt = Option.getOrUndefined(info.mtime);
+    if (modifiedAt !== undefined) {
+      // The page is the file plus the script, so a T3 update that changes the script must miss.
+      const scriptHash = Hash.string(asset.htmlRenderScript).toString(16);
+      headers.ETag = weakFileEtag(info.size, modifiedAt.getTime(), `${scriptHash}-`);
+    }
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: { ...headers, Vary: "Accept-Encoding" },
+      });
+    }
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
-    const fs = yield* FileSystem.FileSystem;
     return HttpServerResponse.stream(
       fs
         .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(HTML_RENDER_ESCAPE_SCRIPT)))),
+        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript)))),
       { headers },
     );
   }
@@ -899,7 +915,16 @@ export const layerAssetRoute = HttpRouter.add(
       );
     }
     return yield* assetFileResponse(
-      { ...asset, forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) },
+      {
+        ...asset,
+        htmlRenderScript:
+          (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
+            ? HTML_RENDER_ESCAPE_SCRIPT
+            : "") +
+          (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM)
+            ? HTML_RENDER_SELECTION_SCRIPT
+            : ""),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",
@@ -955,22 +980,23 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       });
     }
 
-    // The store reads the body only after it accepts the upload, so a refused upload is not read
-    // and keeps its time limit. The request stream stays in the route scope until the response
-    // is sent.
+    // The store reads the body only after it accepts the upload, so a refused upload keeps its time
+    // limit. The request stream stays in the route scope until the response is sent.
     const scope = yield* Effect.scope;
-    const stored = yield* storeAttachmentUpload(
-      claims,
-      Stream.fromPull(
-        Effect.suspend(() => {
-          if (large) allowLongUpload(NodeHttpServerRequest.toIncomingMessage(request));
-          return Stream.toPull(request.stream);
-        }).pipe(Effect.provideService(Scope.Scope, scope)),
-      ),
+    const body = Stream.fromPull(
+      Effect.suspend(() => {
+        if (large) allowLongUpload(NodeHttpServerRequest.toIncomingMessage(request));
+        return Stream.toPull(request.stream);
+      }).pipe(Effect.provideService(Scope.Scope, scope)),
     );
-    return stored.ok
-      ? HttpServerResponse.empty({ status: 204 })
-      : HttpServerResponse.text(stored.detail, { status: stored.status });
+    const stored = yield* storeAttachmentUpload(claims, body);
+    if (stored.ok) return HttpServerResponse.empty({ status: 204 });
+    // Closing the connection with much of the body unread can lose the answer, so a full disk is
+    // reported after the rest is read. A large or unsized body could hold the request open.
+    if (stored.status === 507 && !large && contentLengthHeader !== undefined) {
+      yield* Stream.runDrain(body).pipe(Effect.ignore);
+    }
+    return HttpServerResponse.text(stored.detail, { status: stored.status });
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );

@@ -12,7 +12,15 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { setBackgroundUse } from "../connection/backgroundUse.ts";
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+
+/** What fixes a refused upload, or null when the status does not say. */
+export function attachmentUploadAdvice(status: number): string | null {
+  if (status === 413) return msg("File too large. Try a smaller file.");
+  if (status === 507) return msg("Not enough disk space. Free up space on the server and retry.");
+  return null;
+}
 
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
@@ -131,7 +139,18 @@ export function createAttachmentUploadRegistry<Request>(options: {
     }
     return semaphore;
   };
-  const running = new Map<string, Fiber.Fiber<string, AttachmentUploadError>>();
+  const running = new Map<
+    string,
+    {
+      readonly fiber: Fiber.Fiber<string, AttachmentUploadError>;
+      readonly environmentId: EnvironmentId;
+    }
+  >();
+  const markUse = () =>
+    setBackgroundUse(
+      "uploads",
+      Array.from(running.values(), ({ environmentId }) => environmentId),
+    );
   // The entry that owns each key's status: an invalidated entry finishing or closing late must
   // not overwrite or clear the status of the entry that replaced it.
   const owners = new Map<string, Owner>();
@@ -229,9 +248,12 @@ export function createAttachmentUploadRegistry<Request>(options: {
           const fiber = yield* Effect.forkScoped(transfer(key, owner), {
             startImmediately: true,
           });
-          running.set(key.id, fiber);
+          running.set(key.id, { fiber, environmentId: options.environmentId(key.request!) });
+          markUse();
           fiber.addObserver(() => {
-            if (running.get(key.id) === fiber) running.delete(key.id);
+            if (running.get(key.id)?.fiber !== fiber) return;
+            running.delete(key.id);
+            markUse();
           });
           return fiber;
         }),
@@ -336,14 +358,14 @@ export function createAttachmentUploadRegistry<Request>(options: {
     },
     /** The key's running upload, to await it without holding it. */
     current(key: string): Fiber.Fiber<string, AttachmentUploadError> | undefined {
-      return running.get(key);
+      return running.get(key)?.fiber;
     },
     status(key: string): AttachmentUploadStatus | undefined {
       return statuses[key];
     },
     async settled() {
       while (running.size > 0) {
-        await Effect.runPromise(Fiber.awaitAll([...running.values()]));
+        await Effect.runPromise(Fiber.awaitAll(Array.from(running.values(), ({ fiber }) => fiber)));
       }
     },
     dispose() {

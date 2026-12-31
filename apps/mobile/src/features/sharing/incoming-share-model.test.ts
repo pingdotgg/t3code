@@ -13,6 +13,17 @@ import {
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
+  deleteFile: vi.fn(),
+}));
+
+vi.mock("expo-file-system", () => ({
+  File: class {
+    readonly exists = true;
+    readonly delete: () => void;
+    constructor(uri: string) {
+      this.delete = () => nativeImage.deleteFile(uri);
+    }
+  },
 }));
 
 vi.mock("expo-image-manipulator", () => ({
@@ -127,6 +138,8 @@ describe("incoming native shares", () => {
 
     expect(nativeImage.resize).toHaveBeenCalledWith({ width: 2000, height: 1000 });
     expect(persistFile).toHaveBeenCalledWith("file:///cache/resized.png", "screenshot");
+    expect(persistFile).toHaveBeenCalledBefore(nativeImage.deleteFile);
+    expect(nativeImage.deleteFile).toHaveBeenCalledWith("file:///cache/resized.png");
     expect(draft.attachments).toEqual([
       {
         id: "share-resize-image-0",
