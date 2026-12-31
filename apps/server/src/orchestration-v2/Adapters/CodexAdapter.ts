@@ -9033,7 +9033,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   failure: {
                     ...state.failure,
                     retryable: false,
-                    ...(quotaMessage ? { class: "usage_limit" } : {}),
+                    // Retries call HTTP answers transport errors too; a final failure must not.
+                    class: quotaMessage
+                      ? "usage_limit"
+                      : state.failure.class === "transport_error"
+                        ? codexTerminalFailureClass(state.errorInfo, state.nativeCode)
+                        : state.failure.class,
                   },
                 },
               },

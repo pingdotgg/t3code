@@ -50,7 +50,7 @@ export function latestRootProviderFailureItem(
 // Muse's `transport` means no answer at all; its timeouts and cut-off replies have other codes.
 // After Codex's prefix a lost connection is a bare OS error; a gateway's own text has another colon.
 const CONNECTION_FAILURE =
-  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETDOWN|ENETUNREACH|EHOSTDOWN|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b|\berror sending request\b|\bTransport error: network error\b|\btransport error \[net-reset\]|\ball \[transport:net-reset\]|\bnetwork connection could not be opened\b|^Model request failed \(transport\)|^Connection reset by server$|^stream disconnected before completion: (?:failed to lookup address information: [^:]*|(?:IO error: )?[^:]*\(os error (?:(?:100)?(?:5[0134]|6[0145])|10[0134]|11[0-3]|1100[124])\))$/u;
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETDOWN|ENETUNREACH|EHOSTDOWN|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b|\berror sending request\b|\bTransport error: network error\b|\btransport error \[net-reset\]|\ball \[transport:net-reset\]|\bnetwork connection could not be opened\b|^Model request failed \(transport\)|^Connection reset by server$|^stream disconnected before completion: (?:failed to lookup address information: [^:]*|(?:IO error: (?!.*\(os error (?:60|110|10060)\)))?[^:]*\(os error (?:(?:100)?(?:5[0134]|6[0145])|10[0134]|11[0-3]|1100[124])\))$/u;
 // The provider or its gateway answered, whatever its body quotes. OpenCode drops the status.
 const HTTP_ANSWER =
   /(?:^|\b(?:HTTP(?:\/[\d.]+)?|status(?: code)?|error(?: code)?):? )[45]\d\d\b|\bupstream\b/iu;
