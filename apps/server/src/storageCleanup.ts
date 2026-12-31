@@ -35,6 +35,7 @@ import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -71,6 +72,7 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import {
   isLinkedWorktree,
   linkedAdminDir,
@@ -127,6 +129,9 @@ class WorktreeDirectoryReadError extends Schema.TaggedError<WorktreeDirectoryRea
 const DAY_MS = 86_400_000;
 const formatNames = (names: Iterable<string>) => new Intl.ListFormat("en").format(names);
 const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} days`);
+// Delay the first scheduled sweep after boot so post-restart reconnects and initial workspace
+// reads do not compete with a full worktree and orphan scan.
+export const STORAGE_CLEANUP_STARTUP_DELAY = Duration.minutes(2);
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -3443,7 +3448,12 @@ const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
       (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+        Effect.andThen(
+          sweep(completion === undefined ? "automatic" : "manual").pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+            Effect.provideService(VcsProcess.Background, true),
+          ),
+        ),
         Effect.exit,
         Effect.flatMap((exit) =>
           completion === undefined
@@ -3471,9 +3481,10 @@ const make = Effect.gen(function* () {
     const events = engine.streamReactorEvents("lifecycle");
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
-      requestSweep.pipe(
-        Effect.andThen(worker.drain),
-        Effect.repeat(Schedule.spaced("1 hour")),
+      Effect.sleep(STORAGE_CLEANUP_STARTUP_DELAY).pipe(
+        Effect.andThen(
+          requestSweep.pipe(Effect.andThen(worker.drain), Effect.repeat(Schedule.spaced("1 hour"))),
+        ),
         Effect.asVoid,
       ),
     );

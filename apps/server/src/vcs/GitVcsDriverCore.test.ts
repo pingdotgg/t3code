@@ -2975,6 +2975,75 @@ it.effect("does not fetch for status when the automatic fetch interval is zero",
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "scales status remote refresh cache TTL with automaticFetchInterval and invalidates when lowered",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
+            fetches.push(command.args.map(String));
+          }
+          return delegate.spawn(command);
+        });
+        const intervalRef = yield* Ref.make(Duration.seconds(30));
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(VcsAutomaticFetchInterval, Ref.get(intervalRef)),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "--set-upstream", "origin", initialBranch]);
+
+        // Initial fetch populates the cache with a 27 s TTL (0.9 * 30 s).
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 1);
+
+        // Still cached past the old fixed 15 s TTL.
+        yield* TestClock.adjust(Duration.seconds(20));
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 1);
+
+        // Expires before the next 30 s scheduled poll.
+        yield* TestClock.adjust(Duration.seconds(10));
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 2);
+
+        // Raising the interval extends subsequent cache TTLs (108 s for 120 s).
+        yield* Ref.set(intervalRef, Duration.seconds(120));
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 3);
+
+        yield* TestClock.adjust(Duration.seconds(60));
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 3);
+
+        // Lowering the interval invalidates the longer-TTL cache immediately.
+        yield* Ref.set(intervalRef, Duration.seconds(15));
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        assert.equal(fetches.length, 4);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("lets a worktree checkout that is still working run past five minutes", () =>
   Effect.gen(function* () {
     const checkoutStarted = yield* Deferred.make<void>();

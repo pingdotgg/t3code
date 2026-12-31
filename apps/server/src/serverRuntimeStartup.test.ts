@@ -630,6 +630,7 @@ it.effect("parks automatic pull until activation without delaying command readin
     const statusCalled = yield* Deferred.make<{
       readonly root: string;
       readonly activatedWhenCalled: boolean;
+      readonly backgroundGitWork: boolean;
     }>();
     const statusInterrupted = yield* Deferred.make<void>();
     const projectId = ProjectId.make("auto-pull-project");
@@ -642,7 +643,12 @@ it.effect("parks automatic pull until activation without delaying command readin
         statusDetailsRemote: (root) =>
           Effect.gen(function* () {
             const activatedWhenCalled = yield* Deferred.isDone(activation);
-            yield* Deferred.succeed(statusCalled, { root, activatedWhenCalled });
+            const backgroundGitWork = yield* GitVcsDriver.BackgroundGitWork;
+            yield* Deferred.succeed(statusCalled, {
+              root,
+              activatedWhenCalled,
+              backgroundGitWork,
+            });
             return yield* Effect.never;
           }).pipe(Effect.onInterrupt(() => Deferred.succeed(statusInterrupted, undefined))),
       },
@@ -678,10 +684,16 @@ it.effect("parks automatic pull until activation without delaying command readin
 
       yield* Deferred.succeed(commitTrial, undefined);
       yield* Deferred.await(activation);
+      yield* startup.awaitCommandReady;
+      // Startup waits for the initial delay before running the first background auto-pull pass.
+      yield* TestClock.adjust(Duration.seconds(10));
+      assert.isFalse(yield* Deferred.isDone(statusCalled));
+
+      yield* TestClock.adjust(ServerRuntimeStartup.AUTO_PULL_STARTUP_DELAY);
       const call = yield* Deferred.await(statusCalled);
       assert.strictEqual(call.root, cwd);
       assert.isTrue(call.activatedWhenCalled);
-      yield* startup.awaitCommandReady;
+      assert.isTrue(call.backgroundGitWork);
     }).pipe(
       Effect.provide(
         ServerRuntimeStartup.layerWithOptions({
@@ -714,6 +726,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     const attempts: string[] = [];
     let slowFails = true;
     let bigScan = Duration.seconds(20);
+    let bigBranch = "feature-1";
     const git = layerGitVcsDriver({
       statusDetailsRemote: (cwd: string) =>
         Effect.suspend(() => {
@@ -723,11 +736,14 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
               Effect.as(
                 remoteStatusDetails({
                   isDefaultBranch: false,
-                  branch: "feature",
-                  upstreamRef: "origin/feature",
+                  branch: bigBranch,
+                  upstreamRef: `origin/${bigBranch}`,
                 }),
               ),
             );
+          }
+          if (cwd === "/fast") {
+            return Effect.succeed(remoteStatusDetails({ behindCount: 1 }));
           }
           return cwd === "/slow" && slowFails
             ? Effect.fail(
@@ -740,6 +756,10 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
               )
             : Effect.succeed(remoteStatusDetails());
         }),
+      statusDetailsLocal: (cwd: string) =>
+        Effect.succeed(localStatusDetails({ behindCount: cwd === "/fast" ? 1 : 0 })),
+      pullCurrentBranch: () =>
+        Effect.succeed({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
     });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
@@ -770,7 +790,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
 
     yield* pass;
-    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; pulling roots keep every pass.
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
@@ -796,12 +816,98 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
     yield* bigPass;
     bigScan = Duration.zero;
+    bigBranch = "feature-2";
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 1);
-    // Once the scan is fast again, it runs on every pass.
+    // A branch state change resets idle backoff so the next pass runs on schedule.
     assert.strictEqual(yield* bigPassAfter(30), 1);
   }),
+);
+
+it.effect(
+  "automatic pull backs off idle checkouts, skips archived projects, and uses the background Git lane",
+  () =>
+    Effect.gen(function* () {
+      const attempts: string[] = [];
+      const backgroundFlags: boolean[] = [];
+      let behindCount = 0;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const git = layerGitVcsDriver({
+        statusDetailsRemote: (cwd: string) =>
+          Effect.gen(function* () {
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            backgroundFlags.push(yield* GitVcsDriver.BackgroundGitWork);
+            attempts.push(cwd);
+            yield* Effect.yieldNow;
+            inFlight--;
+            return remoteStatusDetails({ behindCount });
+          }),
+        statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount })),
+        pullCurrentBranch: () =>
+          Effect.succeed({
+            status: "pulled" as const,
+            refName: "main",
+            upstreamRef: "origin/main",
+          }),
+      });
+      const workflow = GitWorkflowService.layerGitOnly.pipe(
+        Layer.provide([
+          git,
+          layerStubVcsDriverRegistry,
+          FileSystem.layerNoop({ realPath: Effect.succeed }),
+        ]),
+      );
+      const projects = [
+        { id: ProjectId.make("/idle-1"), workspaceRoot: "/idle-1", archivedAt: null },
+        { id: ProjectId.make("/idle-2"), workspaceRoot: "/idle-2", archivedAt: null },
+        { id: ProjectId.make("/idle-3"), workspaceRoot: "/idle-3", archivedAt: null },
+        {
+          id: ProjectId.make("/archived"),
+          workspaceRoot: "/archived",
+          archivedAt: "2026-06-01T00:00:00.000Z",
+        },
+      ];
+      const pacing: ServerRuntimeStartup.AutoPullPacing = {
+        interval: Duration.seconds(30),
+        roots: new Map(),
+      };
+      const pass = ServerRuntimeStartup.autoPullProjects(
+        projects,
+        { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        pacing,
+      ).pipe(Effect.provide([git, workflow]));
+      const passAfter = (seconds: number) =>
+        Effect.gen(function* () {
+          attempts.length = 0;
+          yield* TestClock.adjust(Duration.seconds(seconds));
+          yield* pass;
+          return [...attempts].sort();
+        });
+
+      // Pass 1 checks only unarchived projects in the background Git lane with bounded concurrency.
+      yield* pass;
+      assert.deepStrictEqual([...attempts].sort(), ["/idle-1", "/idle-2", "/idle-3"]);
+      assert.isTrue(backgroundFlags.length === 3 && backgroundFlags.every(Boolean));
+      assert.isAtMost(maxInFlight, 2);
+
+      // Unchanged checkouts back off: 60 s, then 120 s, then 240 s...
+      assert.deepStrictEqual(yield* passAfter(30), []);
+      assert.deepStrictEqual(yield* passAfter(30), ["/idle-1", "/idle-2", "/idle-3"]);
+      assert.deepStrictEqual(yield* passAfter(30), []);
+      assert.deepStrictEqual(yield* passAfter(60), []);
+      assert.deepStrictEqual(yield* passAfter(30), ["/idle-1", "/idle-2", "/idle-3"]);
+
+      // A pull resets idle backoff so the next 30 s pass runs promptly.
+      behindCount = 1;
+      assert.deepStrictEqual(yield* passAfter(240), ["/idle-1", "/idle-2", "/idle-3"]);
+      behindCount = 0;
+      assert.deepStrictEqual(yield* passAfter(30), ["/idle-1", "/idle-2", "/idle-3"]);
+      // After observing no further changes, backoff resumes immediately.
+      assert.deepStrictEqual(yield* passAfter(30), []);
+    }),
 );
 
 it.effect("automatic pull backs off a project folder that is gone or not a repository", () =>

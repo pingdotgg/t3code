@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -45,6 +46,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -427,6 +429,8 @@ const cleanupFixture = (
     let duringPullRequestLookup: (cwd: string) => Effect.Effect<unknown> = () => Effect.void;
     let statusCommands = 0;
     let gitInspections = 0;
+    const backgroundGitWorkFlags: boolean[] = [];
+    const backgroundVcsFlags: boolean[] = [];
     const worktreeListCalls: Array<{
       cwd: string;
       include: ((worktree: string) => boolean) | undefined;
@@ -447,6 +451,8 @@ const cleanupFixture = (
         execute: (input) =>
           Effect.gen(function* () {
             gitInspections++;
+            backgroundGitWorkFlags.push(yield* GitVcsDriver.BackgroundGitWork);
+            backgroundVcsFlags.push(yield* VcsProcess.Background);
             if (input.args[0] === "status") statusCommands++;
             // Inject the edit after cleanup's inspections, just before removal checks status.
             if (editBeforeRemoval && input.args.includes("--porcelain"))
@@ -725,6 +731,8 @@ const cleanupFixture = (
         }),
       notices: () => [...notices],
       gitInspections: () => gitInspections,
+      backgroundGitWorkFlags: () => [...backgroundGitWorkFlags],
+      backgroundVcsFlags: () => [...backgroundVcsFlags],
       worktreeListCalls: () => [...worktreeListCalls],
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
@@ -2724,6 +2732,7 @@ describe("deleted thread worktrees", () => {
           ),
         ),
       );
+      yield* TestClock.adjust(StorageCleanup.STORAGE_CLEANUP_STARTUP_DELAY);
       yield* fixture.service.reports.pipe(
         Stream.filter((report) => report !== null),
         Stream.take(1),
@@ -3042,12 +3051,20 @@ describe("storage cleanup reports and local file policies", () => {
           }),
         ]);
         yield* fixture.activate(Stream.empty);
+        // The first scheduled sweep waits for the startup delay instead of firing immediately at boot.
+        yield* TestClock.adjust(Duration.minutes(1));
+        expect(yield* fixture.service.latestReport).toBeNull();
+
+        yield* TestClock.adjust(StorageCleanup.STORAGE_CLEANUP_STARTUP_DELAY);
         const [report] = yield* fixture.service.reports.pipe(
           Stream.filter((report) => report !== null),
           Stream.take(1),
           Stream.runCollect,
         );
         yield* fixture.service.drain;
+        expect(fixture.backgroundGitWorkFlags().length).toBeGreaterThan(0);
+        expect(fixture.backgroundGitWorkFlags().every(Boolean)).toBe(true);
+        expect(fixture.backgroundVcsFlags().every(Boolean)).toBe(true);
         expect(report).toMatchObject({
           trigger: "automatic",
           counts: { removed: 1, kept: 0, failed: 0 },
@@ -4249,9 +4266,20 @@ describe("worktrees kept for local changes", () => {
           { threadId: "thread-1", message: expect.stringContaining("node_modules and target") },
         ]);
 
-        // What stays is remembered: the hourly sweep does not walk it again.
+        // What stays is remembered: an automatic sweep does not walk it again.
         walks = 0;
-        yield* activate(Stream.empty);
+        yield* activate(
+          Stream.make({
+            id: EventId.make("event:other-thread-deleted"),
+            type: "thread.deleted",
+            threadId: ThreadId.make("thread-other"),
+            occurredAt: at(0),
+            payload: {
+              ...shell({ id: ThreadId.make("thread-other"), deletedAt: at(0) }),
+              lastVisitedAt: null,
+            },
+          }),
+        );
         const [repeat] = yield* service.reports.pipe(
           Stream.filter((next) => next?.trigger === "automatic"),
           Stream.take(1),

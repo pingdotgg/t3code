@@ -216,7 +216,17 @@ const REVIEW_DIFF_ARGS = [
   "--submodule=short",
   ...PATCH_RENDER_PREFIX_ARGS,
 ];
-const STATUS_UPSTREAM_REFRESH_INTERVAL = Duration.seconds(15);
+const STATUS_UPSTREAM_REFRESH_MIN_INTERVAL = Duration.seconds(15);
+// Keep a small margin below the poll cadence so scheduled ticks do not hit a still-warm cache
+// and skip every other cycle, while overlapping pollers share one fetch.
+const STATUS_UPSTREAM_REFRESH_TTL_RATIO = 0.9;
+
+function statusUpstreamRefreshTtl(automaticFetchInterval: Duration.Duration): Duration.Duration {
+  const scaledMs = Math.floor(
+    Duration.toMillis(automaticFetchInterval) * STATUS_UPSTREAM_REFRESH_TTL_RATIO,
+  );
+  return Duration.max(STATUS_UPSTREAM_REFRESH_MIN_INTERVAL, Duration.millis(scaledMs));
+}
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(5);
 const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
@@ -3655,12 +3665,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     }
   });
+  let lastStatusUpstreamRefreshTtlMs: number | null = null;
   const refreshStatusRemoteCacheEntry = Effect.fn("refreshStatusRemoteCacheEntry")(function* (
     cacheKey: StatusRemoteRefreshCacheKey,
   ) {
-    return yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName).pipe(
-      Effect.as(true as const),
-    );
+    yield* fetchRemoteForStatus(cacheKey.gitCommonDir, cacheKey.remoteName);
+    return statusUpstreamRefreshTtl(yield* automaticFetchInterval);
   });
 
   const statusRemoteRefreshCache = yield* Cache.makeWith(refreshStatusRemoteCacheEntry, {
@@ -3668,7 +3678,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Cache/back off failed fetches while status uses old refs; repeated mounts must not cause subprocess storms.
     timeToLive: (exit, cacheKey) =>
       Exit.isSuccess(exit)
-        ? STATUS_UPSTREAM_REFRESH_INTERVAL
+        ? exit.value
         : statusUpstreamRefreshFailureCooldown(
             statusRemoteRefreshFailures.get(statusRemoteRefreshFailureKey(cacheKey))?.count ?? 1,
           ),
@@ -3869,7 +3879,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     knownHeadRef?: string,
   ) {
-    if (Duration.isZero(yield* automaticFetchInterval)) return undefined;
+    const interval = yield* automaticFetchInterval;
+    if (Duration.isZero(interval)) return undefined;
+    const ttlMs = Duration.toMillis(statusUpstreamRefreshTtl(interval));
+    const shouldInvalidate =
+      lastStatusUpstreamRefreshTtlMs !== null && ttlMs < lastStatusUpstreamRefreshTtlMs;
+    lastStatusUpstreamRefreshTtlMs = ttlMs;
+    if (shouldInvalidate) {
+      yield* Cache.invalidateAll(statusRemoteRefreshCache);
+    }
     const headRef =
       knownHeadRef ??
       (yield* runGitStdout(
