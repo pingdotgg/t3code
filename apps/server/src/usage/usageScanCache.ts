@@ -156,6 +156,7 @@ interface SerializedFile {
 interface SerializedCache {
   readonly grokTurnFallback?: boolean;
   readonly piCacheWrite1h?: boolean;
+  readonly codexRepeatedSnapshot?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
@@ -280,6 +281,7 @@ export function makeScanCacheWriter(): (
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
       piCacheWrite1h: true,
+      codexRepeatedSnapshot: true,
       models: tables.models,
       sessions: tables.sessions,
     });
@@ -287,6 +289,129 @@ export function makeScanCacheWriter(): (
   }
   // Snapshot now: the encoding runs later, while the file is written.
   return (cache, extra) => encode([...cache], extra);
+}
+
+/**
+ * Reads a document too large for one string, fed in chunks. The intern tables follow the files, so
+ * each file stays as bytes, outside the JS heap, and is parsed when `decodeScanCache` reaches it.
+ */
+export function makeScanCacheReader() {
+  const root: Record<string, unknown> = {};
+  const files: Record<string, unknown> = {};
+  let parts: Uint8Array[] = [];
+  let depth = 0;
+  let started = false;
+  let inString = false;
+  let escaped = false;
+  let inFiles = false;
+  let filePath: string | undefined;
+
+  const take = () => {
+    const bytes = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+    parts = [];
+    return bytes;
+  };
+  const text = (bytes: Uint8Array) =>
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
+  const endMember = () => {
+    const bytes = take();
+    if (!inFiles) {
+      const member = text(bytes);
+      if (member.trim() !== "") Object.assign(root, JSON.parse(`{${member}}`));
+      return;
+    }
+    if (filePath === undefined) {
+      if (text(bytes).trim() !== "") throw new SyntaxError("Malformed usage scan cache");
+      return;
+    }
+    Object.defineProperty(files, filePath, {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        try {
+          return JSON.parse(text(bytes));
+        } catch {
+          // Rejected by the decoder like any other corrupt entry.
+          return undefined;
+        }
+      },
+    });
+    filePath = undefined;
+  };
+
+  return {
+    push(chunk: Uint8Array) {
+      let start = 0;
+      const cut = (index: number) => {
+        parts.push(chunk.subarray(start, index));
+        start = index + 1;
+      };
+      for (let index = 0; index < chunk.length; index++) {
+        const byte = chunk[index]!;
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (byte === 0x5c) escaped = true;
+          else if (byte === 0x22) inString = false;
+          continue;
+        }
+        if (depth === 0) {
+          if (byte === 0x20 || (byte >= 0x09 && byte <= 0x0d)) continue;
+          if (started || byte !== 0x7b) throw new SyntaxError("Malformed usage scan cache");
+          started = true;
+          depth = 1;
+          start = index + 1;
+          continue;
+        }
+        switch (byte) {
+          case 0x22: // "
+            inString = true;
+            break;
+          case 0x7b: // {
+          case 0x5b: // [
+            depth++;
+            if (depth === 2 && byte === 0x7b) {
+              cut(index);
+              const key = take();
+              if (text(key).trim() === '"files":') {
+                inFiles = true;
+                root.files = files;
+              } else {
+                parts = [key];
+                start = index;
+              }
+            }
+            break;
+          case 0x7d: // }
+          case 0x5d: // ]
+            if (depth === 1 || (depth === 2 && inFiles)) {
+              cut(index);
+              endMember();
+              inFiles = false;
+            }
+            depth--;
+            break;
+          case 0x2c: // ,
+            if (depth === 1 || (depth === 2 && inFiles)) {
+              cut(index);
+              endMember();
+            }
+            break;
+          case 0x3a: // :
+            if (depth === 2 && inFiles) {
+              cut(index);
+              filePath = String(JSON.parse(text(take())));
+            }
+            break;
+        }
+      }
+      if (depth > 0) parts.push(chunk.subarray(start));
+    },
+    /** Throws when the document was cut short. */
+    end(): unknown {
+      if (!started || depth !== 0) throw new SyntaxError("Truncated usage scan cache");
+      return root;
+    },
+  };
 }
 
 type PathRange = [start: number, count: number];
@@ -522,7 +647,9 @@ export function decodeScanCache(
     return records;
   };
 
-  for (const [path, raw] of Object.entries(root.files)) {
+  // Read one at a time: a streamed document parses each entry on access.
+  for (const path of Object.keys(root.files)) {
+    const raw: unknown = root.files[path];
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedFile>;
     if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
@@ -570,14 +697,12 @@ export function decodeScanCache(
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
-          (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
+          // A repeated Codex snapshot could drop requests without counting a skipped record.
+          (entry.p === "codex" && root.codexRepeatedSnapshot !== true)));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;
-    // Before v16 a Codex baseline can lack the time of its latest move, or carry an older one,
-    // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
-    // whole instead of resuming.
-    const resumable = !legacy && !undated && !(entry.p === "codex" && version < 16);
+    const resumable = !legacy && !undated;
 
     const provider = entry.p;
     const sessionId = typeof entry.session === "number" ? sessions[entry.session] : undefined;

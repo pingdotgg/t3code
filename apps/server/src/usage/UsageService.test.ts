@@ -1,6 +1,7 @@
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
+import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -2723,6 +2724,7 @@ describe("UsageService", () => {
             const abandonedWrite = NodePath.join(stateDir, "t3-write-abandoned");
             await NodeFSP.mkdir(abandonedWrite);
             await NodeFSP.writeFile(NodePath.join(abandonedWrite, "contents.tmp"), "partial");
+            await NodeFSP.utimes(NodePath.join(abandonedWrite, "contents.tmp"), 0, 0);
             await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
@@ -3229,6 +3231,39 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("loads a saved scan larger than the maximum string length", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          // Trailing whitespace keeps the document valid JSON.
+          const padding = Buffer.alloc(64 * 1024 * 1024, " ");
+          const cache = await NodeFSP.open(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), "a");
+          try {
+            for (let size = 0; size <= NodeBuffer.constants.MAX_STRING_LENGTH;) {
+              size += (await cache.write(padding)).bytesWritten;
+            }
+          } finally {
+            await cache.close();
+          }
+          // Only the saved scan still holds this usage.
+          await NodeFSP.rm(transcript);
+        });
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 7);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-large-cache", home, settings })),
       );
     }),
   );

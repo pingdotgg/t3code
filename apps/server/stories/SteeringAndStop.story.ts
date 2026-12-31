@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  RunAttemptId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -69,6 +74,27 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(caller, ["running", "queued"]),
     ),
   );
+
+  it.effect("awaits only launch notices from a provider that reports only their reads", () => {
+    const noticeReads = Story.make({
+      name: "launch-notice-reads",
+      providers: { codex: { driver: "codex", reportsLaunchNoticeReads: true } },
+    });
+    return noticeReads(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(Thread.steer(caller, "also this")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "also this" }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(launchNotice("completed")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(caller)),
+      // Only the unread notice is sent again; the user's steer never waited for a receipt.
+      Story.turnStarts(caller, "launch completed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+    );
+  });
 
   it.effect("sends a launch notice the provider refused as the next turn, once", () =>
     receipts(
@@ -484,6 +510,38 @@ describe("Spec: Steering & Completion Races", () => {
       );
     },
   );
+
+  it.effect("only an explicit restart of the same attempt interrupts for a queued skill", () => {
+    const t1 = Thread.ref("restart-skill");
+    return Story.make({
+      name: "restart-skill",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "$review changes")),
+      Story.when(Thread.queue(t1, "$review tests")),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.rejected("OrchestratorDispatchError", /Skills can't join/),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: RunAttemptId.make("stale") })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.when(Thread.promoteQueued(t1, 1, { restartForSkill: "current" })),
+      Story.rejected("OrchestratorDispatchError", /turn or queue changed/),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.when(Thread.promoteQueued(t1, 0, { restartForSkill: "current" })),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "$review changes"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "$review tests"),
+      Story.runs(t1, ["interrupted", "completed", "running"]),
+    );
+  });
 
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({

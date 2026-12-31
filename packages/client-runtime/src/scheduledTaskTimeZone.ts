@@ -1,4 +1,12 @@
 import * as DateTime from "effect/DateTime";
+import { toDateTimeLocalValue } from "./timeField.ts";
+
+// The device's time zone can change between showing the local input and saving it.
+export function scheduledRunAtDraft(iso?: string) {
+  if (!iso) return { runAt: "", savedRunAt: null };
+  const runAt = toDateTimeLocalValue(DateTime.toDateUtc(DateTime.makeUnsafe(iso)));
+  return { runAt, savedRunAt: { iso, local: runAt } };
+}
 
 export function nextLocalHour(now: number): Date {
   const next = DateTime.toDate(DateTime.makeUnsafe(now));

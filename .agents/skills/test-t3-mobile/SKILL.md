@@ -7,26 +7,34 @@ description: Test T3 Code's native iOS and Android app through its Device panel 
 
 ## Open the device
 
-Call `device_list`, then `device_open` with the selected host and device IDs.
+Call `device_list`. On a cache miss, `mobile:install` can start a Blacksmith CI
+build or spend several minutes building locally. Before leasing a device, run
+`vp run mobile:install <ios|android> --prepare` so the lease won't expire mid-build.
+Use the same app and ABI for preparation and installation. Add
+`--app nitro` for `apps/mobile-nitro` and `--abi arm64-v8a` for ARM Android
+(pool emulators default to x86_64).
+
+Call `device_open` with the selected host and device IDs.
 T3 boots the device and shows its live stream in the Device panel. Follow its
-returned `quickStart`, using the exact `agentDevice.command` and all `targetArgs`
-on every operation. Use `device_screenshot` to inspect the screen.
+returned `quickStart`. Store `agentDevice.command` in `agent_device_command` and
+all `targetArgs` in the Bash array `agent_device_target_args`. Use both on every
+operation. Use `device_screenshot` to inspect the screen.
 
 If T3 device tools or the selected device are unavailable, report the blocker
 and stop verification. Do not install or switch to another automation system.
 
 ## Use an isolated backend
 
-Reuse this task's healthy backend. Otherwise run `vp run dev` from the
-repository root, retain its terminal session, and read the actual backend port
-from the dev-runner output. Use the worktree's ignored `.t3` state. Never run
-against `~/.t3/userdata`. The Browser panel is not required for this workflow.
+Reuse this task's healthy backend if it uses the checkout's isolated `.t3` home.
+Otherwise run `vp run dev --home-dir .t3` from the repo root and keep its terminal
+session. Read the backend port from the output. Use `.t3` for `<base-dir>` below.
+Never run against `~/.t3/userdata`. The Browser panel is optional.
 
 Test with meaningful project and thread data. Read the shared
 [SQLite fixture reference](../test-t3-app/references/sqlite-fixtures.md) only
 when inspecting or seeding SQLite. Stop the test server before fixture writes.
 
-## Launch T3 Code Dev
+## Install the client
 
 From the checkout being tested on the selected device host, run:
 
@@ -34,45 +42,31 @@ From the checkout being tested on the selected device host, run:
 vp run mobile:install <ios|android> <device-id>
 ```
 
-This installs the dev client for the checkout's native fingerprint: from the
-device, the local cache, or the shared cache in seconds, building once only
-when no machine has that fingerprint yet: in the `Mobile Dev Client` workflow
-on Blacksmith when HEAD is pushed and `gh` may dispatch it (the command waits),
-otherwise here (5-15 minutes, logged to the file it names). The device id may be omitted when exactly one device is booted. It
-prints one JSON line; on failure it names the next command. Mobile verification
-includes that step unless the user prohibits it.
+Install before starting the bundler unless the user prohibits installation.
+For a local Android emulator, use the running serial from `--serial` in `targetArgs`
+(e.g. `emulator-5554`). Omit the device ID only with one booted device.
+The installer reuses a matching build. On failure, follow its recovery instructions.
 
-For a device you opened in an agent-device session elsewhere (a device pool,
-cloud, or remote host), run `vp run mobile:install <ios|android> --session <s>
---config <file>` from the directory you opened the session in, passing the
-`--config` file from `device_open`'s `targetArgs`. Without it, a device pool's
-gateway refuses the install, wrongly saying agent-device is too old. It installs
-the cached build into that session (`--abi arm64-v8a` for an ARM Android device;
-pool Android emulators are x86_64, the default; `--metro <url>` also opens it
-against Metro). Without a cached build for this checkout it builds first, which can
-outlast the lease, so run `vp run mobile:install <ios|android> --prepare` (with
-the same `--abi`) before you open the device.
+For a remote session, replace the device ID with `--session <s> --config <file>`
+and run from the directory where you opened the session. Use the config from
+`device_open`'s `targetArgs`. Omitting it can produce a misleading version error.
+Pass `--metro <url>` to open an existing server for this checkout.
 
-For the Nitro UI client (`apps/mobile-nitro`), add `--app nitro` to the same
-commands instead of building it with Xcode or Gradle. It installs
-`com.t3tools.nitrotrial.dev` (Android: `com.t3tools.nitrotrial`); run
-`vp run start` in `apps/mobile-nitro` and pass the dev server as launch
-arguments: `-NitroUIDevServerURL <url>` on iOS, `--es NitroUIDevServerURL <url>`
-on Android (`--metro <url>` does this for a session).
+## Launch and pair
 
-Start `vp run dev:client` from `apps/mobile`, or reuse a healthy Metro belonging
-to this checkout. Open its printed development-client URL with AgentDevice
-`open com.t3tools.t3code.dev <url>` and all returned target arguments.
-The device must be able to reach both Metro and the isolated backend.
-Append `&disableAutoLaunch=1&disableFab=1` to the development-client URL query
-when developer chrome would obscure screenshots or taps; the SDK 58 dev client
-applies these preferences before the app loads.
+Both the bundler and backend must be reachable. For a backend on the device host,
+use `http://127.0.0.1:<server-port>` on iOS or `http://10.0.2.2:<server-port>`
+on Android emulators. Otherwise use the device-reachable origin. Keep pairing
+credentials out of captures and replies.
 
-## Pair and verify
+### Expo (`apps/mobile`)
 
-Use the helper from the repository root, with the returned executable and target
-arguments stored in `agent_device_command` and the Bash array
-`agent_device_target_args`:
+Run `vp run dev:client` in `apps/mobile` or reuse this checkout's Metro. Open its printed URL
+with `open com.t3tools.t3code.dev <url>` and all returned target arguments.
+Append `&disableAutoLaunch=1&disableFab=1` if developer chrome obscures the UI.
+
+From the repo root, pass the returned executable and target arguments to the
+Expo pairing helper. It creates a fresh credential and opens T3 Code Dev.
 
 ```bash
 .agents/skills/test-t3-mobile/scripts/pair-client.sh \
@@ -80,10 +74,34 @@ arguments stored in `agent_device_command` and the Bash array
   "$agent_device_command" "${agent_device_target_args[@]}"
 ```
 
-It issues a fresh credential and opens T3 Code Dev's existing pairing route
-through AgentDevice. For a backend on the device host, use
-`http://127.0.0.1:<server-port>` on iOS or `http://10.0.2.2:<server-port>`
-on Android. For a remote backend, use its reachable origin.
+### Nitro (`apps/mobile-nitro`)
+
+Install with `--app nitro`. Run `vp run start` in `apps/mobile-nitro`. Set
+`url` to the device-reachable bundler URL. Skip the launch command below only
+if a session install with `--metro <url>` already opened Nitro. For local installs
+and sessions installed without `--metro`, run the command for your platform.
+
+```bash
+# iOS
+"$agent_device_command" open com.t3tools.nitrotrial.dev --relaunch \
+  --launch-args -NitroUIDevServerURL --launch-args "$url" "${agent_device_target_args[@]}"
+# Android
+"$agent_device_command" open com.t3tools.nitrotrial --relaunch \
+  --launch-args --es --launch-args NitroUIDevServerURL --launch-args "$url" "${agent_device_target_args[@]}"
+```
+
+From the repo root, create a fresh link for the isolated backend:
+
+```bash
+T3CODE_PORT=<server-port> node apps/server/src/bin.ts auth pairing create \
+  --base-dir <base-dir> --base-url <device-reachable-backend-origin> --ttl 15m
+```
+
+In [Add environment](../../../apps/mobile-nitro/src/features/settings/AddEnvironmentScreen.tsx),
+paste the Pair URL into **Address**, then tap the checkmark to connect.
+The Expo helper opens the wrong app here.
+
+## Verify
 
 Confirm the intended projects appear, exercise the affected flow, and capture
 evidence. Actually inspect the screenshots (`device_screenshot`) as a user using

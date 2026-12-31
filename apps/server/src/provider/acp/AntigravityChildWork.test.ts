@@ -649,6 +649,111 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
+  it.effect("keeps tracking a detached child past 8,192 read inbox messages", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-full-inbox-" });
+      const generated = (id: string, directory: string) =>
+        path.join(profile, "antigravity-acp", "brain", id, ".system_generated", directory);
+      const rootInbox = generated(ROOT, "messages");
+      const subagents = generated(ROOT, "subagents");
+      const childInbox = generated(CHILD, "messages");
+      yield* Effect.forEach([rootInbox, subagents, childInbox], (directory) =>
+        fs.makeDirectory(directory, { recursive: true }),
+      );
+      yield* fs.writeFileString(
+        path.join(subagents, `${CHILD}.json`),
+        JSON.stringify({ conversationId: CHILD, state: "SUBAGENT_STATE_ALIVE" }),
+      );
+      yield* fs.writeFileString(
+        path.join(childInbox, "launch.json"),
+        JSON.stringify({
+          sender: ROOT,
+          timestamp: "2026-12-08T16:35:29.000Z",
+          content: LAUNCH.prompt,
+          sourceMetadata: {
+            tool: {
+              conversationId: ROOT,
+              toolCall: {
+                id: "call_alive",
+                name: "invoke_subagent",
+                argumentsJson: JSON.stringify({ Role: LAUNCH.role, Prompt: LAUNCH.prompt }),
+              },
+            },
+          },
+        }),
+      );
+      const ids = Array.from({ length: 8_193 }, (_, index) => `msg-${index}`);
+      yield* Effect.forEach(
+        ids,
+        (id) =>
+          fs.writeFileString(
+            path.join(rootInbox, `${id}.json`),
+            JSON.stringify({
+              id,
+              sender: `${ROOT}/task-1`,
+              priority: "MESSAGE_PRIORITY_LOW",
+              timestamp: "2026-12-08T16:00:00.000Z",
+            }),
+          ),
+        { concurrency: 32, discard: true },
+      );
+      yield* fs.writeFileString(
+        path.join(rootInbox, "read.json"),
+        JSON.stringify(Object.fromEntries(ids.map((id) => [id, true]))),
+      );
+
+      const report = yield* readAntigravityChildrenAtWork({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+        toolCallIds: ["call_alive"],
+      });
+      const adopted = yield* readAntigravityDetachedChildrenAtWork({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+      });
+      expect({
+        atWork: report.atWork,
+        adopted: adopted.map((child) => child.nativeTaskId),
+      }).toEqual({ atWork: ["call_alive"], adopted: ["call_alive"] });
+
+      // Later polls open only new messages, and still see the child's report arrive and go.
+      const openSpy = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const spy = vi.spyOn(NodeFS.promises, "open");
+          NodeModule.syncBuiltinESMExports();
+          return spy;
+        }),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
+      );
+      const reportFile = path.join(rootInbox, "report.json");
+      yield* fs.writeFileString(
+        reportFile,
+        JSON.stringify({ sender: CHILD, timestamp: "2026-12-08T16:40:00.000Z" }),
+      );
+      const poll = readAntigravityChildrenAtWork({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+        toolCallIds: ["call_alive"],
+      });
+      expect((yield* poll).atWork).toEqual([]);
+      const rootOpens = openSpy.mock.calls.filter(
+        ([target]) =>
+          path.basename(path.dirname(String(target))) === "messages" &&
+          String(target).includes(ROOT) &&
+          String(target).includes(path.basename(profile)),
+      );
+      expect(rootOpens).toHaveLength(1);
+      yield* fs.remove(reportFile);
+      expect((yield* poll).atWork).toEqual(["call_alive"]);
+    }),
+  );
+
   it.effect(
     "keeps tracking detached children and unread wakes past 256 inbox messages and 64 killed records",
     () =>
