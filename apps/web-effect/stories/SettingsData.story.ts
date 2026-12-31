@@ -626,3 +626,19 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "opening the logs folder with no editor names the environment, not its ID, as apps/web (#69565)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const open = HtmlLocator.role("button", { name: "Open logs folder" });
+      // Enabled once the server config names the folder.
+      yield* play.expect(open).toBeEnabled();
+      yield* play.click(open);
+      // The primary's ID is `local`; its label is `Local`.
+      yield* play
+        .expect(Locator.text(/^No available editor can open .+ in environment Local\.$/))
+        .toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/diagnostics"))),
+);
