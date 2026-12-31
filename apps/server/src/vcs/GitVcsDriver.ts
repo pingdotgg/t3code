@@ -644,7 +644,11 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        /** Refuses a worktree with assume-unchanged or skip-worktree files, whose edits status hides. */
+        readonly refuseHiddenFiles?: boolean;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`

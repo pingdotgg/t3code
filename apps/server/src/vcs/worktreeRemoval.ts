@@ -234,6 +234,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  readonly refuseHiddenFiles?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -404,8 +405,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     const present = (target: string) =>
       fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
     if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
-    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
-    for (const entry of index.split("\0")) {
+    const hidden = input.refuseHiddenFiles === true;
+    const listing = ["ls-files", "--stage", ...(hidden ? ["-v"] : []), "-z"];
+    const index = yield* gitOutput(worktreePath, listing, boundEnv);
+    for (const tagged of index.split("\0")) {
+      // -v tags an assume-unchanged file in lower case and a skip-worktree one with S.
+      if (hidden && /^[a-zS] /.test(tagged))
+        return yield* refuse(`'${worktreePath}' contains files whose changes Git does not report`);
+      const entry = hidden ? tagged.slice(2) : tagged;
       if (!entry.startsWith("160000 ")) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;

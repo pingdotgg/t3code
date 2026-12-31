@@ -11892,7 +11892,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if ((yield* readBoundedMetadataFile(head, 128)) !== `${commit}\n`) return;
           const entries = yield* fileSystem.readDirectory(admin);
           if (PAUSED_OPERATION_STATES.some((state) => entries.includes(state))) return;
-          yield* removeWorktree({ cwd, path: folder });
+          yield* removeWorktree({ cwd, path: folder, refuseHiddenFiles: true });
         }),
       () => fileSystem.remove(lock).pipe(Effect.ignore),
     );
@@ -12646,6 +12646,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       worktreePath: target,
       force: input.force === true,
       allowUntracked: input.allowUntracked === true,
+      refuseHiddenFiles: input.refuseHiddenFiles === true,
       execute,
       run: (args, cwd) =>
         executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {

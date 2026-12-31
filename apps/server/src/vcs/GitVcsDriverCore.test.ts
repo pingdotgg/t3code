@@ -949,6 +949,9 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name.startsWith(".early-hidden-")) {
+        yield* git(folder, ["update-index", name.replace(".early-hidden", "-"), "README.md"]);
+      }
       if (name === ".early-paused") {
         yield* git(folder, ["rebase", "--autostash", "-i", "HEAD"], {
           GIT_SEQUENCE_EDITOR: "echo break >",
@@ -970,8 +973,12 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const abandoned = yield* leftover(".early-abandoned", 2);
     const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
+    const assumed = yield* leftover(".early-hidden-assume-unchanged", 2, "README.md");
+    const skipped = yield* leftover(".early-hidden-skip-worktree", 2, "README.md");
     const kept = [
       paused,
+      assumed,
+      skipped,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),
@@ -1011,6 +1018,13 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],
     );
+    for (const [folder, tag] of [
+      [assumed, "h"],
+      [skipped, "S"],
+    ] as const) {
+      assert.equal(NodeFS.readFileSync(NodePath.join(folder, "README.md"), "utf8"), "keep\n");
+      assert.equal(yield* git(folder, ["ls-files", "-v", "README.md"]), `${tag} README.md`);
+    }
     yield* git(paused, ["rebase", "--abort"]);
     assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
 
