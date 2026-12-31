@@ -68,10 +68,10 @@ export function repeatsAttachmentPrompt(
 }
 
 // Models sometimes explain that they have no prediction: "Next step isn't obvious, so no
-// suggestion." A real prompt can quote the same words as UI copy, so the phrase must close the
-// text after a plain clause: no quote or colon before it, nothing but sentence endings after.
+// suggestion." Real prompts use the same words ("List errors only; no suggestions."), so match
+// only the bare phrase and the two reported endings, with no quote or colon before them.
 const NO_SUGGESTION_EXPLANATION =
-  /^(?:[^:"“‘`]*(?:, so|;) )?(?:no suggestions?|nothing to suggest)[.!…]*$/i;
+  /^(?:(?:[^:"“‘`]*, so )?no suggestions?|(?:[^:"“‘`]*; )?nothing to suggest)[.!…]*$/i;
 
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(

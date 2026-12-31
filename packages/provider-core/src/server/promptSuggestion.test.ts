@@ -54,6 +54,7 @@ describe("offerablePromptSuggestion", () => {
     }
     for (const prompt of [
       "Add a test for when autocomplete returns no suggestions.",
+      "List errors only; no suggestions.",
       "Change the empty state to “No matches; no suggestions”",
       'Change the empty state to "No matches; no suggestions".',
       "Use this exact label: No matches; no suggestions.",
