@@ -745,7 +745,11 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 // Side questions cleared from their composer whose first message has not left this device.
 const unsentSideQuestions = new Map<
   string,
-  { readonly draft: ComposerDraft; archivedFor: string | null; saved: boolean }
+  {
+    readonly question: Pick<ComposerDraft, "text" | "context" | "attachments">;
+    archivedFor: string | null;
+    saved: boolean;
+  }
 >();
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1013,8 +1017,12 @@ export function decodePersistedComposerState(value: unknown): {
  * Keeps a side question in the drafts file, though its composer is clear, until the returned call.
  * It lives outside the draft atoms, so sign-out has no second copy to retire when it leaves.
  */
-export function keepUnsentSideQuestion(draftKey: string, draft: ComposerDraft): () => void {
-  const kept = { draft, archivedFor: null, saved: false };
+export function keepUnsentSideQuestion(
+  draftKey: string,
+  { text, context, attachments }: ComposerDraft,
+): () => void {
+  // Settings stay with the live draft, where they can change or be cleared while this waits.
+  const kept = { question: { text, context, attachments }, archivedFor: null, saved: false };
   unsentSideQuestions.set(draftKey, kept);
   return () => {
     if (unsentSideQuestions.get(draftKey) !== kept) return;
@@ -1034,7 +1042,13 @@ function withUnsentSideQuestions(
     kept.saved = true;
     const newer = drafts[key];
     saved ??= { ...drafts };
-    saved[key] = newer ? mergeSavedComposerDraft(kept.draft, newer) : kept.draft;
+    const text = mergeComposerDraftText(kept.question.text, newer?.text ?? "");
+    saved[key] = {
+      ...newer,
+      text,
+      context: mergeReferencedComposerContext(text, newer?.context, kept.question.context),
+      attachments: mergeSavedDraftAttachments(kept.question.attachments, newer?.attachments ?? []),
+    };
   }
   return saved ?? drafts;
 }
@@ -1502,7 +1516,7 @@ export async function archiveCloudComposerDrafts(
     if (environmentIds.has(message.environmentId)) savedMessages.set(message.messageId, message);
   }
   for (const [key, kept] of unsentSideQuestions) {
-    const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, kept.draft);
+    const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued);
     if (environmentId !== null && environmentIds.has(environmentId)) kept.archivedFor = owner;
   }
   unreadableDrafts = unreadableDrafts.filter((entry) => !archivedUnreadable.includes(entry));
@@ -2556,6 +2570,12 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
       (current[draftKey] !== undefined && next[draftKey] === undefined),
   );
 
+  // A question archived at sign-out stays with its account.
+  for (const [draftKey, kept] of unsentSideQuestions) {
+    if (kept.archivedFor === null && draftKey.startsWith(environmentPrefix)) {
+      unsentSideQuestions.delete(draftKey);
+    }
+  }
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
     persistTimer = null;

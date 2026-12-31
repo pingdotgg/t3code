@@ -1885,15 +1885,21 @@ describe("mobile composer drafts", () => {
     const draftKey = "environment-1:thread-1";
     const savedDrafts = () => JSON.parse(composerDraftFileMocks.getDocument()).drafts;
     setComposerDraftText(draftKey, "/side Why?");
+    updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
     const messageSent = keepUnsentSideQuestion(draftKey, getComposerDraftSnapshot(draftKey));
     clearComposerDraftContent(draftKey);
     await flushComposerDrafts();
     expect(getComposerDraftSnapshot(draftKey).text).toBe("");
     expect(savedDrafts()[draftKey]).toMatchObject({ text: "/side Why?" });
 
+    // Settings are the live draft's: one changed while the question waits is saved as changed.
+    updateComposerDraftSettings(draftKey, { runtimeMode: "approval-required" });
     setComposerDraftText(draftKey, "typed while it starts");
     await flushComposerDrafts();
-    expect(savedDrafts()[draftKey].text).toBe("/side Why?\n\ntyped while it starts");
+    expect(savedDrafts()[draftKey]).toMatchObject({
+      text: "/side Why?\n\ntyped while it starts",
+      runtimeMode: "approval-required",
+    });
 
     messageSent();
     await flushComposerDrafts();
@@ -1915,6 +1921,19 @@ describe("mobile composer drafts", () => {
     ).toEqual(["next\n\n/side Why?"]);
     await flushComposerDrafts();
     expect(composerDraftFileMocks.getWrites()).toHaveLength(1);
+  });
+
+  it("drops a waiting side question with its removed environment", async () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const draftKey = `${environmentId}:thread-1`;
+    setComposerDraftText(draftKey, "/side Why?");
+    const messageSent = keepUnsentSideQuestion(draftKey, getComposerDraftSnapshot(draftKey));
+    onTestFinished(messageSent);
+    clearComposerDraftContent(draftKey);
+    await flushComposerDrafts();
+
+    await clearComposerDraftsEnvironment(environmentId);
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).drafts).toEqual({});
   });
 
   it("drops a side question archived at sign-out once its message leaves", async () => {
