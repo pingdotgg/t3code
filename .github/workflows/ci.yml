@@ -33,6 +33,7 @@ jobs:
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
+      ghostty: ${{ steps.detect.outputs.ghostty }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
       # Only the package manifests the script reads to build the dependency graph.
@@ -54,6 +55,56 @@ jobs:
       - name: Detect affected jobs
         id: detect
         uses: ./.github/actions/ci-changes
+
+  # Always runs, and only reads: a fork archive ships only when the fork's own CI built it.
+  fork_archives:
+    name: Fork archives
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/fork-archives.cjs
+            /apps/*/deps/
+            /packages/audio-cpp/src/runtime.ts
+          sparse-checkout-cone-mode: false
+
+      - name: Require archives to come from the fork's CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/fork-archives.cjs
+
+  # Rebuilds the vendored terminal libraries from the pinned Ghostty revision, only when they change:
+  # nobody can review a binary, so the committed ones must be what the source gives.
+  ghostty:
+    name: Ghostty binaries (${{ matrix.target }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.ghostty != 'false' }}
+    # Zig 0.17 crashes on Blacksmith's runners.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Each compile takes minutes, so none waits for another.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web-ios, arm64-v8a, armeabi-v7a, x86, x86_64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /.github/scripts/ghostty-binaries.sh
+            /native/libghostty-vt/
+            /packages/terminal-ghostty/src/vendor/
+            /apps/web/scripts/
+            /apps/mobile/modules/t3-terminal/
+          sparse-checkout-cone-mode: false
+
+      - name: Rebuild and compare
+        run: bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
@@ -987,6 +1038,8 @@ jobs:
     needs:
       [
         changes,
+        fork_archives,
+        ghostty,
         lint,
         build,
         test,

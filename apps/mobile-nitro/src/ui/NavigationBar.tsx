@@ -57,7 +57,11 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
     a.title === b.title &&
     a.group === b.group &&
     a.on === b.on &&
-    a.subtitle === b.subtitle
+    a.subtitle === b.subtitle &&
+    a.systemImage === b.systemImage &&
+    a.destructive === b.destructive &&
+    a.disabled === b.disabled &&
+    a.keepsMenuOpen === b.keepsMenuOpen
   );
 }
 
@@ -184,6 +188,8 @@ export function NavigationBar(props: {
     readonly onChange: (text: string) => void;
     /** Waits this long after the last keystroke, for searches that ask the server. */
     readonly debounceMs?: number;
+    /** Reports a blank field without the wait, so typing again at once cannot keep the old search. */
+    readonly clearsAtOnce?: boolean;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
     /** Called with the field's text when the keyboard's Search key is pressed. */
@@ -346,7 +352,9 @@ export function NavigationBar(props: {
       ? undefined
       : (text: string) => {
           if (timer.current !== null) clearTimeout(timer.current);
-          if (search.debounceMs === undefined) return search.onChange(text);
+          if (search.debounceMs === undefined || (search.clearsAtOnce && !text.trim())) {
+            return search.onChange(text);
+          }
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
   const baseMinimization = props.minimization ?? "never";

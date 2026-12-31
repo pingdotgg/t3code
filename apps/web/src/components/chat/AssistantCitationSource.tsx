@@ -24,10 +24,12 @@ const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 export function observeAssistantCitationCommentSource({
   anchor,
+  anchorName,
   citation,
   onUnavailable,
 }: {
   anchor: AssistantCitationSourceAnchor;
+  anchorName: string;
   citation: AssistantCitation;
   onUnavailable: () => void;
 }): () => void {
@@ -47,6 +49,10 @@ export function observeAssistantCitationCommentSource({
     if (stopped) return;
     stopped = true;
     observer.disconnect();
+    // Another citation of this message may have opened its comment box since.
+    if (source.style.getPropertyValue("anchor-name") === anchorName) {
+      source.style.removeProperty("anchor-name");
+    }
     if (!highlight || !range) return;
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
@@ -83,6 +89,7 @@ export function observeAssistantCitationCommentSource({
   };
 
   if (!validate(false)) return dispose;
+  source.style.setProperty("anchor-name", anchorName);
   if (range && view?.Highlight && registry) {
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
     highlight = existing ?? new view.Highlight();

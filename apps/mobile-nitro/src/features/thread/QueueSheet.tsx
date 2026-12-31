@@ -4,7 +4,12 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -48,7 +53,12 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -188,6 +198,27 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
+      const restart = queuedSkillRestart(
+        squashAtomCommandFailure(result),
+        workflow?.activeRun,
+        mNow,
+      );
+      if (restart) {
+        const choice = await showAlert(restart.title, restart.message, [
+          { title: restart.cancelText, style: "cancel" },
+          { title: restart.confirmText },
+        ]);
+        if (choice !== 1) return;
+        setBusyRunId(runId);
+        const retry = await runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, queuedRunId: runId, ...restart.input },
+        });
+        setBusyRunId(null);
+        if (retry._tag === "Failure")
+          setFailure({ reason: atomCommandFailureMessage(retry, mNow) });
+        return;
+      }
       const reason = atomCommandFailureMessage(result, mNow);
       setFailure({ reason, move: beforeRunId !== undefined });
     }
@@ -415,6 +446,7 @@ export function openQueueSheet(target: QueueTarget): void {
     sheet,
     mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",
+    true,
     () => {},
     () => appAtomRegistry.set(targetAtom, null),
   );
