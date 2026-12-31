@@ -57,9 +57,6 @@ final class ShareViewController: UIViewController {
       }
     }
 
-    // The app fills its free attachment slots in order, so empty files and files it cannot read go last.
-    payloads = payloads.filter { $0.sizeBytes > 0 } + payloads.filter { $0.sizeBytes <= 0 }
-
     if !payloads.isEmpty,
       let defaults = UserDefaults(suiteName: Self.appGroupId),
       let encoded = try? JSONEncoder().encode(payloads),
