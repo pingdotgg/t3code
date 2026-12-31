@@ -834,11 +834,11 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
               return yield* helper(fork);
             }),
         );
-        assert.include(selected, "'__github-git-credential' 'work'");
-        assert.include(yield* gh.gitCredentialHelper!(fork), "'personal'");
+        assert.include(selected?.command, "'__github-git-credential' 'work'");
+        assert.include((yield* gh.gitCredentialHelper!(fork))?.command, "'personal'");
         for (const authority of ["github.com", "user@github.com", "github.com:443"]) {
           assert.include(
-            yield* gh.gitCredentialHelper!(`https://${authority}/ACME/Web.git`),
+            (yield* gh.gitCredentialHelper!(`https://${authority}/ACME/Web.git`))?.command,
             "'work'",
           );
         }
@@ -849,10 +849,10 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
           yield* gh.gitCredentialHelper!("https://github.com@elsewhere.example/acme/web.git"),
         );
         assert.strictEqual(
-          selected?.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
+          selected?.command.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
           address === "",
         );
-        assert.notInclude(selected, "private-token");
+        assert.notInclude(selected?.command, "private-token");
         assert.isUndefined(yield* FetchCredentialHelper);
       }).pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
@@ -912,7 +912,14 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
               "https://github.com/acme/web",
               "https://github.com/someone/web.git",
             ]) {
-              assert.include(yield* helper(url), "'work'");
+              const login = yield* helper(url);
+              assert.strictEqual(login?.account, "work");
+              assert.deepStrictEqual(
+                login?.redirectUrls,
+                url === original
+                  ? ["https://github.com/acme/web", "https://github.com/acme/web.git"]
+                  : undefined,
+              );
             }
           }),
         );
@@ -945,7 +952,7 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
       );
       const helper = gh.gitCredentialHelper!("https://github.com/acme/web.git");
       assert.include(
-        yield* helper,
+        (yield* helper)?.command,
         "'__github-git-credential' 'work' 'C:\\Program Files\\GitHub CLI\\gh.exe'",
       );
       for (const unsafe of [
@@ -995,7 +1002,7 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         assert.strictEqual(error.account, "work");
       }
       assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/old-gh.git", true));
-      assert.include(yield* gh.gitCredentialHelper!(web), "'personal'");
+      assert.include((yield* gh.gitCredentialHelper!(web))?.command, "'personal'");
       assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/active.git"));
       assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/none.git"));
     }).pipe(Effect.provide(layer));
@@ -1004,21 +1011,24 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
   it.effect("reports transient credential failures but leaves older gh installations to Git", () =>
     Effect.gen(function* () {
       const gh = yield* makeProvider({
-        credential: (host, options) =>
-          options?.repository === "acme/web"
-            ? Effect.fail(
-                new GitHubCredentials.GitHubCliTimeoutError({
-                  host,
-                  timeoutMs: 10000,
-                  cause: new Error("timeout"),
-                }),
-              )
-            : Effect.fail(new GitHubCredentials.GitHubCliOutdatedError({ host })),
+        credential: (host, options) => {
+          const login = { host, account: "work", cause: new Error("lookup failed") };
+          if (options?.repository === "acme/web")
+            return Effect.fail(
+              new GitHubCredentials.GitHubCliTimeoutError({ ...login, timeoutMs: 10000 }),
+            );
+          if (options?.repository === "acme/api")
+            return Effect.fail(new GitHubCredentials.GitHubCliFailedError(login));
+          return Effect.fail(new GitHubCredentials.GitHubCliOutdatedError({ host }));
+        },
       });
-      const failure = yield* Effect.flip(
-        gh.gitCredentialHelper!("https://github.com/acme/web.git"),
-      );
-      assert.strictEqual(failure._tag, "GitCredentialLookupError");
+      for (const name of ["web", "api"]) {
+        const failure = yield* Effect.flip(
+          gh.gitCredentialHelper!(`https://github.com/acme/${name}.git`, true),
+        );
+        assert.strictEqual(failure._tag, "GitCredentialLookupError");
+        assert.strictEqual(failure.account, "work");
+      }
       assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/other.git"));
     }),
   );

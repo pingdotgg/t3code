@@ -2046,6 +2046,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     while (args[offset] === "-c" || args[offset] === "--git-dir") offset += 2;
     const command = args[offset];
     const push = command === "push";
+    if (command === "ls-remote" && args[offset + 1] === "--get-url") return [];
     if (
       !push &&
       command !== "fetch" &&
@@ -2058,16 +2059,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const remote = separator < 0 ? input.implicitRemote : args[separator + 1];
     if (!remote || remote === ".") return [];
     const scoped = push ? undefined : yield* FetchCredentialHelper;
-    const lookupFailed = (account?: string) =>
+    const lookupFailed = (cause?: GitCredentialLookupError) =>
       new GitCommandError({
         ...gitCommandContext(input),
         reason: "authentication_failed",
-        detail: `Could not get a token for the configured account${account ? ` ${account}` : ""}. Nothing was pushed.`,
+        detail: `Could not get a token for the configured account${cause?.account ? ` ${cause.account}` : ""}. Nothing was pushed.`,
+        cause,
       });
     const helper =
       scoped ??
       (yield* Effect.flatten(Ref.get(credentialHelper)).pipe(
-        Effect.catch(() => (push ? Effect.fail(lookupFailed()) : Effect.undefined)),
+        Effect.catch((cause) => (push ? Effect.fail(lookupFailed(cause)) : Effect.undefined)),
       ));
     if (!helper) return [];
 
@@ -2077,15 +2079,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeRaw({
         operation: "GitVcsDriver.remoteCredentials",
         cwd,
-        args: [...args.slice(0, offset), "remote", ...options, "--", remote],
+        args: [...args.slice(0, offset), ...options, "--", remote],
         allowNonZeroExit: true,
         env: { ...input.env, LC_ALL: "C" },
       }).pipe(Effect.orElseSucceed(() => null));
-    const named = yield* inspectRemote(push ? ["get-url", "--push", "--all"] : ["get-url"]);
+    // ls-remote --get-url expands direct URLs and named remotes without contacting the server.
+    const named = yield* inspectRemote(
+      push ? ["remote", "get-url", "--push", "--all"] : ["ls-remote", "--get-url"],
+    );
     // Exit 2 means this isn't a named remote. A direct push destination still honors
     // pushInsteadOf, which "remote show -n" expands without contacting the server.
     const direct = push && named?.exitCode === 2;
-    const result = direct ? yield* inspectRemote(["show", "-n"]) : named;
+    const result = direct ? yield* inspectRemote(["remote", "show", "-n"]) : named;
     if (!result || result.exitCode !== 0 || result.stdoutTruncated) {
       if (push) return yield* lookupFailed();
       return [];
@@ -2117,18 +2122,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const credentials = [];
     const targets = new Set(urls);
     for (const url of targets) {
-      const command = yield* helper(url, push).pipe(
-        Effect.catch(({ account }) =>
-          push ? Effect.fail(lookupFailed(account)) : Effect.succeed(null),
-        ),
+      const login = yield* helper(url, push).pipe(
+        Effect.catch((cause) => (push ? Effect.fail(lookupFailed(cause)) : Effect.succeed(null))),
       );
-      if (!command) continue;
+      if (!login) continue;
       // GitHub redirects a renamed repository, and Git then asks for a login at the new path,
       // which must not be answered by another account. Several push URLs or submodules can need
       // several logins, so there the redirect is refused instead.
       const sharesHost = push && targets.size === 1 && !(yield* pushesSubmodules);
-      if (sharesHost) credentials.push({ url: new URL(url).origin, helper: command, push });
-      credentials.push({ url, helper: command, push, refuseRedirect: push && !sharesHost });
+      if (sharesHost) credentials.push({ url: new URL(url).origin, login, push });
+      if (!push && login.redirectUrls) {
+        for (const alias of login.redirectUrls) credentials.push({ url: alias, login, push });
+      }
+      credentials.push({ url, login, push, refuseRedirect: push && !sharesHost });
     }
     return credentials;
   });
@@ -2175,7 +2181,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...trace2Monitor.env,
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
-        let missingCredential: string | undefined;
+        let missingCredentials: Map<string, string | null> | undefined;
         if (useOverride) {
           for (const credential of yield* remoteCredentials(input)) {
             const key = `credential.${credential.url}.helper`;
@@ -2185,13 +2191,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }
             // Clear inherited helpers first so the active login cannot answer ahead of the override.
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
-            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, credential.helper, hostPlatform));
+            Object.assign(
+              serverEnv,
+              gitConfigEnv(serverEnv, key, credential.login.command, hostPlatform),
+            );
             // Git asks the next helper only when the first returned no credential. Stop before
             // prompting and retry with Git's own helpers only in that case, never on a refusal.
             // Never replay a push, which may already have published to another push URL.
-            if (!credential.push) missingCredential = yield* random.uuidV4();
-            const marker = missingCredential ? `echo ${missingCredential} >&2; ` : "";
-            const fallback = `!f() { test "$1" = get || return 0; ${marker}echo quit=true; }; f`;
+            const marker = yield* random.uuidV4();
+            missingCredentials ??= new Map();
+            missingCredentials.set(marker, credential.push ? credential.login.account : null);
+            const fallback = `!f() { test "$1" = get || return 0; echo ${marker} >&2; echo quit=true; }; f`;
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, fallback, hostPlatform));
           }
         }
@@ -2325,12 +2335,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
-        if (
-          exitCode !== 0 &&
-          missingCredential &&
-          stderr.text.split(/\r?\n/).includes(missingCredential)
-        ) {
-          return yield* runGitCommand(false);
+        if (exitCode !== 0 && missingCredentials) {
+          for (const line of stderr.text.split(/\r?\n/)) {
+            const account = missingCredentials.get(line);
+            if (account === undefined) continue;
+            if (account === null) return yield* runGitCommand(false);
+            return yield* new GitCommandError({
+              ...gitCommandContext(commandInput),
+              reason: "authentication_failed",
+              detail: `Could not get a token for the configured account ${account}.`,
+              exitCode,
+            });
+          }
         }
 
         if (!input.allowNonZeroExit && exitCode !== 0) {

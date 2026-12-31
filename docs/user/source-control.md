@@ -17,13 +17,15 @@ Install Git and sign in on the machine running your agents. Enable the host in *
 
 ### Several GitHub accounts
 
-Update the server and all clients first. On web or desktop select a `gh` account per owner in **Source control & issues → GitHub** or per repository in project **Source control**. T3 checks the repository, owner, host, then the active `gh` login.
+Update the server and all clients first. On web or desktop select a `gh` account per owner in **Source control & issues → GitHub** or per repository in project **Source control**. T3 checks the repository, owner, then host. Without a matching rule, API requests that use `gh` fall back to its active login. Git uses its own credentials, which may belong to a different account.
 
-For HTTPS remotes on github.com, T3 uses the selected login for remote worktrees, fetches (including background refreshes), pulls and pushes, even when signed in to the GitHub App. When you open a PR locally or in a worktree, the base repository's login fetches the PR and its fork, even if your remote still uses the repository's old name.
+For HTTPS remotes on `github.com`, T3 uses the selected login for remote worktrees, fetches (including background refreshes), pulls and pushes, even when signed in to the GitHub App. When you open a PR locally or in a worktree, the base repository's login fetches the PR and its fork, even if your remote still uses the repository's old name. If the helper returns no credential, fetches and pulls can retry with Git's own credentials. This includes PR checkouts. A login refused by GitHub doesn't trigger that retry.
 
-Pushes follow the destination repository's account rules. If `gh` can't return a token for the first choice, T3 stops the push to avoid publishing as another account. Unlock the keyring or check `gh auth status` on the server, then retry.
+Pushes follow the destination repository's account rules. If `gh` can't return a token for the first choice, T3 stops the push to avoid publishing as another account. Unlock the keyring or check `gh auth status` on the server, then retry. Check each submodule's Git credentials before pushing submodules. They don't inherit the parent repository's selected login. For pushes with multiple destinations or recursive submodule pushes, T3 refuses redirects for the selected login. If a repository was renamed, update its remote URL.
 
-A saved token, `GH_TOKEN` or `GITHUB_TOKEN` takes precedence for the GitHub API and leaves Git using its own credentials. Git also uses its own credentials for clones, SSH remotes, terminal commands and versions of `gh` without `gh auth token --user` support. Your active login and Git configuration stay unchanged.
+A token saved in Settings takes precedence for the GitHub API. Otherwise, API requests can use the GitHub App ahead of `GH_TOKEN` or `GITHUB_TOKEN`. A saved token or either environment token leaves Git using its own credentials.
+
+Git also handles authentication for clones, SSH remotes, terminal commands and versions of `gh` without `gh auth token --user` support. An HTTPS URL with an embedded password or token bypasses the selected login, even for pushes. Your active login and Git configuration stay unchanged.
 
 Restart agent sessions after switching and verify the account before writing. Explicit provider credentials, external OpenCode, Grok Build, Copilot and Enterprise Server can use different logins. See [Copilot](./providers-copilot.md).
 

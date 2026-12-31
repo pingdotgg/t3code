@@ -5582,6 +5582,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
     const server = NodeHttp.createServer((request, response) => {
       const path = request.url ?? "";
+      if (path.startsWith("/old/")) {
+        response.writeHead(301, { Location: path.replace("/old/", "/acme/") }).end();
+        return;
+      }
       if (path.startsWith("/renamed/")) {
         response.writeHead(301, { Location: path.replace("/renamed/", "/fork/") }).end();
         return;
@@ -5629,9 +5633,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     if (!address || typeof address === "string") throw new Error("Missing HTTP address");
     const url = `http://127.0.0.1:${address.port}/acme/web.git`;
     yield* runGit(cwd, ["remote", "add", "origin", url]);
-    const helper = (login: string) => `!f() { echo username=${login}; echo password=secret; }; f`;
+    const helper = (account: string) => ({
+      account,
+      command: `!f() { echo username=${account}; echo password=secret; }; f`,
+    });
     yield* runGit(cwd, ["config", "credential.helper", ""]);
-    yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
+    yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal").command]);
     return { cwd, url, helper, head, authenticatedPushes, submoduleLogins };
   });
 
@@ -5672,9 +5679,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
         expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
         expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
-          helper("personal"),
+          helper("personal").command,
         );
       }),
+  );
+
+  it.effect("pulls with the selected login for direct and rewritten branch URLs", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) => Effect.succeed(target === url ? helper("work") : null)),
+      );
+      yield* runGit(cwd, ["config", "branch.main.merge", "refs/heads/feature"]);
+      yield* runGit(cwd, ["config", `url.${url}.insteadOf`, "test:web"]);
+      for (const remote of [url, "test:web"]) {
+        yield* runGit(cwd, ["config", "branch.main.remote", remote]);
+        expect((yield* git.pullCurrentBranch(cwd)).status).toBe("skipped_up_to_date");
+      }
+    }),
   );
 
   it.effect(
@@ -5720,7 +5743,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(authenticatedPushes).toHaveLength(1);
 
       // Several push URLs can need several logins, so there the redirect itself is refused.
-      yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
+      yield* runGit(cwd, [
+        "config",
+        "--replace-all",
+        "credential.helper",
+        helper("publisher").command,
+      ]);
       const other = yield* createBareRemote();
       yield* runGit(cwd, ["remote", "set-url", "--add", "--push", "origin", other]);
       yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
@@ -5738,7 +5766,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", source, "dep"]);
       const dep = NodePath.join(cwd, "dep");
       yield* runGit(dep, ["remote", "set-url", "origin", url.replace("/acme/web", "/dep/dep")]);
-      yield* runGit(dep, ["config", "credential.helper", helper("personal")]);
+      yield* runGit(dep, ["config", "credential.helper", helper("personal").command]);
       yield* runGit(dep, ["config", "user.email", "test@example.com"]);
       yield* runGit(dep, ["config", "user.name", "Test"]);
       yield* runGit(dep, ["commit", "--allow-empty", "-m", "Change"]);
@@ -5757,7 +5785,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       // Without the login on the whole host, a renamed parent's redirect has to be refused.
       yield* runGit(cwd, ["reset", "--hard", "HEAD~1"]);
-      yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
+      yield* runGit(cwd, [
+        "config",
+        "--replace-all",
+        "credential.helper",
+        helper("publisher").command,
+      ]);
       const renamed = url.replace("/acme/", "/renamed/");
       yield* runGit(cwd, ["remote", "set-url", "--push", "origin", renamed]);
       const before = authenticatedPushes.length;
@@ -5779,26 +5812,47 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "origin",
           url.replace("/acme/", "/fork/"),
         ]);
-        yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
-        yield* git.registerCredentialHelper(
-          Effect.succeed(() => Effect.fail(new GitCredentialLookupError())),
-        );
+        yield* runGit(cwd, [
+          "config",
+          "--replace-all",
+          "credential.helper",
+          helper("publisher").command,
+        ]);
+        const failure = new GitCredentialLookupError({ account: "work" });
+        yield* git.registerCredentialHelper(Effect.succeed(() => Effect.fail(failure)));
         const error = yield* Effect.flip(
           git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }),
         );
         expect(error.reason).toBe("authentication_failed");
         expect(error.detail).toContain("Nothing was pushed");
+        expect(error.detail).toContain("work");
+        expect(error.cause).toBe(failure);
+        yield* git.registerCredentialHelper(
+          Effect.succeed(() => Effect.succeed({ account: "work", command: "!exit 1" })),
+        );
+        const missing = yield* Effect.flip(
+          git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }),
+        );
+        expect(missing.reason).toBe("authentication_failed");
+        expect(missing.detail).toContain("work");
         expect(authenticatedPushes).toHaveLength(0);
       }),
   );
 
-  it.effect.each(["selected", "missing", "refused"] as const)(
+  it.effect.each(["selected", "renamed", "missing", "refused"] as const)(
     "prefers the PR login and falls back only if its lookup fails (%s)",
     (login) =>
       Effect.gen(function* () {
         const { cwd, url, helper } = yield* authenticatedRemote(
-          login === "selected" ? "work" : "personal",
+          login === "selected" || login === "renamed" ? "work" : "personal",
         );
+        const origin = login === "renamed" ? url.replace("/acme/", "/old/") : url;
+        if (origin !== url) yield* runGit(cwd, ["remote", "set-url", "origin", origin]);
+        const selected = {
+          ...helper("work"),
+          ...(login === "missing" ? { command: "!exit 1" } : {}),
+          ...(login === "renamed" ? { redirectUrls: [url.slice(0, -4), url] } : {}),
+        };
         const { service } = createFakeSourceControlProvider({
           pullRequest: {
             number: 81,
@@ -5816,10 +5870,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               Effect.provideService(
                 service.getChangeRequest(lookup).pipe(Effect.flatMap(checkout)),
                 FetchCredentialHelper,
-                (target) =>
-                  Effect.succeed(
-                    target === url ? (login === "missing" ? "!exit 1" : helper("work")) : null,
-                  ),
+                (target) => Effect.succeed(target === origin ? selected : null),
               ),
           },
         });
@@ -5841,7 +5892,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ])).stdout.trim(),
         ).toBe("origin/feature");
         expect((yield* runGit(cwd, ["config", "--get", "credential.helper"])).stdout.trim()).toBe(
-          helper("personal"),
+          helper("personal").command,
         );
       }),
   );

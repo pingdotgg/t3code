@@ -1182,7 +1182,16 @@ export const make = Effect.gen(function* () {
           Effect.succeed({ passedOver: account, namedLogin: undefined, account: undefined }),
         GitHubHostDisabledError: () => Effect.succeed(null),
       }),
-      Effect.mapError((cause) => new SourceControlProvider.GitCredentialLookupError({ cause })),
+      Effect.mapError((cause) => {
+        const account =
+          cause._tag === "GitHubCliTimeoutError" || cause._tag === "GitHubCliFailedError"
+            ? cause.account
+            : undefined;
+        return new SourceControlProvider.GitCredentialLookupError({
+          cause,
+          ...(account && LOGIN.test(account) ? { account } : {}),
+        });
+      }),
     );
     // gh answers a locked keyring like a login it never had. Publishing as whoever is next
     // would be worse than stopping.
@@ -1210,7 +1219,10 @@ export const make = Effect.gen(function* () {
     const command = [invocation.command, ...selfInvocationArgs(invocation, args)]
       .map((value) => `'${value.replaceAll("'", `'"'"'`)}'`)
       .join(" ");
-    return `!f() { test "$1" = get || return 0; ${bus}ELECTRON_RUN_AS_NODE=1 ${command}; }; f`;
+    return {
+      account,
+      command: `!f() { test "$1" = get || return 0; ${bus}ELECTRON_RUN_AS_NODE=1 ${command}; }; f`,
+    };
   });
 
   return SourceControlProvider.SourceControlProvider.of({
@@ -1238,19 +1250,30 @@ export const make = Effect.gen(function* () {
         // GitHub redirects old names and returns the canonical PR URL. Keep the account
         // that resolved the original name for both aliases and the PR's fork.
         const base = `${locator.owner}/${locator.name}`.toLowerCase();
-        const canonical = `${parsed.locator.owner}/${parsed.locator.name}`.toLowerCase();
+        const canonicalPath = `${parsed.locator.owner}/${parsed.locator.name}`;
+        const canonical = canonicalPath.toLowerCase();
+        const canonicalUrl = `https://github.com/${canonicalPath}`;
         const head = request.headRepositoryNameWithOwner?.toLowerCase();
         return yield* asAccountOf(
           locator,
           Effect.provideService(
             checkout(request),
             SourceControlProvider.FetchCredentialHelper,
-            (url) => {
+            Effect.fnUntraced(function* (url: string) {
               const repository = SourceControlProvider.httpsCredentialRepository(url, "github.com");
-              return repository === base || repository === canonical || repository === head
-                ? loginHelper(base)
-                : Effect.succeed(null);
-            },
+              if (repository !== base && repository !== canonical && repository !== head)
+                return null;
+              const login = yield* loginHelper(base);
+              if (
+                !login ||
+                repository !== base ||
+                base === canonical ||
+                SourceControlProvider.httpsCredentialRepository(canonicalUrl, "github.com") !==
+                  canonical
+              )
+                return login;
+              return { ...login, redirectUrls: [canonicalUrl, `${canonicalUrl}.git`] };
+            }),
           ),
         );
       },

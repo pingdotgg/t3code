@@ -143,7 +143,7 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
   "GitHubCliFailedError",
-  { host: Schema.String, cause: Schema.Defect() },
+  { host: Schema.String, account: Schema.optional(Schema.String), cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
@@ -161,7 +161,12 @@ export class GitHubCliOutdatedError extends Schema.TaggedError<GitHubCliOutdated
 
 export class GitHubCliTimeoutError extends Schema.TaggedError<GitHubCliTimeoutError>()(
   "GitHubCliTimeoutError",
-  { host: Schema.String, timeoutMs: Schema.Number, cause: Schema.Defect() },
+  {
+    host: Schema.String,
+    account: Schema.optional(Schema.String),
+    timeoutMs: Schema.Number,
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
     return `The GitHub CLI did not hand over a credential for ${this.host} within ${this.timeoutMs / 1000} seconds. The server may be overloaded; try again.`;
@@ -245,8 +250,9 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined) =>
-    process
+  const fromGh = (host: string, account: string | undefined) => {
+    const login = account && LOGIN.test(account) ? { host, account } : { host };
+    return process
       .run({
         operation: "GitHubCredentials.get",
         command: "gh",
@@ -277,8 +283,8 @@ export const make = Effect.gen(function* () {
           error.cause.reason._tag === "NotFound"
             ? new GitHubCliMissingError({ host })
             : error._tag === "VcsProcessTimeoutError"
-              ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-              : new GitHubCliFailedError({ host, cause: error }),
+              ? new GitHubCliTimeoutError({ ...login, timeoutMs: error.timeoutMs, cause: error })
+              : new GitHubCliFailedError({ ...login, cause: error }),
         ),
         Effect.flatMap(
           (
@@ -297,7 +303,7 @@ export const make = Effect.gen(function* () {
             // configuration error must not silently authorize a push as the active user.
             if (account !== undefined && !/no oauth token/i.test(output.stderr)) {
               return Effect.fail(
-                new GitHubCliFailedError({ host, cause: new Error("gh auth token failed") }),
+                new GitHubCliFailedError({ ...login, cause: new Error("gh auth token failed") }),
               );
             }
             return Effect.fail(
@@ -306,6 +312,7 @@ export const make = Effect.gen(function* () {
           },
         ),
       );
+  };
 
   /** The login gh uses for `host` when none is asked for, read from its config without a request. */
   const activeAccount = (host: string) =>

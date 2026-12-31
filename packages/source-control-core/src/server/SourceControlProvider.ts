@@ -161,14 +161,18 @@ export interface ChangeRequestLookup {
   readonly reference: string;
 }
 
-/**
- * A command-scoped credential helper for an effective Git URL. Never contains a token. A push
- * fails rather than use another login than the one chosen first.
- */
+/** A command-scoped login for an effective Git URL. Never contains a token. */
+interface GitCredential {
+  readonly command: string;
+  readonly account: string;
+  /** Other exact URLs of the same repository after a rename, known before Git follows a redirect. */
+  readonly redirectUrls?: readonly string[];
+}
+
 export type GitCredentialHelper = (
   url: string,
   push?: boolean,
-) => Effect.Effect<string | null, GitCredentialLookupError>;
+) => Effect.Effect<GitCredential | null, GitCredentialLookupError>;
 
 export const FetchCredentialHelper = Context.Reference<GitCredentialHelper | undefined>(
   "t3/sourceControl/FetchCredentialHelper",
