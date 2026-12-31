@@ -118,6 +118,7 @@ let activityRefreshes = 0;
 let liveActivityTokenListenerInstalled = false;
 // Once the device is registered, local work can arm a card even if its snapshot needs a retry.
 let pendingFilterChange: Promise<void> | "snapshot" | null = null;
+let activityChangeQueue: Promise<unknown> = Promise.resolve();
 let activityTokenQueue: Promise<unknown> = Promise.resolve();
 const registeredActivityPushTokens = new Map<string, number>();
 
@@ -259,6 +260,42 @@ function registerInOrder(overrideLiveActivities?: boolean): Promise<boolean> {
   const next = registrationQueue.then(() => registerOnce(overrideLiveActivities));
   registrationQueue = next.catch(() => undefined);
   return next;
+}
+
+// ActivityKit can finish a start after cleanup has listed the cards to end.
+// Order native changes separately from network requests so cleanup never waits for the relay.
+function startLiveActivity(propsJson: string): Promise<string | undefined> {
+  const expected = generation;
+  const environmentId = appAtomRegistry.get(liveActivityEnvironmentAtom);
+  const start = activityChangeQueue
+    .then(() => {
+      if (
+        expected !== generation ||
+        !isLiveActivitiesEnabled() ||
+        environmentId !== appAtomRegistry.get(liveActivityEnvironmentAtom)
+      ) {
+        return undefined;
+      }
+      const platform = t3Platform();
+      return (
+        platform.getActiveAgentLiveActivityIds()[0] ??
+        platform.startAgentLiveActivity(
+          propsJson,
+          Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
+        )
+      );
+    })
+    .catch(() => undefined);
+  activityChangeQueue = start;
+  return start;
+}
+
+function endLiveActivities(): Promise<void> {
+  const end = activityChangeQueue
+    .then(() => t3Platform().endAllAgentLiveActivities())
+    .catch(() => undefined);
+  activityChangeQueue = end;
+  return end;
 }
 
 // The relay stores one token per device. A late write for the old card must finish first.
@@ -415,29 +452,17 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     pendingFilterChange = null;
     const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
     if (isLiveActivitiesEnabled() && aggregate && aggregate.activeCount > 0) {
-      let currentIds: string[] = [];
-      try {
-        currentIds = platform.getActiveAgentLiveActivityIds();
-      } catch {}
-      if (currentIds.length > 0) {
-        activeIds = currentIds;
-      } else {
-        const props = {
-          text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
-          title: aggregate.title,
-          subtitle: aggregate.subtitle,
-          activeCount: aggregate.activeCount,
-          updatedAt: aggregate.updatedAt,
-          activities: aggregate.activities,
-        };
-        const startedId = await platform
-          .startAgentLiveActivity(
-            JSON.stringify(props),
-            Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-          )
-          .catch(() => undefined);
-        if (startedId) activeIds = [startedId];
-      }
+      const props = {
+        text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
+        title: aggregate.title,
+        subtitle: aggregate.subtitle,
+        activeCount: aggregate.activeCount,
+        updatedAt: aggregate.updatedAt,
+        activities: aggregate.activities,
+      };
+      const startedId = await startLiveActivity(JSON.stringify(props));
+      if (!isCurrent()) return;
+      if (startedId) activeIds = [startedId];
     }
   }
 
@@ -476,7 +501,7 @@ export function armLiveActivityForLocalWork(input: {
   void (async () => {
     try {
       const platform = t3Platform();
-      if (platform.getActiveAgentLiveActivityIds().length > 0) return;
+      if (!pendingFilterChange && platform.getActiveAgentLiveActivityIds().length > 0) return;
       const nowIso = new Date().toISOString();
       const props = {
         text: agentActivityText(1, m),
@@ -498,10 +523,7 @@ export function armLiveActivityForLocalWork(input: {
           },
         ],
       };
-      const activityId = await platform.startAgentLiveActivity(
-        JSON.stringify(props),
-        Date.now() + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-      );
+      const activityId = await startLiveActivity(JSON.stringify(props));
       if (!activityId) return;
       const token = platform.getAgentLiveActivityPushToken(activityId);
       if (token) {
@@ -549,9 +571,7 @@ export async function updateLiveActivityRegistrationPreference(enabled: boolean)
   liveActivitiesOverride = enabled;
   acceptedSignature = null;
   if (!enabled && Platform.OS === "ios") {
-    try {
-      await t3Platform().endAllAgentLiveActivities();
-    } catch {}
+    await endLiveActivities();
   }
   if (session === null) return;
   await registerInOrder(enabled);
@@ -598,9 +618,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
         t3Platform().clearAndroidAgentNotifications();
       } catch {}
     } else if (Platform.OS === "ios") {
-      void t3Platform()
-        .endAllAgentLiveActivities()
-        .catch(() => undefined);
+      void endLiveActivities();
     }
     publishAgentActivityWidget({ kind: "signed-out" });
     setState({ status: "unknown", withPushToken: false });
@@ -609,9 +627,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   ensureLiveActivityTokenListener();
   if (Platform.OS === "ios") {
     stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, () => {
-      pendingFilterChange = t3Platform()
-        .endAllAgentLiveActivities()
-        .catch(() => undefined);
+      pendingFilterChange = endLiveActivities();
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
     });
   }
