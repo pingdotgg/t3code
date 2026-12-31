@@ -44,7 +44,9 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
+    const quotedPath = quoteStrayPercents(path);
+    const encodedDrivePath = quotedPath.replace(/^\/(?=[A-Za-z]%3A(?:[\\/]|%2F|%5C))/i, "");
+    return { path: stripSlashPrefixedWindowsDrive(encodedDrivePath), hash: parsed.hash };
   } catch {
     return null;
   }
