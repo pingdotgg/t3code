@@ -354,9 +354,11 @@ const layerResourceTelemetry = ResourceTelemetry.layer.pipe(
   Layer.provideMerge(layerDesktopTelemetryReceiver),
 );
 
-const layerHostPowerMonitor = HostPowerMonitor.layer.pipe(
-  Layer.provide(layerDesktopTelemetryReceiver),
-);
+const layerHostPowerMonitor = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, (config) =>
+    HostPowerMonitor.layerForHost(config.desktopTelemetryFd),
+  ),
+).pipe(Layer.provide(layerDesktopTelemetryReceiver));
 
 // A fresh receiver layer would open a second reader on the desktop telemetry fd.
 const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(

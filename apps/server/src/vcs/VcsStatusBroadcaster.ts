@@ -890,7 +890,7 @@ export const make = Effect.gen(function* () {
     const enabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
       concurrency: "unbounded",
     })).some(Boolean);
-    if (!enabled) return null;
+    if (!enabled || !(yield* backgroundPolicy.shouldRunHostWork)) return null;
 
     const expectedBranch = remoteRead.branch;
     return yield* Effect.gen(function* () {

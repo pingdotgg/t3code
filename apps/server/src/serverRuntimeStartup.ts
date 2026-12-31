@@ -694,6 +694,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullRoots: AutoPullPacing["roots"] = new Map();
     const autoPullEnabledProjects = Effect.gen(function* () {
+      if (!(yield* backgroundPolicy.shouldRunHostWork)) return;
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
       const interval = yield* automaticFetchInterval;
@@ -712,7 +713,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       yield* Effect.sleep(
         Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
       );
-      if (!Duration.isZero(interval) && (yield* backgroundPolicy.shouldRunHostWork)) {
+      if (!Duration.isZero(interval)) {
         yield* autoPullEnabledProjects;
       }
     }).pipe(Effect.forever);

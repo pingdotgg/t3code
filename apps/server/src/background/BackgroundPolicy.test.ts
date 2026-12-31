@@ -66,6 +66,59 @@ function layerFor(
 }
 
 describe("BackgroundPolicy", () => {
+  it.effect("applies changed host settings independently of the remote client's power", () =>
+    Effect.gen(function* () {
+      const monitor = yield* HostPowerMonitor.make({
+        ...nominalHostPower,
+        stale: false,
+        onBattery: "true",
+      });
+      const policy = yield* BackgroundPolicy.make().pipe(
+        Effect.provideService(HostPowerMonitor.HostPowerMonitor, monitor),
+      );
+      const server = yield* ServerSettings.ServerSettingsService;
+      const configure = (pauseWhenOnBattery: boolean) =>
+        server.updateSettings({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "custom",
+            baseProfile: "performance",
+            overrides: {
+              pauseWhenOnBattery,
+              pauseWhenHostLocked: true,
+              pauseWhenHostLowPower: true,
+              pauseWhenClientLowPower: true,
+            },
+          },
+        });
+      assert.isTrue(yield* policy.shouldRunHostWork);
+      yield* configure(true);
+      assert.isFalse(yield* policy.shouldRunHostWork);
+      const session = AuthSessionId.make("session");
+      const client = RpcClientId.make(1);
+      yield* policy.reportClientActivity(session, client, makeReport({ lowPowerMode: "false" }));
+      const scoped = policy.shouldRunScopeWork({ type: "vcs-status", cwd: "/repo" });
+      assert.isFalse(yield* scoped);
+      assert.isFalse(yield* policy.shouldRunOpportunisticWork);
+      yield* configure(false);
+      assert.isTrue(yield* scoped);
+      yield* policy.reportClientActivity(session, client, makeReport({ lowPowerMode: "true" }));
+      assert.isTrue(yield* policy.shouldRunHostWork);
+      assert.isFalse(yield* scoped);
+      yield* configure(true);
+      for (const state of [
+        { onBattery: "false", locked: "true" },
+        { onBattery: "false", lowPowerMode: "true" },
+        { onBattery: "unknown", locked: "true" },
+      ] as const) {
+        yield* monitor.report({ ...nominalHostPower, stale: false, ...state });
+        assert.isFalse(yield* policy.shouldRunHostWork);
+      }
+      yield* monitor.report({ ...nominalHostPower, onBattery: "true", stale: true });
+      assert.isTrue(yield* policy.shouldRunHostWork);
+    }).pipe(Effect.provide(ServerSettings.layerTest())),
+  );
+
   it.effect("removes all leases for a disconnected websocket connection", () =>
     Effect.gen(function* () {
       const policy = yield* BackgroundPolicy.BackgroundPolicy;

@@ -1,4 +1,6 @@
 import type { HostPowerSnapshot } from "@t3tools/contracts/background";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { ResolvedBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -9,10 +11,16 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as MacHostPower from "./MacHostPower.ts";
 
 export class HostPowerMonitor extends Context.Service<
   HostPowerMonitor,
   {
+    /** Only standalone hosts need a demand-driven sample. Desktop snapshots are pushed. */
+    readonly sample?: (
+      settings: ResolvedBackgroundActivitySettings,
+      active: boolean,
+    ) => Effect.Effect<HostPowerSnapshot>;
     readonly snapshot: Effect.Effect<HostPowerSnapshot>;
     readonly report: (snapshot: HostPowerSnapshot, sequence?: number) => Effect.Effect<void>;
     readonly streamChanges: Stream.Stream<HostPowerSnapshot>;
@@ -111,3 +119,17 @@ export const layer = Layer.effect(
     return monitor;
   }),
 );
+
+export const layerForHost = (desktopTelemetryFd: number | undefined, read?: MacHostPower.Reader) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      if (desktopTelemetryFd !== undefined || (yield* HostProcess.Platform) !== "darwin")
+        return layer;
+      const monitor = yield* make();
+      const sample = yield* MacHostPower.makeSampler(
+        read ?? (yield* MacHostPower.makeReader),
+        monitor.report,
+      );
+      return Layer.succeed(HostPowerMonitor, HostPowerMonitor.of({ ...monitor, sample }));
+    }),
+  );

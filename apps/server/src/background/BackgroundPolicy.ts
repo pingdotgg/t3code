@@ -203,15 +203,25 @@ export const make = Effect.fn("background.policy.make")(function* () {
     Effect.orElseSucceed(() => getBackgroundActivityPresetSettings("balanced")),
   );
 
-  const snapshot = Effect.gen(function* () {
-    const [hostPower, leases, now, settings] = yield* Effect.all([
-      hostPowerMonitor.snapshot,
-      Ref.get(leasesRef),
-      DateTime.now,
-      backgroundActivitySettings,
-    ]);
-    return computeSnapshot({ hostPower, leases, now, settings, updatedAt: now });
+  const hasForegroundLease = Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    for (const lease of (yield* Ref.get(leasesRef)).values()) {
+      if (isForegroundLease(lease, now)) return true;
+    }
+    return false;
   });
+
+  const currentState = Effect.gen(function* () {
+    const settings = yield* backgroundActivitySettings;
+    const { sample } = hostPowerMonitor;
+    const hostPower = sample
+      ? yield* sample(settings, yield* hasForegroundLease)
+      : yield* hostPowerMonitor.snapshot;
+    // A lease can expire or disconnect while a host probe is in flight.
+    const now = yield* DateTime.now;
+    return { hostPower, settings, leases: yield* Ref.get(leasesRef), now, updatedAt: now };
+  });
+  const snapshot = Effect.map(currentState, computeSnapshot);
 
   const reportClientActivity: BackgroundPolicy["Service"]["reportClientActivity"] = Effect.fn(
     "BackgroundPolicy.reportClientActivity",
@@ -253,19 +263,20 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const shouldRunScopeWork: BackgroundPolicy["Service"]["shouldRunScopeWork"] = Effect.fn(
     "BackgroundPolicy.shouldRunScopeWork",
   )(function* (scope) {
-    const [current, settings] = yield* Effect.all([snapshot, backgroundActivitySettings]);
+    const current = yield* currentState;
+    const { settings } = current;
     if (isHostConstrained(current.hostPower, settings)) {
       return false;
     }
-    return current.leases.some((lease) =>
+    return [...current.leases.values()].some((lease) =>
       leaseMayRunScopedWork(lease, scope, current.updatedAt, settings),
     );
   });
 
-  const shouldRunHostWork = Effect.all([
-    hostPowerMonitor.snapshot,
-    backgroundActivitySettings,
-  ]).pipe(Effect.map(([hostPower, settings]) => !isHostConstrained(hostPower, settings)));
+  const shouldRunHostWork = Effect.map(
+    currentState,
+    ({ hostPower, settings }) => !isHostConstrained(hostPower, settings),
+  );
 
   const shouldRunOpportunisticWork = Effect.map(
     snapshot,
