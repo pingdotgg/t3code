@@ -6,7 +6,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderInstanceId,
+  type ResolvedProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -81,12 +84,16 @@ const layer = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
+const create = (
+  config: Partial<OpenCodeSettings>,
+  http: HttpClient.HttpClient,
+  environment: ResolvedProviderInstanceEnvironment = [],
+) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
-    environment: [],
-    enabled,
+    environment,
+    enabled: true,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
@@ -474,6 +481,35 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         yield* TestClock.adjust("15 minutes");
         assert.strictEqual(modelReads, readsAfterRecovery);
         assert.strictEqual(discoveryLogs.length, 1);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "a models-only lookup can leave OpenCode 2 idle unless the folders differ in config",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const host = NodePath.join(root, "host");
+        const project = NodePath.join(root, "project");
+        const cwd = NodePath.join(project, "nested");
+        yield* fs.makeDirectory(host);
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(root, "opencode.json"), "{}");
+        const config = NodePath.join(root, "config");
+        const instance = yield* create({}, noHttp, [
+          { name: "OPENCODE_CONFIG_DIR", value: config, sensitive: false },
+        ]).pipe(Effect.provide(TestProviderHost.layer({ cwd: host })));
+        yield* instance.snapshot.resolveMaintenance({ fresh: true });
+        const needsScan = instance.needsWorkspaceModelScan!;
+        assert.isFalse(yield* needsScan(cwd));
+        yield* fs.writeFileString(NodePath.join(project, "opencode.jsonc"), "{}");
+        assert.isTrue(yield* needsScan(cwd));
+        yield* fs.makeDirectory(NodePath.join(host, ".opencode"));
+        assert.isTrue(yield* needsScan(root));
+        yield* fs.remove(NodePath.join(host, ".opencode"), { recursive: true });
+        yield* fs.makeDirectory(NodePath.join(config, "project", "some-id"), { recursive: true });
+        assert.isTrue(yield* needsScan(root));
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
