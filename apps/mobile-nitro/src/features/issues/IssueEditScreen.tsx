@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { answeredIssue } from "@t3tools/client-runtime/state/issues";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -30,7 +31,7 @@ export function IssueEditScreen() {
   const params = useRoute().params as DetailRoutes["IssueEdit"];
   const target = issueTarget(params);
   const detailResult = useAtomValue(issues.detail(target));
-  const detail = AsyncResult.getOrElse(detailResult, () => null);
+  const detail = answeredIssue(AsyncResult.getOrElse(detailResult, () => null));
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const access = useIssueAccess(params, detail);
   const isTitle = params.field === "title";

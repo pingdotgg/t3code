@@ -111,11 +111,6 @@ export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
   readonly capabilities: IssueCapabilities;
 
-  /** Names the credential reads use. Null, or absent, when that is unknown: such reads are never held. */
-  readonly credentialScope?: (
-    input: IssueScopeTarget,
-  ) => Effect.Effect<string | null, IssueTrackerError>;
-
   /** The signed-in account, which is what involvement filtering compares against. */
   readonly getViewer: (input: {
     readonly cwd: string;

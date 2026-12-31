@@ -3,11 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 import { EventId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
@@ -509,83 +506,6 @@ describe("IssueService", () => {
       yield* service.setState({ ...ref, state: "open" });
       yield* service.detail(brief);
       expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("holds an issue past its cache only for the credential that read it", () =>
-    Effect.gen(function* () {
-      let account: string | null = "ada";
-      let reads = 0;
-      let answer: Effect.Effect<void, IssueTrackerError> = Effect.void;
-      let changed = "2026-07-02T00:00:00Z";
-      const gitlab = IssueTrackerKind.make("gitlab");
-      const service = yield* makeService({
-        projects: [project({ id: "p", repository: "acme/web", provider: "gitlab" })],
-        trackers: [
-          fakeTracker({
-            kind: gitlab,
-            credentialScope: () => Effect.succeed(account),
-            listIssues: () =>
-              Effect.sync(() => ({ items: [issue("1", changed)], nextCursor: null })),
-            getIssue: ({ key }) =>
-              Effect.suspend(() =>
-                Effect.as(answer, { ...issue(key, changed), title: `${account} ${++reads}` }),
-              ),
-          }),
-        ],
-      });
-      const ref = { projectId: "p" as ProjectId, tracker: gitlab, scope: "acme/web", key: "1" };
-      const opened = Effect.map(
-        service.detail({ ...ref, allowHeld: true }),
-        ({ title, held = false }) => [title, held],
-      );
-      const later = TestClock.adjust("1 minute");
-
-      expect(yield* opened).toEqual(["ada 1", false]);
-      yield* later;
-      expect(yield* opened).toEqual(["ada 1", true]);
-      expect((yield* service.detail(ref)).title).toBe("ada 2");
-
-      account = "bob";
-      expect(yield* opened).toEqual(["bob 3", false]);
-      yield* later;
-      expect(yield* opened).toEqual(["bob 3", true]);
-
-      yield* service.setState({ ...ref, state: "open" });
-      expect(yield* opened).toEqual(["bob 4", false]);
-
-      changed = "2026-07-03T00:00:00Z";
-      yield* service.list({ state: "open" });
-      yield* later;
-      expect(yield* opened).toEqual(["bob 5", false]);
-
-      // A refusal also outlives an answer that was on its way before it.
-      yield* later;
-      const answering = yield* Deferred.make<void>();
-      answer = Deferred.await(answering);
-      const slow = yield* Effect.forkChild(service.detail(ref), { startImmediately: true });
-      answer = Effect.fail(
-        new IssueTrackerError({
-          tracker: gitlab,
-          operation: "getIssue",
-          detail: "Gone",
-          reason: "not-found",
-        }),
-      );
-      yield* Effect.flip(service.linkMetadata(ref));
-      answer = Effect.void;
-      yield* Deferred.succeed(answering, undefined);
-      yield* Fiber.join(slow);
-      yield* later;
-      expect((yield* opened)[1]).toBe(false);
-
-      yield* TestClock.adjust("10 minutes");
-      expect((yield* opened)[1]).toBe(false);
-
-      account = null;
-      yield* opened;
-      yield* later;
-      expect((yield* opened)[1]).toBe(false);
     }).pipe(Effect.scoped),
   );
 

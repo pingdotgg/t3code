@@ -2,6 +2,8 @@ import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t3tools/contract
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import type { ShownIssueDetail } from "./state/issues.ts";
+
 type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
 
 /** A team key already includes its scope, while an issue number needs its repository. */
@@ -72,7 +74,11 @@ export function issueEventSentence(event: IssueEvent, resolve: M = mSource): str
  * What the viewer may do to an issue here: the client's write scope, the issue being inside a
  * project's scope, what the tracker can do at all, and what it grants this account.
  */
-export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mSource) {
+export function issueWriteAccess(
+  detail: ShownIssueDetail,
+  canWrite: boolean,
+  resolve: M = mSource,
+) {
   const blocked = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
     : !detail.writable

@@ -109,7 +109,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
    */
   readonly execute: (
     input: Input,
-    emit: (value: A, timestamp?: number) => Effect.Effect<void>,
+    emit: (value: A) => Effect.Effect<void>,
     previous: Option.Option<A>,
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
@@ -657,16 +657,11 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const lastSuccess = (result: AsyncResult.AsyncResult<unknown, unknown>) => {
-  const success =
-    result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
-  return success?._tag === "Success" ? success : undefined;
-};
-
 const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
-  const success = lastSuccess(result);
-  if (success === undefined) return result._tag === "Failure";
+  const success =
+    result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
+  if (success?._tag !== "Success") return result._tag === "Failure";
   // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
   return Date.now() - success.timestamp >= staleTimeMs;
 };
@@ -852,10 +847,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             ),
             value,
           );
-        const emit = (value: A, timestamp?: number) =>
-          Effect.sync(() =>
-            get.setSelf(AsyncResult.success(share(value), { waiting: true, timestamp })),
-          ).pipe(
+        const emit = (value: A) =>
+          Effect.sync(() => get.setSelf(AsyncResult.success(share(value), { waiting: true }))).pipe(
             // A value set while the atom builds wins over the build's own
             // result, so a query that then settled synchronously would stay
             // waiting forever. Suspend on a promise (`yieldNow` is drained
@@ -897,9 +890,11 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               // waits; one with nothing to show reports the failure the retry is recovering
               // from, so its reader stops loading, and re-runs when the connection settles.
               return connectionState.lastFailure !== null &&
-                !Option.exists(
-                  get.self<AsyncResult.AsyncResult<A, unknown>>(),
-                  (result) => (lastSuccess(result)?.timestamp ?? 0) > 0,
+                Option.isNone(
+                  Option.flatMap(
+                    get.self<AsyncResult.AsyncResult<A, unknown>>(),
+                    AsyncResult.value,
+                  ),
                 )
                 ? Effect.fail(connectionState.lastFailure)
                 : Effect.never;

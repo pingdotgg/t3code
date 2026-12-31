@@ -9,6 +9,7 @@ import {
   issueWriteAfterPicks,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
+import { answeredIssue } from "@t3tools/client-runtime/state/issues";
 import type { IssueAssigneeCandidate } from "@t3tools/contracts/issue";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";
@@ -30,7 +31,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const gt = useGT();
   const navigation = useNavigation();
   const target = issueTarget(route.params);
-  const detail = useEnvironmentQuery(issueEnvironment.detail(target)).data;
+  const detail = answeredIssue(useEnvironmentQuery(issueEnvironment.detail(target)).data);
   const access = useIssueAccess(route.params, detail);
   const result = useEnvironmentQuery(issueEnvironment.candidates(target));
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });

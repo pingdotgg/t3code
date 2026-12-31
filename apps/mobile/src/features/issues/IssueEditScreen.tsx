@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { answeredIssue } from "@t3tools/client-runtime/state/issues";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -20,7 +21,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const navigation = useNavigation();
   const target = issueTarget(params);
   const detailQuery = useEnvironmentQuery(issueEnvironment.detail(target));
-  const detail = detailQuery.data;
+  const detail = answeredIssue(detailQuery.data);
   const access = useIssueAccess(params, detail);
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const isTitle = params.field === "title";

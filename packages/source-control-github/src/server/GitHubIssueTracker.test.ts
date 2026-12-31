@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -160,32 +159,25 @@ const decodeVariables = Schema.decodeUnknownSync(
   ),
 );
 
-function transport(
-  httpClient: HttpClient.HttpClient,
-  account = "test",
-  signedIn = false,
-  saved = false,
-) {
-  const held = (host: string, source: GitHubCredentials.GitHubCredentialSource) => ({
-    host,
-    token: Redacted.make("test-token"),
-    source,
-    fingerprint: account,
-  });
+function transport(httpClient: HttpClient.HttpClient) {
   return GitHubRest.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         GitHubQuota.layer,
         SourceControlRateLimit.layer,
         Layer.mock(GitHubCredentials.GitHubCredentials)({
-          saved: (host) =>
-            Effect.succeed(saved ? Option.some(held(host, "settings")) : Option.none()),
-          get: (host) => Effect.succeed(held(host, "gh")),
+          saved: () => Effect.succeedNone,
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("test-token"),
+              source: "gh" as const,
+              fingerprint: "test",
+            }),
         }),
         Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
           enabled: false,
-          signedIn: () => Effect.succeed(signedIn),
-          token: () => (signedIn ? Effect.die("This can refresh.") : Effect.succeedNone),
+          token: () => Effect.succeedNone,
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -816,22 +808,6 @@ body:
       });
       config.text = 'blank_issues_enabled: "yes"\n';
       expect(yield* Effect.flip(api.listTemplates!(input))).toMatchObject({ reason: "failed" });
-    }),
-  );
-
-  it.effect("tells the accounts that read issues apart, but not whose read the app's is", () =>
-    Effect.gen(function* () {
-      const http = HttpClient.make(() => Effect.die("The credential is known here."));
-      const scopeOf = (account: string, signedIn?: boolean, saved?: boolean) =>
-        GitHubIssueTracker.make.pipe(
-          Effect.flatMap((api) =>
-            api.credentialScope!({ cwd: "/w", host: "github.com", scope: "acme/web" }),
-          ),
-          Effect.provide(transport(http, account, signedIn, saved)),
-        );
-      expect(yield* scopeOf("ada")).not.toBe(yield* scopeOf("bob"));
-      expect(yield* scopeOf("ada", true)).toBeNull();
-      expect(yield* scopeOf("ada", true, true)).toBe("ada");
     }),
   );
 

@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import type { ShownIssueDetail } from "@t3tools/client-runtime/state/issues";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { IssueDetail, IssueLabel, IssueState } from "@t3tools/contracts/issue";
+import type { IssueLabel, IssueState } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { View } from "react-native";
@@ -50,7 +51,7 @@ export function issueStatus(state: IssueState): {
 }
 
 /** What this device may do to the issue, and the first thing in the way when it may not. */
-export function useIssueAccess(params: IssueParams, detail: IssueDetail | null | undefined) {
+export function useIssueAccess(params: IssueParams, detail: ShownIssueDetail | null | undefined) {
   const messages = useMessages();
   const connected = usePullRequestConnected(params.environmentId);
   const canWrite = useAtomValue(

@@ -39,7 +39,6 @@ export function asIssueTrackerAccount(
   const as = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(effect, IssueTrackerAccount, accountId);
   const {
-    credentialScope,
     getIssueSummaries,
     getIssueLink,
     create,
@@ -55,7 +54,6 @@ export function asIssueTrackerAccount(
   const wrapped: { readonly [K in keyof IssueTrackerApi]-?: IssueTrackerApi[K] | undefined } = {
     kind: api.kind,
     capabilities: api.capabilities,
-    credentialScope: credentialScope && ((input) => as(credentialScope(input))),
     getViewer: (input) => as(api.getViewer(input)),
     listIssues: (input) => as(api.listIssues(input)),
     getIssueSummaries: getIssueSummaries && ((input) => as(getIssueSummaries(input))),

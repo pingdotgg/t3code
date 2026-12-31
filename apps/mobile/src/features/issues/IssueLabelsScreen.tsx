@@ -8,6 +8,7 @@ import {
   matchingIssueLabels,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
+import { answeredIssue } from "@t3tools/client-runtime/state/issues";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts/issue";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -31,7 +32,7 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const gt = useGT();
   const navigation = useNavigation();
   const target = issueTarget(route.params);
-  const detail = useEnvironmentQuery(issueEnvironment.detail(target)).data;
+  const detail = answeredIssue(useEnvironmentQuery(issueEnvironment.detail(target)).data);
   const access = useIssueAccess(route.params, detail);
   const result = useEnvironmentQuery(issueEnvironment.candidates(target));
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });

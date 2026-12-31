@@ -2,13 +2,13 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueDetail,
   IssueListResult,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
   type IssueCommentAudience,
   type IssueCommentsPage,
-  type IssueDetail,
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
@@ -72,6 +72,24 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
   save: (environmentId, key, value) =>
     savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
 };
+
+/** `held` marks a copy saved on this device: shown until the tracker answers, never edited from. */
+export type ShownIssueDetail = IssueDetail & { readonly held?: true };
+
+const savedDetail = persistQuery(IssueDetail);
+
+const issueDetailPersistence: QueryPersistence<ShownIssueDetail> = {
+  load: (environmentId, key) =>
+    Effect.map(
+      savedDetail.load(environmentId, key),
+      Option.map((detail) => ({ ...detail, held: true as const })),
+    ),
+  save: savedDetail.save,
+};
+
+/** For screens that edit an issue: a held copy counts as still loading. */
+export const answeredIssue = (detail: ShownIssueDetail | null): IssueDetail | null =>
+  detail?.held ? null : detail;
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -394,9 +412,10 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
-  const detailQuery = createEnvironmentQueryAtomFamily(runtime, {
+  const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
-    onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
+    persistence: issueDetailPersistence,
+    onAnswer: (target: IssueTarget, issue: ShownIssueDetail, registry) =>
       Effect.sync(() => {
         if (!Object.hasOwn(summaryCapabilities, target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
@@ -421,58 +440,19 @@ export function createIssueEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
-      emit: (issue: IssueDetail, timestamp: number) => Effect.Effect<void>,
-      previous: Option.Option<IssueDetail>,
     ): Effect.fn.Return<
-      IssueDetail,
+      ShownIssueDetail,
       Effect.Error<DetailRequest>,
       Effect.Services<DetailRequest> | AtomRegistry.AtomRegistry
     > {
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(
-        openDetail({ environmentId, input }),
-        Effect.fnUntraced(function* (refresh) {
-          if (Option.isNone(previous) && !refresh) {
-            const first = yield* request(WS_METHODS.issuesDetail, { ...input, allowHeld: true });
-            if (first.held !== true) return first;
-            // Dated 0, so a reader that mounts before the tracker answers counts it as stale.
-            yield* emit(first, 0);
-          }
-          return yield* request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input);
-        }),
+      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
   });
-  type DetailAtom = ReturnType<typeof detailQuery>;
-  const withoutHeld = (result: Atom.Type<DetailAtom>): Atom.Type<DetailAtom> => {
-    if (selectEnvironmentQueryData(result)?.held !== true) return result;
-    return AsyncResult.isFailure(result)
-      ? AsyncResult.failure(result.cause, { waiting: result.waiting })
-      : AsyncResult.initial(result.waiting);
-  };
-  const viewOfDetail = (
-    view: (result: Atom.Type<DetailAtom>) => Atom.Type<DetailAtom>,
-  ): typeof detailQuery => {
-    const views = new WeakMap<DetailAtom, DetailAtom>();
-    return (target, mountScope) => {
-      const source = detailQuery(target, mountScope);
-      const existing = views.get(source);
-      if (existing !== undefined) return existing;
-      const atom = Atom.transform(source, (get) => view(get(source)), {
-        initialValueTarget: source,
-      });
-      views.set(source, atom);
-      return atom;
-    };
-  };
-  /** The tracker's own answer: an earlier copy the server held reads as still loading. */
-  const detail = viewOfDetail(withoutHeld);
-  /** For the issue page, which shows a held copy, locked, until the tracker answers or refuses. */
-  const openDetail = viewOfDetail((result) =>
-    AsyncResult.isFailure(result) ? withoutHeld(result) : result,
-  );
   const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
     trackers.includes(input.tracker) ? summary : detail;
 
@@ -586,7 +566,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
-    openDetail,
     linked: (
       environmentId: EnvironmentId,
       link: ThreadIssueLink,

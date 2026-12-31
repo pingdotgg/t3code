@@ -79,8 +79,6 @@ export class GitHubAppSignIn extends Context.Service<
   {
     /** Whether the server is configured with the app's client ID. */
     readonly enabled: boolean;
-    /** Whether a session exists for `host`, without refreshing it. */
-    readonly signedIn: (host: string) => Effect.Effect<boolean>;
     /** The signed-in access token for `host`, refreshed when due; none when not signed in. */
     readonly token: (host: string) => Effect.Effect<Option.Option<string>, GitHubAppSessionError>;
     /** Refreshes on the next `token` when `rejected` is the token GitHub just refused. */
@@ -244,11 +242,6 @@ export const make = Effect.gen(function* () {
 
   const isFresh = (session: GitHubAppSession, now: number) =>
     session.accessTokenExpiresAt === null || now < session.accessTokenExpiresAt - REFRESH_MARGIN_MS;
-
-  const signedIn: GitHubAppSignIn["Service"]["signedIn"] = (rawHost) => {
-    const host = rawHost.trim().toLowerCase();
-    return isAppHost(host) ? Effect.map(readSession(host), Option.isSome) : Effect.succeed(false);
-  };
 
   const token: GitHubAppSignIn["Service"]["token"] = Effect.fn("GitHubAppSignIn.token")(
     function* (rawHost) {
@@ -495,7 +488,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  return GitHubAppSignIn.of({ enabled, signedIn, token, invalidate, start, wait, cancel });
+  return GitHubAppSignIn.of({ enabled, token, invalidate, start, wait, cancel });
 });
 
 export const layer = Layer.effect(GitHubAppSignIn, make);

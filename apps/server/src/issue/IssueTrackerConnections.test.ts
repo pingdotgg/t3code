@@ -15,14 +15,11 @@ import {
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
-import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
-
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
-import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -139,13 +136,6 @@ describe("IssueTrackerConnections", () => {
         bindings: { work: { tracker: LINEAR, scope: "ENG" } },
         accountBindings: { home: { tracker: LINEAR, accountId, scope: "ENG" } },
       });
-      const fingerprint = IssueTrackerHostLive.credentialFingerprint(LINEAR).pipe(
-        Effect.provide(IssueTrackerHostLive.layer),
-      );
-      const first = yield* fingerprint;
-      const second = yield* fingerprint.pipe(Effect.provideService(IssueTrackerAccount, accountId));
-      yield* connections.connect({ tracker: LINEAR, token: "replaced" });
-      expect(new Set([first, second, yield* fingerprint, null]).size).toBe(4);
       // An older client offers the added account's project as unbound; its unbind leaves it.
       yield* connections.bindProject({ projectId: "home" as ProjectId, binding: null });
       expect((yield* connections.list).accountBindings).toHaveProperty("home");

@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -22,8 +21,6 @@ import {
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
-import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
-import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -157,8 +154,6 @@ const group = GraphQLGroup.merge(
 
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
-  const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-  const credentials = yield* GitHubCredentials.GitHubCredentials;
   const client = yield* GraphQLClient.make(group).pipe(Effect.provide(GitHubGraphQlClient.layer));
 
   const fail =
@@ -251,17 +246,6 @@ export const make = Effect.gen(function* () {
   return {
     kind: KIND,
     capabilities: CAPABILITIES,
-
-    credentialScope: Effect.fn("GitHubIssueTracker.credentialScope")(
-      function* ({ host }) {
-        const saved = yield* credentials.saved(host);
-        if (Option.isSome(saved)) return saved.value.fingerprint;
-        // The app can hand a read over to the user's own credential, so its reader is unknown.
-        if (yield* appSignIn.signedIn(host)) return null;
-        return (yield* api.credential(host)).fingerprint;
-      },
-      Effect.mapError(fail("credentialScope")),
-    ),
 
     getViewer: (input) =>
       client.IssueViewer({}).pipe(

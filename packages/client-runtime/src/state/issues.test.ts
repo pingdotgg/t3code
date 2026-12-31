@@ -1,15 +1,15 @@
-import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,15 +19,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  ConnectionTransientError,
-  type SupervisorConnectionState,
-} from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
-import { layerRemoteHttpClient } from "../rpc/http.ts";
 import {
+  answeredIssue,
   createIssueCommentPager,
   createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
@@ -242,100 +238,95 @@ describe("issueListPersistence", () => {
   });
 });
 
-const issueEnvironment = Effect.fnUntraced(function* (client: Record<string, unknown>) {
-  const environmentId = EnvironmentId.make("issues");
-  const url = "https://issues.example.test";
-  const target = { environmentId, label: "Issues", httpBaseUrl: url };
-  const httpAuthorization = { _tag: "Bearer", token: "token" };
-  const connection = yield* SubscriptionRef.make<SupervisorConnectionState>({
-    ...AVAILABLE_CONNECTION_STATE,
-    phase: "connected",
-  });
-  const supervisor = {
-    target,
-    state: connection,
-    session: yield* SubscriptionRef.make(
-      Option.some({
-        client,
-        closed: Effect.never,
-        initialConfig: Effect.succeed({
-          environment: { capabilities: { gitHubIssueSummaries: true } },
-        }),
-      }),
-    ),
-    prepared: yield* SubscriptionRef.make(Option.some({ ...target, httpAuthorization, target })),
-  } as unknown as EnvironmentSupervisor["Service"];
-  const environments = {
-    run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
-      Effect.provideService(effect, EnvironmentSupervisor, supervisor),
-    followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
-      Stream.provideService(stream, EnvironmentSupervisor, supervisor),
-  } as unknown as EnvironmentRegistry["Service"];
-  const auth = { policy: "remote-reachable", bootstrapMethods: [], sessionMethods: [] };
-  const session = {
-    authenticated: true,
-    auth: { ...auth, sessionCookieName: "t3_session" },
-    scopes: [AuthSourceControlWriteScope],
-  };
-  const registry = AtomRegistry.make();
-  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-  const runtime = Atom.runtime(
-    Layer.mergeAll(
-      layerRemoteHttpClient(async () => Response.json(session)),
-      Layer.succeed(EnvironmentRegistry, environments),
-      Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
-    ),
-  );
-  return { ...createIssueEnvironmentAtoms(runtime), registry, environmentId, connection };
-});
-
-it.effect("shows an earlier read only on the issue page, until the tracker answers", () =>
+it.effect("opens an issue from the copy this device saved, held until the tracker answers", () =>
   Effect.gen(function* () {
-    const row = entry({ key: "1" });
-    let reads = 0;
-    let answer: Effect.Effect<unknown, IssueOperationError> = Effect.fail(
-      new IssueOperationError({ operation: "detail", detail: "The tracker is down." }),
-    );
-    const { detail, openDetail, registry, environmentId, connection } = yield* issueEnvironment({
-      [WS_METHODS.issuesDetail]: ({ allowHeld }: { allowHeld?: boolean }) =>
-        allowHeld
-          ? Effect.succeed({ ...row, held: true })
-          : Effect.suspend(() => (reads++, answer)),
+    const environmentId = EnvironmentId.make("issues");
+    const saved = new Map<string, string>();
+    const { projectId, tracker, host, scope, key, ...row } = entry({ key: "1" });
+    const input = { projectId, tracker, host, scope, key };
+    let answer: Effect.Effect<IssueDetail> = Effect.succeed({
+      ...input,
+      ...row,
+      body: "",
+      states: [],
+      capabilities: {
+        create: false,
+        edit: true,
+        labels: false,
+        assignees: false,
+        comment: true,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: false,
+        events: false,
+        search: false,
+      },
+      viewerPermissions: {
+        edit: true,
+        setState: true,
+        labels: false,
+        assignees: false,
+        comment: true,
+      },
+      writable: true,
+      viewer: null,
+      comments: [],
+      commentsCursor: null,
+      events: [],
+      linkedPullRequests: [],
     });
-    const target = { environmentId, input: row };
-    const shown: unknown[] = [];
-    const show = (name: string, atom: ReturnType<typeof detail>) =>
-      registry.subscribe(atom, (result) =>
-        shown.push([name, result._tag, AsyncResult.getOrElse(result, () => null)?.title]),
+    const supervisor = {
+      target: { environmentId, label: "Issues" },
+      state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          client: { [WS_METHODS.issuesDetail]: () => answer },
+          closed: Effect.never,
+        }),
+      ),
+    } as unknown as EnvironmentSupervisor["Service"];
+    const environments = {
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+        Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+      followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+        Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+    } as unknown as EnvironmentRegistry["Service"];
+    const open = Effect.gen(function* () {
+      const registry = yield* Effect.acquireRelease(
+        Effect.sync(() => AtomRegistry.make()),
+        (opened) => Effect.sync(() => opened.dispose()),
       );
-    const idle = Effect.repeat(Effect.yieldNow, { times: 50 });
-    const close = [show("badge", detail(target)), show("page", openDetail(target))];
-    yield* idle;
-    expect(shown).toEqual([
-      ["badge", "Initial", undefined],
-      ["page", "Success", "Issue 1"],
-      ["badge", "Failure", undefined],
-      ["page", "Failure", undefined],
-    ]);
-
-    const online = yield* SubscriptionRef.get(connection);
-    yield* SubscriptionRef.set(connection, {
-      ...online,
-      phase: "backoff",
-      lastFailure: new ConnectionTransientError({ reason: "timeout", detail: "No answer." }),
+      const runtime = Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry, environments),
+          Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
+          Layer.succeed(EnvironmentQueryStore, {
+            load: (_, name) => Effect.sync(() => Option.fromUndefinedOr(saved.get(name))),
+            save: (_, name, payload) => Effect.sync(() => void saved.set(name, payload)),
+          }),
+        ),
+      );
+      const atom = createIssueEnvironmentAtoms(runtime).detail({ environmentId, input });
+      registry.mount(atom);
+      return { registry, atom };
     });
-    yield* idle;
-    expect(registry.get(openDetail(target)).waiting).toBe(false);
-    yield* SubscriptionRef.set(connection, online);
-    yield* idle;
-    reads = 0;
+    const answered = ({ registry, atom }: Effect.Success<typeof open>) =>
+      AtomRegistry.toStreamResult(registry, atom).pipe(
+        Stream.filter((detail) => answeredIssue(detail) !== null),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
 
-    close.forEach((stop) => stop());
-    yield* idle;
-    answer = Effect.succeed({ ...row, title: "Read again" });
-    show("page", openDetail(target));
-    yield* idle;
-    expect(reads).toBe(1);
-    expect(shown.at(-1)).toEqual(["page", "Success", "Read again"]);
-  }),
+    const first = yield* answered(yield* open);
+    const trackerAnswers = yield* Deferred.make<void>();
+    answer = Effect.as(Deferred.await(trackerAnswers), { ...first, title: "Renamed" });
+    const reopened = yield* open;
+    const copy = yield* AtomRegistry.getResult(reopened.registry, reopened.atom);
+    expect(copy).toEqual({ ...first, held: true });
+    expect(answeredIssue(copy)).toBeNull();
+
+    yield* Deferred.succeed(trackerAnswers, undefined);
+    const fresh = yield* answered(reopened);
+    expect(fresh).toEqual({ ...first, title: "Renamed" });
+  }).pipe(Effect.scoped),
 );
