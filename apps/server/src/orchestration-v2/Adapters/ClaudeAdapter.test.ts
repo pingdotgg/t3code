@@ -7661,10 +7661,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             toolInput: {
               notebook_path: "/workspace/plot.ipynb",
               cell_id: "c1",
-              new_source: "x = 2\ny = 3",
+              new_source: "x = 2\ny = 3\nz = 4",
             },
             toolUseResult: {
-              new_source: "x = 2\ny = 3",
+              new_source: "x = 2\ny = 3\nz = 4",
               old_source: "x = 1\ny = 3",
               cell_id: "c1",
               cell_type: "code",
@@ -7672,10 +7672,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               edit_mode: "replace",
               notebook_path: "/workspace/plot.ipynb",
               original_file: '{"cells":[{"id":"c1","source":"x = 1\\ny = 3"}]}',
-              updated_file: '{"cells":[{"id":"c1","source":"x = 2\\ny = 3"}]}',
+              updated_file: '{"cells":[{"id":"c1","source":"x = 2\\ny = 3\\nz = 4"}]}',
             },
             diffStr:
-              "--- /workspace/plot.ipynb\n+++ /workspace/plot.ipynb\n@@ -1,2 +1,2 @@\n-x = 1\n+x = 2\n y = 3\n\\ No newline at end of file\n",
+              "--- /workspace/plot.ipynb\n+++ /workspace/plot.ipynb\n@@ -1,2 +1,3 @@\n-x = 1\n+x = 2\n y = 3\n+z = 4\n",
           },
         ]) {
           yield* Effect.scoped(

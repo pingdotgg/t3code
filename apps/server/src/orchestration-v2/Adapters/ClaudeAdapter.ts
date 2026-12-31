@@ -5253,6 +5253,11 @@ function claudeFileOperation(tool: string, output: ClaudeNativeToolOutput) {
   return type === "create" ? "create" : type === "update" ? "edit" : undefined;
 }
 
+// Cell sources lack a final newline, so without one an appended line would also mark the line above it.
+function notebookCellLines(source: string): string {
+  return source === "" ? "" : `${source}\n`;
+}
+
 function claudeFileChangeText(tool: string, output: ClaudeNativeToolOutput): string {
   if (tool === "notebookedit" && output.type === "structured_tool_use_result") {
     const value = output.value;
@@ -5267,9 +5272,15 @@ function claudeFileChangeText(tool: string, output: ClaudeNativeToolOutput): str
       !field(value, "error")
     ) {
       const name = quoteGitPatchPath(path);
-      const patch = structuredPatch(name, name, before, after, undefined, undefined, {
-        maxEditLength: 1_000,
-      });
+      const patch = structuredPatch(
+        name,
+        name,
+        notebookCellLines(before),
+        notebookCellLines(after),
+        undefined,
+        undefined,
+        { maxEditLength: 1_000 },
+      );
       // Past maxEditLength there is no patch, so the raw result below still shows the edit.
       if (patch !== undefined) {
         return patch.hunks.length > 0 ? formatPatch(patch, FILE_HEADERS_ONLY) : "";
