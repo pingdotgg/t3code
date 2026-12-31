@@ -9,6 +9,7 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   createIssuePageRereader,
+  markOfflineIssuePages,
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
@@ -173,23 +174,29 @@ export function IssuesScreen(
     project === null
       ? connected
       : connected.filter((environment) => environment.environmentId === project.environmentId);
-  const targets = scopedConnected
+  const targets = scopedCapable
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
-  const list = useIssueList(targets);
+  const isConnected = (environmentId: EnvironmentId) =>
+    connected.some((environment) => environment.environmentId === environmentId);
+  const list = useIssueList(targets.filter((target) => isConnected(target.environmentId)));
+  const offlineList = useIssueList(targets.filter((target) => !isConnected(target.environmentId)));
+  const answers = [...list.answers, ...offlineList.answers].sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
   const listKey = JSON.stringify(targets);
   // Only a pull may show the refresh control. A background read can start it before the bar inset
   // settles, and iOS then ends the refresh with the list resting under the header.
   const [pulledKey, setPulledKey] = useState<string | null>(null);
   if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
-  const reconnecting =
-    useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
+  const returning = useAtomValue(appReturningAtom);
+  const reconnecting = returning && scopedCapable.length > 0 && scopedConnected.length === 0;
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
   const [pages, setPages] = useAtom(pagesAtom);
-  const held = holdIssuePages(list.answers, pages, listKey);
+  const held = markOfflineIssuePages(holdIssuePages(answers, pages, listKey), isConnected);
   const activeListKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
   useLayoutEffect(() => {
@@ -407,7 +414,7 @@ export function IssuesScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={selectedKey}
+        extraData={`${selectedKey}\n${returning}`}
         keyExtractor={rowKey}
         estimatedItemSize={84}
         drawDistance={1_000}
@@ -450,6 +457,7 @@ export function IssuesScreen(
             onSelect={selectIssue}
             selected={isSelectedIssueRow(selectedKey, item)}
             sidebar={sidebar}
+            offline={!returning && !isConnected(item.environmentId)}
           />
         )}
         // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
@@ -612,7 +620,9 @@ export function IssuesScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          reconnecting || (list.awaitingFirstAnswer && list.answers.length === 0) ? (
+          reconnecting ||
+          (list.awaitingFirstAnswer && list.answers.length === 0) ||
+          (offlineList.awaitingFirstAnswer && answers.length === 0) ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>

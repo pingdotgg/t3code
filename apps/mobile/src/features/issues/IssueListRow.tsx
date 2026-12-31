@@ -22,6 +22,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   readonly onSelect: (item: EnvironmentIssueEntry) => void;
   readonly selected: boolean;
   readonly sidebar: boolean;
+  readonly offline: boolean;
 }) {
   const gt = useGT();
   const { item } = props;
@@ -36,6 +37,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
+  const offline = props.offline ? gt({ context: "connection status" })`Offline` : null;
   return (
     <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable
@@ -45,6 +47,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
           gt`Issue ${{ key: item.displayKey }}`,
           item.title,
           status.label,
+          offline,
           gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
           item.labels.length ? item.labels.map((label) => label.name).join(", ") : null,
           item.commentCount
@@ -83,6 +86,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
             <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
               {issueDisplayKey(item)}
             </Text>
+            {offline ? <Text className={cn("shrink-0 text-2xs", muted)}>{offline}</Text> : null}
             <Text className={cn("text-2xs tabular-nums", muted)}>
               <RelativeTime timestamp={item.updatedAt} />
             </Text>

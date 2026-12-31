@@ -96,6 +96,26 @@ export function holdIssuePages(
   return next;
 }
 
+export function markOfflineIssuePages(
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  isConnected: (environmentId: EnvironmentId) => boolean,
+): ReadonlyMap<EnvironmentId, HeldIssuePage> {
+  const next = new Map(held);
+  for (const [environmentId, page] of held) {
+    if (isConnected(environmentId)) continue;
+    const answer = { ...page.answer, saved: true };
+    next.set(environmentId, {
+      ...page,
+      answer,
+      errors: [],
+      nextCursors: {},
+      moreFailure: null,
+      rereading: null,
+    });
+  }
+  return next;
+}
+
 /** Applies settled continuations against the first pages available at the time of the write. */
 export function applyIssueContinuations(
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,

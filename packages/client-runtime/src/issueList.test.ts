@@ -14,6 +14,7 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  markOfflineIssuePages,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -300,5 +301,32 @@ describe("groupIssues", () => {
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
+  });
+
+  it("treats what a machine answered before it disconnected as a saved list", () => {
+    const own = { scope: "acme/own", url: "https://github.com/acme/own/issues/5" };
+    const left = answer({
+      trackers: [github],
+      entries: [entry({ key: "2", title: "Closed since" }), entry({ key: "5", ...own })],
+      nextCursors: { "github.com acme/api": "c1" },
+    });
+    const connected = "env-2" as EnvironmentId;
+    const fresh = answer({ trackers: [github], entries: [entry({ key: "1" })] });
+    const held = markOfflineIssuePages(
+      holdIssuePages(
+        [
+          [environmentId, left],
+          [connected, fresh],
+        ],
+        new Map(),
+      ),
+      (id) => id === connected,
+    );
+    const [group] = groupIssues(held, "", []);
+    expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
+    expect(group!.more).toEqual([]);
+    expect(issueFilterScopes(held, []).map((offered) => offered.environmentId)).toEqual([
+      connected,
+    ]);
   });
 });

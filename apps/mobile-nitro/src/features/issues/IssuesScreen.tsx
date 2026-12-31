@@ -10,6 +10,7 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   type IssueProjectFilter,
+  markOfflineIssuePages,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
@@ -76,6 +77,7 @@ type Rows = {
   issue: {
     readonly entry: EnvironmentIssueEntry;
     readonly selected: boolean;
+    readonly offline: boolean;
   };
   skeleton: { readonly index: number };
   notice: { readonly message: string };
@@ -106,6 +108,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
+  const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
@@ -119,6 +122,13 @@ function IssueRow(props: Rows["issue"]) {
       author={entry.author}
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
+      meta={
+        props.offline ? (
+          <Text fontSize={11} color={theme.tertiary} layout={{ flexShrink: 0, marginLeft: 6 }}>
+            {m(msg({ context: "connection status" })`Offline`)}
+          </Text>
+        ) : undefined
+      }
       updatedAt={entry.updatedAt}
       title={entry.title}
       labels={entry.labels}
@@ -173,7 +183,9 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => item.data.node,
-  issue: ({ item }) => <IssueRow entry={item.data.entry} selected={item.data.selected} />,
+  issue: ({ item }) => (
+    <IssueRow entry={item.data.entry} selected={item.data.selected} offline={item.data.offline} />
+  ),
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -186,6 +198,7 @@ const renderers: ListRenderers<Rows> = {
 function issueListModel(input: {
   readonly held: ReadonlyMap<EnvironmentId, HeldIssuePage>;
   readonly list: MergedIssueList;
+  readonly offlineList: MergedIssueList;
   readonly environments: ReadonlyArray<ForgeEnvironment>;
   readonly projects: Parameters<typeof groupIssues>[2];
   readonly project: IssueProjectFilter | null;
@@ -195,7 +208,7 @@ function issueListModel(input: {
   readonly returning: boolean;
   readonly resolve: MessageResolver;
 }) {
-  const { held, list, environments, project, query, sort, resolve: m } = input;
+  const { held, list, offlineList, environments, project, query, sort, resolve: m } = input;
   const capable = environments.filter((environment) => environment.issues);
   const reachable = capable.filter((environment) => environment.connected);
   const scopedCapable =
@@ -269,6 +282,7 @@ function issueListModel(input: {
     emptyMessage,
     loadingFirst:
       (list.awaitingFirstAnswer && list.answers.length === 0) ||
+      (offlineList.awaitingFirstAnswer && held.size === 0) ||
       (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
@@ -315,31 +329,38 @@ export function IssuesScreen() {
   const capable = environments.filter((environment) => environment.issues);
   const targets = capable
     .filter(
-      (environment) =>
-        environment.connected &&
-        (project === null || environment.environmentId === project.environmentId),
+      (environment) => project === null || environment.environmentId === project.environmentId,
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
-  const list = useAtomValue(mergedIssueLists.atom(targets));
+  const connectedIds = useMemo(
+    () => new Set(environments.filter((each) => each.connected).map((each) => each.environmentId)),
+    [environments],
+  );
+  const connectedTargets = targets.filter((target) => connectedIds.has(target.environmentId));
+  const list = useAtomValue(mergedIssueLists.atom(connectedTargets));
+  const offlineTargets = targets.filter((target) => !connectedIds.has(target.environmentId));
+  const offlineList = useAtomValue(mergedIssueLists.atom(offlineTargets));
   const returning = useAtomValue(appReturningAtom);
   const listKey = JSON.stringify(targets);
   // The pull-to-refresh spinner follows the reads it started, on the list it started on.
   if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
 
   const [pagesState, setPagesState] = useState<{
-    readonly generation: number;
     readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
-    readonly loadingMore: boolean;
-  }>({ generation: 0, map: new Map(), loadingMore: false });
+    /** The pages "Load more" is continuing; an answer for a page no longer here is dropped. */
+    readonly loading: ReadonlyMap<EnvironmentId, HeldIssuePage>;
+  }>({ map: new Map(), loading: new Map() });
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
-  const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
-  if (pagesScope.filtersKey !== filtersKey || pagesScope.listKey !== listKey) {
-    setPagesScope({ filtersKey, listKey });
+  const [pagesScope, setPagesScope] = useState({ filtersKey, listKey, connectedIds });
+  const sameList = pagesScope.filtersKey === filtersKey && pagesScope.listKey === listKey;
+  if (!sameList || pagesScope.connectedIds !== connectedIds) {
+    setPagesScope({ filtersKey, listKey, connectedIds });
+    const stays = ([id]: readonly [EnvironmentId, HeldIssuePage]) =>
+      sameList && (!connectedIds.has(id) || pagesScope.connectedIds.has(id));
     setPagesState((current) => ({
-      generation: current.generation + 1,
-      map: new Map(),
-      loadingMore: false,
+      map: new Map([...current.map].filter(stays)),
+      loading: new Map([...current.loading].filter(stays)),
     }));
   }
   const activeListKey = useRef<string | null>(null);
@@ -350,20 +371,28 @@ export function IssuesScreen() {
     };
   }, [listKey]);
   const held = useMemo(
-    () => holdIssuePages(list.answers, pagesState.map, listKey),
-    [list.answers, pagesState.map, listKey],
+    () =>
+      markOfflineIssuePages(
+        holdIssuePages(
+          [...list.answers, ...offlineList.answers].sort(([left], [right]) =>
+            left.localeCompare(right),
+          ),
+          pagesState.map,
+          listKey,
+        ),
+        (environmentId) => connectedIds.has(environmentId),
+      ),
+    [connectedIds, list.answers, listKey, offlineList.answers, pagesState.map],
   );
   const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
 
   const loadMore = (retry: boolean) => {
-    if (pagesState.loadingMore || continuable.length === 0) return;
+    if (pagesState.loading.size > 0 || continuable.length === 0) return;
     // A failed page waits for Try again rather than re-firing on every Load more.
     if (!retry && [...held.values()].some((page) => page.moreFailure)) return;
     const requestListKey = listKey;
-    const requestGeneration = pagesState.generation;
-    setPagesState((current) =>
-      current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
-    );
+    const asked = new Map(continuable);
+    setPagesState((current) => ({ ...current, loading: asked }));
     void Promise.all(
       continuable.map(async ([environmentId, page]) => {
         const result = await runAtomCommand(
@@ -385,15 +414,13 @@ export function IssuesScreen() {
       }),
     ).then((loaded) => {
       if (activeListKey.current !== requestListKey) return;
-      setPagesState((current) =>
-        current.generation === requestGeneration
-          ? {
-              generation: current.generation,
-              map: new Map([...held, ...loaded]),
-              loadingMore: false,
-            }
-          : current,
-      );
+      setPagesState((current) => ({
+        map: new Map([
+          ...current.map,
+          ...loaded.filter(([id]) => current.loading.get(id) === asked.get(id)),
+        ]),
+        loading: new Map([...current.loading].filter(([id, page]) => page !== asked.get(id))),
+      }));
     });
   };
 
@@ -413,6 +440,7 @@ export function IssuesScreen() {
       issueListModel({
         held,
         list,
+        offlineList,
         environments,
         projects: scopedProjects,
         project,
@@ -421,15 +449,10 @@ export function IssuesScreen() {
         returning,
         resolve: m,
       }),
-    [environments, held, list, m, project, query, returning, scopedProjects, sort],
+    [environments, held, list, m, offlineList, project, query, returning, scopedProjects, sort],
   );
 
-  const resetPages = () =>
-    setPagesState((current) => ({
-      generation: current.generation + 1,
-      map: new Map(),
-      loadingMore: false,
-    }));
+  const resetPages = () => setPagesState({ map: new Map(), loading: new Map() });
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const projectChoices = issueProjectChoices(projects, {
     environmentLabels: new Map(
@@ -591,6 +614,7 @@ export function IssuesScreen() {
         isContentEqualByType: {
           issue: (left, right) =>
             left.data.selected === right.data.selected &&
+            left.data.offline === right.data.offline &&
             left.data.entry.url === right.data.entry.url &&
             left.data.entry.updatedAt === right.data.entry.updatedAt &&
             left.data.entry.state.name === right.data.entry.state.name &&
@@ -631,6 +655,7 @@ export function IssuesScreen() {
             data: {
               entry,
               selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
+              offline: !returning && !connectedIds.has(entry.environmentId),
             },
           }))
         : model.loadingFirst
@@ -642,7 +667,7 @@ export function IssuesScreen() {
               type: "more" as const,
               // Each page mounts a new footer, so one still in view asks for the next.
               key: `more:${model.entries.length}:${model.moreFailure === null ? "" : "error"}`,
-              data: { loading: pagesState.loadingMore, failure: model.moreFailure },
+              data: { loading: pagesState.loading.size > 0, failure: model.moreFailure },
             },
           ]
         : []),
@@ -650,10 +675,10 @@ export function IssuesScreen() {
   });
 
   const refresh = () => {
-    if (pulledKey !== null || targets.length === 0) return;
+    if (pulledKey !== null || connectedTargets.length === 0) return;
     setPulledKey(listKey);
     resetPages();
-    mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
+    mergedIssueLists.refresh(appAtomRegistry, connectedTargets, "manual");
   };
 
   const forgeTitle = useForgeListTitle("issues");
