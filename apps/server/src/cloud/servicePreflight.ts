@@ -1,3 +1,4 @@
+import { updatingTroubleshootingUrl } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
@@ -29,6 +30,7 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitBaseDirOf,
   serviceUnitProgramOf,
   type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
@@ -61,6 +63,10 @@ export type ServicePreflightResult =
       readonly status: "blocked";
       readonly version: string;
       readonly reason: string;
+      /** Checking again gives the same answer until the service restarts. Clients stop offering the
+          release, so it is false when a probe or read failed or the answer can change. Undefined
+          from releases that predate it. */
+      readonly untilRestart: boolean | undefined;
     };
 
 /** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
@@ -68,12 +74,13 @@ export type ServicePreflightResult =
 export interface ServicePreflightTrial {
   /** Updates the same T3 home from a shell on the host. */
   readonly updateCommand: string;
-  readonly platform?: NodeJS.Platform | undefined;
-  /** The Task Scheduler name of this account's service on Windows. */
-  readonly windowsTask?: string | undefined;
+  /** Restarts the service of that T3 home. */
+  readonly restartCommand?: string | undefined;
   /** The launcher process that would run the trial: null when it cannot be identified, undefined
       when no server asked, as for a local update from a shell with a server's context. */
   readonly runningLauncherVersion?: string | null | undefined;
+  /** The launcher a service restart would start, when the service runs this T3 home. */
+  readonly nextLauncherVersion?: string | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
   /** The outcome of this launcher's last update, from its context. */
@@ -110,6 +117,7 @@ export function runServicePreflight(input: {
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
+      untilRestart: true,
     };
   }
 
@@ -120,25 +128,30 @@ export function runServicePreflight(input: {
     running !== undefined &&
     (running === null || !rollsBackSafely(running))
   ) {
+    // A launcher probe that timed out can succeed on the next try.
+    const untilRestart = running !== null;
+    const moreInfo = `More info: ${updatingTroubleshootingUrl("update-refused-old-service-launcher")}`;
+    // A committed remote update already repointed the service; only its old launcher still runs.
+    // The command comes first because web cuts long errors short.
+    if (trial.restartCommand && rollsBackSafely(trial.nextLauncherVersion ?? "")) {
+      return {
+        status: "blocked",
+        version,
+        reason: `Run \`${trial.restartCommand}\` on the server, then update again. The service still runs an old launcher; nothing was changed. ${moreInfo}`,
+        untilRestart,
+      };
+    }
     return {
       status: "blocked",
       version,
       reason: [
         running === null
-          ? "Could not verify that the running service launcher can safely roll back this update."
-          : `The running t3@${running} service launcher can damage the database if an update rolls back.`,
-        "Nothing was stopped or changed.",
-        "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
-        "On the server, if you started `__service-launcher` in the foreground, press Ctrl-C in its terminal. Otherwise,",
-        trial.platform === "darwin"
-          ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
-          : trial.platform === "win32"
-            ? `disable the \`${trial.windowsTask}\` task in Task Scheduler, then end it. Keep the task.`
-            : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
-        `Wait for the launcher and server to exit, then copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup).`,
-        `In a fresh ${trial.platform === "win32" ? "PowerShell window" : "terminal"} outside T3 Code, run \`${trial.updateCommand}\`.`,
-        "With the updated CLI and the same `--base-dir`, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
+          ? "Could not verify that the running service launcher can update safely."
+          : `The running t3@${running} service launcher cannot update safely.`,
+        "Update manually on the server; nothing was changed.",
+        moreInfo,
       ].join(" "),
+      untilRestart,
     };
   }
 
@@ -148,11 +161,14 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: `Could not read this database to confirm t3@${version} supports it.`,
+      untilRestart: false,
     };
   }
-  if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
+  if ("message" in recorded) {
+    return { status: "blocked", version, reason: recorded.message, untilRestart: false };
+  }
   const { reason, latest = 0 } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  if (reason) return { status: "blocked", version, reason, untilRestart: true };
 
   if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
     return { status: "ready", version, launcherProtocol };
@@ -178,6 +194,7 @@ export function runServicePreflight(input: {
         `t3@${version} has database migrations to run, and they can take longer than that.`,
         ...runLocally,
       ].join(" "),
+      untilRestart: true,
     };
   }
   if (lastUpdate?.status === "rolled-back" && lastUpdate.reason === "prepared-timeout") {
@@ -189,6 +206,7 @@ export function runServicePreflight(input: {
         `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
         ...runLocally,
       ].join(" "),
+      untilRestart: true,
     };
   }
   if (
@@ -205,6 +223,7 @@ export function runServicePreflight(input: {
         "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
         ...runLocally,
       ].join(" "),
+      untilRestart: false,
     };
   }
 
@@ -306,7 +325,7 @@ export const runningLauncherVersion = Effect.gen(function* () {
     if (real === versions) installed.add(version);
   }
   const [oldest = ""] = installed.size === 1 ? installed : [];
-  return rollsBackSafely(oldest) ? oldest : null;
+  return oldest === "" ? null : oldest;
 }).pipe(
   Effect.orElseSucceed(() => null),
   Effect.map((version) =>
@@ -315,20 +334,36 @@ export const runningLauncherVersion = Effect.gen(function* () {
   Effect.withSpan("cloud.service_preflight.running_launcher_version"),
 );
 
-/** The version of the launcher runtime the installed service definition starts. A remote update
-    never replaces it. */
+/** The version of the launcher the installed service definition starts next, which can be newer than
+    the running one. With `baseDir`, only when the service runs that T3 home. */
 export const installedLauncherVersion = Effect.fn(
   "cloud.service_preflight.installed_launcher_version",
-)(function* () {
+)(function* (baseDir?: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const unitPath = yield* bootServiceUnitPath();
   if (unitPath === undefined) return undefined;
-  const program = yield* fs.readFile(unitPath).pipe(
-    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+  const unit = yield* fs.readFile(unitPath).pipe(
+    Effect.map(decodeServiceUnit),
     Effect.orElseSucceed(() => undefined),
   );
-  return program === undefined ? undefined : path.basename(path.dirname(program));
+  if (unit === undefined) return undefined;
+  const program = serviceUnitProgramOf(unit);
+  if (program === undefined) return undefined;
+  if (baseDir !== undefined) {
+    const unitBaseDir = serviceUnitBaseDirOf(unit);
+    if (unitBaseDir === undefined) return undefined;
+    const canonical = (value: string) =>
+      fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
+    if ((yield* canonical(unitBaseDir)) !== (yield* canonical(baseDir))) return undefined;
+  }
+  const directory = path.dirname(program);
+  if (path.basename(directory) !== "launcher") return path.basename(directory);
+  // A macOS launch agent runs a copy at a fixed path; the file beside it names its version.
+  return yield* fs.readFileString(path.join(directory, ".install-complete")).pipe(
+    Effect.map((version) => version.trim()),
+    Effect.orElseSucceed(() => undefined),
+  );
 });
 
 function decodeServicePreflightResult(
@@ -351,7 +386,12 @@ function decodeServicePreflightResult(
     typeof record.version === "string" &&
     typeof record.reason === "string"
   ) {
-    return { status: "blocked", version: record.version, reason: record.reason };
+    return {
+      status: "blocked",
+      version: record.version,
+      reason: record.reason,
+      untilRestart: typeof record.untilRestart === "boolean" ? record.untilRestart : undefined,
+    };
   }
   return undefined;
 }
@@ -417,6 +457,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
       return yield* new PinnedRuntimePreflightBlockedError({
         version: input.targetVersion,
         reason: preflight.reason,
+        untilRestart: preflight.untilRestart,
       });
     }
   },

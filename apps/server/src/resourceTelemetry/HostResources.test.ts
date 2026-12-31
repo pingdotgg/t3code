@@ -23,6 +23,7 @@ interface DiskFixture {
   readonly bavail: number;
   readonly blocks: number;
   readonly bsize: number;
+  readonly frsize?: number;
 }
 
 interface HostProbeOptions {
@@ -248,6 +249,25 @@ describe("HostResources.layer", () => {
       assert.closeTo(snapshot.cpuUtilization ?? Number.NaN, 0.25, 1e-9);
       assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup, makeHostProbes({ busy: 0.25 })))),
+  );
+
+  it.effect("measures a nearly full disk whose transfer size is larger than its blocks", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* read;
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+
+      expect(snapshot).toMatchObject({ diskFreeBytes: GiB, diskTotalBytes: 100 * GiB });
+      expect(pressure.disk).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost(
+          unlimitedCgroup,
+          makeHostProbes({
+            disk: { bavail: GiB / 4096, blocks: (100 * GiB) / 4096, bsize: MiB, frsize: 4096 },
+          }),
+        ),
+      ),
+    ),
   );
 
   it.effect("reports deduplicated local storage disks sorted with symlinked T3 storage first", () =>
@@ -794,22 +814,27 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("distinguishes reclaimable file cache from agents close to their memory limit", () =>
+  it.effect("reports low memory for stalled agents only when they are close to a limit", () =>
     Effect.gen(function* () {
       expect((yield* readPressure).memory).toBe("none");
-      expect((yield* readPressure).memory).toBe("elevated");
+      expect((yield* readPressure).memory).toBe("severe");
+      // Room in the agents slice, but not under its parent's tighter cap.
+      expect((yield* readPressure).memory).toBe("severe");
     }).pipe(
       Effect.provide(
         pressured({
           "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
-          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=6.20\n"],
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=24.76\n"],
           "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.max": [`${110 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.current": [`${99 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.stat": [
             `inactive_file ${75 * GiB}\n`,
             `inactive_file ${GiB}\n`,
+            `inactive_file ${75 * GiB}\n`,
           ],
+          "/sys/fs/cgroup/memory.high": ["max\n", "max\n", `${36 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${35 * GiB}\n`],
         }),
       ),
     ),

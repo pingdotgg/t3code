@@ -259,7 +259,7 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
-const hasCodexDirectiveMarker = (markdown: string) =>
+export const hasCodexDirectiveMarker = (markdown: string) =>
   markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) ||
   markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) ||
   markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`);

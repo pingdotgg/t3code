@@ -33,6 +33,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { catalogMaxAgeMs } from "../../mcp/StdioCatalog.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -240,6 +241,8 @@ export interface ClaudeAgentSdkQuerySession {
   }) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  /** Whether Claude authenticates with `CLAUDE_CODE_OAUTH_TOKEN` rather than a login or API key. */
+  readonly usesOAuthToken?: Effect.Effect<boolean>;
   readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   readonly listPermissionRules: Effect.Effect<
     ReadonlyArray<ClaudePermissionRule>,
@@ -272,8 +275,10 @@ export class ClaudeAgentSdkQueryRunnerError extends Schema.TaggedError<ClaudeAge
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
-  readonly options: ForkSessionOptions;
+  /** `readHead: false` skips reading the whole copy back for its `headMessageId`. */
+  readonly options: ForkSessionOptions & { readonly readHead?: boolean };
   readonly environment: NodeJS.ProcessEnv;
+  readonly timeout?: Duration.Input;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
@@ -331,9 +336,6 @@ export type ClaudeAdapterDriverEnv =
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
-
-// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
-export const catalogMaxAgeMs = 4 * 60 * 60_000;
 
 const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
   function* (directory: string) {

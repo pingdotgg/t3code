@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createAcpAgentSearchAtom } from "@t3tools/client-runtime/acp-agents";
 import { matrixEnvironmentIds } from "@t3tools/client-runtime/environment-matrix";
 import {
   buildProviderRows,
@@ -16,6 +17,8 @@ const providersEnvironmentsAtom = createProvidersEnvironmentsAtom({
   providersValueAtom: serverEnvironment.providersValueAtom,
   sessionStateAtom: environmentSession.sessionStateAtom,
 });
+
+export const acpAgentSearchAtom = createAcpAgentSearchAtom(serverEnvironment.searchAcpRegistry);
 
 /** The environments and project the Settings filter counts, and their provider accounts. */
 export function useProviderAccounts() {

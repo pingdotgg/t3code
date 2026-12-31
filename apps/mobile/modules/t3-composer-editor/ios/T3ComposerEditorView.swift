@@ -52,11 +52,32 @@ private final class ComposerTextAttachment: NSTextAttachment {
   var source: String { token.source }
   var label: String { token.label }
 
-  init(token: ComposerTokenPayload, image: UIImage, size: CGSize, baselineOffset: CGFloat) {
+  private let ascender: CGFloat
+  private let render: (CGFloat) -> UIImage
+  private var renderedWidth: CGFloat = 0
+
+  init(token: ComposerTokenPayload, ascender: CGFloat, render: @escaping (CGFloat) -> UIImage) {
     self.token = token
+    self.ascender = ascender
+    self.render = render
     super.init(data: nil, ofType: nil)
-    self.image = image
-    bounds = CGRect(x: 0, y: baselineOffset, width: size.width, height: size.height)
+  }
+
+  // TextKit can route every tap to the next character if a chip exceeds the line by even a
+  // fraction of a point. Fit each new line width without replacing the draft or its undo history.
+  override func attachmentBounds(
+    for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect,
+    glyphPosition position: CGPoint, characterIndex charIndex: Int
+  ) -> CGRect {
+    let width = floor(lineFrag.width - 2 * (textContainer?.lineFragmentPadding ?? 0))
+    guard width > 0 else { return .zero }
+    if width != renderedWidth {
+      renderedWidth = width
+      let chip = render(width)
+      image = chip
+      bounds = CGRect(x: 0, y: ascender - chip.size.height, width: chip.size.width, height: chip.size.height)
+    }
+    return bounds
   }
 
   required init?(coder: NSCoder) {
@@ -137,6 +158,7 @@ private final class ComposerTextView: UITextView {
   var submitTitle = "Send Message"
   var alternateSubmitTitle = "Send Message"
   private var bypassTextPasteInterception = false
+  private var isShowingInlinePrediction = false
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -443,8 +465,38 @@ private final class ComposerTextView: UITextView {
     replaceDisplayRange(selectedRange)
   }
 
+  /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such
+  /// as Japanese, use marked text too, but the user typed those, so they stay in the draft.
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    isShowingInlinePrediction =
+      markedText.map {
+        $0.length > 0 && $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) != nil
+      } == true && NSEqualRanges(selectedRange, NSRange(location: 0, length: 0))
+    super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    isShowingInlinePrediction = false
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  private var inlinePredictionRange: NSRange? {
+    guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: marked.start),
+      length: offset(from: marked.start, to: marked.end)
+    )
+  }
+
+  /// The draft: everything in the editor except an inline prediction the user has not accepted.
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    let length = attributedText.length
+    guard let prediction = inlinePredictionRange else {
+      return serializedText(in: NSRange(location: 0, length: length))
+    }
+    let end = NSMaxRange(prediction)
+    return serializedText(in: NSRange(location: 0, length: prediction.location))
+      + serializedText(in: NSRange(location: end, length: length - end))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -491,6 +543,9 @@ private final class ComposerTextView: UITextView {
       } else {
         sourceOffset += attributeRange.length
       }
+    }
+    if let prediction = inlinePredictionRange, prediction.location < boundedOffset {
+      sourceOffset -= min(boundedOffset, NSMaxRange(prediction)) - prediction.location
     }
     return sourceOffset
   }
@@ -634,7 +689,6 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var iconImages: [String: UIImage] = [:]
   private var pendingIconUris = Set<String>()
   private var tokensNeedRebuild = false
-  private var chipsNeedMeasuredWidth = false
   private var hasDeferredForcedRebuild = false
   private var pendingContentOffset: CGPoint?
   private var needsSelectionReveal = false
@@ -805,10 +859,6 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     super.layoutSubviews()
     let previousSize = textView.bounds.size
     textView.frame = bounds
-    if chipsNeedMeasuredWidth, bounds.width > 0 {
-      chipsNeedMeasuredWidth = false
-      applyControlledDocument(force: true)
-    }
     if textView.isScrollEnabled, bounds.width > 0, bounds.height > 0 {
       textView.layoutIfNeeded()
       if let offset = pendingContentOffset {
@@ -1235,19 +1285,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let icon = token.iconUri.flatMap(iconImage(for:)).map {
       token.tintsIcon == true ? Self.tinted($0, color: color) : $0
     }
-    let image = renderChip(
-      label: token.label,
-      detail: token.detail,
-      icon: icon,
-      color: color,
-      font: chipFont
-    )
-    let attachment = ComposerTextAttachment(
-      token: token,
-      image: image,
-      size: image.size,
-      baselineOffset: chipFont.ascender - image.size.height
-    )
+    let attachment = ComposerTextAttachment(token: token, ascender: chipFont.ascender) { width in
+      Self.renderChip(token, icon: icon, color: color, font: chipFont, maximumWidth: width)
+    }
     let attributedAttachment = NSMutableAttributedString(attachment: attachment)
     attributedAttachment.addAttributes(
       baseAttributes(),
@@ -1256,23 +1296,23 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     return attributedAttachment
   }
 
-  private func renderChip(
-    label: String,
-    detail: String?,
+  private static func renderChip(
+    _ token: ComposerTokenPayload,
     icon: UIImage?,
     color: UIColor,
-    font: UIFont
+    font: UIFont,
+    maximumWidth: CGFloat
   ) -> UIImage {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .left
     paragraph.lineBreakMode = .byTruncatingMiddle
     let attributedLabel = NSMutableAttributedString(
-      string: label,
+      string: token.label,
       attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
     )
     // The size reads as metadata, not part of the name, so it renders a step down from the
     // label the way the web chip does.
-    if let detail, !detail.isEmpty {
+    if let detail = token.detail, !detail.isEmpty {
       let detailFont = font.withSize(font.pointSize * 0.84)
       attributedLabel.append(
         NSAttributedString(
@@ -1285,18 +1325,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let iconSlot: CGFloat = icon == nil ? 0 : iconSide * 1.25
     let padding: CGFloat = 5
     let height = ceil(font.ascender - font.descender)
-    // A long path would otherwise draw a chip wider than the composer and clip. Cap the label
-    // to the text the editor can actually show and truncate inside it, as Android's
-    // `maximumWidth` does, so the chip always fits the line it sits on.
-    let availableWidth = textView.textContainer.size.width > 0
-      ? textView.textContainer.size.width - textView.textContainer.lineFragmentPadding * 2
-      : (textView.window?.bounds.width ?? bounds.width)
-    if availableWidth <= 0 {
-      chipsNeedMeasuredWidth = true
-    }
-    let maximumLabelWidth = max(font.pointSize * 3, availableWidth - padding * 2 - iconSlot)
-    let labelWidth = min(attributedLabel.size().width, maximumLabelWidth)
-    let width = ceil(padding * 2 + iconSlot + labelWidth)
+    let chrome = padding * 2 + iconSlot
+    let width = min(maximumWidth, ceil(chrome + attributedLabel.size().width))
+    let labelWidth = max(0, width - chrome)
     let format = UIGraphicsImageRendererFormat.preferred()
     format.opaque = false
     let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
@@ -1361,10 +1392,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
+    // TextKit puts extra line height above the ascender while UILabel centers the plain
+    // placeholder in the line box; raising the baseline keeps typed text aligned with it.
+    let baselineOffset = max(0, (lineHeight - font.lineHeight) / 2)
     return [
       .font: font,
       .foregroundColor: UIColor(composerHex: theme.text) ?? .label,
       .paragraphStyle: paragraph,
+      .baselineOffset: baselineOffset,
     ]
   }
 
@@ -1517,7 +1552,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     if value.isEmpty && !placeholderHint.isEmpty {
       let fitted = fittedPlaceholderSize()
       measuredHeight = min(lineHeight * 4, max(lineHeight, fitted.height))
-      width = fitted.height <= lineHeight + 0.5 ? fitted.width : 0
+      width = fitted.width
     } else {
       // Fit independently of the animated viewport: when scrolling is disabled,
       // its current height can clip TextKit's laid-out line fragments.

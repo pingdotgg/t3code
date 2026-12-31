@@ -28,6 +28,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -89,6 +90,7 @@ export function SubagentStatusDot(props: { readonly tone: SubagentRowTone }) {
 
 /** One segment of a row's metadata line. `shrink` lets it truncate when the line runs out of room. */
 export function MetaText(props: {
+  readonly tabular?: boolean;
   readonly children: string;
   readonly color?: string;
   readonly medium?: boolean;
@@ -98,6 +100,7 @@ export function MetaText(props: {
   return (
     <Text
       fontSize={13}
+      {...(props.tabular ? { font: TABULAR_FONT } : {})}
       fontWeight={props.medium === true ? "medium" : "regular"}
       color={props.color ?? theme.muted}
       numberOfLines={1}
@@ -116,9 +119,12 @@ export function MetaSeparator() {
 type ElapsedTiming = Parameters<typeof deriveSubagentElapsedMs>[0];
 
 /** Elapsed time after a separator. Only active rows subscribe to the live clock. */
-export function MetaElapsed(props: { readonly timing: ElapsedTiming }) {
+export function MetaElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly timing: ElapsedTiming;
+}) {
   if (isActiveSubagentStatus(props.timing.status)) {
-    return <LiveMetaElapsed timing={props.timing} />;
+    return <LiveMetaElapsed environmentId={props.environmentId} timing={props.timing} />;
   }
   return <SettledMetaElapsed timing={props.timing} />;
 }
@@ -134,15 +140,21 @@ function SettledMetaElapsed(props: { readonly timing: ElapsedTiming }) {
   );
 }
 
-function LiveMetaElapsed(props: { readonly timing: ElapsedTiming }) {
+function LiveMetaElapsed(props: {
+  readonly environmentId: EnvironmentId;
+  readonly timing: ElapsedTiming;
+}) {
   const m = useMessages();
   const locale = useFormattingLocale();
-  const nowMs = useElapsedClock(props.timing.startedAt ? Date.parse(props.timing.startedAt) : null);
+  const nowMs = useElapsedClock(
+    props.environmentId,
+    props.timing.startedAt ? Date.parse(props.timing.startedAt) : null,
+  );
   const elapsedMs = deriveSubagentElapsedMs(props.timing, nowMs);
   return elapsedMs === null ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
+      <MetaText tabular>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
     </>
   );
 }

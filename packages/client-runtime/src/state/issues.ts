@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
@@ -279,7 +280,18 @@ export function createIssueCommentPager<E>(
 
 const SIDEBAR_PENDING_DETAILS = 4;
 
-type LinkedIssueMode = "summary" | "detail";
+const summaryCapabilities = {
+  github: "gitHubIssueSummaries",
+  gitlab: "gitLabIssueSummaries",
+} as const;
+
+export function linkedIssueSummaryTrackers(capabilities: ExecutionEnvironmentCapabilities) {
+  return Object.entries(summaryCapabilities).flatMap(([tracker, capability]) =>
+    capabilities[capability] === true ? [tracker] : [],
+  );
+}
+
+type SummaryTrackers = ReadonlyArray<string>;
 
 type IssueListRefreshMode = "manual" | "background";
 
@@ -336,14 +348,9 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      if (
-        Exit.isFailure(config) ||
-        config.value.environment.capabilities.gitLabIssueSummaries !== true
-      ) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
-      }
+      const supported = Exit.map(config, (value) =>
+        linkedIssueSummaryTrackers(value.environment.capabilities),
+      );
       const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
@@ -351,6 +358,11 @@ export function createIssueEnvironmentAtoms<R, E>(
         Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
         Effect.fnUntraced(function* (batch) {
           const { key: _key, ...scope } = batch[0].request.ref;
+          if (Exit.isFailure(supported) || !supported.value.includes(scope.tracker)) {
+            const unavailable = Exit.map(supported, () => null);
+            for (const entry of batch) entry.completeUnsafe(unavailable);
+            return;
+          }
           const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
             ...scope,
             keys: [...new Set(batch.map(({ request }) => request.ref.key))],
@@ -383,7 +395,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        if (!Object.hasOwn(summaryCapabilities, target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -396,6 +408,8 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
+          current.state.closeReason !== issue.state.closeReason ||
+          current.state.name !== issue.state.name ||
           current.commentCount !== issue.commentCount
         ) {
           registry.refresh(linked);
@@ -417,14 +431,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const queryForLink = (input: IssueRef, mode: LinkedIssueMode) =>
-    mode === "summary" && input.tracker === "gitlab" ? summary : detail;
+  const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
+    trackers.includes(input.tracker) ? summary : detail;
 
   const sidebarStates = Atom.family((key: string) => {
-    const [environmentId, refs, mode] = JSON.parse(key) as [
+    const [environmentId, refs, trackers] = JSON.parse(key) as [
       EnvironmentId,
       IssueRef[],
-      LinkedIssueMode,
+      SummaryTrackers,
     ];
     const queries: Array<ReturnType<typeof summary | typeof detail>> = [];
     return Atom.make((get): IssueState | null => {
@@ -435,7 +449,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       // The first open link decides the badge. Stay subscribed through it so closing
       // it resumes the scan. Only full details need a window: summaries already batch.
       for (const [index, ref] of refs.entries()) {
-        const query = queryForLink(ref, mode);
+        const query = queryForLink(ref, trackers);
         queries[index] ??= query({ environmentId, input: ref }, "sidebar");
         const result = get(queries[index]);
         const state = selectEnvironmentQueryData(result)?.state;
@@ -468,7 +482,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (input.tracker === "gitlab") registry.refresh(summary(target));
+      if (Object.hasOwn(summaryCapabilities, input.tracker)) registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
@@ -533,14 +547,14 @@ export function createIssueEnvironmentAtoms<R, E>(
     linked: (
       environmentId: EnvironmentId,
       link: ThreadIssueLink,
-      mode: LinkedIssueMode,
+      trackers: SummaryTrackers,
       mountScope?: string,
-    ) => queryForLink(link, mode)({ environmentId, input: detailRef(link) }, mountScope),
+    ) => queryForLink(link, trackers)({ environmentId, input: detailRef(link) }, mountScope),
     sidebarState: (
       environmentId: EnvironmentId,
       links: ReadonlyArray<ThreadIssueLink>,
-      mode: LinkedIssueMode,
-    ) => sidebarStates(JSON.stringify([environmentId, links.map(detailRef), mode])),
+      trackers: SummaryTrackers,
+    ) => sidebarStates(JSON.stringify([environmentId, links.map(detailRef), trackers])),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
