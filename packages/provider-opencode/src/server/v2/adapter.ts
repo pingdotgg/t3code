@@ -1786,6 +1786,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* syncRosterAncestors(state);
         }
       }
+      // Another client may have approved it while T3 was disconnected. A nonzero exit still ran.
+      if (status === "completed" || stringField(result?.metadata, "shellID") !== undefined)
+        turn.unapprovedTools.delete(id);
       const updatedAt = yield* DateTime.now;
       const startedAt = turn.startedAt.get(id) ?? updatedAt;
       const completedAt = status === "running" ? null : updatedAt;
@@ -1834,15 +1837,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }
       }
+      const nonExecutionKind =
+        settled === "running" || !turn.unapprovedTools.has(id)
+          ? undefined
+          : settled === "interrupted"
+            ? "interrupted"
+            : "declined";
       // Strip only a duplicate returned sentMessage so images and other fields stay on the wrapper
       // while nested send_to_user calls emit in their original call order.
-      if (settled === "completed") turn.unapprovedTools.delete(id);
-      const nonExecutionKind =
-        (settled === "interrupted" || settled === "failed") && turn.unapprovedTools.has(id)
-          ? settled === "interrupted"
-            ? "interrupted"
-            : "declined"
-          : undefined;
       const turnItem = openCodeToolTurnItem(
         {
           ...itemBase(state, turn, nativeId, settled, startedAt, completedAt, updatedAt),
@@ -5307,7 +5309,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const entry of Array.from(pending.values())) {
-            if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
+            const open = listed.get(entry.sessionId);
+            if (open?.has(entry.native.id) !== true) {
+              // Rejected tools already settled from history, so one still open was approved elsewhere.
+              if (open !== undefined && !entry.answering) clearApprovedTool(entry);
               yield* settleRequest(entry, "cancelled");
             }
           }

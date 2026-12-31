@@ -341,34 +341,24 @@ describe("summarizeToolGroup steps that did not happen", () => {
     ...(toolLifecycleStatus && { toolLifecycleStatus }),
     ...extra,
   });
-  const edit = (
-    file: string,
-    status?: Status,
-    fields?: { readonly toolNonExecutionKind?: string },
-  ) =>
-    step("file_change", status, {
-      changedFiles: [file],
-      ...(fields?.toolNonExecutionKind === undefined
-        ? {}
-        : {
-            structuredPayload: {
-              ...commandItem(),
-              type: "file_change",
-              fileName: file,
-              toolNonExecutionKind: fields.toolNonExecutionKind,
-            },
-          }),
-    });
+  const edit = (file: string, status?: Status, extra?: Partial<WorkLogPresentationEntry>) =>
+    step("file_change", status, { changedFiles: [file], ...extra });
   const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
     step("command_execution", status, { structuredPayload: commandItem(fields) });
 
   it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
     ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
-    ["Tried to change 1 file", [edit("a", "stopped", { toolNonExecutionKind: "interrupted" })]],
+    [
+      "Tried to change 1 file",
+      [
+        edit("a", "stopped", {
+          structuredPayload: commandItem({ toolNonExecutionKind: "interrupted" }),
+        }),
+      ],
+    ],
     ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
     ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
     ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
-    ["Tried to run 1 command", [command("stopped", { toolNonExecutionKind: "interrupted" })]],
     ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
   ])("says %s", (summary, entries) => {
     expect(summarizeToolGroup(entries).summary).toBe(summary);

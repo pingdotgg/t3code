@@ -748,6 +748,10 @@ function codexPlanStepStatus(
   }
 }
 
+function approvesExecution(decision: ProviderApprovalDecision): boolean {
+  return decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways";
+}
+
 function approvalDecisionToLegacyReviewDecision(
   decision: ProviderApprovalDecision,
 ): CodexSchema.ReviewDecision {
@@ -7630,12 +7634,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               prompt: codexCommandApprovalPrompt(payload) ?? null,
               reason: payload.reason,
             });
-            const beforeExecution =
+            if (
               payload.approvalId == null &&
               payload.networkApprovalContext == null &&
               payload.kind !== "writeStdin" &&
-              !context.executedCommandItemIds.has(payload.itemId);
-            if (beforeExecution) context.unapprovedItemIds.add(payload.itemId);
+              !context.executedCommandItemIds.has(payload.itemId)
+            )
+              context.unapprovedItemIds.add(payload.itemId);
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -7672,13 +7677,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (
-              resolved === "accept" ||
-              resolved === "acceptForSession" ||
-              resolved === "acceptAlways"
-            ) {
+            if (approvesExecution(resolved)) {
               context.executedCommandItemIds.add(payload.itemId);
-              if (beforeExecution) context.unapprovedItemIds.delete(payload.itemId);
+              context.unapprovedItemIds.delete(payload.itemId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
@@ -7754,11 +7755,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (
-              resolved === "accept" ||
-              resolved === "acceptForSession" ||
-              resolved === "acceptAlways"
-            ) {
+            if (approvesExecution(resolved)) {
               context.unapprovedItemIds.delete(payload.itemId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
@@ -8022,9 +8019,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }) ?? null,
               reason: payload.reason,
             });
-            const beforeExecution =
-              payload.approvalId == null && !context.executedCommandItemIds.has(payload.callId);
-            if (beforeExecution) context.unapprovedItemIds.add(payload.callId);
+            if (payload.approvalId == null && !context.executedCommandItemIds.has(payload.callId))
+              context.unapprovedItemIds.add(payload.callId);
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
@@ -8061,13 +8057,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (
-              resolved === "accept" ||
-              resolved === "acceptForSession" ||
-              resolved === "acceptAlways"
-            ) {
+            if (approvesExecution(resolved)) {
               context.executedCommandItemIds.add(payload.callId);
-              if (beforeExecution) context.unapprovedItemIds.delete(payload.callId);
+              context.unapprovedItemIds.delete(payload.callId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
@@ -8139,11 +8131,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            if (
-              resolved === "accept" ||
-              resolved === "acceptForSession" ||
-              resolved === "acceptAlways"
-            ) {
+            if (approvesExecution(resolved)) {
               context.unapprovedItemIds.delete(payload.callId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
