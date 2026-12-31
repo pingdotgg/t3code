@@ -156,7 +156,7 @@ import {
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
 import { isElectron } from "../env";
-import { isGuestPage } from "../guestPage";
+import { isGuestPage, leavesGuestPageForApp } from "../guestPage";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -1737,9 +1737,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
-      // A relative link opens the app, which a guest cannot use, so theirs stays text.
-      if (isGuestPage() && href && faviconHost === null && !/^(?:#|[a-z][a-z+.-]*:)/i.test(href))
-        return children;
+      if (isGuestPage() && href && leavesGuestPageForApp(href)) return children;
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
         (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",

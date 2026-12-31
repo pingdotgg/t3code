@@ -268,6 +268,7 @@ describe("GuestPage", () => {
       quote,
       "[the run](/workflows?env=environment-1&run=run-1)",
       "[the file](src/index.ts)",
+      `[the settings](${window.location.origin}/settings)`,
       "[the docs](https://example.com/docs)",
     ];
     const message = (id: string, ordinal: number, text: string) => ({
@@ -309,7 +310,7 @@ describe("GuestPage", () => {
     await using screen = await render(<GuestPage />, { container });
 
     await userEvent.click(screen.getByRole("button", { name: /^Automation/ }));
-    for (const text of ["All checks pass.", "the run", "the file", "Other work"])
+    for (const text of ["All checks pass.", "the run", "the file", "the settings", "Other work"])
       await expect.element(screen.getByText(text)).toBeVisible();
     // A guest has no session, so any page of the app would only ask them to pair.
     expect(

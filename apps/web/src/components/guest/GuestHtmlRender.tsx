@@ -13,6 +13,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { leavesGuestPageForApp } from "~/guestPage";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
@@ -74,7 +75,8 @@ export function GuestHtmlRender({
       if (
         link === undefined ||
         document.activeElement !== frame ||
-        navigator.userActivation?.isActive === false
+        navigator.userActivation?.isActive === false ||
+        leavesGuestPageForApp(link.url)
       ) {
         return;
       }
