@@ -23,7 +23,14 @@ describe("resolveTrackedFolderInput", () => {
       },
       { path: "/home/me/code/tools", name: "tools" },
     ],
+    [
+      "a relative path to a folder whose name ends in a space as an error, not its sibling",
+      { query: "../demo /./", listedDirectoryPath: "/srv/demo ", exactEntryPath: null },
+      "ends-in-whitespace",
+    ],
   ])("resolves %s", (_label, input, expected) => {
-    expect(resolveTrackedFolderInput({ platform: "linux", ...input })).toEqual(expected);
+    expect(
+      resolveTrackedFolderInput({ platform: "linux", workspaceRoot: "/srv/current", ...input }),
+    ).toEqual(expected);
   });
 });

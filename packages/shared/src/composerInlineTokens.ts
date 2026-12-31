@@ -1,3 +1,4 @@
+import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
@@ -366,9 +367,26 @@ export function collectComposerInlineTokens(
   );
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
+  let lineStart = 0;
+  let fence: string | undefined;
   for (const token of sorted) {
     if (token.start < cursor) {
       continue;
+    }
+    // A quoted path opened inside a code block must not swallow the closing fence, while
+    // fence lines inside a real multi-line chip are part of its path.
+    if (token.source.includes("\n")) {
+      for (
+        let lineEnd = text.indexOf("\n", lineStart);
+        lineEnd !== -1 && lineEnd < token.start;
+        lineEnd = text.indexOf("\n", lineStart)
+      ) {
+        fence = nextCodeFence(text.slice(lineStart, lineEnd), fence);
+        lineStart = lineEnd + 1;
+      }
+      if (fence) continue;
+      const nextBreak = text.indexOf("\n", token.end);
+      lineStart = nextBreak === -1 ? text.length : nextBreak + 1;
     }
     resolved.push(token);
     cursor = token.end;

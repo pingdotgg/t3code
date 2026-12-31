@@ -1,8 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { createMemoryStorage } from "./lib/storage";
 import {
   hostRightPanel,
   isPreviewFileSurface,
@@ -94,6 +95,56 @@ describe("rightPanelStore", () => {
     expect(shown).toBe(3);
   });
 
+  it("keeps the panels another browser tab saved, closed or removed after this tab loaded", async () => {
+    const localStorage = createMemoryStorage();
+    vi.stubGlobal("window", { localStorage });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./rightPanelStore")).useRightPanelStore;
+    };
+    const refC = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-C"));
+    const saved = async () =>
+      Object.fromEntries(
+        Object.entries((await openTab()).getState().byThreadKey).map(([key, thread]) => [
+          key.slice("env-1:".length),
+          thread.surfaces.map((surface) => surface.id),
+        ]),
+      );
+    try {
+      (await openTab()).getState().openFile(refC, "src/shared.ts");
+      const first = await openTab();
+      const second = await openTab();
+
+      first.getState().openFile(refA, "src/a.ts");
+      first.getState().closeSurface(refC, "file:src/shared.ts");
+      second.getState().open(refB, "files");
+      expect(await saved()).toEqual({
+        "thread-A": ["file:src/a.ts"],
+        "thread-B": ["files"],
+      });
+
+      // Both tabs on one thread: the last change wins.
+      second.getState().open(refC, "diff");
+      expect((await saved())["thread-C"]).toEqual(["file:src/shared.ts", "diff"]);
+
+      using _failedRead = vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      second.getState().open(refB, "diff");
+      expect((await saved())["thread-B"]).toEqual(["files"]);
+
+      // Only the first tab ever held thread A's panel.
+      second.getState().removeThread(refA);
+      first.getState().open(refC, "files");
+      const after = await saved();
+      expect(after).not.toHaveProperty("thread-A");
+      expect(after["thread-B"]).toEqual(["files", "diff"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
@@ -148,7 +199,7 @@ describe("rightPanelStore", () => {
     ).toEqual([expect.objectContaining({ target: ios })]);
   });
 
-  it.each(["one"])("keeps device tabs dismissed across reload after closing %s", (mode) => {
+  it("keeps device tabs dismissed across reload after closing one", () => {
     const store = useRightPanelStore.getState();
     const target = {
       hostId: "nucbox",
@@ -158,10 +209,8 @@ describe("rightPanelStore", () => {
     } as const;
     store.open(refA, "files");
     store.openDevice(refA, target);
-    if (mode === "one") store.closeSurface(refA, "device:nucbox:emulator-5580");
-    if (mode === "all") store.closeAllSurfaces(refA);
-    if (mode === "others") store.closeOtherSurfaces(refA, "files");
-    if (mode === "right") store.closeSurfacesToRight(refA, "files");
+    store.closeSurface(refA, "device:nucbox:emulator-5580");
+
     const persisted = JSON.parse(
       JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
     );

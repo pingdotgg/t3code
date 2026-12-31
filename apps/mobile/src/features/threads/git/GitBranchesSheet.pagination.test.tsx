@@ -80,9 +80,6 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
 vi.mock("../../../state/use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null, hookName: null }),
 }));
-vi.mock("../../../state/sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => null },
-}));
 vi.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 vi.mock("../../../state/session", () => ({ environmentSession: {} }));
 vi.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));

@@ -88,7 +88,7 @@ import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
-import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -245,11 +245,7 @@ export function AccessClientsSettings(props: {
                 size="xs"
                 variant="outline"
                 disabled={retrying}
-                onClick={() =>
-                  appAtomRegistry.refresh(
-                    authEnvironment.accessChanges({ environmentId, input: null }),
-                  )
-                }
+                onClick={() => refreshAccess(environmentId)}
               >
                 {retrying ? gt`Checking…` : gt`Try again`}
               </Button>
@@ -391,7 +387,7 @@ function StickyCell(props: { readonly header?: boolean; readonly children: React
   return (
     <Cell
       {...(props.header ? { scope: "col" } : {})}
-      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 group-hover/row:after:bg-muted/50"
+      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 after:transition-colors group-hover/row:after:bg-muted/50"
     >
       <div className="relative z-10 px-3 py-2 sm:px-4">{props.children}</div>
     </Cell>
@@ -499,6 +495,7 @@ export interface PairingLinkSharing {
   readonly endpointUrl: string | null | undefined;
   readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
   readonly defaultEndpointKey: string | null;
+  readonly canEnableNetworkAccess: boolean;
 }
 
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -547,12 +544,14 @@ function LinkDetails(props: {
           <PairingLinkListRow
             environmentId={environmentId}
             pairingLink={row.link}
+            mayBeUsed={environment.read !== "ready"}
             credential={sharing?.credentials.get(row.link.id)}
             defaultShareOpen={sharing?.newestLinkId === row.link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
+            canEnableNetworkAccess={sharing?.canEnableNetworkAccess ?? false}
             revokingPairingLinkId={revokingId}
             onRevoke={(id) => void revoke(id)}
             canRevoke={canWrite && !broadcasting}
