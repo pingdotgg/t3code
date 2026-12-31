@@ -256,6 +256,26 @@ describe("CDP relay extra sessions", () => {
     // Other events still reach a session while its frame is unacknowledged.
     relay.event("Page.loadEventFired", { timestamp: 1 }, undefined);
     expect(delivered().map(([session]) => session)).toEqual(["t3-preview-page", extra]);
+    // Playwright frees a detached session on the event, which Chromium sends once and first.
+    for (const id of [9, 10])
+      relay.receive(
+        JSON.stringify({
+          id,
+          method: "Target.detachFromTarget",
+          params: { sessionId: extra },
+          sessionId: browserSession,
+        }),
+      );
+    await settle();
+    expect(written).toEqual([
+      {
+        method: "Target.detachedFromTarget",
+        params: { sessionId: extra },
+        sessionId: browserSession,
+      },
+      { id: 9, result: {}, sessionId: browserSession },
+      { id: 10, result: {}, sessionId: browserSession },
+    ]);
   });
 });
 
