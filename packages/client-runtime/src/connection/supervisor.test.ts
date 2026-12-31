@@ -92,6 +92,7 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
                   subscribeServerConfig: () => Stream.never,
                   ready: Effect.void,
                   probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  socketOpened: Effect.void,
                   inboundFrames: Effect.succeed(0),
                   awaitingReply: Effect.succeed(false),
                   closed: Effect.never,
@@ -127,5 +128,73 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
 
     const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
     expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
+  }),
+);
+
+it.effect("a direct route that stalls during setup is not blamed on T3 Connect", () =>
+  Effect.gen(function* () {
+    const synchronizing = yield* Deferred.make<void>();
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: (_entry, reportProgress) =>
+            Effect.gen(function* () {
+              const prepared = {
+                environmentId,
+                label: "Host",
+                httpBaseUrl: "https://old.example.test",
+                socketUrl: "wss://old.example.test/ws",
+                httpAuthorization: null,
+                target: LEARNED,
+              };
+              yield* reportProgress({ stage: "preparing", target: LEARNED });
+              yield* reportProgress({ stage: "opening", prepared });
+              yield* reportProgress({
+                stage: "synchronizing",
+                prepared,
+                session: {
+                  client: {} as WsRpcProtocolClient,
+                  initialConfig: Effect.never,
+                  subscribeServerConfig: () => Stream.never,
+                  ready: Effect.never,
+                  probe: Effect.never,
+                  socketOpened: Effect.void,
+                  inboundFrames: Effect.succeed(0),
+                  awaitingReply: Effect.succeed(false),
+                  closed: Effect.never,
+                },
+              });
+              yield* Deferred.succeed(synchronizing, undefined);
+              return yield* Effect.never;
+            }),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () => Effect.succeed("unchecked"),
+        }),
+      ),
+    );
+
+    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+
+    yield* Deferred.await(synchronizing);
+    yield* TestClock.adjust("3 minutes");
+    const failed = yield* SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => state.lastFailure !== null),
+      Stream.runHead,
+    );
+
+    expect(Option.getOrThrow(failed).lastFailure?.message).toBe(
+      "Host did not respond during connection setup.",
+    );
   }),
 );

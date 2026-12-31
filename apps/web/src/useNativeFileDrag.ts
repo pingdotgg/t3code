@@ -31,21 +31,31 @@ export function useNativeFileDrag(
       // Electron replaces the HTML drag with a native file drag.
       event.preventDefault();
       event.stopPropagation();
+      const view = event.currentTarget.ownerDocument.defaultView ?? window;
       let released = false;
-      window.addEventListener("pointerup", () => (released = true), { once: true });
+      const markReleased = () => {
+        released = true;
+      };
+      view.addEventListener("pointerup", markReleased, { once: true });
+      view.addEventListener("pointercancel", markReleased, { once: true });
       void (async () => {
         const { path } = splitFilePathPosition(await resolvePath());
         if (released) return;
         const started = await window.desktopBridge?.startFileDrag({ environmentId, path });
         if (!started) throw new Error(m(msg("The file is unavailable on this computer.")));
-      })().catch((error: unknown) => {
-        if (released) return;
-        toastManager.add({
-          type: "error",
-          title: m(msg("Unable to drag file")),
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+      })()
+        .catch((error: unknown) => {
+          if (released) return;
+          toastManager.add({
+            type: "error",
+            title: m(msg("Unable to drag file")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          });
+        })
+        .finally(() => {
+          view.removeEventListener("pointerup", markReleased);
+          view.removeEventListener("pointercancel", markReleased);
         });
-      });
     },
   };
 }

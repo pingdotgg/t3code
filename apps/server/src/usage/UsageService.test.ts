@@ -1,6 +1,7 @@
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
+import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -2723,6 +2724,7 @@ describe("UsageService", () => {
             const abandonedWrite = NodePath.join(stateDir, "t3-write-abandoned");
             await NodeFSP.mkdir(abandonedWrite);
             await NodeFSP.writeFile(NodePath.join(abandonedWrite, "contents.tmp"), "partial");
+            await NodeFSP.utimes(NodePath.join(abandonedWrite, "contents.tmp"), 0, 0);
             await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
@@ -3229,6 +3231,39 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("loads a saved scan larger than the maximum string length", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          // Trailing whitespace keeps the document valid JSON.
+          const padding = Buffer.alloc(64 * 1024 * 1024, " ");
+          const cache = await NodeFSP.open(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), "a");
+          try {
+            for (let size = 0; size <= NodeBuffer.constants.MAX_STRING_LENGTH;) {
+              size += (await cache.write(padding)).bytesWritten;
+            }
+          } finally {
+            await cache.close();
+          }
+          // Only the saved scan still holds this usage.
+          await NodeFSP.rm(transcript);
+        });
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 7);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-large-cache", home, settings })),
       );
     }),
   );
@@ -4251,5 +4286,82 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
+  );
+
+  it.effect("counts a Pi session as T3 Code's by its stored file, for Pi's records only", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      const dir = NodePath.join(home, "pi", "sessions", "project");
+      const file = (id: string) => NodePath.join(dir, `2026-08-01T09-00-00-000Z_${id}.jsonl`);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5", "ran-by-t3"));
+        for (const id of ["ran-by-t3", "left-by-t3", "ran-in-terminal"]) {
+          await NodeFSP.writeFile(
+            file(id),
+            [
+              { type: "session", id },
+              {
+                type: "message",
+                id: `entry-${id}`,
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "openai",
+                  model: "gpt-test",
+                  usage: { input: 100, output: 20, cost: { total: 1.5 } },
+                },
+              },
+            ]
+              .map((entry) => `${encodeUnknownJsonString(entry)}\n`)
+              .join(""),
+          );
+        }
+      });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const thread = (id: string) =>
+          encodeUnknownJsonString({ nativeThreadRef: { nativeId: file(id) } });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+          VALUES
+            ('pi-thread', 'thread', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
+            ('claude-thread', 'thread', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-in-terminal")})
+        `;
+        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+          attempt_id: "attempt",
+          thread_id: "thread",
+          run_id: "run",
+          attempt_ordinal: 1,
+          root_node_id: "node",
+          provider: "my-pi",
+          provider_thread_id: "pi-thread",
+          status: "completed",
+          payload_json: encodeUnknownJsonString({ nativeThreadId: file("left-by-t3") }),
+        })}`;
+        const service = yield* UsageService.make;
+        const { buckets } = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
+          [
+            { provider: "claude", costUsd: 5, t3CostUsd: undefined },
+            { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-pi-t3-sessions-test",
+            home,
+            settings: withDefaultInstances(settings, "pi"),
+            ratesDocument: {
+              "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+            },
+          }),
+        ),
+      );
+    }),
   );
 });
