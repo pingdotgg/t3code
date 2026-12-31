@@ -31,6 +31,7 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
+import { mountSelectedTimelineRows } from "./useSelectionPinnedIndices";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 export type ChatShortcutHandler = (context: {
@@ -121,6 +122,7 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   const viewport = element?.closest<HTMLElement>("[data-thread-find-key]");
   if (viewport?.dataset.threadFindKey !== threadKey || isEditableFocused(element)) return "";
+  mountSelectedTimelineRows(doc);
   return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
 }
 

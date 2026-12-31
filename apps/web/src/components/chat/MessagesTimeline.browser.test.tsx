@@ -42,6 +42,7 @@ import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { mountSelectedTimelineRows } from "./useSelectionPinnedIndices";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
@@ -1877,64 +1878,91 @@ describe("MessagesTimeline citations", () => {
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 
-  it("mounts a long selection's rows when it is copied, not when it is made", async () => {
-    setup();
-    const routeThreadKey = `environment-local:thread-long-${Math.random().toString(36).slice(2)}`;
-    const entries = Array.from({ length: 300 }, (_, index) => [
-      message(`Question ${index}`, {}, `long-user-${index}`),
-      message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
-    ]).flat();
-    await using screen = await renderElement(
-      <CitationFollowTimeline
-        entries={entries}
-        routeThreadKey={routeThreadKey}
-        citationRequest={null}
-      />,
-    );
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const reply = (index: number) =>
-      screen.container.querySelector<HTMLElement>(
-        `[data-timeline-row-id="entry-long-assistant-${index}"] p`,
+  it.each(["copy", "drag", "find"] as const)(
+    "mounts a long selection's rows for %s, not when it is made",
+    async (reader) => {
+      setup();
+      const routeThreadKey = `environment-local:thread-long-${Math.random().toString(36).slice(2)}`;
+      const entries = Array.from({ length: 300 }, (_, index) => [
+        message(`Question ${index}`, {}, `long-user-${index}`),
+        message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
+      ]).flat();
+      await using screen = await renderElement(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+        />,
       );
-    const mountedRows = () => screen.container.querySelectorAll("[data-timeline-row-id]").length;
-    await vi.waitFor(() => expect(reply(299)).not.toBeNull());
-    const start = reply(299)!.firstChild!;
-    const selection = getSelection()!;
-    selection.setBaseAndExtent(start, 12, start, 4);
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const reply = (index: number) =>
+        screen.container.querySelector<HTMLElement>(
+          `[data-timeline-row-id="entry-long-assistant-${index}"] p`,
+        );
+      const mountedRows = () => screen.container.querySelectorAll("[data-timeline-row-id]").length;
+      await vi.waitFor(() => expect(reply(299)).not.toBeNull());
+      const start = reply(299)!.firstChild!;
+      const selection = getSelection()!;
+      selection.setBaseAndExtent(start, 12, start, 4);
 
-    // Each extension moves the far end over hundreds of rows that are not mounted.
-    for (const [target, scrollTop] of [
-      [150, viewport.scrollHeight / 2],
-      [1, 0],
-    ] as const) {
-      viewport.scrollTop = scrollTop;
-      await vi.waitFor(() => expect(reply(target)).not.toBeNull());
-      await userEvent.click(reply(target)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
-      await vi.waitFor(() => expect(reply(target)!.contains(selection.focusNode)).toBe(true));
+      // Each extension moves the far end over hundreds of rows that are not mounted.
+      for (const [target, scrollTop] of [
+        [150, viewport.scrollHeight / 2],
+        [1, 0],
+      ] as const) {
+        viewport.scrollTop = scrollTop;
+        await vi.waitFor(() => expect(reply(target)).not.toBeNull());
+        await userEvent.click(reply(target)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+        await vi.waitFor(() => expect(reply(target)!.contains(selection.focusNode)).toBe(true));
+        expect(selection.anchorNode).toBe(start);
+        expect(selection.anchorOffset).toBe(12);
+      }
+      // Rows drawn after the selection settled show which rows it kept: its two ends.
+      viewport.scrollTop = viewport.scrollHeight / 2;
+      await vi.waitFor(() => expect(reply(150)).not.toBeNull());
+      expect(reply(1)).not.toBeNull();
+      expect(reply(299)).not.toBeNull();
+      expect(mountedRows()).toBeLessThan(100);
+
+      let text = "";
+      if (reader === "copy") {
+        const readText = () => {
+          text = String(selection);
+        };
+        document.addEventListener("copy", readText);
+        await userEvent.copy();
+        document.removeEventListener("copy", readText);
+      } else if (reader === "drag") {
+        const readText = (event: DragEvent) => {
+          text = event.dataTransfer!.getData("text/plain");
+          expect(event.dataTransfer!.getData("text/html")).toContain("Marker[200]");
+        };
+        document.addEventListener("dragstart", readText);
+        const box = reply(150)!.getBoundingClientRect();
+        const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+          cdp().send("Input.dispatchMouseEvent", {
+            type,
+            x,
+            y: Math.round(box.top + box.height / 2),
+            button: "left",
+            buttons: type === "mouseReleased" ? 0 : 1,
+            clickCount: 1,
+          });
+        await mouse("mousePressed", Math.round(box.left + 20));
+        await mouse("mouseMoved", Math.round(box.left + 40));
+        await mouse("mouseMoved", Math.round(box.left + 60));
+        await vi.waitFor(() => expect(text).not.toBe(""));
+        await mouse("mouseReleased", Math.round(box.left + 60));
+        document.removeEventListener("dragstart", readText);
+      } else {
+        mountSelectedTimelineRows(document);
+        text = String(selection);
+      }
+      for (const index of [2, 150, 298]) expect(text).toContain(`Marker[${index}]`);
       expect(selection.anchorNode).toBe(start);
-      expect(selection.anchorOffset).toBe(12);
-    }
-    // Rows drawn after the selection settled show which rows it kept: its two ends.
-    viewport.scrollTop = viewport.scrollHeight / 2;
-    await vi.waitFor(() => expect(reply(150)).not.toBeNull());
-    expect(reply(1)).not.toBeNull();
-    expect(reply(299)).not.toBeNull();
-    expect(mountedRows()).toBeLessThan(100);
-
-    let copiedText = "";
-    const readCopiedText = () => {
-      copiedText = String(selection);
-    };
-    document.addEventListener("copy", readCopiedText);
-    try {
-      await userEvent.copy();
-    } finally {
-      document.removeEventListener("copy", readCopiedText);
-    }
-    for (const index of [2, 150, 298]) expect(copiedText).toContain(`Marker[${index}]`);
-    expect(selection.anchorNode).toBe(start);
-    expect(reply(1)!.contains(selection.focusNode)).toBe(true);
-  });
+      expect(reply(1)!.contains(selection.focusNode)).toBe(true);
+    },
+  );
 });
 
 describe("MessagesTimeline automation prompts", () => {
