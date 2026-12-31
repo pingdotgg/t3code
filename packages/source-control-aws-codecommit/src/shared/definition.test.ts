@@ -55,3 +55,30 @@ describe("AWS CodeCommit links", () => {
     ).toContain("eu-west-1");
   });
 });
+
+it("round-trips GovCloud console links and rejects mismatched partitions", () => {
+  const host = "git-codecommit.us-gov-west-1.amazonaws.com";
+  const repository = "MyRepo";
+  const url = new URL(definition.changeRequestUrl({ host, repository, number: 7 })!);
+  expect(url.host).toBe("us-gov-west-1.console.amazonaws-us-gov.com");
+  expect(definition.parseChangeRequestUrl(url)).toMatchObject({ host, repository });
+  expect(definition.repositoryUrlFromPage?.(url)).toBe("https://" + host + "/v1/repos/MyRepo");
+  const commit = new URL(definition.commitUrl!({ host, repository, sha: "a".repeat(40) })!);
+  expect(definition.parseCommitUrl?.(commit)).toMatchObject({ host, repository });
+  url.hostname = "us-gov-west-1.console.aws.amazon.com";
+  expect(definition.parseChangeRequestUrl(url)).toBeNull();
+});
+it("recognizes global AWS options without crossing shell commands", () => {
+  const close = definition.changeRequestCloseCommand!;
+  expect(
+    close.test(
+      "aws --no-cli-auto-prompt --endpoint-url https://example.org --query 'result.id' codecommit merge-pull-request-by-squash",
+    ),
+  ).toBe(true);
+  expect(close.test("aws --profile example; codecommit merge-pull-request-by-squash")).toBe(false);
+  expect(
+    close.test(
+      "aws codecommit update-pull-request-status --pull-request-status OPEN && echo --pull-request-status CLOSED",
+    ),
+  ).toBe(false);
+});

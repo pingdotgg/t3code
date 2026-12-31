@@ -107,7 +107,7 @@ export function makeThreadPullRequests(
         ? parsed.authority
         : undefined);
     const canonical = registry.canonicalRepositoryKey(
-      `${(authority ?? key.host).trim().toLowerCase()}/${key.repository.trim().toLowerCase()}`,
+      `${(authority ?? key.host).trim().toLowerCase()}/${key.repository.trim()}`,
     );
     const separator = canonical.indexOf("/");
     return {

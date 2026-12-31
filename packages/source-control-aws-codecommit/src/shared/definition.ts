@@ -77,7 +77,7 @@ function keyOf(key: string) {
   if (slash < 0) return null;
   const region = regionOf(key.slice(0, slash));
   const name = region && repositoryName(key.slice(slash + 1));
-  return region && name ? gitHost(region) + "/v1/repos/" + name.toLowerCase() : null;
+  return region && name ? gitHost(region) + "/v1/repos/" + name : null;
 }
 
 function linkTarget(host: string, path: string, remoteUrl?: string) {
@@ -95,10 +95,24 @@ function linkTarget(host: string, path: string, remoteUrl?: string) {
 }
 function consoleRegion(url: URL) {
   if (url.protocol !== "https:" || url.port) return null;
-  const match = /^(?:([a-z]{2}(?:-[a-z]+)+-\d+)\.)?console\.aws\.amazon\.com$/u.exec(url.hostname);
+  const match =
+    /^(?:([a-z]{2}(?:-[a-z]+)+-\d+)\.)?console\.(aws\.amazon|amazonaws-us-gov)\.com$/u.exec(
+      url.hostname,
+    );
   if (!match) return null;
   const region = url.searchParams.get("region")?.toLowerCase() ?? match[1];
-  return region && (!match[1] || region === match[1]) && regionOf(gitHost(region)) ? region : null;
+  const gov = region?.startsWith("us-gov-");
+  return region &&
+    (!match[1] || region === match[1]) &&
+    gov === (match[2] === "amazonaws-us-gov") &&
+    regionOf(gitHost(region))
+    ? region
+    : null;
+}
+function consoleHost(region: string) {
+  return region.startsWith("us-gov-")
+    ? `${region}.console.amazonaws-us-gov.com`
+    : `${region}.console.aws.amazon.com`;
 }
 function parsePull(url: URL) {
   const region = consoleRegion(url);
@@ -122,7 +136,7 @@ function parsePull(url: URL) {
 }
 export function consoleUrl(region: string, repository: string, route?: string): string {
   const suffix = route === undefined ? "" : `/${route}`;
-  return `https://${region}.console.aws.amazon.com/codesuite/codecommit/repositories/${encodeURIComponent(repository)}${suffix}?region=${encodeURIComponent(region)}`;
+  return `https://${consoleHost(region)}/codesuite/codecommit/repositories/${encodeURIComponent(repository)}${suffix}?region=${encodeURIComponent(region)}`;
 }
 
 export const definition = defineSourceControl({
@@ -176,7 +190,7 @@ export const definition = defineSourceControl({
   changeRequestActions: new Set(["close", "merge"] as const),
   checkoutCommand: () => null,
   changeRequestCloseCommand:
-    /\baws(?:[ \t]+--(?:profile|region|output)(?:=|[ \t]+)\S+|[ \t]+--no-cli-pager)*[ \t]+codecommit[ \t]+(?:merge-pull-request-by-(?:fast-forward|squash|three-way)\b|update-pull-request-status\b(?=[^;&|\n]*--pull-request-status(?:=|\s+)["']?CLOSED\b))/u,
+    /\baws(?:[ \t]+--(?:(?:profile|region|output|query|endpoint-url|ca-bundle|cli-read-timeout|cli-connect-timeout|cli-binary-format|color)(?:=|[ \t]+)(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"']+)|debug|no-verify-ssl|no-paginate|no-sign-request|no-cli-pager|(?:no-)?cli-auto-prompt))*[ \t]+codecommit[ \t]+(?:merge-pull-request-by-(?:fast-forward|squash|three-way)\b|update-pull-request-status\b(?=[^;&|\n]*--pull-request-status(?:=|[ \t]+)["']?CLOSED\b))/u,
   authorProfileUrl: () => null,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: () => null,
@@ -184,9 +198,14 @@ export const definition = defineSourceControl({
     const url = URL.parse(value);
     return !!url && !!parsePull(url);
   },
-  isChangeRequestInRepository: (identity, link) =>
-    keyOf(identity.canonicalKey ?? "") !== null &&
-    keyOf(identity.canonicalKey ?? "") === keyOf(link.host + "/" + link.repository),
+  isChangeRequestInRepository: (identity, link) => {
+    const remote = identity.locator.remoteUrl && remoteTarget(identity.locator.remoteUrl);
+    const identityKey = remote
+      ? keyOf(`${gitHost(remote.region)}/v1/repos/${remote.repository}`)
+      : keyOf(identity.canonicalKey ?? "");
+    const linkKey = keyOf(link.host + "/" + link.repository);
+    return identityKey !== null && identityKey === linkKey;
+  },
   canReadChangeRequestOnHost: () => false,
   checkoutChangeRequestHost: () => null,
   recognizeRemote: (remote) => {
@@ -200,7 +219,12 @@ export const definition = defineSourceControl({
       : null;
   },
   changeRequestHost: (identity) => projectChangeRequestHost(identity, KIND),
-  repositoryKeyFromRemote: (key) => (key.includes("/v1/repos/") ? keyOf(key) : null),
+  caseSensitiveRepositoryNames: true,
+  repositoryKeyFromRemote: (key, remoteUrl) => {
+    if (!key.includes("/v1/repos/")) return null;
+    const remote = remoteTarget(remoteUrl);
+    return remote ? gitHost(remote.region) + "/v1/repos/" + remote.repository : null;
+  },
   canonicalRepositoryKey: keyOf,
   settings,
 });

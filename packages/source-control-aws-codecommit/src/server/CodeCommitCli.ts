@@ -30,7 +30,11 @@ export class CodeCommitCliError extends Schema.TaggedError<CodeCommitCliError>()
     ),
     cause: Schema.optional(Schema.Defect()),
   },
-) {}
+) {
+  get userFacingDetail() {
+    return this.detail;
+  }
+}
 
 const decodeJson = Schema.decodeOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -90,6 +94,7 @@ export class CodeCommitCli extends Context.Service<CodeCommitCli>()(
         const region = input.region || defaultRegion;
         const args = [
           "--no-cli-pager",
+          "--no-cli-auto-prompt",
           "--output",
           "json",
           ...(profile ? ["--profile", profile] : []),
@@ -105,7 +110,7 @@ export class CodeCommitCli extends Context.Service<CodeCommitCli>()(
             cwd: input.cwd,
             timeoutMs: 30_000,
             maxOutputBytes: 16 * 1024 * 1024,
-            env: { AWS_PAGER: "" },
+            env: { AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" },
             allowNonZeroExit: true,
           })
           .pipe(
@@ -116,6 +121,7 @@ export class CodeCommitCli extends Context.Service<CodeCommitCli>()(
                     cwd: input.cwd,
                     detail: "Install AWS CLI v2 to use CodeCommit.",
                     reason: "missing-cli",
+                    cause,
                   })
                 : cause,
             ),
@@ -152,7 +158,5 @@ export const codeCommitError = (operation: string, cwd: string, cause: unknown) 
     operation,
     cwd,
     detail: isCodeCommitCliError(cause) ? cause.detail : "AWS CodeCommit operation failed.",
-    ...(isCodeCommitCliError(cause)
-      ? { cause: { userFacingDetail: cause.detail, reason: cause.reason } }
-      : {}),
+    cause,
   });

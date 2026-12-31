@@ -106,17 +106,26 @@ export const make = Effect.gen(function* () {
       headSelectors: [
         ...new Set(headSelectors.map((headSelector) => sourceBranch({ headSelector }))),
       ],
-      limit: 10,
+      limit: 1,
     }),
     listChangeRequests: Effect.fn("CodeCommit.listChangeRequests")(function* (input) {
       const target = yield* targetOf(input);
       const branch = sourceBranch(input);
-      // The API returns IDs only. Bound background branch probes to one recent page.
-      const page = yield* pulls.list(target, input.state, 10);
-      return page.items
-        .filter((p) => p.headBranch === branch)
-        .slice(0, input.limit ?? 1)
-        .map(change);
+      // The API returns IDs only. Continue until the requested branch matches or pages end.
+      const wanted = input.limit ?? 1;
+      const matches: Pull[] = [];
+      let token: string | undefined;
+      const seen = new Set<string>();
+      do {
+        const page = yield* pulls.list(target, input.state, 10, token);
+        matches.push(...page.items.filter((p) => p.headBranch === branch));
+        token = page.next;
+        if (!token || matches.length >= wanted) break;
+        if (seen.has(token))
+          return yield* invalid(input.cwd, "Repeated CodeCommit pagination token.");
+        seen.add(token);
+      } while (true);
+      return matches.slice(0, wanted).map(change);
     }, handle("listChangeRequests")),
     createChangeRequest: Effect.fn("CodeCommit.createChangeRequest")(function* (input) {
       const target = yield* targetOf(input);

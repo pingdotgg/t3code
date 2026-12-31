@@ -78,6 +78,8 @@ it("matches regional CodeCommit remotes and console links without changing the r
   const key = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
   const definition = sourceControlDefinitions.findByRepositoryKey(key)!;
   expect(definition.kind).toBe("aws-codecommit");
+  expect(key).toBe(host + "/v1/repos/MyRepo");
+  expect(sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl.toLowerCase())).not.toBe(key);
   const input = { host, repository: "v1/repos/myrepo", remoteUrl };
   const url = definition.changeRequestUrl({ ...input, number: 7 })!;
   expect(url).toContain("/repositories/MyRepo/pull-requests/7/");
@@ -91,6 +93,15 @@ it("matches regional CodeCommit remotes and console links without changing the r
       parsed,
     ),
   ).toBe(true);
+  expect(
+    definition.isChangeRequestInRepository(
+      {
+        canonicalKey: key.toLowerCase(),
+        locator: { source: "git-remote", remoteName: "origin", remoteUrl },
+      },
+      { ...parsed, repository: "myrepo" },
+    ),
+  ).toBe(false);
   expect(sourceControlDefinitions.repositoryUrlFromPage(url)).toBe(
     "https://" + host + "/v1/repos/MyRepo",
   );

@@ -17,6 +17,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -616,19 +618,47 @@ it.effect("scopes the selected CodeCommit helper to AWS even with an exact regio
       if (value?.startsWith("!aws "))
         injected[key] = '!f() { echo username="$T3_CODECOMMIT_PROFILE"; echo password=dummy; }; f';
     }
-    const fill = (hostname: string) =>
+    const fill = (hostname: string, config = injected) =>
       run({
         ...baseInput,
         cwd,
         args: ["credential", "fill"],
-        env: { ...env, ...injected },
+        env: { ...env, ...config },
         stdin: "url=https://" + hostname + "/v1/repos/example\n\n",
       });
+    const settings = yield* ServerSettingsService;
+    const read = yield* VcsProcess.makeCodeCommitProfile.pipe(
+      Effect.provideService(ServerSettingsService, {
+        ...settings,
+        getSettings: Effect.fail(
+          new ServerSettingsError({ operation: "read-file", settingsPath: "settings.json" }),
+        ),
+      }),
+    );
+    const blocked = VcsProcess.serverGitConfigEnv(
+      { ...env, AWS_PROFILE: "inherited" },
+      "linux",
+      yield* read,
+    );
+    for (const name of [host, host.replace("codecommit", "codecommit-fips")]) {
+      expect(yield* Effect.flip(fill(name, blocked))).toBeInstanceOf(VcsProcessExitError);
+    }
+    expect((yield* fill("example.org", blocked)).stdout).toContain("username=existing");
     expect((yield* fill(host)).stdout).toContain("username=sandbox");
     expect((yield* fill("example.org")).stdout).toContain("username=existing");
     expect(
       VcsProcess.serverGitConfigEnv({ AWS_PROFILE: "inherited" }, "linux", "")
         .T3_CODECOMMIT_PROFILE,
     ).toBe("inherited");
-  }).pipe(Effect.provide(Layer.merge(layerLive, NodeServices.layer))),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(layerLive, NodeServices.layer, ServerSettingsService.layerTest()),
+    ),
+  ),
 );
+
+it("applies network credentials to automatic remote HEAD discovery", () => {
+  expect(VcsProcess.networkGit(["remote", "set-head", "--auto", "--", "origin"])).toBe(true);
+  expect(VcsProcess.networkGit(["remote", "set-head", "origin", "-a"])).toBe(true);
+  expect(VcsProcess.networkGit(["remote", "set-head", "origin", "main"])).toBe(false);
+});

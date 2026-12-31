@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Test from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -37,13 +38,13 @@ const pullRequest = {
     },
   ],
 };
-function fixture(profile = "sandbox", stderr = "") {
+function fixture(profile = "sandbox", stderr = "", region = "us-west-2") {
   const calls: (readonly string[])[] = [];
   const branches: string[] = [];
   const hostLayer = Test.layer({
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
-      sourceControlHosts: { [KIND]: { profile, region: "us-west-2" } },
+      sourceControlHosts: { [KIND]: { profile, region } },
     },
     process: {
       run: ({ args }) => {
@@ -56,7 +57,9 @@ function fixture(profile = "sandbox", stderr = "") {
             ? pullRequest.authorArn
             : JSON.stringify(
                 args.includes("list-pull-requests")
-                  ? { pullRequestIds: ["7"], NextToken: token }
+                  ? args.includes("--starting-token=" + token)
+                    ? { pullRequestIds: ["8"] }
+                    : { pullRequestIds: ["7"], NextToken: token }
                   : args.includes("get-caller-identity")
                     ? { Arn: pullRequest.authorArn }
                     : args.includes("get-repository") || args.includes("create-repository")
@@ -68,7 +71,23 @@ function fixture(profile = "sandbox", stderr = "") {
                             cloneUrlSsh: context.remoteUrl.replace("https:", "ssh:"),
                           },
                         }
-                      : { pullRequest },
+                      : args.includes("8")
+                        ? {
+                            pullRequest: {
+                              ...pullRequest,
+                              pullRequestId: "8",
+                              pullRequestStatus: "CLOSED",
+                              authorArn: "arn:aws:sts::123456789012:assumed-role/BuildRole/dev",
+                              pullRequestTargets: [
+                                {
+                                  ...pullRequest.pullRequestTargets[0],
+                                  sourceReference: "refs/heads/other",
+                                  mergeMetadata: { isMerged: true },
+                                },
+                              ],
+                            },
+                          }
+                        : { pullRequest },
               );
         return Effect.succeed(Test.processOutput(result));
       },
@@ -100,19 +119,31 @@ it.effect(
       const { instance, calls, branches } = fixture();
       const api = yield* instance;
       expect(yield* api.sourceControl.getDefaultBranch({ cwd, context })).toBe("main");
-      expect(yield* api.pullRequests.getViewer({ cwd, host })).toBe("dev");
+      expect(yield* api.pullRequests.getViewer({ cwd, host })).toBe(pullRequest.authorArn);
       const env: Readonly<Record<string, Redacted.Redacted<string>>> =
         yield* api.agentEnvironment(cwd);
       expect(Redacted.value(env.AWS_PROFILE!)).toBe("sandbox");
+      expect(Redacted.value(env.AWS_DEFAULT_PROFILE!)).toBe("sandbox");
+      for (const key of [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_SECURITY_TOKEN",
+      ])
+        expect(Redacted.value(env[key]!)).toBe("");
+      const ambient = yield* (yield* fixture("").instance).agentEnvironment(cwd);
+      expect(ambient).not.toHaveProperty("AWS_ACCESS_KEY_ID");
       expect(Redacted.value(env.AWS_REGION!)).toBe("eu-west-1");
       yield* api.sourceControl.checkoutChangeRequest({ cwd, context, reference: "#7" });
       expect(branches).toEqual(["upstream/feature", "feature"]);
-      for (const args of calls)
+      for (const args of calls) {
         expect(args.join(" ")).toContain("--profile sandbox --region eu-west-1");
+        expect(args).toContain("--no-cli-auto-prompt");
+      }
     }),
 );
 it.effect(
-  "bounds a branch probe and carries a long AWS token through an explicit list continuation",
+  "finds a branch on a later page and carries a long AWS token through an explicit list continuation",
   () =>
     Effect.gen(function* () {
       const { instance, calls } = fixture();
@@ -127,36 +158,40 @@ it.effect(
           context,
           headSelector: "other",
           state: "all",
-          limit: 20,
+          limit: 1,
         }),
-      ).toEqual([]);
-      expect(calls).toHaveLength(2);
+      ).toMatchObject([{ number: 8, state: "merged", closedAt: null, mergedAt: null }]);
+      expect(calls).toHaveLength(4);
       const input = {
         ...target,
         repository: "v1/repos/MyRepo",
         state: "open",
         involvement: "all",
-        viewer: "dev",
+        viewer: pullRequest.authorArn,
         limit: 1,
       } as const;
       yield* pullRequests.listChangeRequests({ ...input, involvement: "reviewing" });
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(4);
       const page = yield* pullRequests.listChangeRequests(input);
+      expect(calls[4]?.slice(-2)).toEqual(["--max-items", "1"]);
       expect(page.items[0]).toMatchObject({
         createdAt: "2024-01-01T00:00:00.000Z",
         updatedAt: "2024-01-01T01:00:00.000Z",
         state: "open",
       });
       expect(page.resumeAfter).toBe("cc:" + token);
-      yield* pullRequests.listChangeRequests({
+      const next = yield* pullRequests.listChangeRequests({
         ...input,
+        state: "all",
+        involvement: "authored",
         cursor: {
           updatedBefore: page.items[0]!.updatedAt,
           delivered: 1,
           resumeAfter: page.resumeAfter,
         },
       });
-      expect(calls[4]).toContain("--starting-token=" + token);
+      expect(next.items).toEqual([]);
+      expect(calls[6]).toContain("--starting-token=" + token);
     }),
 );
 it.effect(
@@ -179,7 +214,19 @@ it.effect(
         expectedHeadSha: sha,
       });
       expect(calls.at(-1)).toContain("merge-pull-request-by-squash");
-      expect(calls.at(-1)?.slice(-2)).toEqual(["--source-commit-id", sha]);
+      expect(calls.at(-1)?.slice(-4)).toEqual([
+        "--conflict-detail-level",
+        "LINE_LEVEL",
+        "--source-commit-id",
+        sha,
+      ]);
+      yield* pullRequests.runAction({
+        ...target,
+        action: "merge",
+        mergeMethod: "fast-forward",
+        expectedHeadSha: sha,
+      });
+      expect(calls.at(-1)).not.toContain("--conflict-detail-level");
       yield* pullRequests.runAction({ ...target, action: "close" });
       expect(calls.at(-1)?.slice(-2)).toEqual(["--pull-request-status", "CLOSED"]);
     }),
@@ -202,10 +249,20 @@ it.effect("distinguishes missing credentials from throttling and preserves safe 
       ["AccessDeniedException", "forbidden"],
     ] as const) {
       const { pullRequests } = yield* fixture("sandbox", message).instance;
-      expect((yield* Effect.flip(pullRequests.getChangeRequest(target))).reason).toBe(reason);
+      const error = yield* Effect.flip(pullRequests.getChangeRequest(target));
+      expect(error.reason).toBe(reason);
+      expect(error.cause).toMatchObject({ _tag: "CodeCommitCliError" });
     }
-    const { sourceControl, discovery } = yield* fixture().instance;
-    expect((yield* discovery.probe(cwd)).auth.status).toBe("authenticated");
+    const { instance, calls } = fixture("sandbox", "", "");
+    const { sourceControl, discovery } = yield* instance;
+    expect(
+      (yield* discovery
+        .probe(cwd)
+        .pipe(Effect.provideService(SpawnExecutableResolution, (command) => "/usr/bin/" + command)))
+        .auth.status,
+    ).toBe("authenticated");
+    expect(calls.at(-1)).not.toContain("--region");
+    expect(calls.at(-1)).toContain("--no-cli-auto-prompt");
     expect(
       (yield* Effect.flip(
         sourceControl.createRepository({ cwd, repository, visibility: "public" }),

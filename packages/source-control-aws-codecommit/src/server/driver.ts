@@ -30,7 +30,16 @@ export const makeInstance = Effect.all({
         const target = url && remoteTarget(url);
         if (!target) return {};
         return {
-          ...(profile ? { AWS_PROFILE: Redacted.make(profile) } : {}),
+          ...(profile
+            ? {
+                AWS_PROFILE: Redacted.make(profile),
+                AWS_DEFAULT_PROFILE: Redacted.make(profile),
+                AWS_ACCESS_KEY_ID: Redacted.make(""),
+                AWS_SECRET_ACCESS_KEY: Redacted.make(""),
+                AWS_SESSION_TOKEN: Redacted.make(""),
+                AWS_SECURITY_TOKEN: Redacted.make(""),
+              }
+            : {}),
           AWS_REGION: Redacted.make(target.region || region),
         };
       },
@@ -73,8 +82,7 @@ export const makeInstance = Effect.all({
             versionArgs: ["--version"],
             authArgs: [
               ...(settings?.profile ? ["--profile", settings.profile] : []),
-              "--region",
-              settings.region || "us-east-1",
+              ...(settings.region ? ["--region", settings.region] : []),
               "sts",
               "get-caller-identity",
               "--query",
@@ -82,6 +90,7 @@ export const makeInstance = Effect.all({
               "--output",
               "text",
               "--no-cli-pager",
+              "--no-cli-auto-prompt",
             ],
             parseAuth: ({ exitCode, stdout }) =>
               exitCode === 0 && stdout.trim().startsWith("arn:")

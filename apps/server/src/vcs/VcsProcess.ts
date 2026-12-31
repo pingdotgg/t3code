@@ -202,25 +202,29 @@ const SERVER_GIT_CONFIG = [
 ] as const;
 
 // Git resolves remote names itself. URL-scoped helpers leave all other hosts alone.
-function codeCommitConfig(named: boolean) {
+function codeCommitConfig(mode: "named" | "default" | "blocked") {
   return ["git-codecommit", "git-codecommit-fips"].flatMap((prefix) => {
     const scope = `credential.https://${prefix}.*.amazonaws.com`;
     // A named profile overrides existing helpers. Otherwise let keychain credentials win.
-    const helpers: Array<readonly [string, string]> = named ? [[scope + ".helper", ""]] : [];
+    const helpers: Array<readonly [string, string]> =
+      mode !== "default" ? [[scope + ".helper", ""]] : [];
     helpers.push(
       [
         scope + ".helper",
-        named
-          ? '!aws --profile="$T3_CODECOMMIT_PROFILE" codecommit credential-helper "$@"'
-          : '!aws codecommit credential-helper "$@"',
+        mode === "blocked"
+          ? "!f() { echo quit=true; }; f"
+          : mode === "named"
+            ? '!aws --no-cli-auto-prompt --profile="$T3_CODECOMMIT_PROFILE" codecommit credential-helper "$@"'
+            : '!aws --no-cli-auto-prompt codecommit credential-helper "$@"',
       ],
       [scope + ".useHttpPath", "true"],
     );
     return helpers;
   });
 }
-const namedConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig(true)];
-const defaultConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig(false)];
+const namedConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig("named")];
+const defaultConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig("default")];
+const blockedConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig("blocked")];
 export function networkGit(args: readonly string[]) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -229,7 +233,15 @@ export function networkGit(args: readonly string[]) {
       continue;
     }
     if (arg.startsWith("-")) continue;
-    if (arg === "remote" || arg === "submodule") return args[i + 1] === "update";
+    if (arg === "remote") {
+      const command = args[i + 1];
+      return (
+        command === "update" ||
+        (command === "set-head" &&
+          [args[i + 2], args[i + 3]].some((value) => value === "--auto" || value === "-a"))
+      );
+    }
+    if (arg === "submodule") return args[i + 1] === "update";
     return ["clone", "fetch", "push", "pull", "ls-remote"].includes(arg);
   }
   return false;
@@ -237,9 +249,10 @@ export function networkGit(args: readonly string[]) {
 export const serverGitConfigEnv = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-  profile?: string,
+  profile?: string | null,
 ) => {
   if (profile === undefined) return gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
+  if (profile === null) return gitConfigEntriesEnv(env, blockedConfig, platform);
   const selected = profile || env.AWS_PROFILE;
   return selected
     ? { ...gitConfigEntriesEnv(env, namedConfig, platform), T3_CODECOMMIT_PROFILE: selected }
@@ -343,9 +356,12 @@ export const makeCodeCommitProfile = Effect.gen(function* () {
   return settings.value.getSettings.pipe(
     Effect.map((value) => {
       const profile = value.sourceControlHosts["aws-codecommit"]?.profile;
-      return typeof profile === "string" ? profile.trim() : "";
+      if (profile === undefined) return "";
+      return typeof profile === "string" && !/^-|[\x00-\x1f]/u.test(profile.trim())
+        ? profile.trim()
+        : null;
     }),
-    Effect.orElseSucceed(() => ""),
+    Effect.orElseSucceed(() => null),
   );
 });
 

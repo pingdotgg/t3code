@@ -28,6 +28,7 @@ const fail = (operation: string) => (cause: unknown) => {
           : error?.reason === "rate-limited"
             ? "rate-limited"
             : (error?.reason ?? "failed"),
+    cause,
     detail: error?.detail ?? "CodeCommit operation failed.",
   });
 };
@@ -74,7 +75,7 @@ export const make = Effect.gen(function* () {
           args: ["get-caller-identity"],
         });
         if (typeof raw.Arn !== "string") return yield* invalid(input.cwd, "Missing AWS identity.");
-        return raw.Arn.split("/").at(-1)!;
+        return raw.Arn;
       },
       Effect.mapError(fail("getViewer")),
     ),
@@ -83,31 +84,33 @@ export const make = Effect.gen(function* () {
         if (input.involvement === "reviewing")
           return { items: [], continues: false, truncated: false };
         const target = yield* targetOf(input);
+        const limit = Math.min(input.limit, 20);
         const page = yield* pulls.list(
           target,
           input.state,
-          Math.min(input.limit, 20),
+          limit,
           input.cursor?.resumeAfter?.replace(/^cc:/u, ""),
         );
         const items = page.items.filter(
           (p) =>
             input.involvement === "all" ||
-            (input.involvement === "authored" && p.author.login === input.viewer),
+            (input.involvement === "authored" && p.authorArn === input.viewer),
         );
         return {
-          items,
+          items: items.map(({ authorArn: _, ...item }) => item),
           truncated: !!page.next,
           continues: !!page.next,
-          ...(page.next
-            ? { resumeAfter: "cc:" + page.next, thinned: items.length < Math.min(input.limit, 20) }
-            : {}),
+          ...(page.next ? { resumeAfter: "cc:" + page.next, thinned: items.length < limit } : {}),
         };
       },
       Effect.mapError(fail("listChangeRequests")),
     ),
     getChangeRequest: Effect.fn("CodeCommit.getPull")(
       function* (input) {
-        const pull = yield* pulls.read(yield* targetOf(input), String(input.number));
+        const { authorArn: _, ...pull } = yield* pulls.read(
+          yield* targetOf(input),
+          String(input.number),
+        );
         return {
           ...pull,
           changedFiles: 0,
@@ -165,6 +168,7 @@ export const make = Effect.gen(function* () {
             id,
             "--repository-name",
             target.repository,
+            ...(method === "fast-forward" ? [] : ["--conflict-detail-level", "LINE_LEVEL"]),
             "--source-commit-id",
             pull.headSha,
           ],

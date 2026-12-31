@@ -444,12 +444,13 @@ export interface SourceControlDefinition {
    * keeps work items per project. Null when the repository cannot be placed.
    */
   readonly issueScope?: (identity: IssueScopeIdentity) => string | null;
+  readonly caseSensitiveRepositoryNames?: boolean;
   /**
    * The key of a remote's lower case `host/path`, `.git` suffix kept, for a host that spells it
    * apart from `normalizeGitRemoteUrl`: over SSH and the web, or with `.git` as part of the name.
    * Null when the key is not this host's. Persisted keys are built with it: output must not change.
    */
-  readonly repositoryKeyFromRemote?: (key: string) => string | null;
+  readonly repositoryKeyFromRemote?: (key: string, remoteUrl: string) => string | null;
   /**
    * For a host with more than one spelling of a repository key: the one every spelling compares
    * equal under. Null when the key is not this host's. `known` is set when the caller already knows
@@ -868,7 +869,9 @@ export function makeSourceControlDefinitionRegistry(
   const repositoryKeyOwner = (written: string) => {
     const key = canonicalKeyPath(written);
     for (const definition of definitions) {
-      const canonical = definition.canonicalRepositoryKey?.(key);
+      const canonical = definition.canonicalRepositoryKey?.(
+        definition.caseSensitiveRepositoryNames ? written : key,
+      );
       if (canonical != null) return { definition, canonical };
     }
     return undefined;
@@ -1028,7 +1031,10 @@ export function makeSourceControlDefinitionRegistry(
       const written = parseGitRemoteRepository(remoteUrl, { keepGitSuffix: true });
       if (written === null) return key;
       for (const definition of definitions) {
-        const spelled = definition.repositoryKeyFromRemote?.(`${written.host}/${written.path}`);
+        const spelled = definition.repositoryKeyFromRemote?.(
+          `${written.host}/${written.path}`,
+          remoteUrl,
+        );
         if (spelled != null) return spelled;
       }
       return key;
