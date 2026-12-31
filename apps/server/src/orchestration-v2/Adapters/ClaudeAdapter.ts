@@ -4280,7 +4280,6 @@ const withClaudeAppContext = (
 const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly priority?: SDKUserMessage["priority"];
   readonly uuid?: SDKUserMessage["uuid"];
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
@@ -4295,7 +4294,6 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       ...(input.skillMentionsFrom === undefined
         ? {}
         : { skillMentionsFrom: input.skillMentionsFrom }),
-      ...(input.priority === undefined ? {} : { priority: input.priority }),
       ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
     });
     const bytes = Buffer.byteLength(encodeClaudeJson(message.message.content));
@@ -4464,7 +4462,6 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       content,
     },
     parent_tool_use_id: null,
-    ...(input.priority === undefined ? {} : { priority: input.priority }),
     ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
   } satisfies SDKUserMessage;
 });
@@ -18942,8 +18939,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const prompt = yield* makeClaudeUserMessageWithAttachments({
               text: promptText,
               attachments: turnInput.message.attachments,
-              // "now" can interrupt a reply or a tool that cannot move to the background.
-              priority: "next",
               uuid: steerUuid,
               attachmentsDir,
               fileSystem,
@@ -19024,7 +19019,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;
-              yield* existing.query.offer(userMessage, commitOffer);
+              // Check at send time: Claude may have started a tool while attachments loaded.
+              // "now" interrupts the current step, including any foreground tool.
+              const interruptThinking =
+                direct &&
+                currentTurn.reasoning.messageId !== null &&
+                currentTurn.reasoning.streamBlocks.size > 0 &&
+                currentTurn.assistant.streamBlocks.size === 0 &&
+                currentTurn.unresolvedToolUseBatches.size === 0 &&
+                currentTurn.toolCalls.size === 0;
+              yield* existing.query.offer(
+                { ...userMessage, priority: interruptThinking ? "now" : "next" },
+                commitOffer,
+              );
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
               restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),

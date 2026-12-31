@@ -7694,19 +7694,26 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const turn = yield* h.startTurn("Audit the settings pages.");
-        if (steered) {
-          yield* h.steerTurn(turn, "Include the hierarchy mock.");
-          assert.equal(h.claude.offers()[1]?.priority, "next");
-        }
-        const partialText = "The audit covers the `integ";
-        if (!queryExits) {
-          yield* h.claude.emitAll([
+        const thinking = terminalReason === "aborted_streaming";
+        if (thinking) {
+          yield* h.claude.emit(
             F.streamDelta({ type: "message_start", message: { id: "steering-thinking" } }),
+          );
+          yield* h.claude.emitAndWait(
             F.streamDelta({
               type: "content_block_start",
               index: 0,
               content_block: { type: "thinking", thinking: "" },
             }),
+          );
+        }
+        if (steered) {
+          yield* h.steerTurn(turn, "Include the hierarchy mock.");
+          assert.equal(h.claude.offers()[1]?.priority, thinking ? "now" : "next");
+        }
+        const partialText = "The audit covers the `integ";
+        if (thinking) {
+          yield* h.claude.emitAll([
             F.streamDelta({
               type: "content_block_delta",
               index: 0,
