@@ -125,10 +125,14 @@ export function droppedSettingKeys(
         ? [key]
         : [];
     }
-    return writeWasDropped(
-      value,
-      write.previous[key as keyof ServerSettings],
-      saved[key as keyof ServerSettings],
+    const before = applyServerSettingsPatch(write.previous, {});
+    const expected = applyServerSettingsPatch(write.previous, { [key]: value });
+    return Object.entries(expected).some(([field, next]) =>
+      writeWasDropped(
+        next,
+        before[field as keyof ServerSettings],
+        saved[field as keyof ServerSettings],
+      ),
     )
       ? [key]
       : [];
