@@ -148,6 +148,12 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       descriptor: Option.Option<ExecutionEnvironmentDescriptor>,
       keepsItsHost: boolean,
     ) => Effect.Effect<void>;
+    /** Hands the ticket a pairing exchange returned to the first socket of that connection. */
+    readonly rememberPairingTicket: (input: {
+      readonly connectionId: string;
+      readonly accessToken: string;
+      readonly ticket: AuthWebSocketTicketResult;
+    }) => Effect.Effect<void>;
     /**
      * Renews a live socket's token before it expires, so the server moves the
      * socket to the new session instead of closing it. Runs until interrupted.
@@ -279,6 +285,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const checkedDescriptors = new Map<
     string,
     { readonly descriptor: ExecutionEnvironmentDescriptor; readonly at: bigint }
+  >();
+
+  const pairingTickets = new Map<
+    string,
+    { readonly accessToken: string; readonly ticket: AuthWebSocketTicketResult }
   >();
 
   /**
@@ -914,7 +925,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           current.accessToken !== rejectedAccessToken &&
           current.expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS > now
         ) {
-          return { credential: current };
+          if (tokenOptions?.includeRpcWebSocketTicket !== true) return { credential: current };
+          const paired = pairingTickets.get(connection.connectionId);
+          pairingTickets.delete(connection.connectionId);
+          return {
+            credential: current,
+            webSocketTicket:
+              paired?.accessToken === current.accessToken ? paired.ticket : undefined,
+          };
         }
         const proof = yield* signer
           .createProof({
@@ -1206,6 +1224,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         at: yield* Clock.monotonicTimeNanos,
       });
     }),
+    rememberPairingTicket: Effect.fn("environment.authorization.rememberPairingTicket")(
+      ({ connectionId, accessToken, ticket }) =>
+        Effect.sync(() => {
+          pairingTickets.set(connectionId, { accessToken, ticket });
+        }),
+    ),
     authorizeDpop: Effect.fn("environment.authorization")(function (input) {
       return authorizeDpop(input);
     }),

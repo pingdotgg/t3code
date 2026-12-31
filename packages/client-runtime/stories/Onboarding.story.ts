@@ -26,8 +26,11 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       });
 
       return Story.make({ name: "pairing-dpop-multiroute-and-url-update", hosts: [hostA] })(
+        // The first socket opens with the ticket that came with the pairing exchange.
+        Auth.rememberCounts(hostA),
         Story.Client.pair(hostA, { pairingCode: "read-only-code" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+        Auth.expectCounts(hostA, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
         Onboarding.expectTokenExchangeRequest(hostA, {
           subjectToken: "read-only-code",
           omitScope: true,

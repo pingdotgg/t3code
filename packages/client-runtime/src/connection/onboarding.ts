@@ -18,6 +18,7 @@ import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
 } from "../authorization/remote.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   deriveWsBaseUrl,
   environmentEndpointUrl,
@@ -204,6 +205,7 @@ const preparePairingRegistration = Effect.fn(
       credential: target.credential,
       clientMetadata: presentation.metadata,
       dpopProof: dpopProof.value,
+      websocketTicketUse: "rpc",
     }).pipe(
       // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
       Effect.mapError((error) =>
@@ -212,6 +214,14 @@ const preparePairingRegistration = Effect.fn(
           : mapRemoteEnvironmentError(error),
       ),
     );
+    if (access.websocket_ticket !== undefined) {
+      const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+      yield* remote.rememberPairingTicket({
+        connectionId,
+        accessToken: access.access_token,
+        ticket: access.websocket_ticket,
+      });
+    }
     return new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
@@ -547,6 +557,7 @@ export const make = Effect.gen(function* () {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // Provisioning retains the delegated onboarding operation spans.
@@ -558,6 +569,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, remote),
     ),
     pairDirectly: Effect.fnUntraced(
       function* (input) {
@@ -566,6 +578,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, remote),
     ),
     registerSsh: Effect.fnUntraced(
       function* (input) {
