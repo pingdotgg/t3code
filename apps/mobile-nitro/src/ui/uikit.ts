@@ -5,6 +5,7 @@ import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
+import { validatePromptSecretsValues } from "./promptSecrets.logic.ts";
 
 let native: T3UIKit | undefined;
 
@@ -215,8 +216,12 @@ export async function promptSecrets(input: {
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
+  if (input.fields.length === 0) return undefined;
   native ??= new T3UIKit();
-  return native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText);
+  return validatePromptSecretsValues(
+    input.fields.length,
+    await native.promptSecrets(input.title, input.message, [...input.fields], input.confirmText),
+  );
 }
 
 /**
