@@ -114,6 +114,7 @@ export function pullRequestMergeReadinessTier(entry: PullRequestRankStatus) {
   if (entry.mergeability === "conflicting") return 4;
   if (entry.state !== "open") return 3;
   if (entry.isDraft) return 2;
+  if (entry.reviewDecision === "changes-requested") return 2;
   if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 0;
   if (entry.checksState === "passing") return 1;
   return 2;

@@ -180,6 +180,25 @@ describe("ranking what a search found", () => {
 });
 
 describe("default merge-readiness ranking", () => {
+  it("keeps changes-requested work behind unblocked open work", () => {
+    const changesRequested = entry({
+      number: 1,
+      checksState: "passing",
+      reviewDecision: "changes-requested",
+      updatedAt: "2026-07-01T00:00:00Z",
+    });
+    const unblocked = entry({
+      number: 2,
+      checksState: "pending",
+      reviewDecision: "review-required",
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+
+    expect(
+      rankPullRequestsByMergeReadiness([changesRequested, unblocked]).map((row) => row.number),
+    ).toEqual([2, 1]);
+  });
+
   it("puts ready work first, finished work after open work, and every conflict last", () => {
     const conflict = entry({
       number: 1,
