@@ -1,6 +1,6 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no synchronous API.
+// oxlint-disable effecttsgo/node-builtin-import -- Error mapping is synchronous and FileSystem is not.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Error mapping is synchronous.
 import * as NodePath from "node:path";
 
 import * as Predicate from "effect/Predicate";
@@ -13,24 +13,26 @@ const PROBE_BYTES = 1024 * 1024;
 
 // A real write, because a full APFS volume still reports about 20 MB free.
 const isWriteRefusedAsFull = (directory: string): boolean => {
-  const probe = NodePath.join(directory, ".disk-full-probe");
-  let full = false;
+  const probe = NodePath.join(directory, `.disk-full-probe-${NodeCrypto.randomUUID()}`);
   try {
-    NodeFS.writeFileSync(probe, Buffer.alloc(PROBE_BYTES), { flush: true });
+    const file = NodeFS.openSync(probe, "wx");
+    try {
+      // Unlinked before the write, so the system frees the space even if this process is killed.
+      NodeFS.unlinkSync(probe);
+      NodeFS.writeFileSync(file, Buffer.alloc(PROBE_BYTES), { flush: true });
+    } finally {
+      NodeFS.closeSync(file);
+    }
+    return false;
   } catch (error) {
-    full = Predicate.isObject(error) && "code" in error && error.code === "ENOSPC";
+    return Predicate.isObject(error) && "code" in error && error.code === "ENOSPC";
   }
-  try {
-    NodeFS.rmSync(probe, { force: true });
-  } catch {
-    // The next probe overwrites it.
-  }
-  return full;
 };
 
 /** Whether `error` or one of its causes came from the disk that holds `directory` being full. */
 export const isDiskFullError = (error: unknown, directory: string): boolean => {
   const seen = new Set<unknown>();
+  let ambiguous = false;
   let cause = error;
   while (Predicate.isObject(cause) && !seen.has(cause)) {
     seen.add(cause);
@@ -39,9 +41,9 @@ export const isDiskFullError = (error: unknown, directory: string): boolean => {
       // node:sqlite reports extended codes whose low byte is the primary code.
       const code = cause.errcode & 0xff;
       if (code === SQLITE_FULL) return true;
-      if (AMBIGUOUS_SQLITE_CODES.has(code) && isWriteRefusedAsFull(directory)) return true;
+      ambiguous ||= AMBIGUOUS_SQLITE_CODES.has(code);
     }
     cause = "cause" in cause ? cause.cause : undefined;
   }
-  return false;
+  return ambiguous && isWriteRefusedAsFull(directory);
 };

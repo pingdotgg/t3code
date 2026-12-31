@@ -12,6 +12,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as CliError from "effect/cli/CliError";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import { SQLITE_FULL } from "./diskFull.ts";
 import {
@@ -648,13 +649,14 @@ const requireCheckpointRoom = Effect.fn("requireCheckpointRoom")(function* () {
     Promise.all([NodeFSP.stat(db.file), NodeFSP.statfs(db.file)]).then(
       ([{ size }, disk]) => {
         const growth = db.page_count * db.page_size - size;
-        if (growth <= 0 || disk.blocks <= 0 || disk.bsize <= 0 || disk.bavail < 0) return false;
+        const blockSize = fileSystemBlockSize(disk);
+        if (growth <= 0 || disk.blocks <= 0 || blockSize <= 0 || disk.bavail < 0) return false;
         // Spilled WAL frames already count against free space. Only cached pages can still
         // need a frame (24-byte header) at commit. Negative cache sizes are in KiB.
         const cachePages =
           db.cache_size < 0 ? Math.ceil((-db.cache_size * 1024) / db.page_size) : db.cache_size;
         const commitBytes = 32 + Math.min(db.page_count, cachePages) * (db.page_size + 24);
-        return disk.bavail * disk.bsize < growth + commitBytes;
+        return disk.bavail * blockSize < growth + commitBytes;
       },
       () => false,
     ),
