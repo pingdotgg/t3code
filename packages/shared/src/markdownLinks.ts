@@ -1467,9 +1467,10 @@ export function scriptPunctuationAfterAscii(text: string): number {
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
+const NAME_APOSTROPHE = /(?<=\p{L})['’](?=\p{L})/u;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
-  `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+`;
+  `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))(?:${NAME_APOSTROPHE.source}|[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`]))+`;
 const bareAbsolutePath = (path: string) =>
   new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
@@ -1566,6 +1567,11 @@ function bareFilePathBeforeDash(source: string): string | null {
     for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
       path = bareFilePath(source.slice(0, start + tries[i]!.index));
     }
+  }
+  // A possessive after the extension still ends the link at the file name.
+  if (path === null) {
+    const apostrophe = Math.max(source.lastIndexOf("'"), source.lastIndexOf("’"));
+    if (apostrophe > start) return bareFilePath(source.slice(0, apostrophe));
   }
   return path;
 }

@@ -447,6 +447,19 @@ describe("absoluteFilePathMatches", () => {
     ).toEqual(["file:///tmp/a%20b.md", "/tmp/a%2520b.md"]);
   });
 
+  it("keeps apostrophes inside names while stripping surrounding quotes", () => {
+    for (const path of [
+      "/home/O'Connor/src/app.ts",
+      "/tmp/O’Brien.md",
+      "C:\\Users\\O'Neil\\app.ts",
+    ]) {
+      expect(absoluteFilePathMatches("See '" + path + "'.").map((match) => match.path)).toEqual([
+        path,
+      ]);
+    }
+    expect(absoluteFilePathMatches("/tmp/main.ts’s exports")[0]?.path).toBe("/tmp/main.ts");
+  });
+
   it("ends a path at an ellipsis", () => {
     expect(
       absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
