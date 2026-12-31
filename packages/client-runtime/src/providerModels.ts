@@ -345,6 +345,37 @@ export interface ModelWriteTarget<A extends ModelWriteResult> {
   readonly send: (patch: ServerSettingsPatch) => Promise<A>;
 }
 
+/**
+ * The writes without the earlier choices `patch` made again: once the environment took a newer
+ * choice for a model, an older one must not show over settings that have not caught up.
+ */
+function withoutSupersededStars(
+  writes: ReadonlyArray<ModelPreferenceWrite>,
+  patch: ServerSettingsPatch,
+): ReadonlyArray<ModelPreferenceWrite> {
+  const newer = new Set((patch.setModelFavorites ?? []).map(favoriteChangeKey));
+  const index = writes.findIndex((write) => write.patch === patch);
+  if (newer.size === 0 || index <= 0) return writes;
+  return writes.flatMap((write, position): ModelPreferenceWrite[] => {
+    const stars = write.patch.setModelFavorites;
+    // One still on its way is matched by its patch when it settles, so it stays as it is. The
+    // environment answers in order, so none is on its way ahead of an answered one.
+    if (position >= index || stars === undefined || (write.saved === null && !write.unsent)) {
+      return [write];
+    }
+    const kept = stars.filter((change) => !newer.has(favoriteChangeKey(change)));
+    if (kept.length === stars.length) return [write];
+    const {
+      setModelFavorites: _stars,
+      migrateModelPreferences: _migration,
+      ...others
+    } = write.patch;
+    return kept.length === 0 && Object.keys(others).length === 0
+      ? []
+      : [{ ...write, patch: { ...write.patch, setModelFavorites: kept } }];
+  });
+}
+
 const settleShownWrite = <A extends ModelWriteResult>(
   registry: AtomRegistry.AtomRegistry,
   target: ModelWriteTarget<A>,
@@ -353,15 +384,14 @@ const settleShownWrite = <A extends ModelWriteResult>(
 ) => {
   const writes = modelPickerWritesAtom(target.environmentId);
   const settings = target.readSettings() ?? null;
+  const saved = result?._tag === "Success";
   registry.set(
     writes,
     settleModelWrite(
-      registry.get(writes),
+      saved ? withoutSupersededStars(registry.get(writes), patch) : registry.get(writes),
       patch,
       // Settings that already show it need no stand-in.
-      result?._tag === "Success" && settings !== null && !showsFavoriteChanges(settings, patch)
-        ? settings
-        : null,
+      saved && settings !== null && !showsFavoriteChanges(settings, patch) ? settings : null,
     ),
   );
 };

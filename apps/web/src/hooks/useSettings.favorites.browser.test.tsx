@@ -213,11 +213,11 @@ async function setup() {
 }
 
 describe("environment favorite toggles", () => {
-  it.each([false])(
+  it.each([false, true])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
       await using fixture = await setup();
-      const { registry, durable, writes, mount, click } = fixture;
+      const { registry, durable, writes, mount, click, pressed } = fixture;
       const favorites = initiallyFavorited ? [{ provider, model }] : [];
       const settings = { ...initialSettings, favorites };
       registry.set(settingsAtom(primaryId), settings);
@@ -235,6 +235,13 @@ describe("environment favorite toggles", () => {
       writes[1]!.finish();
       await second;
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
+      // Both saves landed and the settings have not caught up: the last choice shows and the
+      // next tap builds on it.
+      await act(async () => {});
+      expect(pressed()).toBe(String(initiallyFavorited));
+      void click();
+      await act(async () => {});
+      expect(writes[2]!.patch.setModelFavorites?.[0]?.favorite).toBe(!initiallyFavorited);
     },
   );
 

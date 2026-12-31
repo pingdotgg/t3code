@@ -175,6 +175,19 @@ describe("provider models", () => {
       expect(shown()).toEqual([]);
     });
 
+    it("shows the last of two answered choices while the settings lag behind", async () => {
+      for (const starred of [false, true]) {
+        const { tap, sent, shown, state } = setup();
+        const saved = [{ provider, model: "a" }];
+        state.settings = { ...state.settings, favorites: starred ? saved : [] };
+        await tap(star("a", !starred));
+        expect(shown()).toEqual(starred ? [] : saved);
+        await tap(star("a", starred));
+        expect(shown()).toEqual(starred ? saved : []);
+        expect(sent).toHaveLength(2);
+      }
+    });
+
     it("keeps no stand-in once the settings already show it", async () => {
       const { tap, answer, writes, state } = setup();
       answer((patch) => {
