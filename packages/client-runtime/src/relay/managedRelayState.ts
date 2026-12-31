@@ -97,6 +97,7 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
   let readSignIn = input.readSignIn;
   let tokenProviderGeneration = 0;
   let tokenReadGeneration = 0;
+  let settledReadGeneration = 0;
 
   const readCachedClerkToken = async (nowMillis: number): Promise<string | null> => {
     if (cachedToken && cachedToken.expiresAtMillis > nowMillis + CLERK_TOKEN_EXPIRY_SKEW_MS) {
@@ -111,12 +112,11 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     const operationGeneration = tokenProviderGeneration;
     const operationReadGeneration = ++tokenReadGeneration;
     const operation = readClerkToken().then((token) => {
-      if (
-        operationGeneration !== tokenProviderGeneration ||
-        operationReadGeneration !== tokenReadGeneration
-      ) {
+      if (operationGeneration !== tokenProviderGeneration) {
         return token;
       }
+      if (operationReadGeneration < settledReadGeneration) return cachedToken?.token ?? null;
+      settledReadGeneration = operationReadGeneration;
       if (!token) {
         cachedToken = null;
         return null;

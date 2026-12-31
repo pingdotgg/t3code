@@ -247,6 +247,37 @@ describe("createManagedRelayQueryManager", () => {
     }),
   );
 
+  it.effect("retries a reader when an older Clerk read settles after its replacement", () =>
+    Effect.gen(function* () {
+      const oldToken = clerkToken(4_102_444_800);
+      const replacementToken = clerkToken(4_102_444_801);
+      const resolvers: Array<(token: string) => void> = [];
+      const readClerkToken = vi.fn(
+        () =>
+          new Promise<string>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      );
+      const session = createManagedRelaySession({ accountId: "account-1", readClerkToken });
+
+      const firstReader = yield* session.readClerkToken().pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("3900 millis");
+      const secondReader = yield* session.readClerkToken().pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("100 millis");
+      yield* Effect.yieldNow;
+      expect(readClerkToken).toHaveBeenCalledTimes(2);
+
+      resolvers[1]!(replacementToken);
+      yield* Effect.yieldNow;
+      resolvers[0]!(oldToken);
+
+      expect(yield* Fiber.join(secondReader)).toBe(replacementToken);
+      expect(yield* Fiber.join(firstReader)).toBe(replacementToken);
+    }),
+  );
+
   it.effect("updates the token provider without replacing a same-account session", () =>
     Effect.gen(function* () {
       const firstRead = vi.fn(() => Promise.resolve<string | null>(null));
