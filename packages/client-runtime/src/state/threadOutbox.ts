@@ -26,6 +26,8 @@ import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
+/** The user cannot see or cancel a waiting link, so it may not keep a closed app connected for good. */
+const ISSUE_LINK_BACKGROUND_USE_MS = 300_000;
 
 export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
@@ -196,8 +198,13 @@ export function installIssueLinkDelivery(options: {
     }
   }
   const unsubscribe = registry.subscribe(readyLinks, sync, { immediate: true });
+  const backgroundTime = Atom.family((_id: CommandId) =>
+    Atom.make(Effect.sleep(ISSUE_LINK_BACKGROUND_USE_MS)),
+  );
   const stopNamingLinks = registry.subscribe(
-    linksAtom,
+    Atom.make((get) =>
+      get(linksAtom).filter((link) => get(backgroundTime(link.commandId)).waiting),
+    ),
     (links) =>
       setBackgroundUse(
         "issue-links",

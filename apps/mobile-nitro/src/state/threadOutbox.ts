@@ -308,8 +308,9 @@ function settleChats(
       (pendingDiskCleanup ??= []).push(...chat.attachments);
       return [];
     });
-    // In the same write as the chat's removal, so a restart keeps one or the other.
-    if (issueLink) {
+    // In the same write as the chat's removal, so a restart keeps one or the other. A chat that
+    // is already gone went with its machine, and so does its link.
+    if (issueLink && current.some(matches)) {
       appAtomRegistry.set(pendingIssueLinksAtom, [...readPendingIssueLinks(), issueLink]);
     }
     publishOutbox(chats);

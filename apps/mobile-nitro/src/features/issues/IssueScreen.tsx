@@ -962,6 +962,7 @@ function IssueRoute(props: {
             id: "new-thread",
             title: m(msg("Start a new thread")),
             icon: "plus",
+            disabled: agent.disabled,
             onPress: () => agent.start("new"),
           },
         ]
