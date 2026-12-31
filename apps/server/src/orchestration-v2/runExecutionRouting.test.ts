@@ -498,6 +498,59 @@ describe("RunExecutionService provider event routing", () => {
     assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
   });
 
+  it("moves a child's own subagents along with it", () => {
+    const first = identityFor("nested-handoff");
+    const root = first.threadId;
+    const second: ProviderEventRouteIdentity = {
+      ...first,
+      runId: RunId.make("run:nested-handoff:2"),
+      attemptId: RunAttemptId.make("attempt:nested-handoff:2"),
+    };
+    const child = ThreadId.make("thread:nested-handoff:child");
+    const nested = ThreadId.make("thread:nested-handoff:nested");
+    const events = [
+      childCreated(child, root, root),
+      childCreated(nested, child, root),
+      subagentUpdated(subagent({ threadId: root, runId: second.runId, childThreadId: child })),
+      childCreated(nested, child, root),
+    ];
+    const after = (identity: ProviderEventRouteIdentity, seen: ReadonlyArray<Event>) =>
+      seen.reduce(
+        (state, event) => route(event, identity, state)[1],
+        makeProviderEventRoutingState({ identity, providerTurnId: null }),
+      );
+
+    const reply = assistantMessage(nested, null);
+    assert.isTrue(accepts(reply, first, after(first, events.slice(0, 2))));
+    // The second run starts after the nested subagent was created.
+    assert.isTrue(accepts(reply, second, after(second, events.slice(2))));
+    assert.isFalse(accepts(reply, first, after(first, events)));
+  });
+
+  it("keeps a child when an earlier run's call to it is reported again", () => {
+    const identity = identityFor("older-call");
+    const child = ThreadId.make("thread:older-call:child");
+    const call = subagent({
+      threadId: identity.threadId,
+      runId: identity.runId,
+      childThreadId: child,
+    });
+    const olderCall: OrchestrationV2Subagent = {
+      ...call,
+      id: NodeId.make("node:subagent:older-call:1"),
+      runId: RunId.make("run:older-call:previous"),
+    };
+    const initial = makeProviderEventRoutingState({ identity, providerTurnId: null });
+    const older = subagentUpdated({ ...olderCall, status: "completed", completedAt: at });
+    const owning = [subagentUpdated(olderCall), subagentUpdated(call)].reduce(
+      (state, event) => route(event, identity, state)[1],
+      initial,
+    );
+    assert.isTrue(accepts(assistantMessage(child, null), identity, owning));
+    const afterOlder = route(older, identity, owning)[1];
+    assert.isTrue(accepts(assistantMessage(child, null), identity, afterOlder));
+  });
+
   it("does not route a superseded attempt through a reused provider thread", () => {
     const oldAttempt = identityFor("restart", "old");
     const newAttempt = identityFor("restart", "new");
