@@ -103,6 +103,7 @@ export interface ProviderChangeRequest {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
+  readonly isInMergeQueue?: boolean | undefined;
   readonly mergeability: PullRequestMergeability;
   readonly rebaseRequired?: boolean | undefined;
   readonly additions: number;

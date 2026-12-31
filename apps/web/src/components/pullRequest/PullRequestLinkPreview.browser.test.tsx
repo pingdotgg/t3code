@@ -91,3 +91,21 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
 });
+
+it("shows when the pull request is in the merge queue", async () => {
+  setup({
+    restoredPreview: {
+      ...known,
+      title: "Fix delayed thread updates",
+      author: { login: "octocat" },
+      isDraft: false,
+      isInMergeQueue: true,
+      createdAt: "2026-12-30T00:00:00Z",
+    },
+  });
+  await using screen = await renderPreview();
+
+  await userEvent.hover(screen.getByRole("link"));
+  await expect.element(page.getByText("Fix delayed thread updates")).toBeVisible();
+  await expect.element(page.getByText("Queued", { exact: true })).toBeVisible();
+});

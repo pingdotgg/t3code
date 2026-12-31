@@ -63,6 +63,7 @@ const row = (fields: Record<string, unknown>) => ({
   baseRefName: "main",
   state: "OPEN",
   isDraft: false,
+  isInMergeQueue: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
   latestOpinionatedReviews: { nodes: [] },

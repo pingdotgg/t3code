@@ -123,7 +123,14 @@ export function PullRequestLinkPreview({
   const state =
     card === null
       ? null
-      : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
+      : resolvePullRequestState(
+          {
+            state: card.state,
+            isDraft: card.isDraft ?? false,
+            isInMergeQueue: preview?.isInMergeQueue ?? summary?.mergeQueue !== undefined,
+          },
+          messages,
+        );
   const authorLabel =
     card?.author === null
       ? "ghost"

@@ -19,7 +19,7 @@ fragment PullRequestRow on PullRequest {
 }
 
 fragment PullRequestRowLegacy on PullRequest {
-  ...PullRequestRowFields
+  ...PullRequestRowFieldsBase
   ...PullRequestRowPagesBase
   latestReviews(first: 20) {
     nodes {
@@ -39,6 +39,11 @@ fragment PullRequestRowLegacy on PullRequest {
 }
 
 fragment PullRequestRowFields on PullRequest {
+  ...PullRequestRowFieldsBase
+  isInMergeQueue
+}
+
+fragment PullRequestRowFieldsBase on PullRequest {
   id
   number
   title

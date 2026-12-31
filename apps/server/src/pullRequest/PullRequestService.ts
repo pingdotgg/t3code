@@ -1816,6 +1816,9 @@ const make = Effect.gen(function* () {
       baseBranch: input.item.baseBranch,
       state: input.item.state,
       isDraft: input.item.isDraft,
+      ...(input.item.isInMergeQueue === undefined
+        ? {}
+        : { isInMergeQueue: input.item.isInMergeQueue }),
       mergeability: input.item.mergeability,
       ...(input.item.rebaseRequired === undefined
         ? {}
@@ -2600,7 +2603,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const previewFields = (value: PullRequestPreview): PullRequestPreview => ({
+  const previewFields = (
+    value: PullRequestPreview & Pick<PullRequestSummary, "mergeQueue">,
+  ): PullRequestPreview => ({
     projectId: value.projectId,
     repository: value.repository,
     number: value.number,
@@ -2609,6 +2614,7 @@ const make = Effect.gen(function* () {
     author: value.author,
     state: value.state,
     isDraft: value.isDraft,
+    isInMergeQueue: value.mergeQueue !== undefined || value.isInMergeQueue,
     createdAt: value.createdAt,
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>

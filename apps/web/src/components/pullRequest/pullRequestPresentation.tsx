@@ -129,9 +129,17 @@ export function resolvePullRequestState(
   input: {
     readonly state: PullRequestState;
     readonly isDraft: boolean;
+    readonly isInMergeQueue?: boolean | undefined;
   },
   resolve: MessageResolver = mSource,
 ): PullRequestStatePresentation {
+  if (input.state === "open" && input.isInMergeQueue) {
+    return {
+      Icon: PullRequestGlyph.pullRequest,
+      toneClassName: "text-amber-600 dark:text-amber-400",
+      label: resolve(msg({ context: "pull request state" })`Queued`),
+    };
+  }
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
   const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
   return { ...presentation, label: resolve(presentation.label) };

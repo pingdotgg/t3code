@@ -3044,16 +3044,18 @@ export const make = Effect.gen(function* () {
     getPullRequestDetail,
     getPullRequestChecks,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "getPullRequestPreview";
-        return client
-          .PullRequestPreview({ owner, name, number: input.number })
-          .pipe(
-            graphql({ ...input, operation }),
-            Effect.map(toPullRequestPreview),
-            Effect.flatMap(found({ ...input, operation })),
-          );
+        const variables = { owner, name, number: input.number };
+        const legacy = yield* isLegacy(input.host);
+        return yield* (
+          legacy ? client.PullRequestPreviewLegacy(variables) : client.PullRequestPreview(variables)
+        ).pipe(
+          graphql({ ...input, operation }),
+          Effect.map(toPullRequestPreview),
+          Effect.flatMap(found({ ...input, operation })),
+        );
       },
     ),
     listWorkflowRunsRequiringApproval,
