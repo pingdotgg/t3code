@@ -41,4 +41,14 @@ describe("Pierre file icons", () => {
       "file-tree-builtin-json",
     );
   });
+
+  it.each([
+    ["assets/anim.apng", "file-tree-builtin-image", "image"],
+    ["assets/photo.jfif", "file-tree-builtin-image", "image"],
+    ["docs/guide.markdown", "file-tree-builtin-markdown", "markdown"],
+    ["docs/notes.mdown", "file-tree-builtin-markdown", "markdown"],
+    ["docs/spec.mkd", "file-tree-builtin-markdown", "markdown"],
+  ] as const)("resolves image and markdown variant icon for %s", (path, name, token) => {
+    expect(resolvePierreIconForEntry(path, "file")).toMatchObject({ name, token });
+  });
 });
