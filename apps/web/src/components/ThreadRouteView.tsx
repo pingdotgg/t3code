@@ -153,7 +153,6 @@ export function ThreadRouteView({
     unlistedThreadRef?.environmentId ?? null,
     unlistedThreadRef?.threadId ?? null,
   );
-  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =
@@ -166,6 +165,23 @@ export function ThreadRouteView({
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
+  // A saved shell can list a subagent without its older settled parent, which hides the subagent
+  // until its family brings the parent in.
+  const listedParentKey =
+    hiddenByTagFilter && serverThreadShell !== null
+      ? visibilityParentKey(serverThreadRef.environmentId, {
+          lineage: serverThreadShell.lineage,
+          delegatedFrom: serverThreadShell.delegatedFrom ?? undefined,
+        })
+      : null;
+  const listedParentShell = useQuietThreadShell(
+    listedParentKey === null ? null : parseThreadKey(listedParentKey),
+  );
+  const listedParentMissing = listedParentKey !== null && listedParentShell === null;
+  useOpenThreadFamily(
+    serverThreadRef,
+    bootstrapComplete && (unlistedThreadRef !== null || listedParentMissing),
+  );
   // A new visit cannot rely on cached detail to decide whether a root is visible.
   const needsVisibilityCheck =
     hidingAnywhere &&
@@ -176,11 +192,12 @@ export function ThreadRouteView({
       !hiddenKeys.has(unlistedParentKey)
     );
   const checkingVisibility = useAtomValue(
-    needsVisibilityCheck
-      ? threadFamilies.familyAtom(unlistedThreadRef.environmentId, unlistedThreadRef.threadId)
+    serverThreadRef !== null && (needsVisibilityCheck || listedParentMissing)
+      ? threadFamilies.familyAtom(serverThreadRef.environmentId, serverThreadRef.threadId)
       : NO_THREAD,
     (family) => family !== undefined && threadFamilyRead(family) === "pending",
   );
+  const awaitingParent = listedParentMissing && checkingVisibility;
   const removedAt = useAtomValue(
     unlistedThreadRef === null
       ? NO_THREAD
@@ -300,10 +317,13 @@ export function ThreadRouteView({
     } else {
       redirect = <Navigate to="/" replace />;
     }
-  } else if (renderState === "unreachable" || (offShellBlocked && environmentUnreachable)) {
+  } else if (
+    renderState === "unreachable" ||
+    ((offShellBlocked || awaitingParent) && environmentUnreachable)
+  ) {
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
-    redirect = <Navigate to="/" replace />;
+    if (!awaitingParent) redirect = <Navigate to="/" replace />;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
