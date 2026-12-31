@@ -17,6 +17,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  ORCHESTRATOR_MCP_TITLE_MAX_LENGTH,
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpImportedSender,
@@ -41,6 +42,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -153,6 +155,11 @@ const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
 const CONTEXT_LEFT_NOTICE =
   " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
+
+const importTitle = (title: string): string =>
+  trimToCodeUnits(title, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) ||
+  // One grapheme can exceed the limit, and the import refuses an empty title.
+  title.trim().slice(0, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH).toWellFormed().trimEnd();
 
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
@@ -967,7 +974,7 @@ const make = Effect.gen(function* () {
           handoffId: handoff.handoffId,
         },
         ...(scratch === undefined ? { projectId } : {}),
-        title: thread.title,
+        title: importTitle(thread.title),
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
