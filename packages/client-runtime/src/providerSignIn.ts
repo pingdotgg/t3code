@@ -70,10 +70,6 @@ export const providerUsesCredentials = ({
 }: Pick<ServerProvider, "driver" | "auth">): boolean =>
   driver === "antigravity" && (auth.type === "gemini-api-key" || auth.type === "agent-platform");
 
-/** Muse keeps either a login or an API key. */
-export const signInReplacesKey = (provider: Pick<ServerProvider, "driver" | "auth">): boolean =>
-  provider.driver === "muse" && provider.auth.type === "apiKey";
-
 /** What an account row says while no sign-in runs. */
 export function providerAccountStatus(
   provider: ServerProvider,
@@ -93,13 +89,7 @@ export function providerAccountStatus(
   resolve: M = mSource,
 ): string {
   const { name, program } = providerNames(provider);
-  if (isProviderSignedIn(provider, auth)) {
-    return resolve(
-      signInReplacesKey(provider)
-        ? msg("Signing in replaces the saved API key; muse logout removes it.")
-        : msg("Signed in."),
-    );
-  }
+  if (isProviderSignedIn(provider, auth)) return resolve(msg("Signed in."));
   if (!provider.enabled) return resolve(msg`Turn on ${{ provider: name }} to sign in.`);
   if (checking || isProviderCheckPending(provider)) {
     return resolve(msg`Checking ${{ provider: name }}…`);
@@ -123,6 +113,26 @@ export function providerAccountStatus(
       : msg`Sign in to use it on ${{ environment }}.`,
   );
 }
+
+const OWN_SIGN_OUT_COMMANDS: Readonly<Record<string, string>> = {
+  fx: "fx logout <service>",
+  kiro: "kiro-cli logout",
+  muse: "muse logout",
+  pi: "pi auth logout <service>",
+};
+
+/** For a provider T3 Code signs in but not out. Muse keeps either a login or an API key. */
+export const providerOwnSignOut = ({
+  driver,
+  auth,
+  setup,
+}: Pick<ServerProvider, "driver" | "auth" | "setup">): Msg | string | null => {
+  const command = OWN_SIGN_OUT_COMMANDS[driver];
+  if (command === undefined || setup?.canAuthenticate !== true) return null;
+  return driver === "muse" && auth.type === "apiKey"
+    ? msg("Signing in replaces the saved API key; muse logout removes it.")
+    : msg`Run ${{ command }} to sign out.`;
+};
 
 /** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */
 export const providerSignOutNote = (

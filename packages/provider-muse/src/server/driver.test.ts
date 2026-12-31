@@ -101,7 +101,7 @@ function nativeHost() {
 
 it.layer(layerTest)("MuseDriver usage", (it) => {
   it.effect(
-    "keeps the newest complete account report across late reports and refresh, and drops it on sign-out",
+    "keeps the newest complete account report across late reports and refresh without probing for usage",
     () =>
       Effect.gen(function* () {
         const hosts: ReturnType<typeof nativeHost>[] = [];
@@ -228,19 +228,6 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);
         expect(refreshed.auth.label).toBeUndefined();
-        const peer = yield* MuseDriver.create({
-          ...options,
-          environment,
-          instanceId: ProviderInstanceId.make("muse-peer"),
-        });
-        yield* peer.auth!.logout(Effect.void);
-        expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
-        expect((yield* instance.snapshot.getSnapshot).auth.label).toBeUndefined();
-        yield* publish(1, reading(1791447763610, 30, "tier-1"));
-        yield* instance.auth!.logout(Effect.void);
-        const signedOut = yield* instance.snapshot.getSnapshot;
-        expect(signedOut.usageLimits).toBeUndefined();
-        expect(signedOut.auth.label).toBeUndefined();
       }),
   );
 });

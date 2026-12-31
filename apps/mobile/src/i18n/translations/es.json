@@ -7651,6 +7651,7 @@
   "100e50358fc96dc1": "Comando local",
   "179f379d4573d10f": "p. ej., dsh",
   "24354fddbe6a7c3e": "Al iniciar sesión se reemplaza la clave de API guardada; muse logout la elimina.",
+  "56e463e3b33bcb1b": ["Ejecuta ", ["command"], " para cerrar sesión."],
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Comprobando el estado del proveedor",
   "e855a298a345f695": "Esperando a que el servidor informe de los detalles de instalación y autenticación.",

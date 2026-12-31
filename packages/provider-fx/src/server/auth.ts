@@ -1,5 +1,4 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -9,7 +8,7 @@ import * as Path from "effect/Path";
 import type { FxSettings } from "../settings.ts";
 import { FX_BUILT_IN_BACKENDS, readFxBackendAuth } from "./status.ts";
 
-// Google logout also deletes a saved Gemini API key.
+// A saved API key is not a sign-in.
 const isAccount = (method: string) => method !== "missing" && !/key/i.test(method);
 
 export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
@@ -42,20 +41,5 @@ export const makeFxAuth = Effect.fn("makeFxAuth")(function* (options: {
     isSignedIn: (backend) =>
       backendAuth(backend).pipe(Effect.map((auth) => Option.exists(auth, isAccount))),
     onChanged: options.onChanged,
-    logoutCommands: Effect.gen(function* () {
-      const commands = [];
-      for (const { id, name, account } of FX_BUILT_IN_BACKENDS) {
-        const auth = yield* backendAuth(id);
-        if (Option.isNone(auth))
-          return yield* new ProviderSetupError({
-            instanceId: options.instanceId,
-            operation: "logout",
-            detail: `fx could not read whether ${name} is signed in, so it was not signed out.`,
-          });
-        if (isAccount(auth.value))
-          commands.push({ args: ["logout", account], detail: `fx could not sign out of ${name}.` });
-      }
-      return commands;
-    }),
   });
 });

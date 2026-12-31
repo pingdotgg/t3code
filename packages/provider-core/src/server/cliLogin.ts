@@ -10,12 +10,10 @@ import * as Queue from "effect/Queue";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makeSharedCredentialRefresh } from "./auth.ts";
+import type { ProviderAuthController } from "./auth.ts";
+import * as ProviderHost from "./ProviderHost.ts";
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
 import { spawnAndCollect } from "./snapshotProbe.ts";
-
-const MAX_DETAIL_LENGTH = 500;
-const MAX_LOGIN_OUTPUT_LINES = 5;
 
 // The Windows terminal skips a blank line with an absolute cursor move instead of line breaks.
 const CURSOR_POSITION = /\u001b\[[\d;]*[Hf]/gu;
@@ -27,15 +25,6 @@ const visibleLines = (output: string) =>
     .map((line) => line.trimEnd())
     .map((line) => line.slice(line.lastIndexOf("\r") + 1).trim())
     .filter((line) => line.length > 0);
-
-const lastPrintedLines = (output: string): string => {
-  const lines = visibleLines(output).slice(-MAX_LOGIN_OUTPUT_LINES).join(" ");
-  if (lines.length <= MAX_DETAIL_LENGTH) return lines;
-  let tail = lines.slice(-(MAX_DETAIL_LENGTH - 1));
-  const firstCodeUnit = tail.charCodeAt(0);
-  if (firstCodeUnit >= 0xdc00 && firstCodeUnit <= 0xdfff) tail = tail.slice(1);
-  return `…${tail.trimStart()}`;
-};
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>`]+/gu;
 // "code" in any case, a few words up to a colon ("code matches:"), then capitals and digits:
@@ -72,6 +61,33 @@ function detectCliSignIn(output: string) {
   return { url, userCode, pressEnter: userCode !== undefined && PRESS_ENTER_PROMPT.test(text) };
 }
 
+const refreshersByHost = new WeakMap<
+  ProviderHost.ProviderHost["Service"],
+  Map<string, Set<Effect.Effect<void>>>
+>();
+
+// Instances that share a login are all checked again after a sign-in.
+const makeSharedCredentialRefresh = Effect.fn("CliLogin.makeSharedCredentialRefresh")(function* (
+  key: string,
+  refresh: Effect.Effect<void>,
+) {
+  const host = yield* ProviderHost.ProviderHost;
+  const byKey = refreshersByHost.get(host) ?? new Map<string, Set<Effect.Effect<void>>>();
+  refreshersByHost.set(host, byKey);
+  const peers = byKey.get(key) ?? new Set<Effect.Effect<void>>();
+  byKey.set(key, peers);
+  peers.add(refresh);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      peers.delete(refresh);
+      if (peers.size === 0) byKey.delete(key);
+    }),
+  );
+  return Effect.suspend(() =>
+    Effect.forEach([...peers], (run) => run, { concurrency: "unbounded", discard: true }),
+  );
+});
+
 interface CliLoginCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -80,20 +96,17 @@ interface CliLoginCommand {
 }
 
 /**
- * Runs a provider's own login command in a PTY on the host until it exits. With `detectSignIn`,
- * a printed sign-in page becomes a browser interaction (pasted text goes to the command, for
- * CLIs that ask for the final URL) and a printed code a device-code one; anything else stays a
- * terminal the user types into. Closing the scope kills the command.
+ * Runs a provider's own login command in a PTY on the host until it exits. A printed sign-in page
+ * becomes a browser interaction (pasted text goes to the command, for CLIs that ask for the final
+ * URL) and a printed code a device-code one; anything else stays a terminal the user types into.
+ * With `terminalInstructions` it is always that terminal. Closing the scope kills the command.
  */
-export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
+const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   readonly instanceId: ProviderInstanceId;
   readonly pty: PtyAdapter.PtyAdapter["Service"];
   readonly login: CliLoginCommand;
   readonly context: ProviderAuthFlow.ProviderAuthFlowContext;
-  readonly detectSignIn: boolean;
   readonly terminalInstructions?: string | undefined;
-  /** Opt in only for terminal diagnostics. OAuth output can contain callback URLs and codes. */
-  readonly appendFailureDetail?: (detail: string, reason: string) => string;
 }) {
   const exited = yield* Deferred.make<number>();
   const output = yield* Queue.sliding<string>(64);
@@ -125,10 +138,7 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
           }),
       ),
     );
-  // Kept in the callback so output that arrives just before exit is not lost to the reader.
-  let printed = "";
   const detachData = process.onData((data) => {
-    if (input.appendFailureDetail) printed = (printed + data).slice(-4_096);
     Queue.offerUnsafe(output, data.slice(-16_384));
   });
   const detachExit = process.onExit(({ exitCode }) => {
@@ -159,7 +169,7 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
   let pressedEnter = false;
   // Runs for each PTY chunk inside the login span.
   const update = Effect.fnUntraced(function* () {
-    const detected = input.detectSignIn ? detectCliSignIn(transcript) : undefined;
+    const detected = input.terminalInstructions ? undefined : detectCliSignIn(transcript);
     if (detected?.pressEnter && !pressedEnter) {
       pressedEnter = true;
       yield* respond(() => process.write("\r")).pipe(Effect.ignore);
@@ -209,14 +219,12 @@ export const runCliLogin = Effect.fn("CliLogin.runCliLogin")(function* (input: {
     Effect.forever,
     Effect.forkScoped,
   );
-  if ((yield* Deferred.await(exited)) !== 0) {
-    const detail = "The provider login command did not finish successfully.";
+  if ((yield* Deferred.await(exited)) !== 0)
     return yield* new ProviderSetupError({
       instanceId: input.instanceId,
       operation: "start",
-      detail: input.appendFailureDetail?.(detail, lastPrintedLines(printed)) ?? detail,
+      detail: "The provider login command did not finish successfully.",
     });
-  }
 });
 
 /** Runs a provider CLI command to completion. None when it could not run or timed out. */
@@ -254,11 +262,6 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
   readonly isSignedIn: (
     methodId: string,
   ) => Effect.Effect<boolean, never, ChildProcessSpawner.ChildProcessSpawner>;
-  readonly logoutCommands: Effect.Effect<
-    ReadonlyArray<{ readonly args: ReadonlyArray<string>; readonly detail: string }>,
-    ProviderSetupError,
-    ChildProcessSpawner.ChildProcessSpawner
-  >;
   readonly onChanged: Effect.Effect<void>;
 }) {
   const { instanceId } = options;
@@ -272,7 +275,14 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
     description: null,
     type: "terminal",
   }));
-  return yield* ProviderAuthFlow.make({
+  const logout = Effect.fail(
+    new ProviderSetupError({
+      instanceId,
+      operation: "logout",
+      detail: "Sign out with this provider's own command on its machine.",
+    }),
+  );
+  const controller = yield* ProviderAuthFlow.make({
     instanceId,
     credentialBinding: { owner: "provider", key: options.credentialKey },
     methods: Option.isSome(pty)
@@ -303,7 +313,6 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
           env: options.environment,
         },
         context,
-        detectSignIn: login.terminalInstructions === undefined,
         terminalInstructions: login.terminalInstructions,
       }).pipe(Effect.scoped);
       yield* context.verifying;
@@ -317,45 +326,8 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
           detail: "The provider did not save a sign-in for this method.",
         });
     }),
-    logout: Effect.fn("CliLogin.logout")(function* (stopSessions) {
-      const selected = yield* options.logoutCommands;
-      if (selected.length === 0)
-        return yield* new ProviderSetupError({
-          instanceId,
-          operation: "logout",
-          detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
-        });
-      yield* stopSessions;
-      // While the sessions stopped, a key may have been saved or another account signed in.
-      yield* options.logoutCommands.pipe(
-        Effect.map((found) =>
-          found.filter(({ args }) =>
-            selected.some((command) => command.args.join(" ") === args.join(" ")),
-          ),
-        ),
-        Effect.filterOrFail(
-          (commands) => commands.length > 0,
-          () =>
-            new ProviderSetupError({
-              instanceId,
-              operation: "logout",
-              detail: "The account changed in the meantime, so nothing was signed out.",
-            }),
-        ),
-        Effect.flatMap(
-          Effect.forEach(
-            ({ args, detail }) =>
-              runCliCommand(options.binaryPath, args, options.environment).pipe(
-                Effect.filterOrFail(
-                  (result) => Option.exists(result, (output) => output.code === 0),
-                  () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
-                ),
-              ),
-            { discard: true },
-          ),
-        ),
-        Effect.ensuring(refresh),
-      );
-    }, withSpawner),
+    logout,
   });
+  // The flow would stop running sessions before it refuses.
+  return { ...controller, logout: () => logout } satisfies ProviderAuthController;
 });

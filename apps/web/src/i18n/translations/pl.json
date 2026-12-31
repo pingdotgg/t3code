@@ -10138,6 +10138,7 @@
   "100e50358fc96dc1": "Lokalne polecenie",
   "179f379d4573d10f": "np. dsh",
   "24354fddbe6a7c3e": "Zalogowanie się zastąpi zapisany klucz API; muse logout go usuwa.",
+  "56e463e3b33bcb1b": ["Aby się wylogować, uruchom ", ["command"], "."],
   "f01602eaa3509e7f": "Argumenty",
   "a5da2235db62fa30": ["Argument ", ["number"]],
   "69e76525c4ea77a0": ["Usuń argument ", ["number"]],

@@ -61,12 +61,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     methodId: string,
     context: ProviderAuthFlowContext,
   ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
-  /** A CLI may first need to check for an account before stopping work. */
-  readonly logout:
-    | Effect.Effect<void | string, ProviderSetupError>
-    | ((
-        stopSessions: Effect.Effect<void, ProviderSetupError>,
-      ) => Effect.Effect<void, ProviderSetupError>);
+  readonly logout: Effect.Effect<void | string, ProviderSetupError>;
   readonly removeMethod?: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
   /**
    * Text for the failed state when it needs more than the error's fixed detail, such as a bounded
@@ -518,10 +513,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       const result = yield* Effect.gen(function* () {
         if (flow?.responseFiber) yield* Fiber.interrupt(flow.responseFiber);
         if (flow?.fiber) yield* Fiber.interrupt(flow.fiber);
-        const stop = stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
-        const message = yield* typeof options.logout === "function"
-          ? options.logout(stop)
-          : Effect.andThen(stop, options.logout);
+        yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
+        const message = yield* options.logout;
         if (options.refreshMethodsAfterAuth) yield* refreshMethods;
         return message;
       }).pipe(Effect.exit);

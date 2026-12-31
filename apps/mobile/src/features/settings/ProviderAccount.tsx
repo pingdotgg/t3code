@@ -16,10 +16,10 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
-  signInReplacesKey,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { useMessages, T, useGT, Var } from "gt-react-native";
@@ -178,6 +178,7 @@ export function ProviderAccount({
   };
   const { name, program } = providerNames(provider);
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider) : null;
   const methods = signInChoices(state?.methods ?? []);
   const hasSavedAccounts = savedChatGptAccounts(methods).length > 0;
   // The status line says why a provider that is missing or turned off can't sign in.
@@ -207,7 +208,7 @@ export function ProviderAccount({
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    state !== null && (active || (state.phase === "cancelled" && !signInReplacesKey(provider)))
+    state !== null && (active || state.phase === "cancelled")
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -471,7 +472,9 @@ export function ProviderAccount({
               ? m(CHATGPT_SIGN_OUT_HINT)
               : hasSavedAccounts && canSignIn
                 ? m(CHATGPT_ACCOUNT_HINT)
-                : signInKey?.footer
+                : ownSignOut !== null
+                  ? m(ownSignOut)
+                  : signInKey?.footer
       }
     >
       <View

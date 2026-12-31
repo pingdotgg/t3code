@@ -118,6 +118,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     const canInstall = ["", "fx"].includes(config.binaryPath.trim()) && (yield* supportsFxInstall);
     const stampIdentity: typeof withIdentity = (draft) => ({
       ...withIdentity(draft),
+      auth: { ...draft.auth, canLogout: false },
       setup: { canAuthenticate: true, canInstall },
     });
     const effectiveConfig = {

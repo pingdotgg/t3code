@@ -69,18 +69,6 @@ export const museAuthFile = (environment: NodeJS.ProcessEnv, path: Path.Path) =>
   return configHome ? path.resolve(configHome, "muse", "auth.json") : undefined;
 };
 
-/** False when Muse may keep its credentials somewhere other than `museAuthFile`. */
-const isMuseAuthFileCertain = (
-  environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  path: Path.Path,
-) => {
-  const { HOME, USERPROFILE, XDG_CONFIG_HOME } = environment;
-  if (environment.MUSE_AUTH_PATH || environment.TBH_CREDENTIAL_BACKEND) return false;
-  if (XDG_CONFIG_HOME) return path.isAbsolute(XDG_CONFIG_HOME);
-  return platform === "win32" ? !HOME || HOME === USERPROFILE : !!HOME;
-};
-
 /**
  * Muse's saved Meta login: an instance `META_API_KEY`, else the credential file `muse login`
  * writes. On macOS the login itself is in the Keychain, which T3 never opens: the file then only
@@ -101,14 +89,9 @@ export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
   const meta = Option.getOrUndefined(decodeMuseAuthFile(text))?.providers?.meta;
   const email = meta?.user_email?.trim();
   const inKeychain = platform === "darwin" && meta?.storage === "keychain";
-  // `muse logout` deletes a key as well, so only a login that was surely read can be signed out.
-  if (meta?.api_key?.trim()) return { status: "authenticated", type: "apiKey", canLogout: false };
+  if (meta?.api_key?.trim()) return { status: "authenticated", type: "apiKey" };
   if (meta?.access_token?.trim() || inKeychain)
-    return {
-      status: "authenticated",
-      ...(email ? { email } : {}),
-      canLogout: !inKeychain && isMuseAuthFileCertain(environment, platform, path),
-    };
+    return { status: "authenticated", ...(email ? { email } : {}) };
   return { status: platform === "darwin" ? "unknown" : "unauthenticated" };
 });
 

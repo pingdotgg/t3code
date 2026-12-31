@@ -10,7 +10,7 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 
 Before Pi 1.5.1, follow the `/login` and `/quit` instructions in the sign-in terminal.
 
-**Sign out** keeps API keys and environment variables. Before Pi 1.5.1, use `/logout` in Pi. If `--agent-dir` or `PI_CODING_AGENT_DIR` is relative, manage sign-in from that workspace or use an absolute path to enable it in Settings.
+To sign out, run `pi auth logout` with the service on the server: `openai-codex`, `openai`, `github-copilot`, `google-ai-ultra`, `kimi-coding`, `meta`, or `xai`. It also removes a saved API key for that service. Before Pi 1.5.1, use `/logout` in Pi. If `--agent-dir` or `PI_CODING_AGENT_DIR` is relative, manage sign-in from that workspace or use an absolute path to enable it in Settings.
 
 - In **Launch arguments**, `--provider` must be paired with `--model`. Flags that alter Pi's execution mode or session selection are rejected because T3 Code manages them.
 - Update installer-managed Pi with `pi update`, or via your package manager (e.g. `nix profile upgrade pi`).

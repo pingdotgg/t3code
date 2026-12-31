@@ -7165,6 +7165,7 @@
   "100e50358fc96dc1": "Local command",
   "179f379d4573d10f": "e.g. dsh",
   "24354fddbe6a7c3e": "Signing in replaces the saved API key; muse logout removes it.",
+  "56e463e3b33bcb1b": ["Run ", ["command"], " to sign out."],
   "d0e96f3fe761fab8": "Custom API endpoint",
   "8666717172688da8": "Checking provider status",
   "e855a298a345f695": "Waiting for the server to report installation and authentication details.",

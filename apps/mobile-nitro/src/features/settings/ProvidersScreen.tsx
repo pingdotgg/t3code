@@ -17,10 +17,10 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
-  signInReplacesKey,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
@@ -391,7 +391,7 @@ export function ProviderAccount(props: {
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    state !== null && (active || (state.phase === "cancelled" && !signInReplacesKey(provider)))
+    state !== null && (active || state.phase === "cancelled")
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -401,6 +401,7 @@ export function ProviderAccount(props: {
           ? install.status
           : providerAccountStatus(provider, state, { discovering }, m);
   const methods = signInChoices(state?.methods ?? []);
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider) : null;
   const footer =
     showCallback && !callbackIsCode
       ? m(msg("After signing in, paste the address of the page your browser ends on."))
@@ -410,7 +411,9 @@ export function ProviderAccount(props: {
           ? m(CHATGPT_SIGN_OUT_HINT)
           : canSignIn && savedChatGptAccounts(methods).length > 0
             ? m(CHATGPT_ACCOUNT_HINT)
-            : signInKey?.footer;
+            : ownSignOut !== null
+              ? m(ownSignOut)
+              : signInKey?.footer;
   const { name, program } = providerNames(provider);
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
   const removeMethod = async (method: ProviderAuthMethod) => {

@@ -14,6 +14,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -281,20 +282,24 @@ export function ProviderAuthenticationSection({
 
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider) : null;
 
   return (
     <SettingsRow
       title={gt`Account`}
       description={
-        email ? (
-          <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-            <T>
-              Signed in as <AccountEmail email={email} />
-            </T>
-          </span>
-        ) : (
-          <SignInStatus busy={showsProgress}>{accountDescription}</SignInStatus>
-        )
+        <>
+          {email ? (
+            <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
+              <T>
+                Signed in as <AccountEmail email={email} />
+              </T>
+            </span>
+          ) : (
+            <SignInStatus busy={showsProgress}>{accountDescription}</SignInStatus>
+          )}
+          {ownSignOut ? <span className="block">{m(ownSignOut)}</span> : null}
+        </>
       }
       status={
         problem ? (

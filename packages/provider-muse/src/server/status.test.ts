@@ -111,7 +111,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(snapshot.auth).toEqual({
         status: "authenticated",
         email: "a@b.test",
-        canLogout: true,
       });
       expect(snapshot.version).toBe("1.0.3-R2198.1");
       expect(snapshot.models.map((model) => model.slug)).toEqual([
@@ -136,7 +135,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       );
       expect(yield* readMuseLogin(environment, "darwin")).toEqual({
         status: "authenticated",
-        canLogout: false,
       });
     }),
   );
@@ -152,7 +150,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       );
       expect(yield* readMuseLogin({ USERPROFILE: profile }, "win32")).toEqual({
         status: "authenticated",
-        canLogout: true,
       });
     }),
   );

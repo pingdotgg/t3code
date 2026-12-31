@@ -9691,6 +9691,7 @@
   "100e50358fc96dc1": "Lokaler Befehl",
   "179f379d4573d10f": "z. B. dsh",
   "24354fddbe6a7c3e": "Beim Anmelden wird der gespeicherte API-Schlüssel ersetzt; muse logout entfernt ihn.",
+  "56e463e3b33bcb1b": ["Zum Abmelden ", ["command"], " ausführen."],
   "f01602eaa3509e7f": "Argumente",
   "a5da2235db62fa30": ["Argument ", ["number"]],
   "69e76525c4ea77a0": ["Argument ", ["number"], " entfernen"],

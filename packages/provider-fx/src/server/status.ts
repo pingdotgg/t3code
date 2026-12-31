@@ -327,7 +327,6 @@ const readFxBackendStatus = Effect.fn("readFxBackendStatus")(function* (
     : undefined;
 });
 
-/** An unsupported backend has no account to sign out. An unreadable status proves nothing. */
 export const readFxBackendAuth = Effect.fn("readFxBackendAuth")(function* (
   settings: FxSettings,
   environment: NodeJS.ProcessEnv,
@@ -335,7 +334,7 @@ export const readFxBackendAuth = Effect.fn("readFxBackendAuth")(function* (
 ) {
   const status = yield* readFxBackendStatus(settings, fxBackendEnvironment(environment, backend));
   return status === "unsupported"
-    ? Option.some("missing")
+    ? Option.none()
     : Option.fromNullishOr(nonEmptyTrimmed(status?.auth));
 });
 

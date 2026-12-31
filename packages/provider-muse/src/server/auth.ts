@@ -35,13 +35,6 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
         // A key that was saved before is not a sign-in.
         Effect.map((auth) => auth.status !== "unauthenticated" && auth.type !== "apiKey"),
       ),
-    logoutCommands: login.pipe(
-      Effect.map((auth) =>
-        auth.canLogout === true
-          ? [{ args: ["logout"], detail: "Muse Code could not sign out." }]
-          : [],
-      ),
-    ),
     onChanged: options.onChanged,
   });
 });

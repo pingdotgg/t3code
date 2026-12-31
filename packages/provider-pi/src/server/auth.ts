@@ -1,5 +1,4 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -72,7 +71,7 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
 }) {
   const command = options.binaryPath || "pi";
   const environment = { ...options.environment, PI_CODING_AGENT_DIR: options.agentDir };
-  // Pi before 1.5.1 has auth check but only supports interactive /login and /logout.
+  // Pi before 1.5.1 has auth check but only supports interactive /login.
   const hasShellLogin = CliLogin.runCliCommand(command, ["auth", "--help"], environment).pipe(
     Effect.map((help) => Option.exists(help, (output) => /\bauth login\b/.test(output.stdout))),
   );
@@ -103,31 +102,5 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
         ),
       ),
     onChanged: options.onChanged,
-    logoutCommands: Effect.gen(function* () {
-      const commands = [];
-      const canLogout = yield* Effect.cached(hasShellLogin);
-      for (const { id, name } of PI_ACCOUNT_LOGINS) {
-        const result = yield* checkPiAuth(command, environment, id);
-        if (Option.isNone(result))
-          return yield* new ProviderSetupError({
-            instanceId: options.instanceId,
-            operation: "logout",
-            detail: `Pi could not read whether ${name} is signed in, so it was not signed out. Run pi auth check --provider ${id} to see why.`,
-          });
-        // Pi's logout also removes stored API keys.
-        if (result.value.authType !== "oauth") continue;
-        if (!(yield* canLogout))
-          return yield* new ProviderSetupError({
-            instanceId: options.instanceId,
-            operation: "logout",
-            detail: `This Pi version cannot sign out from T3 Code. Run /logout ${id} in Pi, or update Pi.`,
-          });
-        commands.push({
-          args: ["auth", "logout", id],
-          detail: `Pi could not sign out of ${name}.`,
-        });
-      }
-      return commands;
-    }),
   });
 });

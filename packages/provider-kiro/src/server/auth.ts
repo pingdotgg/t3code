@@ -49,7 +49,6 @@ export const makeKiroAuth = Effect.fn("makeKiroAuth")(function* (options: {
             "authenticated",
         ),
       ),
-    logoutCommands: Effect.succeed([{ args: ["logout"], detail: "Kiro CLI could not sign out." }]),
     onChanged: options.onChanged,
   });
 });

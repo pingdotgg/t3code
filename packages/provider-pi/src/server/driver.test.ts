@@ -255,31 +255,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
-  it.effect.each([
-    JSON.stringify({ status: "ready", authType: "api_key" }),
-    "not json",
-    // What Pi prints when it cannot read auth.json or models.json.
-    JSON.stringify({ status: "invalid", provider: "openai-codex", reason: "invalid_state" }),
-  ])("keeps sessions running when the selected Pi profile reports %s", (authCheck) =>
-    Effect.gen(function* () {
-      const { spawner, launches } = yield* makePiSpawner({ authCheck });
-      const instance = yield* create({ launchArgs: "--agent-dir /profile-b" }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
-      assert.deepEqual(instance.auth?.credentialBinding, {
-        owner: "provider",
-        key: "pi:/profile-b",
-      });
-      yield* Effect.flip(instance.auth!.logout(Effect.die("Unexpected session stop")));
-      const checks = launches.filter((launch) => launch.args[0] === "auth");
-      assert.isNotEmpty(checks);
-      for (const check of checks) {
-        assert.deepEqual(check.args.slice(0, 2), ["auth", "check"]);
-        assert.equal(check.options.env?.PI_CODING_AGENT_DIR, "/profile-b");
-      }
-    }),
-  );
-
   const fakePty = Effect.fnUntraced(function* () {
     const printer = yield* Deferred.make<(data: string) => void>();
     const exit = yield* Deferred.make<(event: PtyAdapter.PtyExitEvent) => void>();
@@ -367,22 +342,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         Effect.map(Option.getOrThrow),
       );
       assert.equal(result.phase, "failed");
-    }),
-  );
-
-  it.effect("does not report a sign-out that Pi without auth logout cannot do", () =>
-    Effect.gen(function* () {
-      const { spawner, launches } = yield* makePiSpawner({
-        authHelp: CHECK_ONLY_HELP,
-        authCheck: JSON.stringify({ status: "ready", authType: "oauth" }),
-      });
-      const instance = yield* create().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
-      const exit = yield* Effect.exit(instance.auth!.logout(Effect.void));
-      assert.isTrue(exit._tag === "Failure");
-      assert.include(JSON.stringify(exit), "/logout");
-      assert.isFalse(launches.some((launch) => launch.args[1] === "logout"));
     }),
   );
 });

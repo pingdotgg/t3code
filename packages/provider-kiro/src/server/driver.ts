@@ -106,6 +106,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     const canAuthenticate = !processEnv.KIRO_API_KEY?.trim();
     const stampIdentity: typeof withIdentity = (draft) => ({
       ...withIdentity(draft),
+      auth: { ...draft.auth, canLogout: false },
       setup: {
         canAuthenticate,
         canInstall: ["", "kiro-cli"].includes(config.binaryPath.trim()),

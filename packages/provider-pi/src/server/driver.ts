@@ -79,6 +79,7 @@ const withInstanceIdentity =
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     continuation: { groupKey: input.continuationGroupKey },
+    auth: { ...snapshot.auth, canLogout: false },
     setup: { canInstall: false, ...snapshot.setup, canAuthenticate: input.canAuthenticate },
   });
 
