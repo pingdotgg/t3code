@@ -1771,6 +1771,8 @@ const SettingsViewBase = SettingsDef.make({
       environmentId: scopedEnvironmentOf(h.props),
       projectScope: h.props.projectScope ?? null,
       checkoutScope: model.checkoutScope,
+      // A jump to a row in a page's Advanced fold opens it, as apps/web's AdvancedSettings does.
+      searchTarget: model.scrollTarget,
       machine,
       theme: h.props.theme,
       palette: h.props.palette,

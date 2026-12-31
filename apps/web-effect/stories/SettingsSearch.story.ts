@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { RevealSettingsTarget } from "../src/components/SettingsView.ts";
 import { AppRoute } from "../src/routes.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -328,4 +329,28 @@ it.effect(
         .expect(HtmlLocator.role("option", { name: /^Remove agent credits when merging/ }))
         .toExist();
     }).pipe(Effect.provide(settingsApp("/settings/chat"))),
+);
+
+it.effect(
+  "a search jump to a row under a page's Advanced opens it, on that page or from another, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const advanced = HtmlLocator.role("button", { name: "Advanced" });
+      const result = HtmlLocator.role("option", { name: /^Show skills in slash menu/ });
+      const row = Locator.attr("id", "skills-in-slash-menu");
+      // From General to the Chat page's Advanced.
+      yield* play.type(search, "skills in slash menu");
+      yield* play.click(result);
+      yield* play.expect(row).toExist();
+      yield* play.mounted(RevealSettingsTarget, "skills-in-slash-menu");
+      // Closed again, a jump from the Chat page itself reopens it.
+      yield* play.click(advanced);
+      yield* play.expect(advanced).toHaveAttribute("aria-expanded", "false");
+      yield* play.type(search, "skills in slash menu");
+      yield* play.click(result);
+      yield* play.expect(advanced).toHaveAttribute("aria-expanded", "true");
+      yield* play.expect(row).toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/general"))),
 );
