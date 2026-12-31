@@ -387,24 +387,29 @@ export function pullRequestViewMatches(
   view: PullRequestSavedViewScope,
   scope: PullRequestSavedViewScope,
 ) {
-  const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) =>
-    JSON.stringify([
+  const normalize = (value: string) => value.toLowerCase();
+  const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) => {
+    const parsed = parsePullRequestQuery(query);
+    const filters = combinePullRequestFilters(controls.filters, parsed.filters);
+    const author = filters.author?.trim();
+    return JSON.stringify([
       environmentId,
-      query.trim(),
+      foldPullRequestCompletionSearch(parsed.text),
       controls.state,
       controls.involvement,
       controls.sort,
       controls.projectId,
       controls.projectEnvironmentId,
-      controls.filters.draft,
-      controls.filters.review,
-      controls.filters.checks,
-      controls.filters.author,
-      controls.filters.labels
-        ?.map((group) => [...group].sort())
+      filters.draft,
+      filters.review,
+      filters.checks,
+      author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
+      filters.labels
+        ?.map((group) => group.map(normalize).sort())
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-      controls.filters.excludedLabels ? [...controls.filters.excludedLabels].sort() : undefined,
+      filters.excludedLabels?.map(normalize).sort(),
     ]);
+  };
   return key(view) === key(scope);
 }
 

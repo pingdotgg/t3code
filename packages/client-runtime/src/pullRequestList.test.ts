@@ -6,6 +6,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  pullRequestViewMatches,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -84,5 +85,25 @@ describe("filterPullRequestList", () => {
     expect(filtered("review:approved")).toEqual([2]);
     expect(filtered("review:changes-requested")).toEqual([]);
     expect(filtered("review:none")).toEqual([1]);
+  });
+});
+
+describe("pullRequestViewMatches", () => {
+  const scope = (query: string, filters: PullRequestListControls["filters"] = {}) => ({
+    environmentId: null,
+    controls: { ...DEFAULT_PR_LIST_CONTROLS, filters },
+    query,
+  });
+
+  it("ignores case-only query and filter edits", () => {
+    expect(pullRequestViewMatches(scope("Fix Bug"), scope("fix bug"))).toBe(true);
+    expect(pullRequestViewMatches(scope("label:Bug"), scope("label:bug"))).toBe(true);
+    expect(pullRequestViewMatches(scope("author:@me"), scope("author:me"))).toBe(true);
+    expect(
+      pullRequestViewMatches(
+        scope("", { labels: [["Bug"]], author: "Alice" }),
+        scope("", { labels: [["bug"]], author: "alice" }),
+      ),
+    ).toBe(true);
   });
 });
