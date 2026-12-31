@@ -40,6 +40,7 @@ import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
   type IgnoreDecision,
@@ -1731,9 +1732,46 @@ function isIgnoredPath(
   return false;
 }
 
+/**
+ * Whether fff takes a checkout for a plain folder, where it hides dotfiles. It opens the Git
+ * directory a `.git` file names without knowing the checkout, so it believes the files sit next to
+ * that directory unless `core.worktree` or a linked worktree's metadata says otherwise.
+ */
+const hasGitDirUnknownToFff = Effect.fn("WorkspaceSearchIndex.hasGitDirUnknownToFff")(
+  function* (cwd: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let root = path.resolve(cwd);
+    let gitFile: string | undefined;
+    while (gitFile === undefined) {
+      // Reading fails on the `.git` folder of an ordinary checkout; only a missing one moves up.
+      const contents = yield* fileSystem.readFileString(path.join(root, ".git")).pipe(
+        Effect.catchTags({
+          PlatformError: (error) =>
+            Effect.succeed(error.reason._tag === "NotFound" ? undefined : null),
+        }),
+      );
+      const parent = path.dirname(root);
+      if (contents === null || (contents === undefined && parent === root)) return false;
+      if (contents === undefined) root = parent;
+      else gitFile = contents;
+    }
+    const target = parseGitfileTarget(gitFile);
+    if (target === undefined) return false;
+    const gitDir = path.resolve(root, target);
+    const assumedRoot = path.relative(path.dirname(gitDir), root);
+    if (!path.isAbsolute(assumedRoot) && assumedRoot.split(path.sep)[0] !== "..") return false;
+    if (yield* fileSystem.exists(path.join(gitDir, "commondir"))) return false;
+    const config = yield* fileSystem.readFileString(path.join(gitDir, "config"));
+    return !/^\s*worktree\s*=/im.test(config);
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
   cwd: string,
   variant: WorkspaceSearchIndexVariant,
+  ignoredFoldersWithoutGit: ReadonlyArray<string> | undefined,
 ) {
   const create = yield* FileFinderCreate;
   const result = yield* Effect.try({
@@ -1744,6 +1782,13 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.
         disableContentIndexing: variant !== "content",
         aiMode: false,
+        ...(ignoredFoldersWithoutGit && {
+          disableGit: true,
+          // fff joins the rules with line breaks.
+          extraIgnore: ignoredFoldersWithoutGit
+            .filter((folder) => !/[\r\n]/.test(folder))
+            .map((folder) => `/${folder.replace(/[\\*?[\]]/g, "\\$&")}/`),
+        }),
       }),
     catch: (cause) =>
       new WorkspaceSearchIndexCreateFailed({
@@ -1790,12 +1835,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const hostIsWindows = yield* HostProcess.isWindows;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const finder = yield* Effect.acquireRelease(createFinder(cwd, variant), (finder) =>
-    Effect.try({
-      try: () => finder.destroy(),
-      catch: (cause) => new WorkspaceSearchIndexDestroyFailed({ cwd, cause }),
-    }).pipe(Effect.orDie),
-  );
   let initialScanTimedOut = false;
   // The content index reads every file, which takes minutes where antivirus scans each open,
   // so content searches do not wait for it; git grep answers until it is ready.
@@ -1835,22 +1874,38 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   let reincludedPaths: ReadonlyArray<string> = [];
+  let ignoredFolders: ReadonlyArray<string> = [];
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
     const reincluded: string[] = [];
+    const folders: string[] = [];
     for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
+        if (entry.endsWith("/")) folders.push(relativePath);
       } else {
         reincluded.push(relativePath);
       }
     }
     reincludedPaths = reincluded;
+    ignoredFolders = folders;
     return ignored;
   });
-  let ignoredPaths = yield* loadIgnoredPaths();
+  let ignoredPaths: ReadonlySet<string> = new Set();
+  const gitDirUnknownToFff = yield* hasGitDirUnknownToFff(cwd);
+  if (gitDirUnknownToFff) ignoredPaths = yield* loadIgnoredPaths();
+  const finder = yield* Effect.acquireRelease(
+    createFinder(cwd, variant, gitDirUnknownToFff ? ignoredFolders : undefined),
+    (finder) =>
+      Effect.try({
+        try: () => finder.destroy(),
+        catch: (cause) => new WorkspaceSearchIndexDestroyFailed({ cwd, cause }),
+      }).pipe(Effect.orDie),
+  );
+  // Git lists the ignored paths while fff scans, except where the scan needs them first.
+  if (!gitDirUnknownToFff) ignoredPaths = yield* loadIgnoredPaths();
   // Bumped by the watcher; a load counts as current only for the generation it started under,
   // so a change reported while a load is in flight still triggers the next one.
   let ignoreFilesGeneration = 0;
