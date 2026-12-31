@@ -9,6 +9,7 @@ import {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -408,7 +409,7 @@ function AttachmentText(props: {
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={content.text} />
+            <Markdown text={maskMarkdownFrontmatter(content.text)} />
           </ScrollViewContent>
         </ScrollView>
       ) : (

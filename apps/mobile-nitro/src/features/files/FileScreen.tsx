@@ -6,6 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import {
   fileBasename,
   isAbsolutePath,
@@ -515,7 +516,11 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
               paddingRight: insets.right + 16,
             }}
           >
-            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
+            <MessageMarkdown
+              threadRef={threadRef}
+              text={maskMarkdownFrontmatter(file.contents)}
+              directory={fileDirectory}
+            />
           </ScrollViewContent>
         </ScrollView>
       );
