@@ -174,7 +174,7 @@ const renderers: ListRenderers<Rows> = {
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
-  skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
+  skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} reserveIconBadge />,
   more: ({ item }) => <MoreRow loading={item.data.loading} error={item.data.error} />,
 };
 

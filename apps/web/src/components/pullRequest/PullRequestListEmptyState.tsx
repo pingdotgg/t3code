@@ -110,6 +110,7 @@ export function PullRequestListEmptyState({
       <PullRequestListGhost
         rows={5}
         caption={gt`Searching every host for “${{ query: shownQuery }}”`}
+        reserveGlyphSlot
       />
     );
   }

@@ -1368,14 +1368,14 @@ export function PullRequestsPage() {
   const listBody = (
     <>
       {!capabilityKnown ? (
-        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
+        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} reserveGlyphSlot />
       ) : !pullRequestsSupported ? (
         <PullRequestsUnavailableState
           title={gt`Pull requests unavailable`}
           error={gt`Update your T3 Code servers to browse pull requests.`}
         />
       ) : firstLoad ? (
-        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
+        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} reserveGlyphSlot />
       ) : listError && shownCount === 0 ? (
         <PullRequestsUnavailableState
           error={listError}
@@ -1384,7 +1384,7 @@ export function PullRequestsPage() {
           onRetry={listQuery.retry}
         />
       ) : carriedToNothing ? (
-        <PullRequestListGhost rows={7} />
+        <PullRequestListGhost rows={7} reserveGlyphSlot />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}

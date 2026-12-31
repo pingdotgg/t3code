@@ -19,7 +19,9 @@ const ROW_PRESSABLE_LAYOUT = {
   paddingRight: 16,
 };
 const ICON_WRAP_LAYOUT = { paddingTop: 10, alignSelf: "flex-start" as const };
+const ICON_WRAP_WITH_BADGE_WIDTH = 37;
 const ICON_WRAP_WITH_BADGE_LAYOUT = {
+  width: ICON_WRAP_WITH_BADGE_WIDTH,
   paddingTop: 10,
   alignSelf: "flex-start" as const,
   flexDirection: "row" as const,
@@ -314,16 +316,26 @@ function Bar(props: { readonly width: number; readonly height: number }) {
 }
 
 /** A row-shaped placeholder while the first page loads; static, so it never repaints. */
-export function ForgeListRowSkeleton(props: { readonly index: number }) {
+export function ForgeListRowSkeleton(props: {
+  readonly index: number;
+  readonly reserveIconBadge?: boolean;
+}) {
   const theme = useTheme();
   const titleWidth = [240, 190, 260, 210, 170, 230][props.index % 6]!;
   return (
     <View layout={{ flexDirection: "row", gap: 12, paddingLeft: 16, paddingRight: 16 }}>
       <View layout={{ paddingTop: 10 }}>
         <View
-          layout={{ width: 20, height: 20 }}
-          style={{ background: theme.subtle, cornerRadius: 10 }}
-        />
+          layout={{
+            width: props.reserveIconBadge ? ICON_WRAP_WITH_BADGE_WIDTH : 20,
+            height: 20,
+          }}
+        >
+          <View
+            layout={{ width: 20, height: 20 }}
+            style={{ background: theme.subtle, cornerRadius: 10 }}
+          />
+        </View>
       </View>
       <View layout={{ flex: 1, gap: 8, paddingTop: 12, paddingBottom: 12 }}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

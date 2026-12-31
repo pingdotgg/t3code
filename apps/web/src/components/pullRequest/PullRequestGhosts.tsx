@@ -59,10 +59,12 @@ export function PullRequestListGhost({
   rows = 7,
   caption,
   ariaLabel,
+  reserveGlyphSlot = false,
 }: {
   rows?: number;
   caption?: string;
   ariaLabel?: string;
+  reserveGlyphSlot?: boolean;
 }) {
   const gt = useGT();
   return (
@@ -79,7 +81,12 @@ export function PullRequestListGhost({
         {Array.from({ length: rows }, (_, index) => (
           <div
             key={index}
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-3 py-2.5"
+            className={cn(
+              "grid items-center gap-2 rounded-md px-3 py-2.5",
+              reserveGlyphSlot
+                ? "grid-cols-[30px_minmax(0,1fr)_auto]"
+                : "grid-cols-[auto_minmax(0,1fr)_auto]",
+            )}
           >
             <GhostBar className="size-4 rounded-full" />
             <div className="min-w-0 space-y-1.5">
