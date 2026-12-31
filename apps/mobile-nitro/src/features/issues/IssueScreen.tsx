@@ -12,6 +12,7 @@ import type {
   IssueEventReference,
   IssueReaction,
   IssueState,
+  IssueSummary,
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
@@ -68,11 +69,11 @@ type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
 
 type Rows = {
   identity: {
-    readonly detail: IssueDetail;
+    readonly issue: IssueSummary;
     readonly access: IssueAccess | null;
   };
   error: { readonly message: string };
-  loading: Record<string, never>;
+  loading: { readonly identified: boolean };
   description: { readonly detail: IssueDetail; readonly canReact: boolean };
   linkedPullRequests: { readonly detail: IssueDetail };
   linkedThreads: { readonly detail: IssueDetail };
@@ -198,11 +199,11 @@ function Identity(props: Rows["identity"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
-  const { detail, access } = props;
+  const { issue, access } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <StateControl
-        state={detail.state}
+        state={issue.state}
         states={access?.states ?? []}
         held={access?.held === true}
       />
@@ -213,10 +214,10 @@ function Identity(props: Rows["identity"]) {
         numberOfLines={0}
         lineHeight={28}
       >
-        {detail.title}
+        {issue.title}
       </Text>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Avatar actor={detail.author} size={20} />
+        <Avatar actor={issue.author} size={20} />
         <Text
           fontSize={12}
           fontWeight="medium"
@@ -225,24 +226,24 @@ function Identity(props: Rows["identity"]) {
           iosRenderer="label"
           layout={{ flex: 1 }}
         >
-          {detail.author?.login ?? m(msg("Unknown author"))}
+          {issue.author?.login ?? m(msg("Unknown author"))}
         </Text>
         <RelativeTimeText
-          timestamp={detail.closedAt ?? detail.createdAt}
-          sentence={detail.closedAt ? closedAgo : openedAgo}
+          timestamp={issue.closedAt ?? issue.createdAt}
+          sentence={issue.closedAt ? closedAgo : openedAgo}
           fontSize={11}
           color={theme.secondary}
           numberOfLines={1}
           iosRenderer="label"
         />
       </View>
-      {detail.labels.length > 0 || access?.labels === true ? (
+      {issue.labels.length > 0 || access?.labels === true ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <LabelPills labels={detail.labels} />
+          <LabelPills labels={issue.labels} />
           {access?.labels === true ? (
             <SmallChip
               label={
-                detail.labels.length
+                issue.labels.length
                   ? m(msg({ context: "verb, edits labels" })`Edit`)
                   : m(msg("Add labels"))
               }
@@ -257,12 +258,12 @@ function Identity(props: Rows["identity"]) {
         <Text fontSize={12} color={theme.secondary}>
           {m(msg("Assignees"))}
         </Text>
-        {detail.assignees.length === 0 ? (
+        {issue.assignees.length === 0 ? (
           <Text fontSize={12} color={theme.secondary}>
             {m(msg({ context: "no assignees" })`none`)}
           </Text>
         ) : null}
-        {detail.assignees.map((actor) => (
+        {issue.assignees.map((actor) => (
           <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Avatar actor={actor} size={18} />
             <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
@@ -273,7 +274,7 @@ function Identity(props: Rows["identity"]) {
         {access?.assignees === true ? (
           <SmallChip
             label={
-              detail.assignees.length
+              issue.assignees.length
                 ? m(msg({ context: "verb, edits assignees" })`Edit`)
                 : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
             }
@@ -335,10 +336,7 @@ function LoadingRow() {
   );
 }
 
-/**
- * Before the first read lands. apps/mobile has the list row's summary to show by then; the trial
- * opens issues without it, so the identity block is a placeholder too.
- */
+/** An issue opened from a link has no list row to show, so its identity is a placeholder too. */
 function IssueSkeleton() {
   return (
     <View layout={{ gap: 12 }}>
@@ -691,9 +689,9 @@ function EventRow(props: Rows["event"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  identity: ({ item }) => <Identity detail={item.data.detail} access={item.data.access} />,
+  identity: ({ item }) => <Identity issue={item.data.issue} access={item.data.access} />,
   error: ({ item }) => <ErrorRow message={item.data.message} />,
-  loading: () => <IssueSkeleton />,
+  loading: ({ item }) => (item.data.identified ? <LoadingRow /> : <IssueSkeleton />),
   description: ({ item }) => (
     <Description detail={item.data.detail} canReact={item.data.canReact} />
   ),
@@ -739,7 +737,7 @@ function IssueDetailsInspectorPane(props: {
           }}
         />
         <ScrollPage gap={16} paddingTop={12} paddingBottom={24} paddingHorizontal={16}>
-          <Identity detail={detail} access={access} />
+          <Identity issue={detail} access={access} />
           {detail.linkedPullRequests.length > 0 ? <LinkedPullRequests detail={detail} /> : null}
           <LinkedThreads detail={detail} />
         </ScrollPage>
@@ -751,16 +749,19 @@ function IssueDetailsInspectorPane(props: {
 export function IssueScreen() {
   const route = useRoute().params as DetailRoutes["Issue"];
   const params = useMemo(() => issueIdentity(route), [route]);
-  return <IssueRoute params={params} />;
+  return <IssueRoute params={params} initialSummary={route.initialSummary ?? null} />;
 }
 
-function IssueRoute(props: { readonly params: IssueParams }) {
+function IssueRoute(props: {
+  readonly params: IssueParams;
+  readonly initialSummary: IssueSummary | null;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { params } = props;
+  const { params, initialSummary } = props;
   const target = useMemo(() => issueTarget(params), [params]);
   const connected = useIssueConnected(params.environmentId);
   const detailAtom = issues.openDetail(target);
@@ -811,6 +812,15 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   useEffect(() => {
     if (detail === null) {
       rows.replaceData([
+        ...(initialSummary === null
+          ? []
+          : [
+              {
+                type: "identity" as const,
+                key: "identity",
+                data: { issue: initialSummary, access: null },
+              },
+            ]),
         detailError && !detailResult.waiting
           ? {
               type: "message",
@@ -821,7 +831,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                 detail: detailError,
               },
             }
-          : { type: "loading", key: "loading", data: NO_DATA },
+          : { type: "loading", key: "loading", data: { identified: initialSummary !== null } },
       ]);
       return;
     }
@@ -830,7 +840,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       {
         type: "identity",
         key: "identity",
-        data: { detail, access },
+        data: { issue: detail, access },
       },
       ...(shownError === null
         ? []
@@ -885,6 +895,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     detail,
     detailError,
     detailResult.waiting,
+    initialSummary,
     loadingOlder,
     m,
     nextCursor,
@@ -1013,7 +1024,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             title={{
-              text: detail?.displayKey ?? params.issueKey,
+              text: (detail ?? initialSummary)?.displayKey ?? params.issueKey,
               subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
             }}
             {...(canUseInspector && detail !== null
