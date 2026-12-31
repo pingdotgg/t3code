@@ -673,9 +673,8 @@ export class GitVcsDriver extends Context.Service<
       readonly path: string;
     }) => Effect.Effect<boolean, GitCommandError>;
     /**
-     * Checks a worktree whose folder is gone out on the commit or branch Git still holds for it. The
-     * folder appears only once it is complete, and never replaces one that has files. False when
-     * there is nothing it can restore.
+     * Checks a worktree whose folder is gone out on what Git still holds for it. The folder appears
+     * only once complete and never replaces one that has files. False with nothing to restore.
      */
     readonly restoreDeletedWorktree: (input: {
       readonly cwd: string;

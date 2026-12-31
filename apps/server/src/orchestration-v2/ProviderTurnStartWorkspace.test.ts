@@ -580,66 +580,64 @@ it.effect("brings removed checkouts back on what they held, not on the thread's 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "brings a branchless worktree deleted by hand back only on a commit Git still holds",
-  () =>
-    Effect.gen(function* () {
-      const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
-      const moved = { ...thread, branch: null };
-      yield* git(workspaceRoot, ["worktree", "add", "--detach", worktreePath]);
-      const notes = path.join(worktreePath, "notes.md");
-      yield* fs.writeFileString(path.join(worktreePath, ".gitattributes"), "a.md filter=late");
-      yield* fs.writeFileString(path.join(worktreePath, "a.md"), "a");
-      yield* fs.writeFileString(notes, "committed");
-      yield* git(worktreePath, ["add", "."]);
-      yield* git(worktreePath, ["commit", "-m", "on no branch"]);
-      const tip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
-      const deleteFolder = fs.remove(worktreePath, { recursive: true });
+it.effect("brings a branchless worktree deleted by hand back on the commit Git holds", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const moved = { ...thread, branch: null };
+    yield* git(workspaceRoot, ["worktree", "add", "--detach", worktreePath]);
+    const notes = path.join(worktreePath, "notes.md");
+    yield* fs.writeFileString(path.join(worktreePath, ".gitattributes"), "a.md filter=late");
+    yield* fs.writeFileString(path.join(worktreePath, "a.md"), "a");
+    yield* fs.writeFileString(notes, "committed");
+    yield* git(worktreePath, ["add", "."]);
+    yield* git(worktreePath, ["commit", "-m", "on no branch"]);
+    const tip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+    const deleteFolder = fs.remove(worktreePath, { recursive: true });
 
-      // A file of the user's that appears while Git is still checking out stays.
-      const late = `cat; mkdir -p "${worktreePath}"; echo mine > "${notes}"`;
-      yield* git(workspaceRoot, ["config", "filter.late.smudge", late]);
-      yield* deleteFolder;
-      const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
-      assert.deepStrictEqual(yield* findRemovedWorktree(moved), Option.some(worktreePath));
-      for (const sender of [moved, moved, thread])
-        assert.equal((yield* Effect.flip(restore.restore(sender)))._tag, "WorktreeRecreateError");
-      assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
-      assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
-      yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
+    // A file of the user's that appears while Git is still checking out stays.
+    const late = `cat; mkdir -p "${worktreePath}"; echo mine > "${notes}"`;
+    yield* git(workspaceRoot, ["config", "filter.late.smudge", late]);
+    yield* deleteFolder;
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
+    assert.deepStrictEqual(yield* findRemovedWorktree(moved), Option.some(worktreePath));
+    for (const sender of [moved, moved, thread])
+      assert.equal((yield* Effect.flip(restore.restore(sender)))._tag, "WorktreeRecreateError");
+    assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
+    assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
+    yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
 
-      // A restore that was stopped leaves its own folder behind.
-      yield* deleteFolder;
-      const staged = `${worktreePath}.t3-restore`;
-      yield* git(workspaceRoot, ["worktree", "add", "--detach", staged]);
-      yield* restore.restore(moved);
-      assert.isFalse(yield* fs.exists(staged));
-      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
-      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
-      assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
-      assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
+    // Someone else's worktree next to it stays.
+    yield* deleteFolder;
+    const beside = `${worktreePath}.t3-restore`;
+    yield* git(workspaceRoot, ["worktree", "add", "--detach", beside]);
+    yield* restore.restore(moved);
+    assert.lengthOf(yield* fs.readDirectory(path.dirname(worktreePath)), 2);
+    assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
+    assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+    assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
 
-      // Someone's lock keeps the worktree as it is.
-      yield* git(workspaceRoot, ["worktree", "lock", worktreePath]);
-      yield* deleteFolder;
-      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
-      assert.isFalse(yield* fs.exists(worktreePath));
-      yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
+    // Someone's lock keeps the worktree as it is.
+    yield* git(workspaceRoot, ["worktree", "lock", worktreePath]);
+    yield* deleteFolder;
+    assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+    assert.isFalse(yield* fs.exists(worktreePath));
+    yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
 
-      const kept = path.join(worktreePath, "node_modules", "kept");
-      yield* fs.makeDirectory(kept, { recursive: true });
-      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
-      assert.isTrue(yield* fs.exists(kept));
-      yield* deleteFolder;
-      yield* restore.restore(moved);
-      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
+    const kept = path.join(worktreePath, "node_modules", "kept");
+    yield* fs.makeDirectory(kept, { recursive: true });
+    assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+    assert.isTrue(yield* fs.exists(kept));
+    yield* deleteFolder;
+    yield* restore.restore(moved);
+    assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
 
-      yield* deleteFolder;
-      yield* git(workspaceRoot, ["worktree", "prune"]);
-      assert.isTrue(Option.isNone(yield* findRemovedWorktree(moved)));
-      yield* restore.restore(moved);
-      assert.isFalse(yield* fs.exists(worktreePath));
-    }).pipe(Effect.provide(layerTest)),
+    yield* deleteFolder;
+    yield* git(workspaceRoot, ["worktree", "prune"]);
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree(moved)));
+    yield* restore.restore(moved);
+    assert.isFalse(yield* fs.exists(worktreePath));
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([

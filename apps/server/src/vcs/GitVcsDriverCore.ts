@@ -12401,20 +12401,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  // Next to the worktree, so one rename puts it in place.
-  const stagedRestorePath = (worktreePath: string) => `${worktreePath}.t3-restore`;
-
-  const discardStagedRestore = (cwd: string, worktreePath: string) => {
-    const staged = stagedRestorePath(worktreePath);
-    const args = ["worktree", "remove", "--force", "--force", "--", staged];
-    return fileSystem
-      .remove(staged, { recursive: true, force: true })
-      .pipe(
-        Effect.andThen(
-          executeGit("GitVcsDriver.discardStagedRestore", cwd, args, { allowNonZeroExit: true }),
-        ),
-        Effect.ignore({ log: true }),
-      );
+  // Only while nothing in it differs from its commit, ignored files too: Git would delete those.
+  const discardStagedRestore = (cwd: string, staged: string) => {
+    const operation = "GitVcsDriver.discardStagedRestore";
+    const status = ["-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored", "-uall"];
+    return runGitStdout(operation, staged, status).pipe(
+      Effect.filterOrFail((changes) => changes === ""),
+      Effect.andThen(runGit(operation, cwd, ["worktree", "remove", "--", staged])),
+      Effect.ignore,
+      Effect.andThen(fileSystem.exists(staged)),
+      Effect.tap((left) =>
+        left ? Effect.logWarning(`A failed worktree restore left ${staged} behind.`) : Effect.void,
+      ),
+      Effect.ignore,
+    );
   };
 
   // The worktree's own folder stays missing until every file is there, so one that was stopped at
@@ -12441,11 +12441,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: "Git still has the deleted worktree registered. It can be locked.",
           });
         const { saved } = held;
-        const { refName } = saved;
-        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, refName);
-        const staged = stagedRestorePath(worktreePath);
-        const add = [...quiet, "worktree", "add", "--no-checkout", "--", staged, refName];
-        yield* runGit(operation, cwd, add, { runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE });
+        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, saved.refName);
+        // Next to the worktree for the rename. Detached: one left behind must not hold the branch.
+        const suffix = `.t3-restore-${yield* random.uuidV4()}`;
+        const staged = `${worktreePath}${suffix}`;
+        yield* Effect.addFinalizer(() => discardStagedRestore(cwd, staged));
+        const add = ["worktree", "add", "--detach", "--no-checkout", "--", staged, saved.refName];
+        yield* runGit(operation, cwd, [...quiet, ...add], {
+          runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
+        });
         if (sparsePatterns !== null) {
           const args = ["sparse-checkout", "set", "--no-cone", "--stdin"];
           const options = { stdin: sparsePatterns, writesSharedConfig: true };
@@ -12457,35 +12461,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           appendTruncationMarker: true,
         };
         yield* executeGitWithStableDiagnostics(operation, staged, [...quiet, "checkout"], checkout);
+        // Windows cannot rename onto a folder. This fails when it has files by now.
+        if (yield* fileSystem.exists(worktreePath))
+          yield* Effect.tryPromise({
+            try: () => NodeFS.promises.rmdir(worktreePath),
+            catch: (cause) => new Cause.UnknownError(cause),
+          });
         // Registered at its final path first: `git worktree move` renames before it records that.
         const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(staged));
         const filePath = path.join(adminDir, "gitdir");
-        const contents = (yield* fileSystem.readFileString(filePath)).replace(
-          /\.t3-restore(?=\/\.git\s*$)/,
-          "",
-        );
+        const registered = yield* fileSystem.readFileString(filePath);
+        const contents = registered.replace(`${suffix}/.git`, "/.git");
         yield* writeFileStringAtomically({ filePath, contents });
-        // Fails when the folder has files by now.
+        if (saved.refName !== saved.savedRef)
+          yield* runGit(operation, staged, [...quiet, "checkout", saved.refName, "--"]).pipe(
+            Effect.ignore({ log: true }),
+          );
         yield* fileSystem.rename(staged, worktreePath);
         yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
         // With the files in place this only runs the post-checkout hook.
         yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);
         return true;
       },
+      Effect.scoped,
       (restored, input) =>
-        restored.pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "GitCommandError"
-              ? cause
-              : new GitCommandError({
-                  operation: "GitVcsDriver.restoreDeletedWorktree",
-                  command: "git worktree move",
-                  cwd: input.cwd,
-                  detail: "Could not put the restored worktree in place.",
-                  cause,
-                }),
-          ),
-          Effect.onError(() => discardStagedRestore(input.cwd, input.path)),
+        Effect.mapError(restored, (cause) =>
+          cause._tag === "GitCommandError"
+            ? cause
+            : new GitCommandError({
+                operation: "GitVcsDriver.restoreDeletedWorktree",
+                command: "git worktree move",
+                cwd: input.cwd,
+                detail: "Could not put the restored worktree in place.",
+                cause,
+              }),
         ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -12861,7 +12870,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
     const target = path.resolve(input.cwd, input.path);
-    yield* discardStagedRestore(input.cwd, target);
     const reason = `t3-forget ${target}`;
     const { stderr } = yield* forget(target);
     if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
