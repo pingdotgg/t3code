@@ -1651,7 +1651,10 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           return messages.find((message) => message.id === 2) as {
             readonly result?: {
               readonly tools?: ReadonlyArray<{ readonly name: string }>;
-              readonly structuredContent?: { readonly tools?: ReadonlyArray<{ name: string }> };
+              readonly structuredContent?: {
+                readonly tools?: ReadonlyArray<{ name: string }>;
+                readonly note?: string;
+              };
               readonly content?: ReadonlyArray<{ readonly text: string }>;
             };
             readonly error?: unknown;
@@ -1681,7 +1684,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       }
 
       // The CLI gets the same note as an agent: delivery covered kind and subject only.
-      expect(JSON.stringify(yield* report("cliToken"))).toContain("stayed local");
+      expect((yield* report("cliToken")).result?.structuredContent?.note).toContain("stayed local");
 
       yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
       expect(yield* found).toEqual([]);
