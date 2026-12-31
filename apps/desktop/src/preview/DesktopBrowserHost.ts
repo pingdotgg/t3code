@@ -1188,7 +1188,7 @@ export const make = Effect.gen(function* () {
 
   const pressedLocally = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab === undefined || tab.pressedLocally;
+    return tab === undefined || (tab.relayedPresses === 0 && tab.pressedLocally);
   };
 
   let latestSubscription = 0;

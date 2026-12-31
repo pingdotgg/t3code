@@ -1243,6 +1243,44 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("does not report an in-flight relayed key as local input", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({
+        answer: (method) =>
+          method === "Runtime.evaluate"
+            ? { result: { type: "object", subtype: "null" } }
+            : undefined,
+      });
+      const { webContents } = debuggee.tab;
+      const observed: boolean[] = [];
+      Object.assign(webContents, {
+        focusedFrame: null,
+        sendInputEvent: vi.fn(() => observed.push(host.pressedLocally(webContents))),
+      });
+      host.attach(key, debuggee.tab);
+      webContents.emit("before-input-event", {}, { type: "keyDown" });
+      expect(host.pressedLocally(webContents)).toBe(true);
+
+      const replies = yield* watchReplies(host);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Input.dispatchKeyEvent",
+            sessionId: "t3-preview-page",
+            params: { type: "keyDown", key: "r", code: "KeyR" },
+          }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(1);
+      expect(observed).toEqual([false]);
+      expect(host.pressedLocally(webContents)).toBe(true);
+    }),
+  );
+
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
       debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
