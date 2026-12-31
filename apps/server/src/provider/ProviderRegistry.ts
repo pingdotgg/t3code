@@ -1506,8 +1506,10 @@ export const layer = Layer.effect(
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
       const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
+      // An old folder override still hides the machine models until a scan replaces it.
       if (
         input.modelsOnly &&
+        scannedFrom?.models === undefined &&
         (!instance.needsWorkspaceModelScan || !(yield* instance.needsWorkspaceModelScan(scanCwd)))
       ) {
         return providers;

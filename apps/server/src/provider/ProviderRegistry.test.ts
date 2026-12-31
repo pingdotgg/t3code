@@ -2696,6 +2696,39 @@ it.layer(
         }),
     );
 
+    it.effect(
+      "a models-only retry clears an expired override after the folder config is removed",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const cwd = "/workspace";
+          const initial = yield* h.refresh(cwd).pipe(Effect.forkChild);
+          const complete = yield* h.nextScan(cwd);
+          yield* complete("before", [
+            { slug: "project", name: "Project", isCustom: false, capabilities: null },
+          ]);
+          assert.equal(
+            (yield* Fiber.join(initial))[0]?.workspaceSnapshots?.[0]?.models?.[0]?.slug,
+            "project",
+          );
+
+          yield* TestClock.adjust("6 minutes");
+          const retry = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId: h.first.instance.instanceId,
+              cwd,
+              modelsOnly: true,
+            })
+            .pipe(Effect.forkChild);
+          const finish = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(retry).pipe(Effect.andThen(Effect.die("returned stale folder models"))),
+          );
+          yield* finish("after");
+          assert.isUndefined((yield* Fiber.join(retry))[0]?.workspaceSnapshots?.[0]?.models);
+        }),
+    );
+
     it.effect("publishes a usage access answer for an instance the registry kept live", () =>
       Effect.gen(function* () {
         const driverKind = ProviderDriverKind.make("pi");
