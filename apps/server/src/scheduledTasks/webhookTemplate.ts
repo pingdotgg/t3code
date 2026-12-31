@@ -54,6 +54,16 @@ const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhoo
 // The string constructor drops one leading "?", which in bare query or form text is data.
 const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
+const lookupFlatParameter = (
+  text: string,
+  expression: string,
+  root: string,
+  segments: ReadonlyArray<string>,
+) => {
+  const params = parseParams(text);
+  return params.get(expression.slice(root.length + 1)) ?? params.get(segments.join("."));
+};
+
 // Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
 function paramsObject(params: URLSearchParams): Record<string, string> {
   const first = new Map<string, string>();
@@ -171,7 +181,7 @@ export function webhookExpressionResolver(
         if (segments.length === 0) return request.bodyText;
         // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
         if (isFormBody(request))
-          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+          return lookupFlatParameter(request.bodyText, expression, root, segments) ?? undefined;
         return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
@@ -182,7 +192,7 @@ export function webhookExpressionResolver(
         if (segments.length === 0) {
           return paramsObject(parseParams(redactQuery(request.query)));
         }
-        return parseParams(request.query).get(segments.join(".")) ?? undefined;
+        return lookupFlatParameter(request.query, expression, root, segments) ?? undefined;
       }
       default:
         return undefined;
