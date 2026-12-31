@@ -12,6 +12,7 @@ import {
   storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
+import { createEnvironmentQueryStore } from "@t3tools/client-runtime/state/environment-query-store";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -27,8 +28,8 @@ import * as Schema from "effect/Schema";
 import { t3Platform, toArrayBuffer } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
+import { clearNitroEnvironmentCache } from "./cacheClear.ts";
 import { createImageStore } from "./imageStore.ts";
-import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
   isListScrolling()
@@ -471,13 +472,14 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
-    clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
-      threadWriteOrder.clearEnvironment(environmentId);
-      const queryClear = sharedQueryStore.clearEnvironment(environmentId);
-      serverConfigReuse.forget(environmentId);
-      yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
-      yield* remove(paths.environment(environmentId), "clear-environment");
-      yield* Effect.promise(() => queryClear);
-    }),
+    clear: Effect.fn("NitroCache.clear")((environmentId) =>
+      clearNitroEnvironmentCache(environmentId, {
+        clearThreadWrites: (id) => threadWriteOrder.clearEnvironment(id),
+        forgetServerConfig: (id) => serverConfigReuse.forget(id),
+        clearImages: (id) => imageStore.clearEnvironment(id),
+        clearQueries: (id, afterRemove) => sharedQueryStore.clearEnvironment(id, afterRemove),
+        removeEnvironmentDir: (id) => t3Platform().removeCacheFiles(paths.environment(id)),
+      }),
+    ),
   });
 });

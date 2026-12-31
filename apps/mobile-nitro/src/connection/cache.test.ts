@@ -1,203 +1,177 @@
 import { describe, expect, it } from "@effect/vitest";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import {
+  createEnvironmentQueryStore,
+  queryCachePath,
+} from "@t3tools/client-runtime/state/environment-query-store";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 
+import { clearNitroEnvironmentCache } from "./cacheClear.ts";
 import { createImageStore } from "./imageStore.ts";
-import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
 
-describe("createEnvironmentQueryStore", () => {
-  const envA = EnvironmentId.make("env-a");
-  const envB = EnvironmentId.make("env-b");
+describe("clearNitroEnvironmentCache", () => {
+  it.effect(
+    "drains in-flight query writes before removing environment directory and queues fresh saves until removal finishes",
+    () =>
+      Effect.gen(function* () {
+        const env = EnvironmentId.make("nitro-clear-drain");
+        const key = "pull-requests";
+        const freshKey = "pull-requests-fresh";
+        const writeStarted = Promise.withResolvers<void>();
+        const releaseWrite = Promise.withResolvers<void>();
+        const envRemoveStarted = Promise.withResolvers<void>();
+        const releaseEnvRemove = Promise.withResolvers<void>();
+        const freshSaveEntered = Promise.withResolvers<void>();
+        const events: Array<string> = [];
+        const files = new Map<string, string>();
+        const envDir = encodeURIComponent(env);
+        const queriesDir = `${envDir}/queries`;
 
-  it.effect("serves memory hits immediately and survives cold reloads from disk", () =>
-    Effect.gen(function* () {
-      const files = new Map<string, string>();
-      let reads = 0;
-      const backend = {
-        readFile: async (path: string) => {
-          reads += 1;
-          return files.get(path);
-        },
-        writeFile: async (path: string, contents: string) => {
-          files.set(path, contents);
-        },
-        removeFiles: async (directory: string) => {
-          for (const path of files.keys()) {
-            if (path.startsWith(`${directory}/`)) files.delete(path);
-          }
-        },
-      };
+        const queryStore = createEnvironmentQueryStore({
+          readFile: async (path) => files.get(path),
+          writeFile: async (path, contents) => {
+            if (path === queryCachePath(env, key)) {
+              events.push("write:pre-clear:start");
+              writeStarted.resolve();
+              await releaseWrite.promise;
+              files.set(path, contents);
+              events.push("write:pre-clear:end");
+              return;
+            }
+            events.push(`write:${path}`);
+            files.set(path, contents);
+          },
+          removeFiles: async (path) => {
+            events.push(`remove:${path}:start`);
+            for (const file of files.keys()) {
+              if (file === path || file.startsWith(`${path}/`)) files.delete(file);
+            }
+            events.push(`remove:${path}:end`);
+          },
+        });
 
-      const first = createEnvironmentQueryStore(backend);
-      yield* first.store.save(envA, '["pull-requests","list"]', '{"entries":[1]}');
-      const memoryHit = yield* first.store.load(envA, '["pull-requests","list"]');
-      expect(memoryHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(0);
+        const preClearSave = yield* Effect.forkChild(queryStore.store.save(env, key, "stale"));
+        yield* Effect.promise(() => writeStarted.promise);
 
-      // Simulate a cold restart with a fresh in-memory cache over the same disk files.
-      const reopened = createEnvironmentQueryStore(backend);
-      const diskHit = yield* reopened.store.load(envA, '["pull-requests","list"]');
-      expect(diskHit).toEqual(Option.some('{"entries":[1]}'));
-      expect(reads).toBe(1);
-    }),
+        const clearing = yield* Effect.forkChild(
+          clearNitroEnvironmentCache(env, {
+            clearThreadWrites: () => {
+              events.push("clear:threads");
+            },
+            forgetServerConfig: () => {
+              events.push("clear:server-config");
+            },
+            clearImages: async () => {
+              events.push("clear:images");
+            },
+            clearQueries: (id, afterRemove) => queryStore.clearEnvironment(id, afterRemove),
+            removeEnvironmentDir: async (id) => {
+              const dir = encodeURIComponent(id);
+              events.push(`remove:${dir}:start`);
+              envRemoveStarted.resolve();
+              await releaseEnvRemove.promise;
+              for (const file of files.keys()) {
+                if (file === dir || file.startsWith(`${dir}/`)) files.delete(file);
+              }
+              events.push(`remove:${dir}:end`);
+            },
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Effect.promise(() => Promise.resolve());
+        expect(events).toEqual([
+          "write:pre-clear:start",
+          "clear:threads",
+          "clear:server-config",
+          "clear:images",
+        ]);
+
+        releaseWrite.resolve();
+        yield* Effect.promise(() => envRemoveStarted.promise);
+
+        // Fresh save arriving while parent environment directory removal is active must wait.
+        const freshSave = yield* Effect.forkChild(
+          Effect.suspend(() => {
+            freshSaveEntered.resolve();
+            return queryStore.store.save(env, freshKey, "fresh");
+          }),
+        );
+        yield* Effect.promise(() => freshSaveEntered.promise);
+        yield* Effect.yieldNow;
+        yield* Effect.promise(() => Promise.resolve());
+        expect(files.has(queryCachePath(env, freshKey))).toBe(false);
+
+        releaseEnvRemove.resolve();
+        yield* Fiber.join(preClearSave);
+        yield* Fiber.join(clearing);
+        yield* Fiber.join(freshSave);
+
+        expect(files.has(queryCachePath(env, key))).toBe(false);
+        expect(files.get(queryCachePath(env, freshKey))).toBe(
+          JSON.stringify({ key: freshKey, payload: "fresh" }),
+        );
+        expect(yield* queryStore.store.load(env, freshKey)).toEqual(Option.some("fresh"));
+        expect(events).toEqual([
+          "write:pre-clear:start",
+          "clear:threads",
+          "clear:server-config",
+          "clear:images",
+          "write:pre-clear:end",
+          `remove:${queriesDir}:start`,
+          `remove:${queriesDir}:end`,
+          `remove:${envDir}:start`,
+          `remove:${envDir}:end`,
+          `write:${queryCachePath(env, freshKey)}`,
+        ]);
+      }),
   );
 
-  it.effect("clears only the target environment and ignores corrupt or mismatched files", () =>
-    Effect.gen(function* () {
-      const files = new Map<string, string>();
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async (path) => files.get(path),
-        writeFile: async (path, contents) => {
-          files.set(path, contents);
-        },
-        removeFiles: async (directory) => {
-          for (const path of files.keys()) {
-            if (path.startsWith(`${directory}/`)) files.delete(path);
-          }
-        },
-      });
+  it.effect(
+    "still removes the parent environment directory and fails with typed ConnectionPersistenceError when queries removal fails",
+    () =>
+      Effect.gen(function* () {
+        const env = EnvironmentId.make("nitro-clear-failure");
+        const envDir = encodeURIComponent(env);
+        const queriesDir = `${envDir}/queries`;
+        const removedPaths: Array<string> = [];
 
-      yield* queryStore.store.save(envA, "key-1", "payload-a");
-      yield* queryStore.store.save(envB, "key-1", "payload-b");
+        const queryStore = createEnvironmentQueryStore({
+          readFile: async () => undefined,
+          writeFile: async () => {},
+          removeFiles: async (path) => {
+            removedPaths.push(path);
+            throw new Error("queries remove failed");
+          },
+        });
 
-      queryStore.clearEnvironment(envA);
-      files.clear();
+        const exit = yield* Effect.exit(
+          clearNitroEnvironmentCache(env, {
+            clearThreadWrites: () => {},
+            forgetServerConfig: () => {},
+            clearImages: async () => {},
+            clearQueries: (id, afterRemove) => queryStore.clearEnvironment(id, afterRemove),
+            removeEnvironmentDir: async (id) => {
+              removedPaths.push(encodeURIComponent(id));
+            },
+          }),
+        );
 
-      expect(yield* queryStore.store.load(envA, "key-1")).toEqual(Option.none());
-      expect(yield* queryStore.store.load(envB, "key-1")).toEqual(Option.some("payload-b"));
-
-      // Corrupt disk payload returns None safely.
-      const key = "corrupt-key";
-      files.set(`${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`, "{bad json");
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
-
-      // Mismatched envelope key returns None safely (protects against hash collisions).
-      files.set(
-        `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`,
-        JSON.stringify({ key: "different-key", payload: "wrong" }),
-      );
-      expect(yield* queryStore.store.load(envA, key)).toEqual(Option.none());
-    }),
-  );
-
-  it.effect("does not resurrect a disk payload after the environment is cleared", () =>
-    Effect.gen(function* () {
-      const readStarted = Promise.withResolvers<void>();
-      const releaseRead = Promise.withResolvers<string | undefined>();
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async () => {
-          readStarted.resolve();
-          return releaseRead.promise;
-        },
-        writeFile: async () => {},
-        removeFiles: async () => {},
-      });
-
-      const loading = yield* Effect.forkChild(queryStore.store.load(envA, "key"));
-      yield* Effect.promise(() => readStarted.promise);
-      queryStore.clearEnvironment(envA);
-      releaseRead.resolve(JSON.stringify({ key: "key", payload: "stale" }));
-
-      expect(yield* Fiber.join(loading)).toEqual(Option.none());
-    }),
-  );
-
-  it.effect("waits for query files to be removed before loading during a clear", () =>
-    Effect.gen(function* () {
-      const removeStarted = Promise.withResolvers<void>();
-      const releaseRemove = Promise.withResolvers<void>();
-      const key = "key";
-      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
-      const files = new Map([[path, JSON.stringify({ key, payload: "stale" })]]);
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async (file) => files.get(file),
-        writeFile: async (file, contents) => {
-          files.set(file, contents);
-        },
-        removeFiles: async (directory) => {
-          removeStarted.resolve();
-          await releaseRemove.promise;
-          for (const file of files.keys()) {
-            if (file.startsWith(`${directory}/`)) files.delete(file);
-          }
-        },
-      });
-
-      const clearing = queryStore.clearEnvironment(envA);
-      yield* Effect.promise(() => removeStarted.promise);
-      const loading = yield* Effect.forkChild(queryStore.store.load(envA, key));
-      releaseRemove.resolve();
-
-      yield* Effect.promise(() => clearing);
-      expect(yield* Fiber.join(loading)).toEqual(Option.none());
-      expect(files.has(path)).toBe(false);
-    }),
-  );
-
-  it.effect("drains a native query write before removing cleared files", () =>
-    Effect.gen(function* () {
-      const writeStarted = Promise.withResolvers<void>();
-      const releaseWrite = Promise.withResolvers<void>();
-      const key = "key";
-      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
-      const files = new Map<string, string>();
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async (file) => files.get(file),
-        writeFile: async (file, contents) => {
-          writeStarted.resolve();
-          await releaseWrite.promise;
-          files.set(file, contents);
-        },
-        removeFiles: async (directory) => {
-          for (const file of files.keys()) {
-            if (file.startsWith(`${directory}/`)) files.delete(file);
-          }
-        },
-      });
-
-      const saving = yield* Effect.forkChild(queryStore.store.save(envA, key, "stale"));
-      yield* Effect.promise(() => writeStarted.promise);
-      const clearing = queryStore.clearEnvironment(envA);
-      releaseWrite.resolve();
-
-      yield* Fiber.join(saving);
-      yield* Effect.promise(() => clearing);
-      expect(files.has(path)).toBe(false);
-    }),
-  );
-
-  it.effect("does not let a disk load overwrite a concurrent save", () =>
-    Effect.gen(function* () {
-      const readStarted = Promise.withResolvers<void>();
-      const releaseRead = Promise.withResolvers<string | undefined>();
-      const writeStarted = Promise.withResolvers<void>();
-      const key = "key";
-      const path = `${encodeURIComponent(envA)}/queries/${hashQueryKey(key)}.json`;
-      const files = new Map([[path, JSON.stringify({ key, payload: "old" })]]);
-      const queryStore = createEnvironmentQueryStore({
-        readFile: async () => {
-          readStarted.resolve();
-          return releaseRead.promise;
-        },
-        writeFile: async (file, contents) => {
-          files.set(file, contents);
-          writeStarted.resolve();
-        },
-        removeFiles: async () => {},
-      });
-
-      const loading = yield* Effect.forkChild(queryStore.store.load(envA, key));
-      yield* Effect.promise(() => readStarted.promise);
-      const saving = yield* Effect.forkChild(queryStore.store.save(envA, key, "new"));
-      yield* Effect.promise(() => writeStarted.promise);
-      releaseRead.resolve(JSON.stringify({ key, payload: "old" }));
-
-      expect(yield* Fiber.join(loading)).toEqual(Option.some("new"));
-      yield* Fiber.join(saving);
-      expect(files.get(path)).toBe(JSON.stringify({ key, payload: "new" }));
-    }),
+        expect(removedPaths).toEqual([queriesDir, envDir]);
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          expect(Cause.hasDies(exit.cause)).toBe(false);
+          const error = Cause.squash(exit.cause);
+          expect(error).toBeInstanceOf(Persistence.ConnectionPersistenceError);
+          expect((error as Persistence.ConnectionPersistenceError).operation).toBe(
+            "clear-environment",
+          );
+        }
+      }),
   );
 });
 
