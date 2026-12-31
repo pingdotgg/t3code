@@ -1460,6 +1460,35 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a later resume's refusal shows that the unanswered one did not load the thread", () =>
+    Effect.gen(function* () {
+      let resumes = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "overlapping-resume-refused",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+            if (method === "thread/archive") return Effect.succeed({});
+            if (method !== "thread/resume") return fallback();
+            return (resumes += 1) === 1
+              ? Effect.never
+              : Effect.fail(codexRpcError(method, -32603, "rollout path missing"));
+          },
+        },
+      });
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.unloadThread!({ providerThread, archive: true });
+      const first = yield* thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("60 seconds");
+      yield* Effect.flip(thread.resume());
+      yield* TestClock.adjust("61 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
+      assert.isUndefined(harness.session.listenerLoadId?.(providerThread));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // Codex unloads the thread before the resend, so the resend loads it anew.
   it.effect.each([
     { sent: "resent after", outcome: "stopped" },
@@ -3533,7 +3562,19 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepEqual(yield* failuresAfterSiblingReady, []);
       rejectResume = false;
 
+      // A refused resume of a loaded thread leaves its load alone, also after a stopped one.
       yield* thread.resume();
+      hangResume = true;
+      const stopped = yield* thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(stopped);
+      hangResume = false;
+      rejectResume = true;
+      yield* Effect.flip(thread.resume());
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      rejectResume = false;
+
       yield* report(native, "failed");
       yield* Scope.close(sessionScope, Exit.void);
       yield* sessions.reportStartup(sibling.threadId, CODEX_DEFAULT_INSTANCE_ID, "docs", null);
