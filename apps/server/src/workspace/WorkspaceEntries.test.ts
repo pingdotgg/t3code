@@ -356,8 +356,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "ignored.txt", "ignore me");
         yield* writeTextFile(cwd, ".convex/local-storage/data.json", "{}");
         yield* writeTextFile(cwd, "convex/UOoS-l/convex_local_storage/modules/data.json", "{}");
-        yield* writeTextFile(cwd, ".git/info/exclude", "info-excluded.txt\n");
+        yield* writeTextFile(cwd, ".git/info/exclude", "info-excluded.txt\n.vscode/\n");
         yield* writeTextFile(cwd, "info-excluded.txt", "ignore me");
+        yield* writeTextFile(cwd, ".vscode/settings.json", "{}");
+        yield* git(cwd, ["add", "--force", ".vscode/settings.json"]);
         yield* writeTextFile(cwd, ".git/configured-excludes", "configured-excluded.txt\n");
         yield* git(cwd, ["config", "core.excludesFile", ".git/configured-excludes"]);
         yield* writeTextFile(cwd, "configured-excluded.txt", "ignore me");
@@ -367,6 +369,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         expect(paths).toContain("src");
         expect(paths).toContain("src/keep.ts");
+        // Exclude files only apply to untracked files.
+        expect(paths).toContain(".vscode/settings.json");
         expect(paths).not.toContain("ignored.txt");
         expect(paths).not.toContain("info-excluded.txt");
         expect(paths).not.toContain("configured-excluded.txt");
