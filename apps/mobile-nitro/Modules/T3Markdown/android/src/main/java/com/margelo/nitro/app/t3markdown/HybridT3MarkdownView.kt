@@ -2612,7 +2612,8 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
 
   /** Lets go of the document before the view waits in the pool. */
   fun unbind() {
-    removeCallbacks(linkLongPress)
+    clearTarget()
+    setOnCreateContextMenuListener(null)
     callbacks = null
     segment = null
     boundStyle = null
@@ -2777,10 +2778,9 @@ internal class MarkdownTextView(context: Context) : ViewGroup(context) {
         return
       }
     }
-    val img = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
-      ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
+    val img = imageAt(layout, tx, ty)
     if (img != null) {
-      activeImageUrl = img.url
+      activeImageUrl = img
       return
     }
     activeLinkUrl = linkAt(layout, tx, ty)

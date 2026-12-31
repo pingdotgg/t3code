@@ -220,6 +220,17 @@ export interface MessageImageGallery {
   readonly indexByUrl: ReadonlyMap<string, number>;
 }
 
+/** Maps a rewritten inline asset URL back to its authored Markdown href for gallery/resource lookup. */
+export function resolveInlineImagePressHref(
+  url: string,
+  signedByHref: ReadonlyMap<string, string>,
+): string {
+  for (const [href, signed] of signedByHref) {
+    if (signed === url) return href;
+  }
+  return url;
+}
+
 /** Collects all viewable images in a message so tapping any opens the swipeable preview gallery. */
 export function buildMessageImageGallery(
   images: ReadonlyArray<MarkdownImage>,

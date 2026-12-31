@@ -348,13 +348,28 @@ internal class MarkdownCallbacks {
   var onTaskClick: ((index: Int, checked: Boolean, text: String) -> Unit)? = null
 }
 
+private fun offsetAt(layout: Layout, x: Int, y: Int): Int {
+  if (y < 0 || y > layout.height) return -1
+  val line = layout.getLineForVertical(y)
+  if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return -1
+  return layout.getOffsetForHorizontal(line, x.toFloat())
+}
+
+/** The image under a point of `layout`, in the layout's own coordinates. */
+internal fun imageAt(layout: Layout, x: Int, y: Int): String? {
+  val spanned = layout.text as? Spanned ?: return null
+  val offset = offsetAt(layout, x, y)
+  if (offset < 0) return null
+  val image = spanned.getSpans(offset, offset, MarkdownImageSpan::class.java).firstOrNull()
+    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownImageSpan::class.java).firstOrNull() else null
+  return image?.url
+}
+
 /** The link under a point of `layout`, in the layout's own coordinates. */
 internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
   val spanned = layout.text as? Spanned ?: return null
-  if (y < 0 || y > layout.height) return null
-  val line = layout.getLineForVertical(y)
-  if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
-  val offset = layout.getOffsetForHorizontal(line, x.toFloat())
+  val offset = offsetAt(layout, x, y)
+  if (offset < 0) return null
   val pill = spanned.getSpans(offset, offset, MarkdownPillLinkSpan::class.java).firstOrNull()
     ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownPillLinkSpan::class.java).firstOrNull() else null
   if (pill != null) return pill.url
@@ -651,7 +666,7 @@ internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
   return true
 }
 
-/** Draws a table's shared grid and takes the taps on the links in its cells. */
+/** Draws a table's shared grid and takes the taps and long presses on links and images in its cells. */
 private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
     set(value) {
@@ -668,7 +683,14 @@ private class TableGridView(context: Context) : View(context) {
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
-  private var activeUrl: String? = null
+  private var activeLinkUrl: String? = null
+  private var activeImageUrl: String? = null
+  // Armed while a finger rests on a link; a move past the slop, a lift or a cancel disarms it.
+  private val linkLongPress = Runnable {
+    val url = activeLinkUrl ?: return@Runnable
+    activeLinkUrl = null
+    callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
+  }
 
   // The table is drawn on one canvas. Expose one stop per nonempty row.
   private val rows = object : ExploreByTouchHelper(this) {
@@ -755,8 +777,31 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
-  private fun urlAt(x: Float, y: Float): String? {
-    val shown = grid ?: return null
+  private fun hasTarget(): Boolean = activeLinkUrl != null || activeImageUrl != null
+
+  private fun clearTarget() {
+    removeCallbacks(linkLongPress)
+    activeLinkUrl = null
+    activeImageUrl = null
+  }
+
+  fun unbind() {
+    clearTarget()
+    setOnCreateContextMenuListener(null)
+    grid = null
+    tableStyle = null
+    callbacks = null
+  }
+
+  override fun onDetachedFromWindow() {
+    clearTarget()
+    super.onDetachedFromWindow()
+  }
+
+  private fun findTargetAt(x: Float, y: Float) {
+    val shown = grid ?: return
+    if (x < 0f || y < 0f) return
+    val half = shown.border / 2f
     var top = 0
     for (row in shown.rowHeights.indices) {
       val bottom = top + shown.rowHeights[row]
@@ -765,16 +810,20 @@ private class TableGridView(context: Context) : View(context) {
         for (column in shown.columnWidths.indices) {
           val right = left + shown.columnWidths[column]
           if (x < right) {
-            val cell = shown.cells[row][column] ?: return null
-            return linkAt(cell, (x - left - shown.padH).toInt(), (y - top - shown.padV).toInt())
+            val cell = shown.cells[row][column] ?: return
+            val tx = (x - left - half - shown.padH).toInt()
+            val ty = (y - top - half - shown.padV).toInt()
+            activeImageUrl = imageAt(cell, tx, ty)
+            if (activeImageUrl != null) return
+            activeLinkUrl = linkAt(cell, tx, ty)
+            return
           }
           left = right
         }
-        return null
+        return
       }
       top = bottom
     }
-    return null
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -782,20 +831,47 @@ private class TableGridView(context: Context) : View(context) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
-        activeUrl = urlAt(event.x, event.y)
-        return activeUrl != null
+        clearTarget()
+        findTargetAt(event.x, event.y)
+        if (activeLinkUrl != null && callbacks?.onLinkLongClick != null) {
+          postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+        }
+        return hasTarget()
       }
       MotionEvent.ACTION_MOVE -> {
-        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) activeUrl = null
-        return activeUrl != null
+        if (hasTarget() && (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)) {
+          clearTarget()
+        }
+        return hasTarget()
       }
       MotionEvent.ACTION_UP -> {
-        val url = activeUrl ?: return false
-        activeUrl = null
-        callbacks?.onLinkClick?.invoke(url)
-        return true
+        removeCallbacks(linkLongPress)
+        // JavaScript shares the main thread, so a busy app can take the release before the timer.
+        if (
+          activeLinkUrl != null &&
+            callbacks?.onLinkLongClick != null &&
+            event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+        ) {
+          linkLongPress.run()
+          return true
+        }
+        val link = activeLinkUrl
+        val img = activeImageUrl
+        clearTarget()
+        if (img != null) {
+          callbacks?.onImageClick?.invoke(img)
+          return true
+        }
+        if (link != null) {
+          callbacks?.onLinkClick?.invoke(link)
+          return true
+        }
+        return false
       }
-      MotionEvent.ACTION_CANCEL -> activeUrl = null
+      MotionEvent.ACTION_CANCEL -> {
+        clearTarget()
+        return false
+      }
     }
     return false
   }
@@ -827,8 +903,7 @@ internal class TableView(context: Context) : ViewGroup(context) {
 
   fun unbind() {
     segment = null
-    gridView.grid = null
-    gridView.callbacks = null
+    gridView.unbind()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

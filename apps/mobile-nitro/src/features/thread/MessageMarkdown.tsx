@@ -125,6 +125,7 @@ import {
   type MessageImageContext,
   type MessageImageGallery,
   type ResolvedMessageMedia,
+  resolveInlineImagePressHref,
   resolveMessageMedia,
 } from "./messageImageSource.ts";
 import {
@@ -875,6 +876,11 @@ function InlineResolvedMarkdown(props: {
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
   );
+  const { onImagePress: handleImagePress } = props;
+  const onImagePress = useCallback(
+    (url: string) => handleImagePress(resolveInlineImagePressHref(url, signedByHref)),
+    [handleImagePress, signedByHref],
+  );
 
   return (
     <>
@@ -899,7 +905,7 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
+        onImagePress={onImagePress}
         renderImage={props.renderImage}
         renderTemplate={props.renderTemplate}
       />
