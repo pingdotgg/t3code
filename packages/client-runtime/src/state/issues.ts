@@ -2,13 +2,16 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueDetail,
   IssueListResult,
+  IssueOperationError,
+  IssueReader,
+  IssueUnavailableError,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
   type IssueCommentAudience,
   type IssueCommentsPage,
-  type IssueDetail,
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
@@ -20,12 +23,13 @@ import {
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -37,15 +41,18 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
   isAwaitingAnswer,
+  queryPersistenceKey,
   selectEnvironmentQueryData,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
-import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { EnvironmentQueryStore, persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+
+type AtomError<A> = A extends Atom.Atom<AsyncResult.AsyncResult<infer _A, infer E>> ? E : never;
 
 type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
 
@@ -71,6 +78,27 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
     ),
   save: (environmentId, key, value) =>
     savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
+};
+
+/** `held` marks a copy saved on this device: shown until the tracker answers, never edited from. */
+export type ShownIssueDetail = IssueDetail & { readonly held?: true };
+
+const heldDetailLabel = "environment-data:issues:held-detail";
+/** With who read it: another account may not be allowed to see it. */
+const HeldDetail = Schema.Struct({ reader: IssueReader, detail: IssueDetail });
+const heldDetails = persistQuery(HeldDetail);
+
+const isIssueUnavailable = Schema.is(IssueUnavailableError);
+const isIssueOperationError = Schema.is(IssueOperationError);
+
+const sameReader = (left: IssueReader, right: IssueReader) =>
+  left.viewer === right.viewer && left.accountId === right.accountId;
+
+const isRefusal = (cause: Cause.Cause<unknown>) => {
+  const error = Option.getOrNull(Cause.findErrorOption(cause));
+  return (
+    isIssueUnavailable(error) || (isIssueOperationError(error) && error.reason === "not-found")
+  );
 };
 
 type IssueCommentDraft = {
@@ -205,9 +233,12 @@ export function createIssueCommentPager<E>(
     const detailResult = get(detailAtom);
     const detail = AsyncResult.getOrElse(detailResult, () => null);
     const current = get(state);
-    const seed = detail?.commentsCursor ?? null;
+    const cursor = detail?.commentsCursor ?? null;
+    // Jira and GitLab keep the cursor when a new comment moves the page, so a held copy and the
+    // tracker's answer can share one while their first comments differ.
+    const seed = JSON.stringify([cursor, detail?.comments[0]?.id]);
     const older = current.older?.seed === seed ? current.older : null;
-    const nextCursor = older ? older.nextCursor : seed;
+    const nextCursor = older ? older.nextCursor : cursor;
     return {
       comments: detail?.comments ?? [],
       seed,
@@ -255,7 +286,7 @@ export function createIssueCommentPager<E>(
       read: (cursor: string) => Promise<AtomCommandResult<IssueCommentsPage, unknown>>,
     ) {
       const { seed, older, nextCursor, unavailable } = registry.get(page);
-      if (seed === null || nextCursor === null || unavailable) return;
+      if (nextCursor === null || unavailable) return;
       const current = registry.get(state);
       registry.set(state, { ...current, loadingOlder: true });
       try {
@@ -426,11 +457,87 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
+      return yield* readOwing(openDetail({ environmentId, input }), (refresh) =>
         request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
       );
     }),
   });
+  // Asked only while an issue page is open and beside the read itself, so nothing waits for it.
+  const heldDetail = createEnvironmentQueryAtomFamily(runtime, {
+    label: heldDetailLabel,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+    execute: Effect.fnUntraced(function* (input: IssueRef) {
+      const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const session = yield* currentSession();
+      const config = yield* session.initialConfig;
+      if (config.environment.capabilities.issueReader !== true) return null;
+      const { key: _key, ...scope } = input;
+      const [saved, reader] = yield* Effect.all(
+        [
+          heldDetails.load(target.environmentId, queryPersistenceKey(heldDetailLabel, input)),
+          requestInSession(session, WS_METHODS.issuesReader, scope),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const copy = Option.getOrNull(saved);
+      return {
+        reader,
+        detail: copy !== null && sameReader(copy.reader, reader) ? copy.detail : null,
+      };
+    }),
+  });
+  type DetailAtom = ReturnType<typeof detail>;
+  const keepDetail = (target: IssueTarget, source: DetailAtom) =>
+    runtime.atom((get) => {
+      const answer = get(source);
+      const opened = get(heldDetail(target));
+      const key = queryPersistenceKey(heldDetailLabel, target.input);
+      if (answer.waiting || AsyncResult.isInitial(answer)) return Effect.void;
+      if (AsyncResult.isFailure(answer)) {
+        if (!isRefusal(answer.cause)) return Effect.void;
+        // The store has no removal; a payload that is no copy loads as nothing saved.
+        return Effect.flatMap(
+          EnvironmentQueryStore,
+          (store) => store?.save(target.environmentId, key, "null") ?? Effect.void,
+        );
+      }
+      if (!AsyncResult.isSuccess(opened) || opened.waiting || opened.value === null)
+        return Effect.void;
+      const { reader } = opened.value;
+      const { viewer } = answer.value;
+      // The account can change between the two reads. An answer that names no account is kept only
+      // when it came after the reader did.
+      const ownRead =
+        viewer === null ? answer.timestamp >= opened.timestamp : viewer === reader.viewer;
+      return ownRead
+        ? heldDetails.save(target.environmentId, key, { reader, detail: answer.value })
+        : Effect.void;
+    });
+  type ShownDetailResult = AsyncResult.AsyncResult<ShownIssueDetail, AtomError<DetailAtom>>;
+  const openDetails = new WeakMap<DetailAtom, Atom.Atom<ShownDetailResult>>();
+  /** For the issue page: a copy this account read before shows, held, until the tracker answers. */
+  const openDetail = (target: IssueTarget): Atom.Atom<ShownDetailResult> => {
+    const source = detail(target);
+    const existing = openDetails.get(source);
+    if (existing !== undefined) return existing;
+    const kept = keepDetail(target, source);
+    const atom = Atom.transform(
+      source,
+      (get): ShownDetailResult => {
+        const answer = get(source);
+        get(kept);
+        if (!AsyncResult.isInitial(answer)) return answer;
+        const opened = get(heldDetail(target));
+        return AsyncResult.isSuccess(opened) && !opened.waiting && opened.value?.detail
+          ? AsyncResult.success({ ...opened.value.detail, held: true }, { waiting: true })
+          : answer;
+      },
+      { initialValueTarget: source },
+    );
+    openDetails.set(source, atom);
+    return atom;
+  };
   const queryForLink = (input: IssueRef, trackers: SummaryTrackers) =>
     trackers.includes(input.tracker) ? summary : detail;
 
@@ -544,6 +651,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    openDetail,
     linked: (
       environmentId: EnvironmentId,
       link: ThreadIssueLink,

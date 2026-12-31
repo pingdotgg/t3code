@@ -1,25 +1,37 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
+import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -225,3 +237,111 @@ describe("issueListPersistence", () => {
     );
   });
 });
+
+it.effect("opens an issue from a saved copy only for the account that read it", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("issues");
+    const saved = new Map<string, string>();
+    let viewer = "ada";
+    const { projectId, tracker, host, scope, key, ...row } = entry({ key: "1" });
+    const input = { projectId, tracker, host, scope, key };
+    let answer: Effect.Effect<IssueDetail, IssueOperationError> = Effect.succeed({
+      ...input,
+      ...row,
+      body: "",
+      states: [],
+      capabilities: {
+        create: false,
+        edit: true,
+        labels: false,
+        assignees: false,
+        comment: true,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: false,
+        events: false,
+        search: false,
+      },
+      viewerPermissions: {
+        edit: true,
+        setState: true,
+        labels: false,
+        assignees: false,
+        comment: true,
+      },
+      writable: true,
+      viewer,
+      comments: [],
+      commentsCursor: null,
+      events: [],
+      linkedPullRequests: [],
+    });
+    const supervisor = {
+      target: { environmentId, label: "Issues" },
+      state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          client: {
+            [WS_METHODS.issuesDetail]: () => answer,
+            [WS_METHODS.issuesReader]: () => Effect.succeed({ viewer }),
+          },
+          closed: Effect.never,
+          initialConfig: Effect.succeed({ environment: { capabilities: { issueReader: true } } }),
+        }),
+      ),
+    } as unknown as EnvironmentSupervisor["Service"];
+    const environments = {
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+        Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+      followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+        Stream.provideService(stream, EnvironmentSupervisor, supervisor),
+    } as unknown as EnvironmentRegistry["Service"];
+    const open = Effect.gen(function* () {
+      const registry = yield* Effect.acquireRelease(
+        Effect.sync(() => AtomRegistry.make()),
+        (opened) => Effect.sync(() => opened.dispose()),
+      );
+      const runtime = Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry, environments),
+          Layer.succeed(PullRequestRefreshes, {} as PullRequestRefreshes["Service"]),
+          Layer.succeed(EnvironmentQueryStore, {
+            load: (_, name) => Effect.sync(() => Option.fromUndefinedOr(saved.get(name))),
+            save: (_, name, payload) => Effect.sync(() => void saved.set(name, payload)),
+          }),
+        ),
+      );
+      const atom = createIssueEnvironmentAtoms(runtime).openDetail({ environmentId, input });
+      registry.mount(atom);
+      return { registry, atom };
+    });
+    const idle = Effect.repeat(Effect.yieldNow, { times: 50 });
+    const shown = ({ registry, atom }: Effect.Success<typeof open>) =>
+      Effect.as(idle, registry).pipe(
+        Effect.map((opened) => AsyncResult.getOrElse(opened.get(atom), () => null)),
+      );
+
+    const first = yield* shown(yield* open);
+    expect(first).toMatchObject({ title: "Issue 1", viewer: "ada" });
+    expect(first).not.toHaveProperty("held");
+
+    const answers = yield* Deferred.make<IssueDetail, IssueOperationError>();
+    answer = Deferred.await(answers);
+    const reopened = yield* open;
+    expect(yield* shown(reopened)).toEqual({ ...first, held: true });
+
+    viewer = "bob";
+    const other = yield* open;
+    expect(yield* shown(other)).toBeNull();
+
+    viewer = "ada";
+    yield* Deferred.fail(
+      answers,
+      new IssueOperationError({ operation: "detail", detail: "Gone", reason: "not-found" }),
+    );
+    expect(yield* shown(reopened)).toBeNull();
+    expect(reopened.registry.get(reopened.atom)._tag).toBe("Failure");
+    answer = Effect.never;
+    expect(yield* shown(yield* open)).toBeNull();
+  }).pipe(Effect.scoped),
+);

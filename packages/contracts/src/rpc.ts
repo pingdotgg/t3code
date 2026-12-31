@@ -234,6 +234,7 @@ import {
   IssueListResult,
   IssueOperationError,
   IssueReactionInput,
+  IssueReader,
   IssueScopeRef,
   IssueSetStateInput,
   IssueSummariesInput,
@@ -786,6 +787,7 @@ export const WS_METHODS = {
   issuesDetail: "issues.detail",
   issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
+  issuesReader: "issues.reader",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
   issuesCreate: "issues.create",
@@ -1674,6 +1676,12 @@ const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
 const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
   payload: IssueCommentsPageInput,
   success: IssueCommentsPage,
+  error: IssueRpcError,
+});
+
+const WsIssuesReaderRpc = Rpc.make(WS_METHODS.issuesReader, {
+  payload: IssueScopeRef,
+  success: IssueReader,
   error: IssueRpcError,
 });
 
@@ -2817,6 +2825,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
+  WsIssuesReaderRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
   WsIssuesLinkedThreadsRpc,

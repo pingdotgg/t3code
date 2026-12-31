@@ -36,6 +36,7 @@ export function IssueCommentComposer({
   reference,
   issueUrl,
   blocked,
+  held,
   audiences,
 }: {
   environmentId: EnvironmentId;
@@ -43,6 +44,8 @@ export function IssueCommentComposer({
   issueUrl: string;
   /** Why the viewer cannot comment here; null when they can. */
   blocked: string | null;
+  /** The issue shown is an earlier read: no input until the tracker answers. */
+  held: boolean;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
 }) {
@@ -54,7 +57,7 @@ export function IssueCommentComposer({
   const setBody = (body: string) => editIssueCommentDraft(registry, draftAtom, { body });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
-  const locked = blocked !== null || submitting;
+  const locked = blocked !== null || held || submitting;
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,

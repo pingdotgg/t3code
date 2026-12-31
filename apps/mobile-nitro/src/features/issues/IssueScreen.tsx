@@ -121,12 +121,14 @@ function SectionHeading(props: { readonly title: string }) {
 function SmallChip(props: {
   readonly label: string;
   readonly icon: string;
+  readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   return (
     <Pressable
       onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -135,7 +137,11 @@ function SmallChip(props: {
         paddingLeft: 10,
         paddingRight: 10,
       }}
-      style={{ background: theme.groupedCard, cornerRadius: 13 }}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: 13,
+        opacity: props.disabled ? 0.45 : 1,
+      }}
     >
       <Icon name={props.icon} size={12} color={theme.secondary} />
       <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
@@ -149,6 +155,7 @@ function StateControl(props: {
   readonly state: IssueState;
   readonly states: ReadonlyArray<IssueState>;
   readonly busy: boolean;
+  readonly held: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -165,13 +172,14 @@ function StateControl(props: {
         gap: 6,
         minHeight: 32,
       }}
+      style={{ opacity: props.held ? 0.45 : 1 }}
     >
       <Icon name={status.icon} size={14} color={color} />
       <Text fontSize={12} fontWeight="medium" color={color}>
         {status.label}
       </Text>
       {moves.length > 0 ? <Icon name="chevron.down" size={9} color={theme.iconMuted} /> : null}
-      {moves.length > 0 ? (
+      {moves.length > 0 && !props.held ? (
         <MenuOverlay
           accessibilityTitle={m(msg`Issue state, ${{ state: status.label }}`)}
           // The name is the id: unique within a workflow.
@@ -196,7 +204,12 @@ function Identity(props: Rows["identity"]) {
   const { issue, access } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
-      <StateControl state={issue.state} states={access?.states ?? []} busy={props.busy} />
+      <StateControl
+        state={issue.state}
+        states={access?.states ?? []}
+        busy={props.busy}
+        held={access?.held === true}
+      />
       <Text
         fontSize={20}
         fontWeight="bold"
@@ -238,6 +251,7 @@ function Identity(props: Rows["identity"]) {
                   : m(msg("Add labels"))
               }
               icon="tag"
+              disabled={access.held}
               onPress={() => navigation.push("IssueLabels", params)}
             />
           ) : null}
@@ -268,6 +282,7 @@ function Identity(props: Rows["identity"]) {
                 : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
             }
             icon="person.badge.plus"
+            disabled={access.held}
             onPress={() => navigation.push("IssueAssignees", params)}
           />
         ) : null}
@@ -752,7 +767,7 @@ function IssueRoute(props: {
   const { params, initialSummary } = props;
   const target = useMemo(() => issueTarget(params), [params]);
   const connected = useIssueConnected(params.environmentId);
-  const detailAtom = issues.detail(target);
+  const detailAtom = issues.openDetail(target);
   const detailResult = useAtomValue(detailAtom);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
@@ -936,12 +951,14 @@ function IssueRoute(props: {
             id: "edit-title",
             title: m(msg("Edit title")),
             icon: "pencil",
+            disabled: access.held,
             onPress: () => navigation.push("IssueEdit", { ...params, field: "title" }),
           },
           {
             id: "edit-description",
             title: m(msg("Edit description")),
             icon: "doc.text",
+            disabled: access.held,
             onPress: () => navigation.push("IssueEdit", { ...params, field: "body" }),
           },
         ]
@@ -977,7 +994,7 @@ function IssueRoute(props: {
       ? null
       : {
           active: "details",
-          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}`,
+          revision: `${detail.displayKey}:${detail.state.name}:${detail.labels.length}:${detail.assignees.length}:${detail.linkedPullRequests.length}:${busy === "state" ? 1 : 0}:${detail.held ? 1 : 0}`,
           panes: [
             {
               key: "details",
@@ -1055,6 +1072,7 @@ function IssueRoute(props: {
                     : (access?.blocked ?? m(msg("You cannot comment here.")))
                 }
                 bottomInset={bottomInset}
+                disabled={access?.held === true}
                 onSend={sendComment}
               />
             </KeyboardInset>

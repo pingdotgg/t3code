@@ -290,6 +290,18 @@ export const IssueDetail = Schema.Struct({
 });
 export type IssueDetail = typeof IssueDetail.Type;
 
+/**
+ * Whose view of a scope this server reads now. A client compares it before it shows a copy of an
+ * issue it saved earlier, since the account can change without the client knowing.
+ */
+export const IssueReader = Schema.Struct({
+  /** The bound account of a standalone tracker; absent for its first. */
+  accountId: Schema.optional(IssueTrackerAccountId),
+  /** Who the tracker says is signed in: an account name, or an id only that account gets. */
+  viewer: TrimmedNonEmptyString,
+});
+export type IssueReader = typeof IssueReader.Type;
+
 export const IssueDetailInput = Schema.Struct({
   ...IssueRef.fields,
   /** An explicit refresh reads the tracker instead of a recently shared read. */

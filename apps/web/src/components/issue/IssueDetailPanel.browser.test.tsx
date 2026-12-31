@@ -122,19 +122,32 @@ vi.mock(import("~/state/issues"), async (original) => {
   const failedAtom = Atom.make(
     AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
+  const heldAtom = Atom.make(
+    AsyncResult.success(
+      {
+        ...serviceDeskDetail,
+        held: true,
+        states: [detail.state, { category: "closed", name: "Closed" }],
+        viewerPermissions: { ...serviceDeskDetail.viewerPermissions, setState: true },
+      },
+      { waiting: true },
+    ),
+  );
   const allowed = Atom.make(true);
   return {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      detail: (({ input }: { input: { key: string } }) =>
+      openDetail: (({ input }: { input: { key: string } }) =>
         input.key === "SUP-12"
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
             : input.key === "404"
               ? failedAtom
-              : detailAtom) as never,
+              : input.key === "held"
+                ? heldAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -213,6 +226,27 @@ describe("IssueDetailPanel", () => {
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
     await expect.element(input).toBeEnabled();
     await expect.element(input).toHaveValue("Something is broken again");
+  });
+
+  it("locks what would edit an earlier read until the tracker answers", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={EnvironmentId.make("env-1")}
+        reference={{ ...reference, key: "held" }}
+      />,
+    );
+    for (const name of [
+      "Issue state, Open",
+      "Edit title",
+      "Edit description",
+      "Change labels",
+      "Change assignees",
+      "Link to thread",
+    ]) {
+      const control = page.getByRole("button", { name }).or(page.getByRole("combobox", { name }));
+      await expect.element(control).toBeDisabled();
+    }
+    await expect.element(page.getByRole("textbox", { name: "Add a comment" })).toBeDisabled();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {

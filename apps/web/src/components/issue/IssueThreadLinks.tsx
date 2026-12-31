@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ShownIssueDetail } from "@t3tools/client-runtime/state/issues";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { threadIssueKeysEqual, type IssueDetail, type IssueRef } from "@t3tools/contracts/issue";
+import { threadIssueKeysEqual, type IssueRef } from "@t3tools/contracts/issue";
 import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useRef, useState } from "react";
@@ -43,7 +44,7 @@ export function IssueThreadLinks({
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef & { readonly host: string };
-  issue: Pick<IssueDetail, "url" | "displayKey" | "title">;
+  issue: Pick<ShownIssueDetail, "url" | "displayKey" | "title" | "held">;
   threadRef: ScopedThreadRef | null;
 }) {
   const m = useMessages();
@@ -170,7 +171,7 @@ export function IssueThreadLinks({
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
               aria-pressed={!threadExists ? undefined : linkedHere}
-              disabled={pending}
+              disabled={pending || issue.held === true}
               onClick={() => {
                 if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
                 else void changeLink(sameEnvThreadRef.threadId, linkedHere);

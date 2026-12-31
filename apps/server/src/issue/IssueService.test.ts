@@ -683,6 +683,7 @@ describe("IssueService with a standalone tracker", () => {
       expect(calls).toEqual(["second second-next"]);
       const ref = { tracker: LINEAR, scope: "ENG", key: "ENG-1", projectId: "home" as ProjectId };
       expect(yield* service.detail(ref)).toMatchObject({ title: "second" });
+      expect(yield* service.reader(ref)).toEqual({ accountId: "second", viewer: "viewer-second" });
 
       // A link resolves through the account whose workspace it names, whichever is preferred.
       expect(

@@ -117,6 +117,9 @@ export interface IssueTrackerApi {
     readonly host: string;
   }) => Effect.Effect<string, IssueTrackerError>;
 
+  /** An id only the signed-in account gets, for a tracker whose `getViewer` names nobody. */
+  readonly getReader?: (input: IssueScopeTarget) => Effect.Effect<string, IssueTrackerError>;
+
   readonly listIssues: (
     input: IssueScopeTarget &
       IssueInvolvementFilter & {

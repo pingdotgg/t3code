@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import type { ShownIssueDetail } from "@t3tools/client-runtime/state/issues";
 import { noIssuePicks } from "@t3tools/client-runtime/issue-selection";
 import {
   type IssueAssigneeCandidate,
-  type IssueDetail,
   type IssueLabelCandidate,
   type IssueRef,
   IssueTrackerKind,
@@ -59,7 +59,7 @@ export function useIssueConnected(environmentId: IssueParams["environmentId"]) {
 }
 
 /** What this device may do to the issue, and the first thing in the way when it may not. */
-export function useIssueAccess(params: IssueParams, detail: IssueDetail | null | undefined) {
+export function useIssueAccess(params: IssueParams, detail: ShownIssueDetail | null | undefined) {
   const m = useMessages();
   const connected = useIssueConnected(params.environmentId);
   const canWrite = useAtomValue(issues.update.permissionAtom(params.environmentId));
