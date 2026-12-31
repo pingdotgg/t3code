@@ -62,7 +62,11 @@ import {
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestUnheldRun,
+  runRanAfter,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -693,6 +697,7 @@ export interface ThreadManagementServiceShape {
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
+  readonly delegatedWaitState: Orchestrator.OrchestratorV2["Service"]["delegatedWaitState"];
   readonly recoveredQuestionPending: Orchestrator.OrchestratorV2["Service"]["recoveredQuestionPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
@@ -1601,6 +1606,26 @@ const make = Effect.gen(function* () {
           current = chain.find((run) => run.id === movedTo) ?? found;
         }
       }
+      // A queued wake may become blocked while this wait is already in progress.
+      // Keep explicit run targets and user messages, just as delegated progress does.
+      if (input.runId === undefined && untilDelegatedWorkSettled && current.status === "queued") {
+        // The latest execution for the queued provider can predate the wait window.
+        const { providerInstanceId } = current;
+        if (
+          runs.length >= WAIT_RUN_WINDOW &&
+          !latestExecutedRun(runs.filter((run) => run.providerInstanceId === providerInstanceId))
+        )
+          chain = yield* readRunsWith(undefined);
+        const { limitedRunIds } = yield* orchestrator
+          .delegatedWaitState(input.threadId, { runs: chain, subagents: [] })
+          .pipe(Effect.mapError(loadError));
+        if (limitedRunIds.has(current.id)) {
+          current =
+            latestUnheldRun(
+              chain.filter((run) => run.ordinal <= current.ordinal && !limitedRunIds.has(run.id)),
+            ) ?? current;
+        }
+      }
       targetRunId = current.id;
       anchorRun = current;
       // A named wait follows only the continuations that carry on that run's own work.
@@ -1837,7 +1862,10 @@ const make = Effect.gen(function* () {
         }
         return last;
       });
-      const progress = delegatedTaskProgress(records);
+      const { limitedRunIds, subagents } = yield* orchestrator
+        .delegatedWaitState(input.threadId, { runs: all.runs, subagents: records.subagents })
+        .pipe(Effect.mapError(loadError));
+      const progress = delegatedTaskProgress({ ...records, subagents }, { limitedRunIds });
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
         progress.resultRun === undefined &&
@@ -1987,10 +2015,17 @@ const make = Effect.gen(function* () {
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
-            // What delegated work reads besides runs: tasks and their
-            // deliveries, and a provider thread's background tasks.
+            // A newly queued delivery or a change to its parent's resume choice
+            // can settle a delegated wait without a run status change.
             ...(untilDelegatedWorkSettled
-              ? (["subagent.updated", "provider-thread.updated"] as const)
+              ? ([
+                  "run.created",
+                  "thread.metadata-updated",
+                  "thread.settled",
+                  "thread.archived",
+                  "subagent.updated",
+                  "provider-thread.updated",
+                ] as const)
               : []),
           ] as const
         ).map((eventType) =>
@@ -3186,6 +3221,7 @@ const make = Effect.gen(function* () {
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+    delegatedWaitState: orchestrator.delegatedWaitState,
     recoveredQuestionPending: orchestrator.recoveredQuestionPending,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
