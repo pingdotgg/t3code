@@ -71,12 +71,10 @@ const MARKDOWN_FILE_ICONS = [
 
 export type MarkdownFileIcon = (typeof MARKDOWN_FILE_ICONS)[number];
 
-const POSITION_SUFFIX_PATTERN =
-  /(?::\d+(?::\d+|[-\u2013]\d+)?|#L\d+(?:C\d+)?(?:[-\u2013]L?\d+(?:C\d+)?)?)$/i;
+const POSITION_SUFFIX_PATTERN = /(?::\d+(?::\d+|[-–]\d+)?|#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?)$/i;
 
-export function stripMarkdownFilePositionSuffix(value: string): string {
-  return value.replace(POSITION_SUFFIX_PATTERN, "");
-}
+export const stripMarkdownFilePositionSuffix = (value: string) =>
+  value.replace(POSITION_SUFFIX_PATTERN, "");
 
 const FILE_ICON_BY_NAME: Readonly<Record<string, MarkdownFileIcon>> = {
   ".babelrc": "babel",
