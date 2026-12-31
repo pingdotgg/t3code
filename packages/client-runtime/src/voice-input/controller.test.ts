@@ -566,8 +566,10 @@ describe("VoiceInputController", () => {
   it("keeps a late transcript for retry after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
+    const postProcess = vi.fn(async (text: string) => `${text}, cleaned`);
     const harness = createHarness({
       retryFailedRecording: true,
+      postProcess,
       getTranscriber: () => ({
         prepare: async () =>
           preparedTranscription(() => {
@@ -590,7 +592,8 @@ describe("VoiceInputController", () => {
     harness.setDraft(draft());
     await harness.controller.start();
     expect(harness.recorder.record).toHaveBeenCalledOnce();
-    expect(harness.commits[0]?.text).toBe("hello late text");
+    expect(postProcess).toHaveBeenCalledOnce();
+    expect(harness.commits[0]?.text).toBe("hello late text, cleaned");
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 

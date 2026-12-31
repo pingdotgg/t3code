@@ -22,6 +22,8 @@ export type PreparedVoiceTranscription = {
   readonly transcribe: (uri: string, options: VoiceTranscriptionOptions) => Promise<string>;
   /** Present when audio streams during capture; `finish` then replaces `transcribe`. */
   readonly streaming?: VoiceStreamingSession | undefined;
+  /** Set on a kept transcript whose cleanup finished or was skipped: a retry inserts it as it is. */
+  readonly cleanedUp?: boolean;
 };
 
 export type VoiceTranscriber = {

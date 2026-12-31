@@ -756,8 +756,9 @@ export class VoiceInputController {
       if (!this.isCurrent(operationToken)) return;
 
       const postProcessingAbortController = new AbortController();
+      let cleanedUp = transcription.cleanedUp ?? false;
       const cleanup =
-        transcript.trim().length > 0
+        !cleanedUp && transcript.trim().length > 0
           ? this.dependencies.postProcess?.(transcript, {
               signal: postProcessingAbortController.signal,
               draft: capturedDraft,
@@ -781,10 +782,10 @@ export class VoiceInputController {
               ),
             ),
           ]);
+          cleanedUp = true;
         } catch (error) {
-          if (!this.skipPostProcessingRequested) {
-            this.dependencies.onPostProcessingError?.(error);
-          }
+          cleanedUp = this.skipPostProcessingRequested;
+          if (!cleanedUp) this.dependencies.onPostProcessingError?.(error);
         }
         if (!this.isCurrent(operationToken)) return;
       }
@@ -807,7 +808,11 @@ export class VoiceInputController {
           this.retryRecording = {
             uri: recordingUri,
             ownerKey: capturedDraft.ownerKey,
-            transcription: { locale: transcription.locale, transcribe: async () => transcript },
+            transcription: {
+              locale: transcription.locale,
+              transcribe: async () => transcript,
+              cleanedUp,
+            },
           };
         }
         this.setError(
