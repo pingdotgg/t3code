@@ -6,6 +6,7 @@ import * as NodeHttp from "node:http";
 import * as NodeChildProcess from "node:child_process";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Parks libuv workers in open().
 import * as NodeFS from "node:fs";
+import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds FIFO paths outside Effect services.
 import * as NodePath from "node:path";
@@ -108,6 +109,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Headers from "effect/http/Headers";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
 import type * as Rpc from "effect/rpc/Rpc";
@@ -147,6 +150,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
+import { RPC_WEBSOCKET_OPTIONS } from "./rpcFrameSocket.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -1661,51 +1665,57 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
-  Effect.gen(function* () {
-    const services = Layer.mergeAll(
-      overrideService(EnvironmentAuth.EnvironmentAuth, {
-        authenticateWebSocketUpgrade: () =>
-          Effect.succeed({
-            sessionId: AuthSessionId.make("compression-test"),
-            subject,
-            method: "bearer-access-token",
-            scopes: [],
-          }),
-      }),
-      overrideService(SessionStore.SessionStore, {
-        markConnected: () => Effect.void,
-        markDisconnected: () => Effect.void,
-        awaitInvalidation: () => Effect.never,
-      }),
-      layerTestAnalytics,
-    ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
-    const context = yield* Layer.build(
-      HttpRouter.serve(route, { disableListenLog: true }).pipe(
-        Layer.provideMerge(
-          NodeHttpServer.layer(NodeHttp.createServer, {
-            host: "127.0.0.1",
-            port: 0,
-            websocket: { perMessageDeflate: true },
-          }),
-        ),
-        Layer.provide(services),
+/** The real `/ws` route on a listening server, with `others` beside it; its origin. */
+const serveWsRoute = Effect.fnUntraced(function* (
+  subject: string,
+  others: Layer.Layer<never, never, HttpRouter.HttpRouter> = Layer.empty,
+) {
+  const services = Layer.mergeAll(
+    overrideService(EnvironmentAuth.EnvironmentAuth, {
+      authenticateWebSocketUpgrade: () =>
+        Effect.succeed({
+          sessionId: AuthSessionId.make("compression-test"),
+          subject,
+          method: "bearer-access-token",
+          scopes: [],
+        }),
+    }),
+    overrideService(SessionStore.SessionStore, {
+      markConnected: () => Effect.void,
+      markDisconnected: () => Effect.void,
+      awaitInvalidation: () => Effect.never,
+    }),
+    layerTestAnalytics,
+  ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
+  const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
+  const context = yield* Layer.build(
+    HttpRouter.serve(Layer.merge(route, others), { disableListenLog: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(NodeHttp.createServer, {
+          host: "127.0.0.1",
+          port: 0,
+          websocket: RPC_WEBSOCKET_OPTIONS,
+        }),
       ),
-    );
-    const server = Context.get(context, HttpServer.HttpServer);
-    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    return `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
-  });
+      Layer.provide(services),
+    ),
+  );
+  return HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+});
+const WS_ROUTE_PATH = `/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+const serveWebSocketRoute = (subject: string) =>
+  serveWsRoute(subject).pipe(
+    Effect.map((origin) => `${origin.replace(/^http/, "ws")}${WS_ROUTE_PATH}`),
+  );
 
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
   { subject: "one-time-token", extensions: "permessage-deflate" },
-])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
+])("negotiates compression and batches frames for $subject sessions", ({ subject, extensions }) =>
   Effect.gen(function* () {
-    const url = yield* serveWebSocketRoute(subject);
+    const origin = (yield* serveWsRoute(subject)).replace(/^http/, "ws");
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
+      Effect.sync(() => new WebSocket(`${origin}${WS_ROUTE_PATH}`, { origin: "t3code://app" })),
       (socket) => Effect.sync(() => socket.terminate()),
     );
     yield* Effect.promise(
@@ -1716,6 +1726,72 @@ it.live.each([
         }),
     );
     assert.equal(socket.extensions, extensions);
+
+    // Answers that queue behind a frame share the next one.
+    const frames = yield* Effect.callback<number>((resume) => {
+      let count = 0;
+      let answers = 0;
+      socket.on("message", (data) => {
+        count += 1;
+        answers += RpcSerialization.json.makeUnsafe().decode(String(data)).length;
+        if (answers === 40) resume(Effect.succeed(count));
+      });
+      socket.send(JSON.stringify(Array.from({ length: 40 }, () => ({ _tag: "Ping" }))));
+    });
+    assert.isBelow(frames, 10);
+  }).pipe(Effect.scoped),
+);
+
+it.live("batches nothing on another route that reuses a connection /ws refused to upgrade", () =>
+  Effect.gen(function* () {
+    const sent = Array.from({ length: 20 }, (_, id) => JSON.stringify({ _tag: "Other", id }));
+    const origin = yield* serveWsRoute(
+      "one-time-token",
+      HttpRouter.add(
+        "GET",
+        "/other",
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const socket = yield* request.upgrade;
+          const [reader, writer] = yield* Effect.all([socket.reader, socket.writer]);
+          for (const frame of sent) yield* writer.write(frame);
+          yield* reader.pull.pipe(Effect.ignore);
+          return HttpServerResponse.empty();
+        }).pipe(Effect.scoped, Effect.orDie),
+      ),
+    );
+    const agent = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeHttp.Agent({ keepAlive: true, maxSockets: 1 })),
+      (agent) => Effect.sync(() => agent.destroy()),
+    );
+    const refused = yield* Effect.callback<NodeNet.Socket>((resume) => {
+      NodeHttp.get(`${origin}${WS_ROUTE_PATH}`, { agent }, (response) => {
+        const { socket } = response;
+        response.resume();
+        // The agent offers the connection to the next request.
+        agent.once("free", () => resume(Effect.succeed(socket)));
+      });
+    });
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocket(`${origin.replace(/^http/, "ws")}/other`, { agent })),
+      (socket) => Effect.sync(() => socket.terminate()),
+    );
+    const { connection, frames } = yield* Effect.callback<{
+      readonly connection: NodeNet.Socket | undefined;
+      readonly frames: ReadonlyArray<string>;
+    }>((resume) => {
+      const frames: Array<string> = [];
+      let connection: NodeNet.Socket | undefined;
+      socket.once("upgrade", (response) => {
+        connection = response.socket;
+      });
+      socket.on("message", (data) => {
+        frames.push(String(data));
+        if (String(data).includes('"id":19')) resume(Effect.succeed({ connection, frames }));
+      });
+    });
+    assert.strictEqual(connection, refused);
+    assert.deepEqual(frames, sent);
   }).pipe(Effect.scoped),
 );
 
