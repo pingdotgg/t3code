@@ -4353,7 +4353,10 @@ describe("PiRpc early process exit", () => {
 });
 
 describe("PiRpc teardown", () => {
-  /** Runs `script` as Pi. `lines` is its stdout, still readable after the connection's scope closed. */
+  /**
+   * Runs `script` as Pi. `lines` is its stdout, still readable after the connection's scope closed.
+   * "stdout closed" follows once Pi and everything it started are gone.
+   */
   const openChild = Effect.fn("PiTest.openChild")(function* (script: string) {
     const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const childExit = yield* Deferred.make<
@@ -4372,6 +4375,7 @@ describe("PiRpc teardown", () => {
               Stream.decodeText(),
               Stream.splitLines,
               Stream.runForEach((line) => Queue.offer(lines, line)),
+              Effect.andThen(Queue.offer(lines, "stdout closed")),
               Effect.forkDetach,
             ),
           ]),
@@ -4428,10 +4432,10 @@ describe("PiRpc teardown", () => {
 
   posixTest("stops what a Pi that finished late left running", () =>
     Effect.gen(function* () {
-      // Outlives Pi: it ignores the group's first SIGTERM and exits on the second.
+      // Outlives Pi and ignores every SIGTERM. The timer ends it when the test fails.
       const tool =
-        'let n=0;process.on("SIGTERM",()=>{if(n++){console.log("tool stopped");process.exit()}});' +
-        'setInterval(()=>{},1e3);console.log("tool running")';
+        'process.on("SIGTERM",()=>{});console.log("tool running");' +
+        'setTimeout(()=>{console.log("tool survived");process.exit()},1e4)';
       const pi = yield* openChild(
         `require("child_process").spawn(process.execPath,["-e",${JSON.stringify(tool)}],{stdio:"inherit"});` +
           finishingPi("process.exit(0)"),
@@ -4442,7 +4446,7 @@ describe("PiRpc teardown", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       yield* Fiber.join(terminating);
       process.kill(pi.pid, "SIGUSR2");
-      assert.equal(yield* Queue.take(pi.lines), "tool stopped");
+      assert.equal(yield* Queue.take(pi.lines), "stdout closed");
       yield* Scope.close(pi.scope, Exit.void);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
