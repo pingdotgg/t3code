@@ -445,6 +445,24 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("[#70163] the turn after a busy one gets every message that waited, in order", () => {
+    const t1 = Thread.ref("queue-backlog");
+    const fromAgent = {
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: Thread.ref("lead"),
+    } as const;
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "build design A", fromAgent)),
+      Story.when(Thread.queue(t1, "unrelated note", fromAgent)),
+      Story.when(Thread.queue(t1, "design A is dropped", fromAgent)),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /build design A[\s\S]*unrelated note[\s\S]*design A is dropped/),
+    );
+  });
+
   it.effect("starts a selected held message once and preserves the remaining queue order", () => {
     const t1 = Thread.ref("start-selected-held");
     return story(
