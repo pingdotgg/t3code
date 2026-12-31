@@ -123,7 +123,12 @@ const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
 const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
 const decodeUnreadableFiles = Schema.decodeUnknownOption(
   Schema.Struct({
-    newChatPicks: Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+    files: Schema.optionalKey(
+      Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+    ),
+    newChatPicks: Schema.optionalKey(
+      Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+    ),
   }),
 );
 
@@ -148,6 +153,9 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
+type DraftField = "text" | "records" | "files" | "newChat" | "newChatPicks";
+const editedBeforeLoad = new Map<string, Set<DraftField>>();
+const clearedBeforeLoad = new Set<string>();
 const reportDraftSave = createDraftSaveReporter(() => {
   void import("../ui/uikit.ts").then(({ showAlert }) =>
     showAlert(
@@ -175,7 +183,59 @@ function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "new
 
 function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
   const files = decodeUnreadableFiles(draft);
-  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+  return Option.isSome(files)
+    ? [...(files.value.files?.attachments ?? []), ...(files.value.newChatPicks?.attachments ?? [])]
+    : [];
+}
+
+function mergeDraft(
+  saved: ComposerDraft,
+  current: ComposerDraft,
+  changed: ReadonlySet<DraftField> | undefined,
+): ComposerDraft {
+  if (changed === undefined) return { ...saved, ...current };
+  let merged: ComposerDraft = { ...saved };
+  for (const field of changed) {
+    if (field === "files") {
+      if (current.files === undefined) {
+        const { files: _files, ...withoutFiles } = merged;
+        merged = withoutFiles;
+      } else {
+        merged = {
+          ...merged,
+          files: saved.files
+            ? {
+                ...current.files,
+                attachments: mergeSavedDraftAttachments(
+                  current.files.attachments,
+                  saved.files.attachments,
+                ),
+              }
+            : current.files,
+        };
+      }
+    } else if (field === "newChatPicks") {
+      if (current.newChatPicks === undefined) {
+        const { newChatPicks: _newChatPicks, ...withoutNewChatPicks } = merged;
+        merged = withoutNewChatPicks;
+      } else {
+        merged = {
+          ...merged,
+          newChatPicks: mergeNewChatPicks(current.newChatPicks, saved.newChatPicks),
+        };
+      }
+    } else if (field === "newChat") {
+      if (current.newChat === undefined) {
+        const { newChat: _newChat, ...withoutNewChat } = merged;
+        merged = withoutNewChat;
+      } else merged = { ...merged, newChat: current.newChat };
+    } else if (field === "text") {
+      merged = { ...merged, text: current.text };
+    } else {
+      merged = { ...merged, records: current.records };
+    }
+  }
+  return merged;
 }
 
 function load() {
@@ -186,8 +246,13 @@ function load() {
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
-        unreadableDrafts = read.unreadableDrafts;
+        unreadableDrafts = read.unreadableDrafts.filter(({ key, draft }) => {
+          if (!clearedBeforeLoad.has(key)) return true;
+          discardAttachmentFiles(unreadableFiles(draft));
+          return false;
+        });
         for (const [key, draft] of read.drafts) {
+          if (clearedBeforeLoad.has(key)) continue;
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -212,12 +277,19 @@ function load() {
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
-      const drafts = { ...saved, ...current };
+      const drafts: Record<string, ComposerDraft> = { ...saved };
+      for (const [key, draft] of Object.entries(current)) {
+        if (clearedBeforeLoad.has(key)) drafts[key] = draft;
+        else {
+          drafts[key] =
+            key in saved ? mergeDraft(saved[key]!, draft, editedBeforeLoad.get(key)) : draft;
+        }
+      }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1 || key in current) continue;
+        if (marker === -1 || key in current || clearedBeforeLoad.has(key)) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.
@@ -234,6 +306,8 @@ function load() {
         }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+      clearedBeforeLoad.clear();
+      editedBeforeLoad.clear();
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
@@ -317,9 +391,18 @@ export function flushComposerDrafts(): Promise<void> {
   return writes;
 }
 
-function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
+function update(
+  key: string,
+  transform: (draft: ComposerDraft) => ComposerDraft,
+  changedFields: ReadonlyArray<DraftField> = [],
+) {
   void load();
   const current = appAtomRegistry.get(state);
+  if (!current.ready && changedFields.length > 0) {
+    const changed = editedBeforeLoad.get(key) ?? new Set<DraftField>();
+    for (const field of changedFields) changed.add(field);
+    editedBeforeLoad.set(key, changed);
+  }
   appAtomRegistry.set(state, {
     ...current,
     drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_DRAFT) },
@@ -347,11 +430,15 @@ export function setNewChatTarget(
   picks: typeof NewChatPicks.Type,
 ): void {
   const key = `${target.environmentId}:${target.threadId}`;
-  update(key, ({ files: _files, ...draft }) => ({
-    ...draft,
-    newChat: target,
-    newChatPicks: picks,
-  }));
+  update(
+    key,
+    ({ files: _files, ...draft }) => ({
+      ...draft,
+      newChat: target,
+      newChatPicks: picks,
+    }),
+    ["files", "newChat", "newChatPicks"],
+  );
 }
 
 /**
@@ -365,20 +452,23 @@ export function setComposerDraftFiles(
 ): void {
   if (key.includes(QUEUED_EDIT_MARKER)) return;
   if (attachments.length === 0 && readComposerDraft(key).files === undefined) return;
-  update(key, ({ files: _files, ...draft }) =>
-    attachments.length === 0 ? draft : { ...draft, files: { environmentId, attachments } },
+  update(
+    key,
+    ({ files: _files, ...draft }) =>
+      attachments.length === 0 ? draft : { ...draft, files: { environmentId, attachments } },
+    ["files"],
   );
 }
 
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(key, ({ text, records }) => ({ text, records }), ["files", "newChat", "newChatPicks"]);
 }
 
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
-  update(key, (draft) => ({ ...draft, text }));
+  update(key, (draft) => ({ ...draft, text }), ["text"]);
 }
 
 /**
@@ -389,14 +479,18 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   const { records } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
   if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  update(key, (draft) => ({
-    ...draft,
-    records: attached
-      ? draft.records.map((existing) =>
-          existing.contextId === record.contextId ? record : existing,
-        )
-      : [...draft.records, record],
-  }));
+  update(
+    key,
+    (draft) => ({
+      ...draft,
+      records: attached
+        ? draft.records.map((existing) =>
+            existing.contextId === record.contextId ? record : existing,
+          )
+        : [...draft.records, record],
+    }),
+    ["records"],
+  );
   return true;
 }
 
@@ -411,8 +505,13 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
+  if (!appAtomRegistry.get(state).ready) clearedBeforeLoad.add(key);
   if (draft.text === "" && draft.records.length === 0) return;
-  update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
+  update(
+    key,
+    ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }),
+    ["text", "records"],
+  );
 }
 
 /** Keeps a sent message in the file, though its composer is clear, until the returned call. */
@@ -432,7 +531,7 @@ export function keepUnsentMessage(
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
-  update(to, () => draft);
+  update(to, () => draft, ["text", "records", "files", "newChat", "newChatPicks"]);
   clearComposerDraft(from);
 }
 
@@ -487,7 +586,7 @@ export function restoreComposerDraft(
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records));
+  update(key, (draft) => putAhead(draft, text, records), ["text", "records"]);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

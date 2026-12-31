@@ -17,6 +17,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const {
   writeDocumentFile,
+  readDocumentFile,
   showAlert,
   removeCacheFiles,
   keepCacheFiles,
@@ -26,6 +27,7 @@ const {
   setComposerModelSelection,
   selectThreadModel,
 } = vi.hoisted(() => ({
+  readDocumentFile: vi.fn(),
   unreadableDraft: {
     text: "Saved by another build",
     context: { version: 999 },
@@ -36,6 +38,22 @@ const {
           kind: "file",
           path: "composer-attachments/unread.txt",
           name: "unread.txt",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+          width: 0,
+          height: 0,
+          thumbnailPath: "",
+        },
+      ],
+    },
+    files: {
+      environmentId: "env",
+      attachments: [
+        {
+          id: "unread-existing",
+          kind: "file",
+          path: "composer-attachments/unread-existing.txt",
+          name: "unread-existing.txt",
           mimeType: "text/plain",
           sizeBytes: 1,
           width: 0,
@@ -63,25 +81,7 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readDocumentFile: async () =>
-      JSON.stringify({
-        version: 1,
-        unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
-        drafts: {
-          "recovered:chat": savedNewChat("Typed since", "new"),
-          "env:idle~queued-edit~run-1": {
-            text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
-          },
-          "env:stale": {
-            text: "",
-            context: { version: 1, records: [threadContextRecord(ref, "Build")] },
-          },
-          "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
-          "env:typing": { text: "Unsent draft" },
-          "unread:thread": unreadableDraft,
-          "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
-        },
-      }),
+    readDocumentFile,
     writeDocumentFile,
     removeCacheFiles,
     keepCacheFiles,
@@ -98,7 +98,7 @@ const savedNewChat = (text: string, id: string) => ({
     attachments: [
       {
         id,
-        kind: "file",
+        kind: "file" as const,
         path: `composer-attachments/${id}.txt`,
         name: `${id}.txt`,
         mimeType: "text/plain",
@@ -112,6 +112,26 @@ const savedNewChat = (text: string, id: string) => ({
 });
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
+const savedDocument = JSON.stringify({
+  version: 1,
+  unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
+  drafts: {
+    "recovered:chat": savedNewChat("Typed since", "new"),
+    "env:idle~queued-edit~run-1": {
+      text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
+    },
+    "env:stale": {
+      text: "",
+      context: { version: 1, records: [threadContextRecord(ref, "Build")] },
+    },
+    "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
+    "env:typing": { text: "Unsent draft" },
+    "unread:thread": unreadableDraft,
+    "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+  },
+});
+readDocumentFile.mockResolvedValue(savedDocument);
+
 const {
   addComposerDraftRecord,
   clearComposerDraft,
@@ -119,6 +139,7 @@ const {
   flushComposerDrafts,
   keepUnsentMessage,
   readComposerDraft,
+  setComposerDraftFiles,
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
@@ -127,7 +148,43 @@ const {
 
 it("moves saved drafts' files out of the cache, and tries again after a failed copy", async () => {
   // Written by a build that left them in the cache, one of them in a draft this build cannot read.
+  let resolveRead!: (raw: string) => void;
+  readDocumentFile.mockImplementationOnce(
+    () => new Promise<string>((resolve) => (resolveRead = resolve)),
+  );
+  setComposerDraftText("env:text", "typed before load");
+  setComposerDraftFiles("env:files", EnvironmentId.make("env"), [
+    savedNewChat("", "new-file").newChatPicks.attachments[0]!,
+  ]);
+  clearComposerDraft("env:clear");
+  const raceDocument = JSON.parse(savedDocument);
+  raceDocument.drafts["env:text"] = {
+    text: "saved text",
+    files: {
+      environmentId: "env",
+      attachments: [savedNewChat("", "old-text").newChatPicks.attachments[0]],
+    },
+  };
+  raceDocument.drafts["env:files"] = {
+    text: "saved text",
+    context: { version: 1, records: [] },
+    files: {
+      environmentId: "env",
+      attachments: [savedNewChat("", "old-file").newChatPicks.attachments[0]],
+    },
+  };
+  raceDocument.drafts["env:clear"] = { text: "saved text" };
+  resolveRead(JSON.stringify(raceDocument));
   await waitForComposerDraftsLoaded();
+  expect(readComposerDraft("env:text")).toMatchObject({
+    text: "typed before load",
+    files: { attachments: [{ id: "old-text" }] },
+  });
+  expect(readComposerDraft("env:files")).toMatchObject({
+    text: "saved text",
+    files: { attachments: [{ id: "new-file" }, { id: "old-file" }] },
+  });
+  expect(readComposerDraft("env:clear").text).toBe("");
   // One copy for the readable drafts and one for the draft this build cannot read.
   await new Promise<void>((resolve) => {
     const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();
@@ -135,8 +192,12 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     copied();
   });
   expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+    "composer-attachments/new-file.txt",
     "composer-attachments/new.txt",
+    "composer-attachments/old-file.txt",
+    "composer-attachments/old-text.txt",
     "composer-attachments/old.txt",
+    "composer-attachments/unread-existing.txt",
     "composer-attachments/unread.txt",
   ]);
 
@@ -245,6 +306,7 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread-existing.txt");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
