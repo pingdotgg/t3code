@@ -178,6 +178,8 @@ export interface ThreadComposerProps {
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
+  readonly compactDraftControls?: ReactNode;
+  readonly onDraftBaseHeightChange?: (height: number) => void;
   readonly availableDraftEditorHeight?: number;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
@@ -996,13 +998,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const topPadding = 6;
+  const bottomPadding = (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER;
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       className="px-[12px]"
       style={{
-        paddingTop: 6,
-        paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
+        paddingTop: topPadding,
+        paddingBottom: bottomPadding,
         backgroundColor:
           Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
       }}
@@ -1016,9 +1020,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         }
         pointerEvents="none"
       />
+      {props.compactDraftControls ? (
+        <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
+          {props.compactDraftControls}
+        </View>
+      ) : null}
       <Animated.View
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
+        onLayout={
+          props.onDraftBaseHeightChange
+            ? (event) =>
+                props.onDraftBaseHeightChange?.(
+                  event.nativeEvent.layout.height + topPadding + bottomPadding,
+                )
+            : undefined
+        }
       >
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (

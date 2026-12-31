@@ -275,16 +275,20 @@ import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
+import { draftHeadingFits } from "../layout/draft-heading-fit";
+
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
-    /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
       headerInset: number,
       bottomInset: number,
       viewportHeight: number,
       availableHeight: number,
+      visible: boolean,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number) => React.ReactNode;
+    readonly controls: React.ReactNode;
+    readonly compactControls: React.ReactNode;
+    readonly headingHeight: number | null;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -717,6 +721,7 @@ function ThreadDetailBody(
   // effects when shown, so each show arms a fresh scope.
   const threadScope = useRef(new AbortController());
   const [composerHeight, setComposerHeight] = useState<number | null>(null);
+  const [draftBaseComposerHeight, setDraftBaseComposerHeight] = useState<number | null>(null);
   // The composer animates its height and reports a layout every frame. The feed follows those
   // frames on the UI thread through measureComposerOverlay; this is only an estimate, so committing
   // each frame would re-render the whole screen for the length of the animation.
@@ -1334,7 +1339,23 @@ function ThreadDetailBody(
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
-  const draftComposerInset = estimatedOverlayHeight + 24;
+  const draftKeyboardLift =
+    keyboardStickyEnabled && liveKeyboardHeight > 0
+      ? liveKeyboardHeight - composerKeyboardOffset
+      : 0;
+  // Measure the composer without the fallback pickers, so adding them cannot affect the fit test.
+  const draftHeadingBottomInset =
+    Platform.OS === "ios"
+      ? controlInsets.bottom +
+        draftKeyboardLift +
+        (draftBaseComposerHeight ?? estimatedOverlayHeight)
+      : liveKeyboardHeight + estimatedOverlayHeight + 24;
+  const draftHeadingAvailableHeight =
+    screenAreaHeight - navigationHeaderHeight - draftHeadingBottomInset;
+  const draftHeadingVisible =
+    Platform.OS === "ios"
+      ? draftHeadingFits(draftHeadingAvailableHeight, props.draftMode?.headingHeight ?? null)
+      : draftViewportHeight >= 380;
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1918,9 +1939,10 @@ function ThreadDetailBody(
       {props.draftMode ? (
         props.draftMode.content(
           navigationHeaderHeight,
-          liveKeyboardHeight + draftComposerInset,
+          draftHeadingBottomInset,
           draftViewportHeight,
-          draftViewportHeight - draftComposerInset,
+          draftHeadingAvailableHeight,
+          draftHeadingVisible,
         )
       ) : showContent ? (
         <View
@@ -2342,7 +2364,15 @@ function ThreadDetailBody(
                             : gt`Ask anything`
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        draftControls={props.draftMode?.controls}
+                        compactDraftControls={
+                          draftHeadingVisible ? undefined : props.draftMode?.compactControls
+                        }
+                        onDraftBaseHeightChange={
+                          props.draftMode && Platform.OS === "ios"
+                            ? setDraftBaseComposerHeight
+                            : undefined
+                        }
                         availableDraftEditorHeight={
                           props.draftMode && Platform.OS === "ios"
                             ? draftViewportHeight * 0.3

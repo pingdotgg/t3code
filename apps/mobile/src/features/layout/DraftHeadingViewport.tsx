@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -7,16 +7,9 @@ import { draftHeadingLayout } from "./draft-heading-layout";
 
 const HEADING_BOTTOM_PADDING = 24;
 
-// Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
-// so the project and environment pickers move into the composer controls instead.
-export function useDraftHeadingLayout() {
+export function useDraftCheckoutLabelIsCompact() {
   const { fontScale } = useWindowDimensions();
-  const minimumHeight = Platform.OS === "ios" ? 380 * Math.max(fontScale, 1) : 380;
-
-  return {
-    hasRoomForDraftHeading: (viewportHeight: number) => viewportHeight >= minimumHeight,
-    usesLargeText: Platform.OS === "ios" && fontScale >= 1.5,
-  };
+  return Platform.OS === "ios" && fontScale >= 1.5;
 }
 
 export function DraftHeadingViewport({
@@ -24,29 +17,36 @@ export function DraftHeadingViewport({
   bottomInset,
   viewportHeight,
   availableHeight,
+  visible,
+  headingHeight,
+  onHeightChange,
   children,
 }: {
   headerInset: number;
   bottomInset: number;
   viewportHeight: number;
   availableHeight: number;
+  visible: boolean;
+  headingHeight: number | null;
+  onHeightChange: (height: number) => void;
   children: ReactNode;
 }) {
-  const [headingHeight, setHeadingHeight] = useState(0);
-  const { hasRoomForDraftHeading } = useDraftHeadingLayout();
-  if (!hasRoomForDraftHeading(viewportHeight)) return null;
-
   const { paddingTop, keyboardDismissMode, useSpacers } = draftHeadingLayout(
     headerInset,
     viewportHeight,
-    availableHeight - headingHeight - HEADING_BOTTOM_PADDING,
+    availableHeight - (headingHeight ?? 0) - HEADING_BOTTOM_PADDING,
   );
+
+  if (useSpacers && !visible) return null;
 
   return (
     <NativeScrollEdgeEffectsContext
       value={{ top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" }}
     >
       <View
+        accessibilityElementsHidden={!visible}
+        importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
+        pointerEvents={visible ? "auto" : "none"}
         collapsable={false}
         style={{
           position: "absolute",
@@ -55,6 +55,7 @@ export function DraftHeadingViewport({
           left: 0,
           right: 0,
           overflow: "hidden",
+          opacity: visible ? 1 : 0,
         }}
       >
         <ScreenScrollView
@@ -75,7 +76,7 @@ export function DraftHeadingViewport({
           ) : (
             <View
               className="self-stretch items-center"
-              onLayout={(event) => setHeadingHeight(event.nativeEvent.layout.height)}
+              onLayout={(event) => onHeightChange(event.nativeEvent.layout.height)}
             >
               {children}
             </View>

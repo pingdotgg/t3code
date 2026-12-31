@@ -2,7 +2,10 @@ import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import { DraftHeadingViewport, useDraftHeadingLayout } from "../layout/DraftHeadingViewport";
+import {
+  DraftHeadingViewport,
+  useDraftCheckoutLabelIsCompact,
+} from "../layout/DraftHeadingViewport";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -197,7 +200,8 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { hasRoomForDraftHeading, usesLargeText } = useDraftHeadingLayout();
+  const usesLargeText = useDraftCheckoutLabelIsCompact();
+  const [headingHeight, setHeadingHeight] = useState<number | null>(null);
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -932,12 +936,16 @@ export function NewTaskDraftScreen(props: {
     bottomInset: number,
     viewportHeight: number,
     availableHeight: number,
+    visible: boolean,
   ) => (
     <DraftHeadingViewport
       headerInset={headerInset}
       bottomInset={bottomInset}
       viewportHeight={viewportHeight}
       availableHeight={availableHeight}
+      visible={visible}
+      headingHeight={headingHeight}
+      onHeightChange={setHeadingHeight}
     >
       {hero}
     </DraftHeadingViewport>
@@ -1071,7 +1079,7 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
+  const draftControls = (
     <View className="pb-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
@@ -1097,7 +1105,6 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       ) : null}
-      {hasRoomForDraftHeading(viewportHeight) ? null : contextControls}
       {flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
@@ -1158,6 +1165,8 @@ export function NewTaskDraftScreen(props: {
         draftMode={{
           content: renderHeadingViewport,
           controls: draftControls,
+          compactControls: contextControls,
+          headingHeight,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
