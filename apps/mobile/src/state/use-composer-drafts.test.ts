@@ -1137,8 +1137,13 @@ describe("mobile composer drafts", () => {
     setComposerDraftText(key, "Next question");
     expect((await saved())?.text).toBe("Next question");
     clearComposerDraftContent(key);
+    expect((await saved())?.text).toBe(text);
+    // A kill right after dispatch must not find the question in the file.
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     sent();
-    expect(await saved()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(composerDraftFileMocks.getDocument()).not.toContain(text);
   });
 
   it("signing out keeps a pending side question with its account until it is sent", async () => {

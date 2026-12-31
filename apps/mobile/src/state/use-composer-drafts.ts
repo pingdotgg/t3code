@@ -1044,6 +1044,7 @@ async function loadPersistedComposerState(): Promise<
 // without putting it back in the editor or combining it with a new message.
 interface UnsentSideChat {
   readonly draft: ComposerDraft;
+  saved?: true;
   archived?: ComposerDraft;
 }
 const unsentSideChats = new Map<string, UnsentSideChat>();
@@ -1055,7 +1056,9 @@ export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
     onSent: () => {
       if (unsentSideChats.get(key) !== pending) return;
       unsentSideChats.delete(key);
-      schedulePersistComposerState();
+      // Off the disk at once, or a kill offers a sent question again. Until a save has held it,
+      // the one clearing the composer is still due and leaves it out.
+      if (pending.saved) schedulePersistComposerState(0);
     },
     /** Sign-out put the question with its account's drafts, so a failed start must not restore it. */
     isArchived: () => pending.archived !== undefined,
@@ -1085,7 +1088,8 @@ export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
 function draftsForPersistence(drafts: Record<string, ComposerDraft>) {
   if (unsentSideChats.size === 0) return drafts;
   const saved = { ...drafts };
-  for (const [key, { draft }] of unsentSideChats) {
+  for (const [key, pending] of unsentSideChats) {
+    const { draft } = pending;
     const live = drafts[key];
     if (!live?.text && !live?.attachments.length && !live?.context?.records.length) {
       saved[key] = {
@@ -1095,6 +1099,7 @@ function draftsForPersistence(drafts: Record<string, ComposerDraft>) {
         context: draft.context,
         attachments: draft.attachments,
       };
+      pending.saved = true;
     }
   }
   return saved;
@@ -1394,7 +1399,7 @@ registerComposerAttachmentUnusedHandler((attachment) => {
   scheduleUnusedComposerAttachmentCleanup([attachment]);
 });
 
-export function schedulePersistComposerState(): void {
+export function schedulePersistComposerState(delay = PERSIST_DEBOUNCE_MS): void {
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
   }
@@ -1417,7 +1422,7 @@ export function schedulePersistComposerState(): void {
         reportDraftSave(false);
       }
     });
-  }, PERSIST_DEBOUNCE_MS);
+  }, delay);
 }
 
 export function ensureComposerDraftsLoaded(): void {
