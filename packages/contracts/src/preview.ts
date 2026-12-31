@@ -68,6 +68,69 @@ export const PreviewRenderedViewportSize = Schema.Struct({
 });
 export type PreviewRenderedViewportSize = typeof PreviewRenderedViewportSize.Type;
 
+// CSS pixels in the visible viewport. A wrapped link can have multiple independent hit areas.
+export const PREVIEW_ACCESSIBILITY_MAX_NODES = 1024;
+export const PREVIEW_ACCESSIBILITY_MAX_BYTES = 1024 * 1024;
+const Position = Schema.Finite.check(Schema.isBetween({ minimum: -16_384, maximum: 16_384 }));
+const Extent = Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16_384));
+const AccessibleText = Schema.String.check(Schema.isMaxLength(2048));
+export const PreviewAccessibleRole = Schema.Literals([
+  "text",
+  "heading",
+  "link",
+  "button",
+  "checkbox",
+  "radio",
+  "switch",
+  "textbox",
+  "searchbox",
+  "combobox",
+  "slider",
+  "spinbutton",
+  "img",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "treeitem",
+  "gridcell",
+  "tab",
+  "option",
+]);
+export const PreviewAccessibleNode = Schema.Struct({
+  id: Schema.Int,
+  role: PreviewAccessibleRole,
+  name: Schema.optional(AccessibleText),
+  /** A link that is also a heading carries its heading level on the same text. */
+  level: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 }))),
+  checked: Schema.optional(Schema.Literals(["true", "false", "mixed"])),
+  pressed: Schema.optional(Schema.Literals(["true", "false", "mixed"])),
+  selected: Schema.optional(Schema.Boolean),
+  expanded: Schema.optional(Schema.Boolean),
+  disabled: Schema.optional(Schema.Boolean),
+  focused: Schema.optional(Schema.Boolean),
+  /** What a slider or spin button is set to. Its visible text can say something else. */
+  value: Schema.optional(Schema.Finite),
+  min: Schema.optional(Schema.Finite),
+  max: Schema.optional(Schema.Finite),
+  /** A floating toolbar can overlap text later in the document. */
+  floating: Schema.optional(Schema.Boolean),
+  lines: Schema.Array(Schema.Tuple([Position, Position, Extent, Extent, AccessibleText])).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(100),
+  ),
+});
+export type PreviewAccessibleNode = typeof PreviewAccessibleNode.Type;
+export const PreviewAccessibility = Schema.Struct({
+  width: Extent,
+  height: Extent,
+  nodes: Schema.Array(PreviewAccessibleNode).check(
+    Schema.isMaxLength(PREVIEW_ACCESSIBILITY_MAX_NODES),
+  ),
+});
+export type PreviewAccessibility = typeof PreviewAccessibility.Type;
+/** During scrolling retain reading positions, but suppress hit tests until the next layout. */
+export type PreviewAccessibilityUpdate = PreviewAccessibility | "moving" | null;
+
 export const PREVIEW_VIEWPORT_PRESET_IDS = [
   "iphone-se",
   "iphone-xr",

@@ -3,6 +3,7 @@ import { AuthOrchestrationReadScope, AuthPreviewOperateScope } from "@t3tools/co
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+  type PreviewAccessibility,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
@@ -103,6 +104,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const params = url.value.searchParams;
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const accessibility = canOperate && params.get("accessibility") === "1";
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
@@ -117,6 +119,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
+          ...(accessibility ? { accessibility: true } : {}),
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
@@ -194,6 +197,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return writer.writeAll(messages);
         });
       const write = (data: Uint8Array | string) => writeAll([data]);
+      // One tree in flight and only the newest waiting behind it. A clear is
+      // tiny and always goes immediately, even while a slow viewer is catching up.
+      let awaitingText = false;
+      let pendingText: PreviewAccessibility | null = null;
+      const sendText = (page: PreviewAccessibility) => {
+        awaitingText = true;
+        return write(JSON.stringify({ type: "accessibility", page }));
+      };
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
       // Frames are frequent and share the session span.
@@ -213,6 +224,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       });
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
         Effect.flatMap(([output, now]) => {
+          if (output._tag === "control" && (output.dialog || !output.canOperate))
+            pendingText = null;
           switch (output._tag) {
             case "frame": {
               if (streamPaused) {
@@ -227,6 +240,17 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
                 superseded ? Effect.forkScoped(superseded.ack) : Effect.void,
                 sending ? sendFrame(output, now) : Effect.void,
               );
+            }
+            case "accessibility": {
+              if (!accessibility || streamPaused) return Effect.void;
+              const { page } = output;
+              if (page === null || page === "moving") {
+                pendingText = null;
+                return write(JSON.stringify({ type: "accessibility", page }));
+              }
+              if (!awaitingText) return sendText(page);
+              pendingText = page;
+              return Effect.void;
             }
             case "viewport":
             case "control":
@@ -254,9 +278,21 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
         const message = parseMessage(chunk);
+        if (
+          typeof message === "object" &&
+          message !== null &&
+          "type" in message &&
+          message.type === "accessibilityAck"
+        ) {
+          awaitingText = false;
+          const next = pendingText;
+          pendingText = null;
+          return yield* next && !streamPaused ? sendText(next) : Effect.void;
+        }
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
           streamPaused = nextPaused;
+          if (nextPaused) pendingText = null;
           const dropped = nextPaused ? pending : null;
           if (nextPaused) pending = null;
           return yield* Effect.andThen(

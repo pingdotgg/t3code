@@ -91,6 +91,7 @@
     "./device/stream": "./src/device/stream.ts",
     "./device/hub-access": "./src/device/hubAccess.ts",
     "./preview/epub-location": "./src/preview/epubLocation.ts",
+    "./preview/accessibility": "./src/preview/previewAccessibility.ts",
     "./preview/server-browser-stream": "./src/preview/serverBrowserStream.ts",
     "./settings-text-drafts": "./src/settingsTextDrafts.ts",
     "./worktree-cleanup-settings": "./src/worktreeCleanupSettings.ts",

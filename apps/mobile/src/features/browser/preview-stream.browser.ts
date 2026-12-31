@@ -1,3 +1,4 @@
+import { createPreviewAccessibility } from "@t3tools/client-runtime/preview/accessibility";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -138,11 +139,16 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
+  const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  const reader =
+    interactive && configuration.accessibility
+      ? createPreviewAccessibility(canvas, input, send)
+      : null;
   const painter = createPreviewFramePainter(canvas, () => {
+    reader?.painted();
     if (!streaming && !stopped) reportStatus("streaming");
     sendPictureInPictureFrame();
   });
-  const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -173,6 +179,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         interactive,
       },
       {
+        ...(reader ? { onAccessibility: reader.update } : {}),
         onFrame: (jpeg) => painter.paint(jpeg),
         onPointer: showAgentCursor,
         onClipboard: (text) => post({ type: "clipboard", text }),
@@ -594,13 +601,13 @@ export function start(configuration: PreviewStreamConfiguration) {
 
   if (interactive) {
     window.addEventListener("blur", onBlur);
-    canvas.addEventListener("pointerdown", onPointerDown);
-    canvas.addEventListener("pointermove", onPointerMove);
-    canvas.addEventListener("pointerup", onPointerEnd);
-    canvas.addEventListener("pointercancel", onPointerEnd);
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    canvas.addEventListener("mousedown", preventDefault);
-    canvas.addEventListener("contextmenu", preventDefault);
+    container.addEventListener("pointerdown", onPointerDown);
+    container.addEventListener("pointermove", onPointerMove);
+    container.addEventListener("pointerup", onPointerEnd);
+    container.addEventListener("pointercancel", onPointerEnd);
+    container.addEventListener("wheel", onWheel, { passive: false });
+    container.addEventListener("mousedown", preventDefault);
+    container.addEventListener("contextmenu", preventDefault);
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
@@ -707,6 +714,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (agentCursorTimer !== null) clearTimeout(agentCursorTimer);
       painter.stop();
       client?.stop();
+      reader?.stop();
       client = null;
       track?.stop();
       if (video) video.srcObject = null;

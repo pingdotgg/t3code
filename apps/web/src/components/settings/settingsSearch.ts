@@ -653,6 +653,16 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "streamed-browser-accessibility",
+    title: msg("Streamed browser accessibility"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg(
+        "accessibility a11y screen reader magnifier nvda jaws voiceover orca narrator streamed browser tab canvas read aloud",
+      ),
+    ],
+  },
+  {
     id: "guest-links",
     title: msg("Guest links"),
     to: "/settings/labs",
@@ -1882,7 +1892,11 @@ const SETTINGS_SUBSECTIONS = {
   activity: { title: msg("Activity"), rows: ["tool-call-visibility"] },
   "screen-reader": {
     title: msg("Screen reader"),
-    rows: ["screen-reader-announcements", "screen-reader-window-title"],
+    rows: [
+      "screen-reader-announcements",
+      "screen-reader-window-title",
+      "streamed-browser-accessibility",
+    ],
   },
   "new-projects": {
     title: msg("New projects"),

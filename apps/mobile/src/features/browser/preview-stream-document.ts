@@ -12,6 +12,7 @@ export interface PreviewStreamConfiguration {
   readonly threadId: string;
   readonly tabId: string;
   readonly interactive: boolean;
+  readonly accessibility?: boolean;
   readonly background: string;
   /** Translated in React Native: the WebView cannot load the catalogs. */
   readonly labels: {

@@ -132,6 +132,13 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   return preferences.value.usageLimitsShowUsed === true;
 });
 
+export const streamedBrowserAccessibilityAtom = Atom.make((get): boolean => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    AsyncResult.isSuccess(preferences) && preferences.value.streamedBrowserAccessibility === true
+  );
+});
+
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,
 ): boolean {

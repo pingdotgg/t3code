@@ -4,6 +4,8 @@ Open **Browser** in the right panel or select a dev server in **Servers**. Use t
 
 Web and mobile stream tabs from the [host](./remote-access.md#browser-host-setup). Streamed tabs can't use your device's passkeys. On desktop, [forward remote ports](./remote-access.md#browser-on-a-remote-environment) to use your own browser.
 
+Turn on **Settings → Chat → Screen reader → Streamed browser accessibility** to expose visible text and controls in streamed tabs to screen readers and magnifiers (even while an agent controls the tab). Take control to activate links and buttons; password fields expose their label without their value, and CSS-masked text and cross-origin frames are omitted.
+
 ## Agent browser access
 
 **Settings → Browser → Agent browser access** applies to the next agent session for the environment or project. Turning it off leaves explicit [Claude in Chrome](./providers-claude.md#claude-in-chrome) settings intact. Choose **Take control** before interacting with an agent's tab, then release it to resume.

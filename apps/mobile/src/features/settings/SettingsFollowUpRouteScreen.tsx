@@ -51,6 +51,9 @@ export function SettingsFollowUpRouteScreen() {
   const openThreadsAtLastUserMessage = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.openThreadsAtLastUserMessage === true
     : false;
+  const streamedBrowserAccessibility = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.streamedBrowserAccessibility === true
+    : false;
   const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
     ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
     : true;
@@ -117,6 +120,17 @@ export function SettingsFollowUpRouteScreen() {
           disabled={!preferencesReady}
           onValueChange={(value) => {
             void savePreferences({ streamingHapticsEnabled: value });
+          }}
+        />
+      </SettingsSection>
+      <SettingsSection title={gt`Screen reader`}>
+        <SettingsSwitchRow
+          label={gt`Streamed browser accessibility`}
+          subtitle={gt`Expose text and controls in streamed browser tabs to screen readers and magnifiers. Turn off when unused to avoid scanning pages in the background.`}
+          value={streamedBrowserAccessibility}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ streamedBrowserAccessibility: value });
           }}
         />
       </SettingsSection>

@@ -230,6 +230,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`streaming haptics`,
     msg({ context: "settings search keyword" })`vibration`,
     msg({ context: "settings search keyword" })`vibrate`,
+    msg({ context: "settings search keyword" })`screen reader`,
+    msg({ context: "settings search keyword" })`accessibility`,
+    msg({ context: "settings search keyword" })`streamed browser accessibility`,
+    msg({ context: "settings search keyword" })`voiceover`,
+    msg({ context: "settings search keyword" })`talkback`,
+    msg({ context: "settings search keyword" })`magnifier`,
   ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,
