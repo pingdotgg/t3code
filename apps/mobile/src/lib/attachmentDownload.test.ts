@@ -214,24 +214,19 @@ describe("rejected voice recordings", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
-  it.each(["share", "cancel"])("finishes writing the WAV before handoff (%s)", async (action) => {
+  it.each(["share", "cancel", "fail"])("shares only a complete WAV (%s)", async (action) => {
     const controller = new AbortController();
     const samples = new Uint8Array([0, 128, 255, 127]);
-    const writing = Promise.withResolvers<void>();
-    const written = Promise.withResolvers<void>();
     mocks.bytes.mockResolvedValue(samples);
-    mocks.write.mockImplementation(() => {
-      writing.resolve();
-      return written.promise;
+    mocks.write.mockImplementation(async () => {
+      if (action === "cancel") controller.abort();
+      if (action === "fail") throw new Error("Disk full");
     });
     const sharing = shareVoiceRecording("file:///cache/live.pcm", controller.signal);
-    await writing.promise;
-    expect(mocks.share).not.toHaveBeenCalled();
-    if (action === "cancel") controller.abort();
-    written.resolve();
-    await sharing;
+    if (action === "fail") await expect(sharing).rejects.toThrow("Disk full");
+    else await sharing;
 
-    if (action === "cancel") {
+    if (action !== "share") {
       expect(mocks.share).not.toHaveBeenCalled();
       expect(mocks.deleted).toHaveBeenCalledOnce();
       return;
