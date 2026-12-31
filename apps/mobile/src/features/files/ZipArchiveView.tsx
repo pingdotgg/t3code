@@ -226,7 +226,12 @@ async function openArchive(bytes: ArrayBuffer, signal: AbortSignal, password?: s
 }
 
 type ArchiveState =
-  | { readonly status: "loading"; readonly receivedBytes: number; readonly timeLeft: string | null }
+  | {
+      readonly status: "loading";
+      readonly receivedBytes: number;
+      readonly totalBytes?: number;
+      readonly timeLeft: string | null;
+    }
   | Awaited<ReturnType<typeof openArchive>>
   | { readonly status: "failed"; readonly failure: ZipFailure };
 
@@ -279,14 +284,16 @@ function useZipArchive(input: {
       }
       if (!response.ok || !response.body)
         throw downloadError(response, new ZipFailureError({ failure: NETWORK }));
+      const totalBytes = headerSize ?? sizeBytes;
       const bytes = await readArchiveBody(response.body, limit, (receivedBytes) =>
         setState({
           status: "loading",
           receivedBytes,
+          totalBytes,
           timeLeft: zipDownloadTimeLeft(
             {
               receivedBytes,
-              totalBytes: sizeBytes,
+              totalBytes,
               elapsedMs: Date.now() - startedAt,
             },
             m,
@@ -707,7 +714,7 @@ export function ZipArchiveView(props: {
             ) : (
               <ZipArchiveProgress
                 receivedBytes={state.receivedBytes}
-                totalBytes={props.sizeBytes}
+                totalBytes={state.totalBytes ?? props.sizeBytes}
                 timeLeft={state.timeLeft}
                 onCancel={cancel}
               />

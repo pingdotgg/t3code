@@ -3774,7 +3774,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(detail.headSha).toBe("abc123");
       expect(detail.checks).toMatchObject([
         { name: "build", status: "success" },
-        { name: "lint", status: "pending", required: true },
+        { name: "lint", status: "pending", required: true, unreported: true },
       ]);
       const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(refresh?.checks).toEqual(detail.checks);

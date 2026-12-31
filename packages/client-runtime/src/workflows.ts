@@ -16,6 +16,7 @@ import {
   type WorkflowStep,
   type WorkflowSummary,
 } from "@t3tools/contracts/workflow";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isTableDelimiter, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
@@ -1120,7 +1121,14 @@ export function workflowOneLine(text: string): string {
           /^[ \t]*\|/.test(candidate)
         )
           return false;
-        if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
+        if (!/^(?: {4}| {0,3}\t)/.test(content)) {
+          const opensAlert =
+            quoteDepth > 0 &&
+            GITHUB_ALERT_MARKER.test(content.replace(/^ +|(?<=\])[ \t]+$/g, "")) &&
+            !/^ {0,3}>/.test(lines[index - 1] ?? "") &&
+            /^ {0,3}>/.test(lines[index + 1] ?? "");
+          return !opensAlert;
+        }
         indented ??= candidate;
         return false;
       })
