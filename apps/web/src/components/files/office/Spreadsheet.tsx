@@ -800,7 +800,8 @@ function SpreadsheetGrid(props: {
       const { merges, hidden } = layout;
       const action = selectionKeyReducer(
         selection,
-        event,
+        // The reducer only knows the Latin letter, which Ctrl+A does not type on non-Latin layouts.
+        command && resolveEventKeys(event).has("a") ? { key: "a", ctrlKey: true } : event,
         limits,
         undefined,
         // Given any, the reducer keeps a range at the sheet's edge instead of collapsing it.
