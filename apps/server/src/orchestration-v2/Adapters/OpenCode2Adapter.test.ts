@@ -4396,12 +4396,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...promptSeq("<any>", PROMPT_ID),
+        ...subagentStart(SESSION, "call_subagent", CHILD, "Work", false),
+        ev(
+          "session.tool.success",
+          {
+            ...toolOf(SESSION, "call_subagent"),
+            content: [{ type: "text", text: "Done." }],
+            metadata: { sessionID: CHILD, status: "completed" },
+            executed: true,
+          },
+          undefined,
+          2,
+        ),
         textEnded("msg_assistant_gap", "Before the gap."),
         ...toolOk("call_before", "shell", { command: "echo BEFORE" }, [
           { type: "text", text: "BEFORE" },
         ]),
         ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
           content: [
+            {
+              type: "tool",
+              id: "call_subagent",
+              name: "subagent",
+              executed: true,
+              state: {
+                status: "completed",
+                input: { description: "Work", prompt: "work" },
+                content: [{ type: "text", text: "Done." }],
+                metadata: { sessionID: CHILD, status: "completed" },
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
             { type: "text", text: "Before the gap." },
             {
               type: "tool",
@@ -4432,9 +4457,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ? [turnItem.text]
               : turnItem.type === "command_execution"
                 ? [turnItem.input]
-                : [],
+                : [turnItem.type],
         );
-      assert.deepEqual(settled, ["Before the gap.", "echo BEFORE", "Arrived after."]);
+      assert.deepEqual(settled, ["subagent", "Before the gap.", "echo BEFORE", "Arrived after."]);
     }),
   );
 

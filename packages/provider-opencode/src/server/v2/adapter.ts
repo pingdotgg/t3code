@@ -4977,6 +4977,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
           );
           let answered = lastShown !== undefined;
+          // Settled items predate the gap, so skipping one restores what it and later items had set.
+          const { answer, closingText } = turn;
+          const skipSettled = () => {
+            turn.answer = answer;
+            turn.closingText = closingText;
+          };
           for (const message of recent.toReversed()) {
             if (state.active !== turn) break;
             if (message === lastShown) answered = false;
@@ -4989,6 +4995,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
                 const block = { assistantMessageID: message.id, ordinal: ordinals[part.type]++ };
+                const nativeId = `${message.id}:${part.type}:${block.ordinal}`;
+                if (turn.ordinals.has(nativeId) && !turn.texts.has(nativeId)) {
+                  skipSettled();
+                  continue;
+                }
                 // OpenCode saves a block's text only when the block ends, and several can be open at
                 // once, so one without saved text stays open and keeps the text that already arrived.
                 const open =
@@ -5015,6 +5026,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 continue;
               }
               if (!turn.tools.has(part.id)) {
+                const nativeId = `${turn.scope}${part.id}`;
+                // A subagent call keeps no start time here, only its ordinal once it settled.
+                if (
+                  turn.startedAt.has(part.id) ||
+                  (turn.ordinals.has(nativeId) && !state.calls.has(nativeId))
+                ) {
+                  skipSettled();
+                  continue;
+                }
                 turn.tools.set(part.id, { name: part.name, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);
               }
