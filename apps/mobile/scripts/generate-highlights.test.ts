@@ -6,7 +6,9 @@ import { HIGHLIGHTS_LANGUAGE_IDS, HIGHLIGHTS_THEME_STYLES } from "../src/lib/hig
 import * as nitroTables from "../../mobile-nitro/src/lib/highlights.generated";
 import {
   computeHighlightsData,
+  nitroIosTablesPath,
   nitroKotlinTablesPath,
+  renderIosTables,
   renderKotlinTables,
 } from "./generate-highlights.mts";
 
@@ -30,6 +32,7 @@ describe("generate highlights", () => {
     expect(NodeFS.readFileSync(nitroKotlinTablesPath, "utf8"), stale).toBe(
       renderKotlinTables(data),
     );
+    expect(NodeFS.readFileSync(nitroIosTablesPath, "utf8"), stale).toBe(renderIosTables(data));
     expect(nativeSource.slice(0, nativeSource.indexOf("\n")), stale).toContain(
       data.source.wasmSha256,
     );

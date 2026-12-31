@@ -28,6 +28,10 @@ export const nitroKotlinTablesPath = NodePath.join(
   mobileRoot,
   "../mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/HighlightsTables.kt",
 );
+export const nitroIosTablesPath = NodePath.join(
+  mobileRoot,
+  "../mobile-nitro/Modules/T3Markdown/native/HighlightsTables.h",
+);
 
 interface ThemeStyle {
   readonly color?: string;
@@ -105,29 +109,33 @@ function renderHighlightsData(data: Awaited<ReturnType<typeof computeHighlightsD
   ].join("\n");
 }
 
-// Nitro's Android Markdown view lexes fences without going through JavaScript.
+// Nitro's native Markdown views lex fences without going through JavaScript.
+function tableRows(values: ReadonlyArray<string>, perRow: number): ReadonlyArray<string> {
+  return Array.from(
+    { length: Math.ceil(values.length / perRow) },
+    (_, row) => `    ${values.slice(row * perRow, (row + 1) * perRow).join(", ")},`,
+  );
+}
+
+function argb(color: string): string {
+  return `0x${(color.slice(7) || "ff").toUpperCase()}${color.slice(1, 7).toUpperCase()}`;
+}
+
 export function renderKotlinTables(
   data: Awaited<ReturnType<typeof computeHighlightsData>>,
 ): string {
-  const rows = (values: ReadonlyArray<string>, perRow: number) =>
-    Array.from(
-      { length: Math.ceil(values.length / perRow) },
-      (_, row) => `    ${values.slice(row * perRow, (row + 1) * perRow).join(", ")},`,
-    );
-  const argb = (color: string) =>
-    `0x${(color.slice(7) || "ff").toUpperCase()}${color.slice(1, 7).toUpperCase()}.toInt()`;
   const palettes = Object.entries(data.themeStyles).flatMap(([scheme, styles]) => [
     "",
     `  val ${scheme.toUpperCase()}_COLORS = intArrayOf(`,
-    ...rows(
-      styles.map(([color]) => argb(color)),
+    ...tableRows(
+      styles.map(([color]) => `${argb(color)}.toInt()`),
       4,
     ),
     "  )",
     "",
     "  /** Bits: italic 1, bold 2. */",
     `  val ${scheme.toUpperCase()}_FONT_STYLES = intArrayOf(`,
-    ...rows(
+    ...tableRows(
       styles.map(([, fontStyle]) => String(fontStyle)),
       16,
     ),
@@ -139,13 +147,46 @@ export function renderKotlinTables(
     "",
     "internal object HighlightsTables {",
     "  val LANGUAGE_IDS: Map<String, Int> = mapOf(",
-    ...rows(
+    ...tableRows(
       Object.entries(data.languageIds).map(([name, id]) => `${JSON.stringify(name)} to ${id}`),
       4,
     ),
     "  )",
     ...palettes,
     "}",
+    "",
+  ].join("\n");
+}
+
+/** Colors only: the iOS renderer measures a block from its unstyled text. */
+export function renderIosTables(data: Awaited<ReturnType<typeof computeHighlightsData>>): string {
+  return [
+    `// ${generatedBanner(data.source)}`,
+    "#pragma once",
+    "",
+    "#include <cstdint>",
+    "",
+    "struct T3HighlightsLanguage {",
+    "  const char *name;",
+    "  uint8_t id;",
+    "};",
+    "",
+    "static constexpr T3HighlightsLanguage kHighlightsLanguages[] = {",
+    ...tableRows(
+      Object.entries(data.languageIds).map(([name, id]) => `{${JSON.stringify(name)}, ${id}}`),
+      4,
+    ),
+    "};",
+    ...(["light", "dark"] as const).flatMap((scheme) => [
+      "",
+      "/** ARGB by token ID. */",
+      `static constexpr uint32_t kHighlights${scheme === "light" ? "Light" : "Dark"}Colors[] = {`,
+      ...tableRows(
+        data.themeStyles[scheme]!.map(([color]) => argb(color)),
+        6,
+      ),
+      "};",
+    ]),
     "",
   ].join("\n");
 }
@@ -237,6 +278,7 @@ async function generate() {
   const data = await computeHighlightsData();
   for (const path of generatedDataPaths) NodeFS.writeFileSync(path, renderHighlightsData(data));
   NodeFS.writeFileSync(nitroKotlinTablesPath, renderKotlinTables(data));
+  NodeFS.writeFileSync(nitroIosTablesPath, renderIosTables(data));
   NodeChildProcess.execFileSync("vp", ["fmt", ...generatedDataPaths], { stdio: "inherit" });
 }
 
