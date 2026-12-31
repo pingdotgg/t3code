@@ -185,6 +185,7 @@
         "expo-audio",
         "expo-camera",
         "expo-document-picker",
+        "expo-image-picker",
         "expo-video",
         "expo-network",
         "expo-sharing"

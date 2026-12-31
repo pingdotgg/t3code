@@ -7,6 +7,9 @@ const PICKER_CACHE_FILE = new RegExp(
   `^(?:DocumentPicker|ImagePicker)/${UUID_PATTERN}(?:\\.[^/]*)?$`,
   "i",
 );
+// iOS stages a picked document as `<container>/tmp/<bundle id>-Inbox/<name>` and never empties it.
+const IOS_CACHES_PATH = /^(.+)\/Library\/Caches$/;
+const IOS_PICKER_INBOX_FILE = /^\/tmp\/[^/]+-Inbox\/[^/]+$/;
 const IOS_DOCUMENTS_PATH = new RegExp(
   `^(.*/Containers/Data/Application/)${UUID_PATTERN}/Documents$`,
   "i",
@@ -105,12 +108,16 @@ export function resolveOwnedComposerAttachmentFileUri(
   return resolved.href;
 }
 
-/** Only copies Expo's pickers staged in our cache are ours to delete; picks can be external files. */
+/** Only copies the pickers staged in our container are ours to delete; picks can be external files. */
 export function isPickerCacheFile(uri: string, cacheDirectoryUri: string): boolean {
   const path = fileUriPath(uri);
   const cachePath = fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "");
   if (!path || !cachePath) {
     return false;
+  }
+  const container = IOS_CACHES_PATH.exec(cachePath)?.[1];
+  if (container !== undefined && path.startsWith(`${container}/`)) {
+    if (IOS_PICKER_INBOX_FILE.test(path.slice(container.length))) return true;
   }
   const prefix = `${cachePath}/`;
   return path.startsWith(prefix) && PICKER_CACHE_FILE.test(path.slice(prefix.length));

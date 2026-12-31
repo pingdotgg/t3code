@@ -2,7 +2,7 @@ import { MAX_THEME_FILE_BYTES } from "@t3tools/client-runtime/theme-editor";
 import { getMessages, msg } from "gt-react-native";
 
 import { beginForegroundHandoff } from "../../../lib/foreground-handoff";
-import { copyContentWithinLimit } from "../../../lib/composerImages";
+import { copyContentWithinLimit, removePickerCacheFiles } from "../../../lib/composerImages";
 import { uuidv4 } from "../../../lib/uuid";
 
 /** The chosen file's text, or null when the picker was cancelled. */
@@ -16,11 +16,8 @@ export async function pickThemeFile(): Promise<{
   const endHandoff = beginForegroundHandoff();
   let result: Awaited<ReturnType<typeof getDocumentAsync>>;
   try {
-    result = await getDocumentAsync({
-      multiple: false,
-      // Android would copy a file of any size here, before the theme limit applies.
-      copyToCacheDirectory: !onAndroid,
-    });
+    // The cache copy would take a file of any size, before the theme limit applies.
+    result = await getDocumentAsync({ multiple: false, copyToCacheDirectory: false });
   } finally {
     endHandoff();
   }
@@ -37,6 +34,7 @@ export async function pickThemeFile(): Promise<{
     if (!fits) throw new Error(m(msg("This file is too large to be a theme.")));
     return { name: file.name, text: await copy.text() };
   } finally {
-    if (copy.exists) copy.delete();
+    if (!onAndroid) await removePickerCacheFiles([file.uri]);
+    else if (copy.exists) copy.delete();
   }
 }

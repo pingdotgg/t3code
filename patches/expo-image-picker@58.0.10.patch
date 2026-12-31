@@ -1,0 +1,189 @@
+diff --git a/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt b/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+index 81dcf5d..81f5b02 100644
+--- a/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
++++ b/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+@@ -43,6 +43,10 @@ internal class ImagePickerOptions : Record, Serializable {
+   @IntRange(from = 0)
+   var videoMaxDuration: Int = 0
+ 
++  @Field
++  @IntRange(from = 0)
++  var maxVideoBytes: Long = 0
++
+   @Field
+   var aspect: Pair<Int, Int>? = null
+ 
+diff --git a/android/src/main/java/expo/modules/imagepicker/ImagePickerUtils.kt b/android/src/main/java/expo/modules/imagepicker/ImagePickerUtils.kt
+index d8c125b..2e6756b 100644
+--- a/android/src/main/java/expo/modules/imagepicker/ImagePickerUtils.kt
++++ b/android/src/main/java/expo/modules/imagepicker/ImagePickerUtils.kt
+@@ -178,7 +178,8 @@ internal fun Intent.getAllDataUris(): List<Uri> {
+ internal suspend fun copyFile(
+   sourceUri: Uri,
+   targetFile: File,
+-  contentResolver: ContentResolver
++  contentResolver: ContentResolver,
++  maxBytes: Long = 0
+ ) = runInterruptible {
+   val targetUri = Uri.fromFile(targetFile)
+ 
+@@ -190,7 +191,19 @@ internal suspend fun copyFile(
+   try {
+     contentResolver.openInputStream(sourceUri)?.use { inputStream ->
+       FileOutputStream(targetFile).use { fileOutputStream ->
+-        inputStream.copyTo(fileOutputStream)
++        if (maxBytes <= 0) {
++          inputStream.copyTo(fileOutputStream)
++          return@runInterruptible
++        }
++        // One byte past the limit tells the caller that the file is too large.
++        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++        var remaining = maxBytes + 1
++        while (remaining > 0) {
++          val read = inputStream.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
++          if (read < 0) break
++          fileOutputStream.write(buffer, 0, read)
++          remaining -= read
++        }
+         return@runInterruptible
+       }
+     } ?: throw FailedToReadFileException(sourceUri.toFile())
+diff --git a/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt b/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+index 22076ad..3811a2d 100644
+--- a/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
++++ b/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+@@ -25,7 +25,7 @@ internal class MediaHandler(
+   ): ImagePickerResponse {
+     val results = bareResult.map { (mediaType, uri) ->
+       when (mediaType) {
+-        MediaType.VIDEO -> handleVideo(uri)
++        MediaType.VIDEO -> handleVideo(uri, options)
+         MediaType.IMAGE -> handleImage(uri, options)
+         null -> ImagePickerAsset(
+           type = null,
+@@ -96,11 +96,30 @@ internal class MediaHandler(
+   }
+ 
+   private suspend fun handleVideo(
+-    sourceUri: Uri
++    sourceUri: Uri,
++    options: ImagePickerOptions
+   ): ImagePickerAsset {
+     val outputFile = createOutputFile(cacheDirectory, ".mp4")
+-    copyFile(sourceUri, outputFile, context.contentResolver)
++    try {
++      copyFile(sourceUri, outputFile, context.contentResolver, options.maxVideoBytes)
++    } catch (cause: Throwable) {
++      outputFile.delete()
++      throw cause
++    }
+     val outputUri = outputFile.toUri()
++    val copiedBytes = outputFile.length()
++    if (options.maxVideoBytes in 1 until copiedBytes) {
++      // The caller rejects the video by its size, so nothing is kept at this URI.
++      outputFile.delete()
++      return ImagePickerAsset(
++        type = MediaType.VIDEO,
++        uri = outputUri.toString(),
++        fileName = getAdditionalFileData(sourceUri)?.fileName,
++        fileSize = copiedBytes,
++        mimeType = getType(context.contentResolver, sourceUri),
++        assetId = sourceUri.getMediaStoreAssetId()
++      )
++    }
+ 
+     try {
+       val metadataRetriever = MediaMetadataRetriever().apply {
+diff --git a/build/ImagePicker.types.d.ts b/build/ImagePicker.types.d.ts
+index e19f8b1..9378926 100644
+--- a/build/ImagePicker.types.d.ts
++++ b/build/ImagePicker.types.d.ts
+@@ -491,6 +491,11 @@ export type ImagePickerOptions = {
+      * - **On Web** this option has no effect - the limit is browser-dependent.
+      */
+     videoMaxDuration?: number;
++    /**
++     * Largest library video to copy, in bytes. A larger one is returned with its `fileSize` over the
++     * limit and no file at its `uri`. `0` disables the limit.
++     */
++    maxVideoBytes?: number;
+     /**
+      * Choose [presentation style](https://developer.apple.com/documentation/uikit/uiviewcontroller/1621355-modalpresentationstyle?language=objc)
+      * to customize view during taking photo/video.
+diff --git a/ios/ImagePickerOptions.swift b/ios/ImagePickerOptions.swift
+index bdaf98f..7ca7f30 100644
+--- a/ios/ImagePickerOptions.swift
++++ b/ios/ImagePickerOptions.swift
+@@ -37,6 +37,9 @@ internal struct ImagePickerOptions: Record {
+   @Field
+   var videoMaxDuration: Double = 0
+ 
++  @Field
++  var maxVideoBytes: Int = 0
++
+   @Field
+   var presentationStyle: PresentationStyle = .automatic
+ 
+diff --git a/ios/MediaHandler.swift b/ios/MediaHandler.swift
+index 9fd24ac..620f7ed 100644
+--- a/ios/MediaHandler.swift
++++ b/ios/MediaHandler.swift
+@@ -6,6 +6,11 @@ import Photos
+ import PhotosUI
+ import UniformTypeIdentifiers
+ 
++private struct OversizedVideo: Error {
++  let fileSize: Int
++  let fileExtension: String
++}
++
+ internal struct MediaHandler {
+   internal weak var fileSystem: EXFileSystemInterface?
+   internal let options: ImagePickerOptions
+@@ -426,7 +431,8 @@ internal struct MediaHandler {
+     let photoLibraryReadStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+     let hasPhotoLibraryReadAccess = photoLibraryReadStatus == .authorized || photoLibraryReadStatus == .limited
+ 
+-    if options.videoExportPreset == .passthrough, hasPhotoLibraryReadAccess, let assetId = selectedVideo.assetIdentifier {
++    // A photo library resource does not report its size before it is written, so a limit skips this path.
++    if options.maxVideoBytes == 0, options.videoExportPreset == .passthrough, hasPhotoLibraryReadAccess, let assetId = selectedVideo.assetIdentifier {
+       let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetId], options: nil)
+       if let asset = fetchResult.firstObject {
+         // Prefer the full-size resource when available, otherwise fall back to the default `.video`.
+@@ -463,12 +469,30 @@ internal struct MediaHandler {
+       // If anything above fails we'll gracefully fall back to the existing (slower) path below.
+     }
+ 
+-    let videoUrl = try await VideoUtils.loadVideoRepresentation(
+-      provider: selectedVideo.itemProvider
+-    ) { tmpUrl in
+-      // We need to copy the result into a place that we control, because the picker
+-      // can remove the original file during conversion.
+-      return try generateUrl(withFileExtension: ".\(tmpUrl.pathExtension)")
++    let videoUrl: URL
++    do {
++      videoUrl = try await VideoUtils.loadVideoRepresentation(
++        provider: selectedVideo.itemProvider
++      ) { tmpUrl in
++        let fileExtension = ".\(tmpUrl.pathExtension)"
++        if options.maxVideoBytes > 0, let fileSize = getFileSize(from: tmpUrl), fileSize > options.maxVideoBytes {
++          throw OversizedVideo(fileSize: fileSize, fileExtension: fileExtension)
++        }
++        // We need to copy the result into a place that we control, because the picker
++        // can remove the original file during conversion.
++        return try generateUrl(withFileExtension: fileExtension)
++      }
++    } catch let video as OversizedVideo {
++      // The caller rejects the video by its size, so nothing is written to this URL.
++      let unusedUrl = try generateUrl(withFileExtension: video.fileExtension)
++      return AssetInfo(
++        assetId: selectedVideo.assetIdentifier,
++        type: "video",
++        uri: unusedUrl.absoluteString,
++        fileName: selectedVideo.itemProvider.suggestedName.map { $0 + video.fileExtension },
++        fileSize: video.fileSize,
++        mimeType: getMimeType(from: unusedUrl.pathExtension)
++      )
+     }
+ 
+     // Decide whether we need to transcode.

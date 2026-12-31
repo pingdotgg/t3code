@@ -344,7 +344,7 @@ export async function createComposerFileAttachment(input: {
   }
 }
 
-/** Deletes the cache copies Expo's document and photo pickers made once they are consumed. */
+/** Deletes the copies the document and photo pickers made once they are consumed. */
 export async function removePickerCacheFiles(uris: ReadonlyArray<string>): Promise<void> {
   if (uris.length === 0) {
     return;
@@ -393,11 +393,8 @@ export async function pickComposerFiles(input: {
   const endHandoff = beginForegroundHandoff();
   let result: DocumentPickerResult;
   try {
-    result = await getDocumentAsync({
-      multiple: true,
-      // Android would copy a file of any size here, before the attachment limit applies.
-      copyToCacheDirectory: process.env.EXPO_OS !== "android",
-    });
+    // The cache copy would take a file of any size, before the attachment limit applies.
+    result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: false });
   } catch (cause) {
     return {
       files: [],
@@ -562,6 +559,7 @@ export async function pickComposerMedia(input: {
         mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
         allowsMultipleSelection: true,
         selectionLimit: remainingSlots,
+        maxVideoBytes: clampFileAttachmentUploadBytes(input.maxVideoBytes ?? 0),
         // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
         base64: false,
         quality: 1,
