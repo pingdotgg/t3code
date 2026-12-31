@@ -284,15 +284,15 @@ const terminatePiProcess = Effect.fn("PiRpc.terminatePiProcess")(function* (
     Effect.repeat({ until: groupGone }),
     Effect.timeoutOption(TERMINATION_GRACE),
   );
-  if (hasExited()) return yield* release;
+  if (groupGone()) return yield* release;
+  // Pi itself is gone and left children behind. They kept the group, so its ID is still theirs.
+  if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+    kill("SIGKILL");
+    return yield* release;
+  }
   const forceKill = () => {
     if (!hasExited()) kill("SIGKILL");
   };
-  // Pi itself is gone and left children behind.
-  if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
-    forceKill();
-    return yield* release;
-  }
   // A hung Pi must not outlive the server.
   process.once("exit", forceKill);
   return yield* child.exitCode.pipe(
