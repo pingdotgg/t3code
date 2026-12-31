@@ -78,7 +78,8 @@ const decodeDocument = (path: string, raw: unknown) => {
     new ManagedPolicyFileError({
       path,
       reason: `it is not valid JSON or does not match the policy schema${detail}`,
-      cause: decoded.cause,
+      // A schema error is already in the reason; a cause would add only its stack.
+      ...(detail === "" ? { cause: decoded.cause } : {}),
     }),
   );
 };
