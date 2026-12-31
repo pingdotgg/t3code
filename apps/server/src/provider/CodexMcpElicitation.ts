@@ -121,24 +121,14 @@ function isMcpElicitationPersistenceField(
   );
 }
 
-// Phrases about being asked again, not bare words: a one-time call can be "at a future date".
-const REMEMBERS_ANSWER = new RegExp(
-  [
-    String.raw`\bremember`,
-    String.raw`\b(?:don['’]?t|do not|never|stop|without) (?:ask|prompt)`,
-    String.raw`\b(?:ask|prompt|show)\b.*\bagain\b`,
-    String.raw`\b(?:future|subsequent|later) (?:call|request|use|prompt|action)s?\b`,
-    String.raw`\ball calls to\b`,
-    String.raw`\bfrom now on\b`,
-    String.raw`\bevery time\b`,
-    String.raw`\bsave (?:my|this|the) (?:answer|choice|decision)\b`,
-  ].join("|"),
-  "i",
-);
+const CONSENT_KEY = /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i;
+const ONE_TIME_CONSENT_TEXT =
+  /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)(?: (?:to )?this (?:(?:tool )?call|request|action|operation|command))?[.?!]?$/i;
 
 /**
  * The form's one field when all it asks is whether to go ahead, like an unticked "Approve this
- * call" box. A box that would remember the answer asks for more than the card shows.
+ * call" box. The card hides the box's text, so any text that could mean more than this one call,
+ * like "Approve all future tool calls", is not taken as consent.
  */
 function mcpElicitationConsentField(payload: McpElicitationResponseInput): string | undefined {
   const form = mcpElicitationFormFields(payload);
@@ -147,9 +137,10 @@ function mcpElicitationConsentField(payload: McpElicitationResponseInput): strin
   const [key, field] = entry;
   return field.type === "boolean" &&
     form?.required?.includes(key) === true &&
-    /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i.test(key) &&
-    !isMcpElicitationPersistenceField(key, field) &&
-    !REMEMBERS_ANSWER.test(`${field.title ?? ""}\n${field.description ?? ""}`)
+    CONSENT_KEY.test(key) &&
+    [field.title, field.description].every(
+      (text) => !text?.trim() || ONE_TIME_CONSENT_TEXT.test(text.trim()),
+    )
     ? key
     : undefined;
 }
