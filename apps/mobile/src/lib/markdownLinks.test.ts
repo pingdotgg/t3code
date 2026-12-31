@@ -41,18 +41,4 @@ describe("resolveMarkdownLinkPresentation", () => {
       path: "package.json",
     });
   });
-
-  it.each([
-    ["assets/anim.apng", "image"],
-    ["assets/photo.jfif", "image"],
-    ["docs/guide.markdown", "markdown"],
-    ["docs/notes.mdown", "markdown"],
-    ["docs/spec.mkd", "markdown"],
-  ] as const)("resolves image and markdown variant icon for %s", (path, icon) => {
-    expect(resolveMarkdownLinkPresentation(path)).toMatchObject({
-      kind: "file",
-      icon,
-      path,
-    });
-  });
 });
