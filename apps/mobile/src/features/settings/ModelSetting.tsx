@@ -115,16 +115,17 @@ export function SettingsModelRouteScreen({
     const pick = { selection: next, keeps, saved: false };
     setPicked(pick);
     if (note !== null) Dialog.alert(note);
-    const writes = planServerSettingsWrites(
-      targets.filter(
-        ({ environment, projectId }) =>
-          !keeps({ environmentId: environment.environmentId, projectId }),
-      ),
-      projectSelected,
-      { [setting]: next ?? unsetModelSetting(setting) },
-    );
+    const plan = (current: typeof targets) =>
+      planServerSettingsWrites(
+        current.filter(
+          ({ environment, projectId }) =>
+            !keeps({ environmentId: environment.environmentId, projectId }),
+        ),
+        projectSelected,
+        { [setting]: next ?? unsetModelSetting(setting) },
+      );
     saving.current = saving.current.then(async () => {
-      const landed = await writeSettings(targets, writes);
+      const landed = await writeSettings(targets, plan);
       // A later pick is still to be saved, and stays shown.
       setPicked((current) =>
         current !== pick ? current : landed ? { ...pick, saved: true } : null,

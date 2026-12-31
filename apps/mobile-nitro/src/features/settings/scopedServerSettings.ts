@@ -2,15 +2,12 @@ import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
+import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
-import {
-  environmentWorktreeCleanupPatch,
-  projectWorktreeCleanupOverride,
-} from "@t3tools/client-runtime/worktree-cleanup-settings";
+import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
-  isNullableProjectSettingsOverride,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -145,29 +142,12 @@ export function planMobileScopedSettingsPatch(
   const writes = new Map<EnvironmentId, Record<string, unknown>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
-    const current =
-      target.environment.serverConfig.settings.projectSettingsOverrides[target.projectId] ?? {};
-    const next: Record<string, unknown> = { ...current };
-    for (const [key, value] of Object.entries(patch)) {
-      if (key === "worktreeCleanup" && patch.worktreeCleanup != null) {
-        next[key] = projectWorktreeCleanupOverride(
-          target.environment.serverConfig.settings,
-          target.projectId,
-          patch.worktreeCleanup,
-        );
-        continue;
-      }
-      if (
-        value === null &&
-        !isNullableProjectSettingsOverride(key as ProjectScopedServerSettingKey)
-      ) {
-        delete next[key];
-      } else {
-        next[key] = value;
-      }
-    }
     const overrides = writes.get(target.environment.environmentId) ?? {};
-    overrides[target.projectId] = next;
+    overrides[target.projectId] = patchProjectOverrides(
+      target.environment.serverConfig.settings,
+      target.projectId,
+      patch,
+    );
     writes.set(target.environment.environmentId, overrides);
   }
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
