@@ -79,6 +79,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -202,17 +203,48 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
 
-    // An editor opened after the save was sent stays open, even for the same field.
+    // An editor opened after the save was sent stays open and keeps focus.
     const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => savedAgain.promise);
     await userEvent.click(page.getByRole("button", { name: "Edit title" }));
     await userEvent.type(input, " again{Enter}");
     await userEvent.click(editDescriptionButton);
-    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    const description = page.getByRole("textbox", { name: "Description" });
+    await userEvent.type(description, "Steps");
     await expect.element(input).toBeDisabled();
     await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).toBeEnabled();
-    await expect.element(input).toHaveValue("Something is broken again");
+    await expect.element(input).not.toBeInTheDocument();
+    await expect.element(description).toHaveFocus();
+    await expect.element(description).toHaveValue("Steps");
+  });
+
+  it("keeps a typed description while the title is edited and saved", async () => {
+    setComments([]);
+    state.update.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const title = page.getByRole("textbox", { name: "Issue title" });
+    const description = page.getByRole("textbox", { name: "Description" });
+    await userEvent.click(page.getByRole("button", { name: "Edit description" }));
+    await userEvent.type(description, "Steps to reproduce");
+
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await userEvent.type(title, " again{Enter}");
+    await expect.element(title).not.toBeInTheDocument();
+    await expect.element(description).toHaveValue("Steps to reproduce");
+
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await userEvent.type(title, " today");
+    await userEvent.click(page.getByRole("button", { name: "Save" }).last());
+    await expect.element(description).not.toBeInTheDocument();
+    await expect.element(title).toHaveValue("Something is broken today");
+    expect(state.update.mock.calls).toEqual([
+      [expect.objectContaining({ input: { ...reference, title: "Something is broken again" } })],
+      [expect.objectContaining({ input: { ...reference, body: "Steps to reproduce" } })],
+    ]);
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
