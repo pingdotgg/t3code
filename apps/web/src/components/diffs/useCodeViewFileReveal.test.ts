@@ -38,13 +38,37 @@ describe("createCodeViewFileReveal", () => {
   it("applies a reveal asked before the viewer mounted once it holds the file", () => {
     const reveal = createCodeViewFileReveal();
     const view = viewer([]);
+    let positioned = 0;
 
-    reveal.request("a");
+    reveal.request("a", undefined, () => {
+      positioned += 1;
+    });
     reveal.attach(view);
     expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
 
     view.items.add("a");
+    view.collapsed.add("a");
+    reveal.flush();
+    expect(view.scrolls).toEqual([]);
+    expect(positioned).toBe(0);
+
+    view.collapsed.delete("a");
     reveal.flush();
     expect(view.scrolls).toEqual([{ type: "item", id: "a", align: "start" }]);
+    expect(positioned).toBe(1);
+  });
+
+  it("drops a pending reveal when the diff changes to one with the same file", () => {
+    const reveal = createCodeViewFileReveal();
+    const next = viewer(["a"]);
+
+    reveal.setScope("turn-1");
+    reveal.request("a");
+    reveal.setScope("turn-2");
+    reveal.attach(next);
+    reveal.flush();
+
+    expect(next.scrolls).toEqual([]);
   });
 });

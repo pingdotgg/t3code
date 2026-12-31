@@ -1,6 +1,7 @@
 import {
   canBecomeHexColor,
   COLOR_SWATCH_ROWS,
+  shortHexColor,
   typedHexColor,
 } from "@t3tools/client-runtime/color-picker";
 import { useGT, useMessages } from "gt-react-native";
@@ -142,7 +143,7 @@ function ColorSheet(props: {
             returnKeyType="done"
             onChangeText={(next) => {
               setText(next);
-              props.onChange(typedHexColor(next) ?? props.value);
+              props.onChange(typedHexColor(next) ?? shortHexColor(next) ?? props.value);
             }}
           />
           {props.canClear && props.value !== undefined ? (

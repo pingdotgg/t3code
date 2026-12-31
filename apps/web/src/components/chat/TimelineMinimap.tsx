@@ -1,5 +1,7 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 import {
+  use,
   useImperativeHandle,
   useRef,
   useState,
@@ -9,6 +11,8 @@ import {
   type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -48,6 +52,7 @@ type MinimapControl = "rail" | "previous" | "next";
 
 export function TimelineMinimap({
   ref,
+  environmentId,
   scrollNode,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
@@ -56,6 +61,7 @@ export function TimelineMinimap({
   onMarksRegroup,
   onSelect,
 }: {
+  environmentId: EnvironmentId;
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
@@ -71,6 +77,7 @@ export function TimelineMinimap({
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
+  const registry = use(RegistryContext);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
@@ -117,6 +124,11 @@ export function TimelineMinimap({
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
+    // Read, not subscribed: only a preview of a turn that names a model needs the catalog.
+    () => {
+      const keys = registry.get(modelMentionKeysAtom(environmentId));
+      return (instanceId, model) => keys.has(modelMentionKey(instanceId, model));
+    },
   );
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;

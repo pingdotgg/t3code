@@ -6,6 +6,7 @@ import type {
   NodeId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -31,9 +32,10 @@ import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 
-function trimmed(value: string | null | undefined): string | undefined {
-  const result = value?.trim();
-  return result && result.length > 0 ? result : undefined;
+// App-owned delegations always have a nonempty task. Only provider events need an ordinal.
+export function subagentTitleDetail(prompt: string, title?: string | null): string {
+  const detail = title?.trim() || prompt.trim();
+  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
 }
 
 export function subagentThreadTitle(input: {
@@ -42,11 +44,10 @@ export function subagentThreadTitle(input: {
   readonly prompt: string;
   readonly ordinal: number;
 }): string {
-  const detail = trimmed(input.title) ?? trimmed(input.prompt);
-  if (detail === undefined) {
-    return `${input.parentTitle} subagent ${input.ordinal}`;
-  }
-  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
+  return (
+    subagentTitleDetail(input.prompt, input.title) ||
+    `${input.parentTitle} subagent ${input.ordinal}`
+  );
 }
 
 export function makeSubagentChildThread(input: {
@@ -451,7 +452,11 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
-  options?: { readonly unsettled?: boolean },
+  options?: {
+    readonly unsettled?: boolean;
+    /** Queued runs a usage limit blocks that nobody waits on. They stay unheld to start after the reset. */
+    readonly limitedRunIds?: ReadonlySet<RunId>;
+  },
 ) {
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
@@ -465,7 +470,9 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const active = workRuns.some((run) => !terminal(run.status) && !held(run));
+  const active = workRuns.some(
+    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+  );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>
