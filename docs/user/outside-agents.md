@@ -30,7 +30,7 @@ The first time an outside agent connects, approve its sign-in page (via your T3 
 
 Call `t3_thread_launch` with a `title`, a `message` and either `projectId` or `scratch: true`. Include a unique `clientRequestId` for recovery. Follow up with `t3_thread_wait` or `t3_thread_read`. Outside agents can't be woken automatically.
 
-**Computer Use** works in outside agents too while it is on. Your MCP client asks you before the agent uses an app, once per sign-in until the server restarts. A client that can't ask is refused unless a per-app override allows the app. In a thread that client starts, T3 Code asks you there. After you stop or take over, the agent can continue only if you agree or resume it in T3 Code.
+**Computer Use** works in outside agents too once you turn it on in **Settings → Labs**. Your MCP client asks you before the agent uses an app, once per sign-in until the server restarts. A client that can't ask is refused unless a per-app override allows the app. In a thread that client starts, T3 Code asks you there. After you stop or take over, the agent can continue only if you agree or resume it in T3 Code.
 
 If a launch reply is lost, call `t3_thread_list` in the same session and environment before retrying. Pass the original `clientRequestId` and `projectId`. For Scratch, replace `projectId` with `allProjects: true`.
 
