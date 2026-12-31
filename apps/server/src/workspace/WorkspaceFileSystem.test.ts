@@ -656,6 +656,69 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect("keeps the old text whole while a save is partway through", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "original");
+        yield* fileSystem.chmod(file, 0o751);
+
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: {
+          writeFile: (
+            target: { write: (bytes: Buffer, offset: number, length: number) => Promise<unknown> },
+            contents: string,
+            ...rest: Array<never>
+          ) => Promise<void>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        const partway = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              if (contents !== "replacement") return writeFile(target, contents, ...rest);
+              await target.write(Buffer.from(contents), 0, 4);
+              partway.resolve();
+              await disk.promise;
+              await target.write(Buffer.from(contents), 4, contents.length - 4);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const save = yield* Effect.forkChild(
+          workspaceFileSystem.writeFile({ cwd, relativePath: "notes.md", contents: "replacement" }),
+        );
+        yield* Effect.promise(() => partway.promise);
+        // A server killed now leaves the file as it reads here.
+        expect(yield* fileSystem.readFileString(file)).toBe("original");
+
+        disk.resolve();
+        yield* Fiber.join(save);
+        expect(yield* fileSystem.readFileString(file)).toBe("replacement");
+        expect(yield* fileSystem.readDirectory(cwd)).toEqual(["notes.md"]);
+        if (HostProcess.Platform.defaultValue() !== "win32") {
+          expect((yield* fileSystem.stat(file)).mode & 0o777).toBe(0o751);
+        }
+
+        // A rename would leave the other name of a hard-linked file with the old text.
+        const linked = path.join(cwd, "linked.md");
+        yield* fileSystem.link(file, linked);
+        yield* workspaceFileSystem.writeFile({ cwd, relativePath: "notes.md", contents: "shared" });
+        expect(yield* fileSystem.readFileString(linked)).toBe("shared");
+      }),
+    );
+
     it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

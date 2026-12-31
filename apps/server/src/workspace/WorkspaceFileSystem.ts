@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -229,13 +231,55 @@ async function restoreStart(
   }
 }
 
-// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
-// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+// Writes a copy beside the file and renames it over, so a server that dies partway leaves the old
+// text whole. Not synced: the page cache outlives the process, and a power cut is not covered.
+// False when the copy cannot stand in for the file; the caller then writes in place.
+async function replaceByRename(filePath: string, contents: string | Uint8Array): Promise<boolean> {
+  const before = await NodeFSP.lstat(filePath).catch(() => null);
+  // A rename would split hard links, and an empty or missing file has no text to lose.
+  if (!before?.isFile() || before.size === 0 || before.nlink !== 1) return false;
+  const copyPath = NodePath.join(
+    NodePath.dirname(filePath),
+    `.t3-save-${NodeCrypto.randomUUID()}.tmp`,
+  );
+  try {
+    // A rename needs write access to the folder only, which would save over a read-only file.
+    await NodeFSP.access(filePath, NodeFS.constants.W_OK);
+    const copy = await NodeFSP.open(copyPath, "wx", 0o600);
+    try {
+      // The mode comes second: changing the owner clears the setuid and setgid bits.
+      await copy.chown(before.uid, before.gid);
+      await copy.chmod(before.mode & 0o7777);
+      await NodeFSP.writeFile(copy, contents);
+    } finally {
+      await copy.close();
+    }
+    const now = await NodeFSP.lstat(filePath);
+    const unchanged =
+      now.dev === before.dev &&
+      now.ino === before.ino &&
+      now.size === before.size &&
+      now.mtimeMs === before.mtimeMs &&
+      // Covers a chmod, a chown and a new hard link, which the copy would undo.
+      now.ctimeMs === before.ctimeMs;
+    if (!unchanged) throw new Error("The file changed while its copy was written.");
+    await NodeFSP.rename(copyPath, filePath);
+    return true;
+  } catch {
+    await NodeFSP.rm(copyPath, { force: true }).catch(() => undefined);
+    return false;
+  }
+}
+
+// Falls back to writing in place: a full disk still takes a save that does not grow the file, and
+// hard links and permissions stay. A server that dies during that write leaves a mix of both texts.
+// `compared` is the text just read from the file, which saves reading it again.
 async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
 ): Promise<void> {
+  if (await replaceByRename(filePath, contents)) return;
   const handle = await NodeFSP.open(
     filePath,
     // No O_TRUNC: a write that fails partway has to leave the old text.
