@@ -518,7 +518,8 @@ interface ServerTab {
   closing: boolean;
   /** What dropping the tab told its viewers, for one that was still attaching. */
   ended: "gone" | "reconnect" | null;
-  readonly onEnded: PromiseWithResolvers<void>;
+  /** Released when the tab ends, for attach steps still waiting on its page. */
+  readonly endWaiters: Set<() => void>;
   recording: Recording | null;
   initialNavigation: Promise<void> | null;
   pendingInitialRequestUrl: string | null;
@@ -896,8 +897,12 @@ const make = Effect.gen(function* () {
     );
 
   /** A page that is gone may never answer, so waiting on it ends with its tab. */
-  const untilEnded = <A>(tab: ServerTab, work: Promise<A>) =>
-    Promise.race([work, tab.onEnded.promise]);
+  const untilEnded = <A>(tab: ServerTab, work: Promise<A>) => {
+    const { promise: ended, resolve } = Promise.withResolvers<void>();
+    if (tab.ended) resolve();
+    else tab.endWaiters.add(resolve);
+    return Promise.race([work, ended]).finally(() => tab.endWaiters.delete(resolve));
+  };
 
   // A tab's page starts on about:blank; going back there shows a blank page under the old URL.
   const canGoBack = (history: { currentIndex: number; entries: Array<{ url: string }> } | null) =>
@@ -1230,7 +1235,7 @@ const make = Effect.gen(function* () {
     const end = (tab.ended =
       (tab.desktop || reopening) && !closeSession && sessionOpen(tab) ? "reconnect" : "gone");
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
-    tab.onEnded.resolve();
+    for (const release of tab.endWaiters) release();
     void tab.control.close().catch(Function.constVoid);
     if (tab.desktop) void tab.desktop.close().catch(Function.constVoid);
     else {
@@ -1436,7 +1441,7 @@ const make = Effect.gen(function* () {
       crashedUrl,
       closing: false,
       ended: null,
-      onEnded: Promise.withResolvers<void>(),
+      endWaiters: new Set(),
       recording: null,
       pendingRecordingStarts: 0,
       initialNavigation: null,
