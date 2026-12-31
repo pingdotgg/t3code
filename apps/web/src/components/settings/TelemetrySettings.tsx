@@ -233,20 +233,21 @@ export function TelemetrySettings() {
   const hosts = useAtomValue(telemetryFleet.hostsAtom);
   const [confirming, setConfirming] = useState<TelemetryTier | null>(null);
   const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
-  const [saving, setSaving] = useState(false);
+  const [pendingSaves, setPendingSaves] = useState(0);
+  const saving = pendingSaves > 0;
 
   const choose = (next: TelemetryTier) => {
     setFailed([]);
     const step = telemetryFleet.changeStep(next);
     if (step === "confirm_off" || step === "review") setConfirming(next);
     else if (step === "apply") {
-      setSaving(true);
+      setPendingSaves((count) => count + 1);
       void telemetryFleet
         .apply(next, {
           selectedRaises: new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId)),
         })
         .then((result) => setFailed(failedNames(result)))
-        .finally(() => setSaving(false));
+        .finally(() => setPendingSaves((count) => count - 1));
     }
   };
   // Only the computers that are not at this device's level need a line.
