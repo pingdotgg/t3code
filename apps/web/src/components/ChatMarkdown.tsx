@@ -1737,7 +1737,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
         : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
-      if (isGuestPage() && href && leavesGuestPageForApp(href)) return children;
+      // The host is already known, so a link to another site is not parsed again.
+      if (
+        href &&
+        (faviconHost === null || faviconHost === window.location.hostname) &&
+        isGuestPage() &&
+        leavesGuestPageForApp(href)
+      )
+        return children;
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
         (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",

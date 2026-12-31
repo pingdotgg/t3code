@@ -251,6 +251,10 @@ describe("GuestPage", () => {
   });
 
   it("keeps links into the app as text", async () => {
+    // Safari before 18 has no URL.parse, and a link that throws takes the whole page down.
+    using _parse = vi.spyOn(URL, "parse").mockImplementation(() => {
+      throw new TypeError("URL.parse is not a function");
+    });
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const environmentId = EnvironmentId.make("environment-1");
     const quote = serializeAssistantCitation({
