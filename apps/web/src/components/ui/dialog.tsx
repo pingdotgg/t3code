@@ -22,7 +22,12 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import {
+  CloseOnBack,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
@@ -201,7 +206,7 @@ function DialogPopup({
         data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}
-        render={keepMounted ? undefined : renderRetainedPopup}
+        render={keepMounted ? renderWithCloseOnBack : renderRetainedPopup}
         {...props}
       >
         {children}

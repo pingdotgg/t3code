@@ -133,6 +133,7 @@ export function ProviderAuthenticationSection({
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const [pending, setPending] = useState<AccountAction | null>(null);
   const pendingRef = useRef(false);
+  const startedSession = useRef<SignInDialogSession | null>(null);
   const accountButtonRef = useRef<HTMLButtonElement>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
@@ -229,6 +230,9 @@ export function ProviderAuthenticationSection({
     query.error ??
     (auth?.phase === "failed" && !pending ? auth.message : null);
 
+  const sessionMethod =
+    methods.length > 1 ? methods.find(({ id }) => id === session?.methodId)?.name : undefined;
+
   function setLinkError(message: string) {
     setError({ linkId: draftId, message });
   }
@@ -310,7 +314,11 @@ export function ProviderAuthenticationSection({
   }
 
   function startSignIn(methodId?: string) {
-    setSession({ previousFlowId: auth?.flowId ?? null, methodId });
+    // A sign-in still being started keeps running, so the dialog shows that one again.
+    if (!pendingRef.current) {
+      startedSession.current = { previousFlowId: auth?.flowId ?? null, methodId };
+    }
+    setSession(startedSession.current);
     void run("start", () =>
       start({
         environmentId,
@@ -510,7 +518,16 @@ export function ProviderAuthenticationSection({
                   </span>
                 </span>
               }
-              description={signInPlace}
+              description={
+                sessionMethod ? (
+                  <>
+                    <span className="block">{sessionMethod}</span>
+                    {signInPlace}
+                  </>
+                ) : (
+                  signInPlace
+                )
+              }
             />
             <WizardPanel>
               <div className="grid gap-3 text-sm text-muted-foreground">
