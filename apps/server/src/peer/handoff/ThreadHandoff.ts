@@ -36,6 +36,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -709,7 +710,13 @@ const make = Effect.gen(function* () {
     const resolved = yield* links
       .resolve(environmentId)
       .pipe(Effect.mapError((error) => fromRemote(fromLinkError(error))));
-    const bundle = yield* fileSystem.readFile(packed.bundlePath).pipe(
+    const reading: Effect.Effect<
+      Uint8Array,
+      HandoffMedia.HandoffMediaReadError | PlatformError.PlatformError
+    > = packed.media
+      ? HandoffMedia.read(packed.bundlePath)
+      : fileSystem.readFile(packed.bundlePath);
+    const bundle = yield* reading.pipe(
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -798,7 +805,8 @@ const make = Effect.gen(function* () {
         ),
       { concurrency: 4 },
     );
-    return sent.flat();
+    const replyMedia = sent.flat();
+    return { replyMedia, complete: replyMedia.length === files.length };
   });
 
   type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
@@ -810,7 +818,7 @@ const make = Effect.gen(function* () {
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
-    /** Sent once: a move waiting for its answer would otherwise upload them on every retry. */
+    /** Kept for a resend of the same import. A destination restart forgets these uploads. */
     replyMedia?: OrchestratorMcpThreadImportInput["replyMedia"];
   }
   const recovering = new Map<ThreadId, Recovery>();
@@ -1010,8 +1018,13 @@ const make = Effect.gen(function* () {
         subagentReports(subagents, extras),
       );
       const messages = messagesToMove(true);
-      recovery.replyMedia ??= yield* uploadReplyMedia(scope, handoff.environmentId, messages, cwd);
-      const replyMedia = recovery.replyMedia;
+      const sendReplyMedia = Effect.gen(function* () {
+        const sent = yield* uploadReplyMedia(scope, handoff.environmentId, messages, cwd);
+        // A file that failed to send gets another chance on the next attempt.
+        if (sent.complete) recovery.replyMedia = sent.replyMedia;
+        return sent.replyMedia;
+      });
+      const replyMedia = recovery.replyMedia ?? (yield* sendReplyMedia);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -1028,7 +1041,7 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const optional: Pick<
+      let optional: Pick<
         OrchestratorMcpThreadImportInput,
         "group" | "pin" | "messageContext" | "replyMedia"
       > = {
@@ -1048,7 +1061,7 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
+      const sendImport = Effect.suspend(() => importWith({ ...importArgs, ...optional })).pipe(
         Effect.catchIf(
           (error) =>
             (refusesArgument(error, "group") ||
@@ -1180,6 +1193,8 @@ const make = Effect.gen(function* () {
           return yield* replacement.failure;
         }
         scratch = replacement.success;
+        delete recovery.replyMedia;
+        optional = { ...optional, replyMedia: yield* sendReplyMedia };
         reply = yield* sendOrResend;
       }
       if (reply._tag === "Success") return reply.success;
@@ -1193,6 +1208,7 @@ const make = Effect.gen(function* () {
             reply.failure.message === "The upload was not found. Upload it again.")
       ) {
         delete recovery.upload;
+        delete recovery.replyMedia;
         // Only a confirmed miss lets a missing checkout end the move. A second
         // lost upload stays scheduled until the next sweep.
         uncertain =

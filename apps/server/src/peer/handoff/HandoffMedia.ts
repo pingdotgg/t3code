@@ -1,7 +1,10 @@
+// oxlint-disable effecttsgo/node-builtin-import -- reads open with O_NOFOLLOW, which Effect's FileSystem cannot pass
 import {
   MAX_HANDOFF_REPLY_MEDIA,
   type OrchestratorMcpImportedMessage,
 } from "@t3tools/contracts/orchestratorMcp";
+import * as NodeFSP from "node:fs/promises";
+
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   classifyMarkdownImageSource,
@@ -12,6 +15,7 @@ import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { resolveCanonicalFile } from "../../assets/AssetAccess.ts";
 import { toHostDrivePath } from "../../workspace/hostDrivePath.ts";
@@ -66,21 +70,70 @@ export const collect = Effect.fn("HandoffMedia.collect")(function* (
   return files;
 });
 
-/** Points a reply's embeds of `source` at `file`, or undefined when it has none to change. */
-export const relink = (text: string, source: string, file: string): string | undefined => {
-  const target = viewedImageMarkdownSource(file.replaceAll("\\", "/"));
-  // The renderer percent-encodes spaces and non-ASCII names; the reply may hold either form.
-  const written = [...new Set([source, safeDecodeURIComponent(source)])]
-    .map((form) => form.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
-    .join("|");
-  const linked = text
-    .replace(
-      new RegExp(`(\\]\\(\\s*)(?:<(?:${written})>|(?:${written})(?=[\\s)]))`, "g"),
-      (_match, open: string) => `${open}<${target}>`,
-    )
-    .replace(
-      new RegExp(`(\\bsrc=(["']))(?:${written})(?=\\2)`, "gi"),
-      (_match, open: string) => `${open}${target}`,
-    );
-  return linked === text ? undefined : linked;
+export class HandoffMediaReadError extends Schema.TaggedError<HandoffMediaReadError>()(
+  "HandoffMediaReadError",
+  { cause: Schema.Defect() },
+) {}
+
+/** Reads a collected file, refusing a link swapped in since it was checked. */
+export const read = (file: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const handle = await NodeFSP.open(
+        file,
+        NodeFSP.constants.O_RDONLY | (NodeFSP.constants.O_NOFOLLOW ?? 0),
+      );
+      try {
+        return await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    },
+    catch: (cause) => new HandoffMediaReadError({ cause }),
+  });
+
+/**
+ * Loads the function that points a reply's embeds at the files in `targets`, keyed by the source
+ * as parsed. Only the images the renderer finds change, so code samples stay as written.
+ */
+export const loadRelink = Effect.promise(() => import("@t3tools/shared/markdownPipeline")).pipe(
+  Effect.map(({ chatMarkdownImages }) => (text: string, targets: ReadonlyMap<string, string>) => {
+    const used = new Set<string>();
+    const images = chatMarkdownImages(text)
+      .flatMap(({ source, start, end }) => {
+        const file = targets.get(source);
+        return file === undefined || start === undefined || end === undefined
+          ? []
+          : [{ source, file, start, end }];
+      })
+      // Back to front, so earlier offsets still hold.
+      .toSorted((left, right) => right.start - left.start);
+    let linked = text;
+    for (const { source, file, start, end } of images) {
+      const written = linked.slice(start, end);
+      const next = rewrite(written, source, viewedImageMarkdownSource(file.replaceAll("\\", "/")));
+      if (next === written) continue;
+      linked = linked.slice(0, start) + next + linked.slice(end);
+      used.add(source);
+    }
+    return { text: linked, used };
+  }),
+);
+
+const ATTRIBUTE = /(\s(src|srcset)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
+
+const rewrite = (written: string, source: string, target: string): string => {
+  // Markdown images are rewritten whole: escapes and reference definitions need no matching.
+  const markdown = /^!\[((?:\\.|[^\\\]])*)\]/.exec(written);
+  if (markdown) return `![${markdown[1]}](<${target}>)`;
+  const picture = /^<picture\b/i.test(written);
+  return written.replace(ATTRIBUTE, (match, prefix: string, name: string, value: string) => {
+    // An image's own tag has one source; a picture's variants are told apart by their paths.
+    const bare = value.replace(/^["']|["']$/g, "").replaceAll("&amp;", "&");
+    const matches = picture
+      ? name.toLowerCase() === "srcset" &&
+        safeDecodeURIComponent(bare) === safeDecodeURIComponent(source)
+      : name.toLowerCase() === "src";
+    return matches ? `${prefix}"${target}"` : match;
+  });
 };

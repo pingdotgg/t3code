@@ -187,7 +187,9 @@ const make = Effect.gen(function* () {
           : yield* input
               .workspace(threadId)
               .pipe(Effect.tapError((failure) => keepFailure(threadId, input, failure)));
-      const media = yield* input.storeReplyMedia?.(threadId) ?? Effect.undefined;
+      const media = yield* (input.storeReplyMedia?.(threadId) ?? Effect.undefined).pipe(
+        Effect.onInterrupt(() => workspace?.undo ?? Effect.void),
+      );
       const undo = Effect.andThen(media?.undo ?? Effect.void, workspace?.undo ?? Effect.void);
       commit = Effect.andThen(media?.commit ?? Effect.void, workspace?.commit ?? Effect.void);
       const now = yield* DateTime.now;

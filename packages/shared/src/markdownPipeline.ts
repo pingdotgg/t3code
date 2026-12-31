@@ -498,34 +498,52 @@ interface ImageSourceNode {
   readonly tagName?: string;
   readonly properties?: ChatMarkdownImageProperties;
   readonly children?: ReadonlyArray<ImageSourceNode>;
+  readonly position?: {
+    readonly start: { readonly offset?: number | undefined };
+    readonly end: { readonly offset?: number | undefined };
+  };
+}
+
+interface ChatMarkdownImage {
+  readonly source: string;
+  /** Where the markdown writes it: the image, or the `<picture>` holding a theme variant. */
+  readonly start: number | undefined;
+  readonly end: number | undefined;
 }
 
 /**
  * Collect the fallback and every theme variant so images are available to all viewers.
  */
-export function chatMarkdownImageSources(markdown: string): Array<string> {
+export function chatMarkdownImages(markdown: string): Array<ChatMarkdownImage> {
   // Every image starts as `![` or raw HTML; no plugin in this pipeline synthesizes one.
   if (!markdown.includes("!") && !markdown.includes("<")) return [];
-  const sources: Array<string> = [];
-  const visit = (node: ImageSourceNode) => {
+  const images: Array<ChatMarkdownImage> = [];
+  const visit = (node: ImageSourceNode, picture: ImageSourceNode | undefined) => {
     if (node.type === "element" && node.tagName === "img") {
       const properties = node.properties;
+      const add = (source: string, at: ImageSourceNode) =>
+        images.push({ source, start: at.position?.start.offset, end: at.position?.end.offset });
       const fallback = chatMarkdownImageSource(properties);
-      if (fallback) sources.push(fallback.classifiedSrc);
+      if (fallback) add(fallback.classifiedSrc, node);
       for (const [theme, variant] of [
         ["dark", properties?.dataDarkSrc],
         ["light", properties?.dataLightSrc],
       ] as const) {
         if (typeof variant !== "string") continue;
         const source = chatMarkdownImageSource(properties, theme);
-        if (source) sources.push(source.classifiedSrc);
+        if (source) add(source.classifiedSrc, picture ?? node);
       }
     }
-    node.children?.forEach(visit);
+    const within = node.tagName === "picture" ? node : picture;
+    node.children?.forEach((child) => visit(child, within));
   };
   const processor = (imageSourceProcessor ??= createImageSourceProcessor());
-  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode);
-  return sources;
+  visit(processor.runSync(processor.parse(markdown)) as ImageSourceNode, undefined);
+  return images;
+}
+
+export function chatMarkdownImageSources(markdown: string): Array<string> {
+  return chatMarkdownImages(markdown).map((image) => image.source);
 }
 
 function createLinkDestinationProcessor() {

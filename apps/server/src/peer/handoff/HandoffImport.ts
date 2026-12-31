@@ -114,9 +114,11 @@ const make = Effect.gen(function* () {
   const storeReplyMedia: HandoffImport["Service"]["storeReplyMedia"] = Effect.fn(
     "HandoffImport.storeReplyMedia",
   )(function* (threadId, input, uploadOwner) {
-    const messages: Array<ImportedHistoryMessage> = [...input.messages];
-    const stored: Array<string> = [];
+    const stored = new Map<string, { readonly target: string; readonly file: ChatAttachment }>();
     const spent: Array<Effect.Effect<void>> = [];
+    const copied: Array<string> = [];
+    const remove = (file: string) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore);
+    const undo = Effect.suspend(() => Effect.forEach(copied, remove, { discard: true }));
     const store = Effect.fn("HandoffImport.storeReplyFile")(function* (
       source: string,
       attachmentId: string,
@@ -129,18 +131,10 @@ const make = Effect.gen(function* () {
         attachmentId,
       });
       if (!claim.ok) return;
-      const relinked = messages.flatMap((message, index) => {
-        const text =
-          message.role === "assistant"
-            ? HandoffMedia.relink(message.text, source, claim.finalPath)
-            : undefined;
-        return text === undefined ? [] : [{ index, message, text }];
-      });
-      if (relinked.length === 0) return;
       yield* fileSystem
         .copyFile(claim.currentPath, claim.finalPath)
         .pipe(
-          Effect.andThen(Effect.sync(() => stored.push(claim.finalPath))),
+          Effect.andThen(Effect.sync(() => copied.push(claim.finalPath))),
           Effect.uninterruptible,
         );
       const file: ChatAttachment = {
@@ -152,23 +146,37 @@ const make = Effect.gen(function* () {
           "application/octet-stream",
         sizeBytes: Number((yield* fileSystem.stat(claim.finalPath)).size),
       };
-      for (const { index, message, text } of relinked) {
-        messages[index] = { ...message, text, embedded: [...(message.embedded ?? []), file] };
-      }
+      stored.set(source, { target: claim.finalPath, file });
     });
-    const undo = Effect.suspend(() =>
-      Effect.forEach(
-        stored,
-        (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+    const relinkAll = Effect.gen(function* () {
+      yield* Effect.forEach(
+        input.replyMedia ?? [],
+        ({ source, attachmentId }) =>
+          store(source, attachmentId).pipe(Effect.ignoreCause({ log: true })),
         { discard: true },
-      ),
-    );
-    yield* Effect.forEach(
-      input.replyMedia ?? [],
-      ({ source, attachmentId }) =>
-        store(source, attachmentId).pipe(Effect.ignoreCause({ log: true })),
-      { discard: true },
-    ).pipe(Effect.onInterrupt(() => undo));
+      );
+      const relink = yield* HandoffMedia.loadRelink;
+      const targets = new Map([...stored].map(([source, { target }]) => [source, target]));
+      const embedded = new Set<string>();
+      const messages = input.messages.map((message): ImportedHistoryMessage => {
+        if (message.role !== "assistant") return message;
+        const { text, used } = relink(message.text, targets);
+        if (used.size === 0) return message;
+        const files = [...used].flatMap((source) => {
+          embedded.add(source);
+          return stored.get(source)?.file ?? [];
+        });
+        return { ...message, text, embedded: files };
+      });
+      // A copy no reply ended up pointing at would never be deleted with the thread.
+      yield* Effect.forEach(
+        [...stored].filter(([source]) => !embedded.has(source)),
+        ([, { target }]) => remove(target),
+        { discard: true },
+      );
+      return messages;
+    });
+    const messages = yield* relinkAll.pipe(Effect.onInterrupt(() => undo));
     return { messages, undo, commit: Effect.all(spent, { discard: true }) };
   });
 
