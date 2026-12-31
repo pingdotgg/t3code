@@ -1359,6 +1359,8 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     { since: "a late refusal and another lost resume", reloads: 1 },
     // But it refuses an archived thread before loading it.
     { since: "a late archived refusal", reloads: 0 },
+    // And its transport refuses one before Codex sees it.
+    { since: "a late overload refusal", reloads: 0 },
     { since: "an archived refusal and a late unarchive", reloads: 0 },
     { since: "an archived refusal and a refused unarchive", reloads: 0 },
     { since: "an archived refusal and an overloaded unarchive", reloads: 0 },
@@ -1368,6 +1370,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     ({ since, reloads }) =>
       Effect.gen(function* () {
         const archived = since === "a late archived refusal";
+        const overloaded = since === "a late overload refusal";
         const unarchives = since.startsWith("an archived refusal and");
         const loseAgain = since === "a late refusal and another lost resume";
         const late = yield* Deferred.make<void>();
@@ -1405,7 +1408,9 @@ describe("CodexAdapter session lifecycle & initialize", () => {
                     Effect.fail(
                       archived
                         ? codexRpcError(method, -32600, "session x is archived")
-                        : codexRpcError(method, -32603, "rollout path missing"),
+                        : overloaded
+                          ? codexRpcError(method, -32001, "Server overloaded; retry later.")
+                          : codexRpcError(method, -32603, "rollout path missing"),
                     ),
                   ),
                 );
@@ -1430,7 +1435,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         yield* lose;
         if (since === "an unload") yield* unload;
         compaction = true;
-        if (archived || unarchives || loseAgain) {
+        if (archived || overloaded || unarchives || loseAgain) {
           yield* Deferred.succeed(late, undefined);
           yield* TestClock.adjust("1 second");
         }
@@ -3792,6 +3797,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* Deferred.fail(hung[1]!, codexRpcError("thread/resume", -32603, "refused"));
         assert.isTrue(Exit.isFailure(yield* Fiber.join(second)));
         assert.deepEqual(yield* failuresAfterSiblingReady, []);
+        hangResume = false;
+      }
+
+      // Codex refuses one of two resumes of a loaded thread, whose load neither of them began, or the
+      // first after the thread closed and the second began a load.
+      for (const [refused, closes] of [
+        [0, false],
+        [1, false],
+        [0, true],
+      ] as const) {
+        yield* thread.resume();
+        yield* report(native, "failed");
+        hangResume = true;
+        hung.length = 0;
+        const resume = thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const resuming = [yield* resume];
+        yield* TestClock.adjust("60 seconds");
+        if (closes) yield* controller.emitNotification("thread/closed", { threadId: native });
+        resuming.push(yield* resume);
+        if (closes) yield* report(native, "failed");
+        yield* Deferred.fail(hung[refused]!, codexRpcError("thread/resume", -32603, "refused"));
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(resuming[refused]!)));
+        assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+        yield* Fiber.interruptAll(resuming);
         hangResume = false;
       }
 

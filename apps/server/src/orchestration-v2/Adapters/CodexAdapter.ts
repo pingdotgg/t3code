@@ -9689,8 +9689,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   sent.lost === undefined ? resume : Effect.fail(cause),
                 );
                 if (sent.lost !== undefined) {
-                  // Codex refuses an archived thread before loading it, so this one loaded nothing.
-                  if (isCodexArchivedError(cause)) threadLoads.get(threadId)?.delete(sent);
+                  // Codex refuses an archived thread before loading it, and never sees a request its
+                  // transport refuses, so this one loaded nothing.
+                  if (isCodexArchivedError(cause) || isCodexOverloadedError(cause)) {
+                    threadLoads.get(threadId)?.delete(sent);
+                  }
                   return resend;
                 }
                 if (isCodexArchivedError(cause)) {
@@ -9717,19 +9720,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.suspend(() => {
                 if (cause._tag !== "CodexAppServerRequestError") return Effect.void;
                 const overloaded = isCodexOverloadedError(cause);
-                // Codex's own refusal also ends an earlier resume's load, which this one shares.
-                const load =
-                  sent.startedLoad ??
-                  (overloaded || others().length === 0 ? undefined : mcpStartupLoads.get(threadId));
-                if (load !== undefined) {
-                  load.ended = true;
-                  // A later one can still load the thread and report its own servers.
-                  const later = others().find(
-                    (other) => other.inFlight && other.order > sent.order,
-                  );
-                  const next = later && beginMcpStartupLoad(threadId);
-                  if (later !== undefined && next !== undefined) later.startedLoad = next;
-                }
+                // Codex's own refusal also ends the loads that earlier resumes began.
+                const ending = overloaded
+                  ? [sent]
+                  : [sent, ...others().filter(({ order }) => order < sent.order)];
+                const loads = ending.flatMap(({ startedLoad }) => startedLoad ?? []);
+                for (const load of loads) load.ended = true;
+                // A later one can still load the thread and report its own servers.
+                const later = others().find((other) => other.inFlight && other.order > sent.order);
+                const next =
+                  loads.length > 0 && later !== undefined
+                    ? beginMcpStartupLoad(threadId)
+                    : undefined;
+                if (later !== undefined && next !== undefined) later.startedLoad = next;
                 return overloaded ? Effect.void : settle;
               }),
             ),
