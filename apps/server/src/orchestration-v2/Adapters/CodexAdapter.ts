@@ -1628,6 +1628,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly unapprovedItemIds: Set<string>;
+  readonly executedCommandItemIds: Set<string>;
   readonly messagePhases: Map<string, "commentary" | "partial_answer" | "final_answer">;
   readonly asyncMessageIds: Set<string>;
   readonly finalAnswerItemIds: Set<string>;
@@ -3640,6 +3641,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             itemPositions: new Map(),
             fileChangeKindsByItem: new Map(),
             unapprovedItemIds: new Set(),
+            executedCommandItemIds: new Set(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
@@ -4458,6 +4460,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               itemPositions: new Map(),
               fileChangeKindsByItem: new Map(),
               unapprovedItemIds: new Set(),
+              executedCommandItemIds: new Set(),
               messagePhases: new Map(),
               asyncMessageIds: new Set(),
               finalAnswerItemIds: new Set(),
@@ -6451,6 +6454,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* Ref.get(activeTurns)).get(payload.turnId) ??
               (yield* Ref.get(settledTurns)).get(payload.turnId);
             if (context === undefined) return;
+            context.executedCommandItemIds.add(payload.itemId);
+            context.unapprovedItemIds.delete(payload.itemId);
             yield* emitProviderEvent({
               type: "command_output.delta",
               driver: CODEX_PROVIDER,
@@ -7157,6 +7162,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "commandExecution") {
+              if (
+                payload.item.processId != null ||
+                (payload.item.aggregatedOutput != null && payload.item.aggregatedOutput.length > 0)
+              ) {
+                context.executedCommandItemIds.add(payload.item.id);
+                context.unapprovedItemIds.delete(payload.item.id);
+              }
               if (!codexItemStatus(payload.item.status).completed) {
                 yield* trackRunningCommandItem(payload.turnId, {
                   id: payload.item.id,
@@ -7302,6 +7314,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "commandExecution") {
               // Other tools can retain the context after thread closure.
               if (context.closedCommandItemIds?.has(payload.item.id)) return;
+              if (payload.item.status !== "declined") {
+                context.executedCommandItemIds.add(payload.item.id);
+              }
               const userStopped = yield* Ref.modify(userStoppedCommandItemIds, (current) => {
                 const updated = new Set(current);
                 return [updated.delete(payload.item.id), updated] as const;
@@ -7616,7 +7631,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               reason: payload.reason,
             });
             const beforeExecution =
-              payload.approvalId == null && payload.networkApprovalContext == null;
+              payload.approvalId == null &&
+              payload.networkApprovalContext == null &&
+              payload.kind !== "writeStdin" &&
+              !context.executedCommandItemIds.has(payload.itemId);
             if (beforeExecution) context.unapprovedItemIds.add(payload.itemId);
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7655,12 +7673,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             );
             if (
-              beforeExecution &&
-              (resolved === "accept" ||
-                resolved === "acceptForSession" ||
-                resolved === "acceptAlways")
+              resolved === "accept" ||
+              resolved === "acceptForSession" ||
+              resolved === "acceptAlways"
             ) {
-              context.unapprovedItemIds.delete(payload.itemId);
+              context.executedCommandItemIds.add(payload.itemId);
+              if (beforeExecution) context.unapprovedItemIds.delete(payload.itemId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
@@ -8004,7 +8022,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }) ?? null,
               reason: payload.reason,
             });
-            const beforeExecution = payload.approvalId == null;
+            const beforeExecution =
+              payload.approvalId == null && !context.executedCommandItemIds.has(payload.callId);
             if (beforeExecution) context.unapprovedItemIds.add(payload.callId);
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8043,12 +8062,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             );
             if (
-              beforeExecution &&
-              (resolved === "accept" ||
-                resolved === "acceptForSession" ||
-                resolved === "acceptAlways")
+              resolved === "accept" ||
+              resolved === "acceptForSession" ||
+              resolved === "acceptAlways"
             ) {
-              context.unapprovedItemIds.delete(payload.callId);
+              context.executedCommandItemIds.add(payload.callId);
+              if (beforeExecution) context.unapprovedItemIds.delete(payload.callId);
             }
             if (resolved === "acceptForSession" || resolved === "acceptAlways") {
               allowance.add("command");
@@ -9361,6 +9380,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             itemPositions: new Map(),
             fileChangeKindsByItem: new Map(),
             unapprovedItemIds: new Set(),
+            executedCommandItemIds: new Set(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
             finalAnswerItemIds: new Set(),
