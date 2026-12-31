@@ -2989,7 +2989,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
           if (!session?.tools || !servers || !session.relayCommands || !hasCommands) return session;
           // An administrator can allow servers by command, which Codex sees only if it starts them.
-          const response = yield* sessionRequirements;
+          const response = yield* sessionRequirements.pipe(Effect.orElseSucceed(() => undefined));
           if (!response || response.requirements != null) return session;
           const relayed = { ...session, tools: { ...session.tools, servers } };
           return yield* McpProviderSession.withCommandsOnFirstUse(relayed, {

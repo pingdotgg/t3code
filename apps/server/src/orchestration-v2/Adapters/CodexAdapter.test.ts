@@ -2084,6 +2084,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
       let relayed: ReadonlyArray<string> | undefined;
+      let failRequirements = true;
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-codex-mcp"),
         threadId: ThreadId.make(`thread-${scenario}`),
@@ -2160,8 +2161,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           fingerprint: "a",
         },
       });
-      const { controller, harness } = yield* openCodexHarness({
+      const { controller, harness, thread } = yield* openCodexHarness({
         scenario,
+        runtimeAccess: () => ({}),
         client: {
           onRequest: (method, _params, _ctrl, fallback) =>
             method === "config/read"
@@ -2187,7 +2189,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                   },
                   origins: {},
                 })
-              : fallback(),
+              : method === "configRequirements/read" && failRequirements
+                ? Effect.fail(codexRpcError(method, -32603, "Unavailable"))
+                : fallback(),
         },
       });
       const startParams = controller.requests().find((request) => request.method === "thread/start")
@@ -2238,6 +2242,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       // Codex merges entries of one name and refuses a command with a URL, so its own one stays.
       assert.notProperty(config, "mcp_servers.switched");
       assert.notProperty(config, "mcp_servers.remote");
+      // Without requirements, Codex starts the commands itself. A later load can retry.
+      assert.isUndefined(relayed);
+      failRequirements = false;
+      yield* thread.resume();
       // A command it already has under that name stays a command, not a relay address.
       assert.deepEqual(relayed, ["managed", "devtools"]);
       assert.equal(config["mcp_servers.remote.enabled"], false);
