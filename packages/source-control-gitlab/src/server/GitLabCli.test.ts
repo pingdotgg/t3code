@@ -426,4 +426,46 @@ layer("GitLabCli.layer", (it) => {
       ]);
     }),
   );
+
+  it.effect.each([
+    { config: "token: default", sent: false },
+    { config: "job_token: default\nhosts:", sent: false },
+    { config: "hosts: [", sent: false },
+    { config: "hosts: {}", sent: true },
+    { config: "", sent: true },
+    { config: "host: gitlab.example.com:8080\ntoken: default", sent: true },
+    {
+      config: 'token: default\nhosts: { "gitlab.example.com:8080": { token: exact } }',
+      sent: true,
+    },
+    {
+      config:
+        'token: default\nhosts: { "gitlab.example.com": { token: portless, api_host: "gitlab.example.com:8080" } }',
+      sent: true,
+    },
+  ])("keeps the default host's saved token from a host with a port: $config", ({ config, sent }) =>
+    Effect.gen(function* () {
+      const run = vi.fn(() => Effect.succeed(processOutput("{}")));
+      const glab = yield* GitLabCli.make.pipe(
+        Effect.provide(
+          Layer.merge(
+            TestSourceControlHost.layer({ process: { run } }),
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed(config) }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      const result = yield* Effect.result(
+        glab.execute({
+          cwd: "/repo",
+          args: ["api", "--hostname", "gitlab.example.com:8080", "user"],
+        }),
+      );
+
+      expect(run).toHaveBeenCalledTimes(sent ? 1 : 0);
+      if (!sent) {
+        expect(result).toMatchObject({ failure: { _tag: "GitLabCliAuthenticationError" } });
+      }
+    }),
+  );
 });

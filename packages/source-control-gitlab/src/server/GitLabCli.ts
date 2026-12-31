@@ -575,7 +575,12 @@ export function moveHostToEnvironment(input: {
 const SavedLogin = Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSavedLogin = Schema.decodeUnknownEffect(SavedLogin);
 const decodeSavedLogins = Schema.decodeUnknownEffect(
-  Schema.Struct({ hosts: Schema.Record(Schema.String, Schema.Unknown) }),
+  Schema.Struct({
+    host: Schema.optional(Schema.Unknown),
+    token: Schema.optional(Schema.Unknown),
+    job_token: Schema.optional(Schema.Unknown),
+    hosts: Schema.optional(Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown))),
+  }),
 );
 
 /** `glab auth logout` keeps the entry and its `api_host`, and drops these. */
@@ -628,27 +633,34 @@ export const make = Effect.gen(function* () {
   ).filter(isFullPath);
 
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
-  // The file holds tokens, so its errors are dropped unread.
+  // The file holds tokens, so its errors are dropped unread. Undefined means glab has no login for
+  // the host and would send it the top-level token, which `glab` keeps for its default host.
   const loginHost = Effect.fnUntraced(
     function* (host: string) {
       const hostname = host.replace(/:\d+$/, "");
       const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
-      if (hostname === host || usesEnvironmentToken || configDirectories.length === 0) return host;
+      if (!host.includes(":") || usesEnvironmentToken || configDirectories.length === 0)
+        return host;
       const text = yield* Effect.firstSuccessOf(
         configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
-      );
+      ).pipe(Effect.orElseSucceed(() => ""));
       const { parse } = yield* Effect.promise(() => import("yaml"));
       const saved = yield* Effect.try({
-        try: (): unknown => parse(text, { logLevel: "error" }),
+        try: (): unknown => parse(text, { logLevel: "error" }) ?? {},
         catch: () => "unreadable config" as const,
       });
-      const { hosts } = yield* decodeSavedLogins(saved);
-      const exact = yield* decodeSavedLogin(hosts[host]);
-      const login = yield* decodeSavedLogin(hosts[hostname]);
+      const config = yield* decodeSavedLogins(saved);
+      const exact = yield* decodeSavedLogin(config.hosts?.[host]);
+      const login = yield* decodeSavedLogin(config.hosts?.[hostname]);
       const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
-      return !isLoggedIn(exact) && isLoggedIn(login) && reachesHost ? hostname : host;
+      if (isLoggedIn(exact)) return host;
+      if (isLoggedIn(login) && reachesHost) return hostname;
+      const isDefault =
+        host === defaultGitLabHost ||
+        (typeof config.host === "string" && hostOf(config.host) === host);
+      return isDefault || !(config.token || config.job_token) ? host : undefined;
     },
-    (effect, host) => Effect.orElseSucceed(effect, () => host),
+    (effect) => Effect.orElseSucceed(effect, () => undefined),
   );
 
   // With no host named, glab picks one from the checkout's remotes.
@@ -678,6 +690,14 @@ export const make = Effect.gen(function* () {
   ) {
     const { args, host } = moveHostToEnvironment(input);
     const savedHost = host === undefined ? undefined : yield* loginHost(host);
+    if (host !== undefined && savedHost === undefined) {
+      return yield* new GitLabCliAuthenticationError({
+        operation: "execute",
+        command: "glab",
+        cwd: input.cwd,
+        cause: "No glab login for this host",
+      });
+    }
     const namedHosts = [host, savedHost, input.callerNamedHost].filter(
       (named) => named !== undefined,
     );
