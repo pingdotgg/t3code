@@ -15,7 +15,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
+import { docxFixture, docxParagraph, zipFixture } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -26,6 +26,21 @@ const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-document-text-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
+
+const xlsxFixture = (rows: string) =>
+  zipFixture({
+    "[Content_Types].xml":
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    "_rels/.rels":
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    "xl/workbook.xml":
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels":
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml": `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`,
+  });
 
 describe("DocumentText", () => {
   it.effect("extracts Office files as Markdown", () =>
@@ -41,6 +56,16 @@ describe("DocumentText", () => {
       );
       expect(NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8").trim()).toBe(
         "| Item | Total |\n| --- | --- |\n| North | 12 |",
+      );
+      const sheet = NodePath.join(config.attachmentsDir, "sales.xlsx");
+      NodeFS.writeFileSync(
+        sheet,
+        xlsxFixture(
+          '<row r="1"><c><v>7</v></c></row><row spans="1:1" r="2"><c><v>12</v></c></row><row><c r="A3"><v>15</v></c></row>',
+        ),
+      );
+      expect(NodeFS.readFileSync((yield* documents.ensure(sheet))!, "utf8").trim()).toBe(
+        "## Sales\n\n|  | A |\n| ---: | --- |\n| 1 | 7 |\n| 2 | 12 |\n| 3 | 15 |",
       );
     }).pipe(Effect.provide(layer)),
   );
@@ -270,6 +295,10 @@ describe("DocumentText", () => {
   it.effect.each([
     ["docx", "invalid document"],
     ["docx", docxFixture("")],
+    // A few MiB of short paragraphs would need more than the engine's memory limit.
+    ["docx", docxFixture(docxParagraph("word").repeat(100_000))],
+    // The engine would return only the last of these rows.
+    ["xlsx", xlsxFixture("<row><c><v>7</v></c></row><row><c><v>12</v></c></row>")],
     ["pptx", "invalid document"],
     ["xlsx", "invalid document"],
   ] as const)("caches unchanged document rejections: %s", ([extension, source]) =>
