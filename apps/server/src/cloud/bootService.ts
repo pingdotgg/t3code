@@ -1120,14 +1120,30 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     return deleted.code === 0;
   }).pipe(Effect.orElseSucceed(() => false));
+  const createWindowsTask = Effect.fn("cloud.boot_service.create_windows_task")(function* (
+    xmlPath: string,
+  ) {
+    const step = "registering the scheduled task";
+    const create = (definitionPath: string) =>
+      runStep(step, schtasks, ["/Create", "/XML", definitionPath, ...windowsTask, "/F"]);
+    const toError = (cause: unknown) => new BootServiceCommandError({ step, cause });
+    const saved = yield* fs.readFile(xmlPath).pipe(Effect.mapError(toError));
+    const encoded = encodeServiceTask(decodeServiceUnit(saved));
+    if (Buffer.compare(saved, encoded) === 0) return yield* create(xmlPath);
+    // Older launchers saved the task as UTF-8. Register a copy: rewriting the unit needs its
+    // lease, which only some callers hold.
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const encodedPath = yield* fs
+          .makeTempFileScoped({ directory: path.dirname(xmlPath), prefix: ".service-task-" })
+          .pipe(Effect.mapError(toError));
+        yield* fs.writeFile(encodedPath, encoded).pipe(Effect.mapError(toError));
+        return yield* create(encodedPath);
+      }),
+    );
+  });
   const registerWindowsTask = (xmlPath: string) => {
-    const create = runStep("registering the scheduled task", schtasks, [
-      "/Create",
-      "/XML",
-      xmlPath,
-      ...windowsTask,
-      "/F",
-    ]);
+    const create = createWindowsTask(xmlPath);
     return create.pipe(
       Effect.catch((error) =>
         Effect.flatMap(deleteUnloadableWindowsTask, (deleted) =>
