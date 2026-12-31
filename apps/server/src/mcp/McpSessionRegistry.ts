@@ -35,7 +35,8 @@ export interface McpSessionRegistryShape {
   ) => Effect.Effect<McpInvocationContext.McpThreadInvocationScope | undefined>;
   readonly touch: (threadId: ThreadId) => Effect.Effect<void>;
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
-  readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
+  /** Revokes the thread's credentials, except those whose ids are in `keep`. */
+  readonly revokeThread: (threadId: ThreadId, keep?: ReadonlySet<string>) => Effect.Effect<void>;
   readonly revokeAll: Effect.Effect<void>;
 }
 
@@ -228,8 +229,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         yield* revokeWhere((record) => record.scope.thread.providerSessionId === providerSessionId);
       },
     ),
-    revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
-      yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
+    revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId, keep) {
+      yield* revokeWhere(
+        ({ scope: { thread } }) =>
+          thread.threadId === threadId && keep?.has(thread.providerSessionId) !== true,
+      );
     }),
     revokeAll: SynchronizedRef.set(state, { records: new Map() }),
   });
