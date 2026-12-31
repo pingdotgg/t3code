@@ -112,6 +112,7 @@ export const make = Effect.gen(function* () {
             bodyFile: input.bodyFile,
           })
           .pipe(
+            Effect.map(toChangeRequest),
             Effect.mapError(
               (error) =>
                 new SourceControlProviderError({

@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -616,9 +617,9 @@ it.effect("ignores a legacy null development name without a concrete branch", ()
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("creates pull requests using the official REST payload shape", () => {
+it.effect("creates a pull request and returns it from the POST response", () => {
   const { execute, layer } = makeLayer({
-    response: () => Response.json(bitbucketPullRequest),
+    response: () => Response.json(bitbucketPullRequest, { status: 201 }),
   });
 
   return Effect.gen(function* () {
@@ -626,14 +627,26 @@ it.effect("creates pull requests using the official REST payload shape", () => {
     const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
     yield* fileSystem.writeFileString(bodyFile, "PR body");
 
-    const bitbucket = yield* BitbucketApi.BitbucketApi;
-    yield* bitbucket.createPullRequest({
+    const provider = yield* BitbucketSourceControlProvider.make;
+    const created = yield* provider.createChangeRequest({
       cwd: "/repo",
-      baseBranch: "main",
+      baseRefName: "main",
       headSelector: "owner:feature/provider",
       title: "Provider PR",
       bodyFile,
     });
+
+    assert.deepInclude(created, {
+      provider: SourceControlProviderKind.make("bitbucket"),
+      number: 42,
+      url: bitbucketPullRequest.links.html.href,
+      title: bitbucketPullRequest.title,
+      baseRefName: "main",
+      headRefName: "feature/source-control",
+      state: "open",
+      isCrossRepository: true,
+    });
+    assert.strictEqual(execute.mock.calls.length, 1);
 
     const request = execute.mock.calls[0]?.[0];
     assert.strictEqual(
