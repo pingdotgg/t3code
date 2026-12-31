@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { MermaidDiagram } from "../chat/MermaidDiagram";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 
 export default function MermaidViewer(props: { readonly text: string }) {
   const gt = useGT();
@@ -16,7 +17,12 @@ export default function MermaidViewer(props: { readonly text: string }) {
     )
   )
     return (
-      <div role="alert" className="p-6 text-xs text-muted-foreground">
+      <div
+        role="alert"
+        tabIndex={-1}
+        className="min-h-0 flex-1 overflow-auto p-6 text-xs text-muted-foreground outline-none"
+        onKeyDown={selectRenderedContentOnSelectAll}
+      >
         <T>
           This diagram contains resource URLs, markup, node metadata, or custom configuration. Show
           Mermaid source to inspect it safely.
@@ -28,6 +34,7 @@ export default function MermaidViewer(props: { readonly text: string }) {
       tabIndex={-1}
       aria-keyshortcuts="Space Shift+Space"
       className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto p-6 outline-none [&_*]:animate-none!"
+      onKeyDown={selectRenderedContentOnSelectAll}
     >
       <MermaidDiagram source={props.text} onExpand={setExpanded} />
       {expanded ? (
