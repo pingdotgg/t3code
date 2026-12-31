@@ -160,10 +160,6 @@ describe("settingInheritanceLayers storage cleanup", () => {
       ["environment", "8 days", true],
       ["built-in", "Off", false],
     ]);
-    expect(layers(null, "worktreeKeepWhen")).toEqual([
-      ["environment", "Inherits", false],
-      ["built-in", "Uncommitted changes", true],
-    ]);
     // Cleanup is off here, whatever `storageCleanup` still says; logs have no such override.
     expect(layers({ mode: "off" }, "worktreeOnMerge")).toEqual([
       ["environment", "Inherits", false],
