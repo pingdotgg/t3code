@@ -526,7 +526,6 @@ const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSyn
     .iterate(MAX_STEP_METADATA_BYTES, startIndex);
   for (const row of rows) {
     if (typeof row.idx !== "number") throw new Error("Unexpected Antigravity step index");
-    endIndex = row.idx;
     let used: readonly AntigravityStepUsageEntry[] = [];
     if (row.missing === 0) {
       if (!(row.metadata instanceof Uint8Array)) {
@@ -539,7 +538,11 @@ const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSyn
       used = decodeAntigravityStepMetadataUsage(row.metadata);
     }
     // A model step without usage has not finished recording.
-    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) partial = true;
+    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) {
+      partial = true;
+      break;
+    }
+    endIndex = row.idx;
     entries.push(...used);
   }
   const totals = sumAntigravityUsageEntries(entries);

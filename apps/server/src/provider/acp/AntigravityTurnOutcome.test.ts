@@ -818,6 +818,13 @@ describe("readAntigravityTurnUsage", () => {
       assert.equal(continuation?.usage.totalTokens, 19);
       assert.isTrue(continuation?.partial);
 
+      db.prepare("UPDATE steps SET metadata = ? WHERE step_type = ? AND metadata IS NULL").run(
+        bytesField(9, usage("late", { 2: 3, 3: 2 })),
+        PLANNER_RESPONSE,
+      );
+      const completed = yield* readAntigravityTurnUsage(continuation!.end);
+      assert.equal(completed?.usage.totalTokens, 5);
+
       insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
       assert.isUndefined(yield* readAntigravityTurnUsage(start));
     }).pipe(Effect.provide(NodeServices.layer)),
