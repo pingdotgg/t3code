@@ -290,6 +290,14 @@ export function addressLabelText(
   }
 }
 
+/** Formats an SSH target's user and host for display, omitting an empty or null username. */
+export function formatSshTargetDisplay(target: DesktopSshEnvironmentTarget): string | null {
+  const hostname = target.hostname.trim() || target.alias.trim();
+  if (hostname.length === 0) return null;
+  const username = target.username?.trim();
+  return username ? `${username}@${hostname}` : hostname;
+}
+
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
   const kind = connectionRouteKind(route);
@@ -298,9 +306,9 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
       return T3_CONNECT_NAME;
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
-      return profile?._tag === "SshConnectionProfile"
-        ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
-        : "SSH";
+      const address =
+        profile?._tag === "SshConnectionProfile" ? formatSshTargetDisplay(profile.target) : null;
+      return address === null ? "SSH" : `SSH ${address}`;
     }
     default:
       return addressLabelText(kind, routeHttpBaseUrl(route), resolve);

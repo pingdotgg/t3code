@@ -2,7 +2,11 @@ import type {
   EnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  PrimaryConnectionTarget,
+  SshConnectionProfile,
+  SshConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
@@ -253,5 +257,42 @@ describe("remote environment projections", () => {
     const readded = registry.get(labelsAtom);
     expect(readded).not.toBe(singleHost);
     expect(readded.get(thirdId)).toBe("Build Box");
+  });
+
+  it("projects SSH environments without a username without a null@ prefix", () => {
+    const harness = makeHarness();
+    const sshId = EnvironmentId.make("ssh-env-1");
+    harness.registry.set(harness.presentationAtom(sshId), {
+      entry: {
+        target: new SshConnectionTarget({
+          environmentId: sshId,
+          label: "Build Box",
+          connectionId: "ssh-1",
+        }),
+        profile: Option.some(
+          new SshConnectionProfile({
+            connectionId: "ssh-1",
+            environmentId: sshId,
+            label: "Build Box",
+            target: {
+              alias: "build-host",
+              hostname: "build-host",
+              username: null,
+              port: null,
+            },
+          }),
+        ),
+        enabled: true,
+      },
+      connection: { phase: "available", error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [],
+    });
+
+    expect(harness.registry.get(harness.projections.savedConnectionAtom(sshId))).toMatchObject({
+      environmentLabel: "Build Box",
+      pairingUrl: "build-host",
+      displayUrl: "build-host",
+    });
   });
 });

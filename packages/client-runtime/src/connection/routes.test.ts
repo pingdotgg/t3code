@@ -6,11 +6,12 @@ import type { M } from "gt-i18n";
 
 import {
   BearerConnectionProfile,
+  SshConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import {
   canEditRouteAddress,
   connectionRouteId,
@@ -114,6 +115,55 @@ describe("connection routes", () => {
     expect(
       connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
     ).toBe("Tailscale");
+  });
+
+  it("formats SSH route labels consistently whether or not a username is set", () => {
+    const sshRoute = (target: {
+      readonly alias: string;
+      readonly hostname: string;
+      readonly username: string | null;
+      readonly port: number | null;
+    }): ConnectionRoute => ({
+      target: new SshConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Build",
+        connectionId: "ssh-1",
+      }),
+      profile: Option.some(
+        new SshConnectionProfile({
+          connectionId: "ssh-1",
+          environmentId: ENVIRONMENT_ID,
+          label: "Build",
+          target,
+        }),
+      ),
+    });
+
+    expect(
+      connectionRouteLabelText(
+        sshRoute({ alias: "build-host", hostname: "build-host", username: null, port: null }),
+      ),
+    ).toBe("SSH build-host");
+    expect(
+      connectionRouteLabelText(
+        sshRoute({ alias: "build-host", hostname: "build-host", username: "  ", port: null }),
+      ),
+    ).toBe("SSH build-host");
+    expect(
+      connectionRouteLabelText(
+        sshRoute({
+          alias: "build-host",
+          hostname: "build-host.internal",
+          username: "alice",
+          port: 22,
+        }),
+      ),
+    ).toBe("SSH alice@build-host.internal");
+    expect(
+      connectionRouteLabelText(
+        sshRoute({ alias: "", hostname: "", username: "alice", port: null }),
+      ),
+    ).toBe("SSH");
   });
 
   it("lets only the typed address be edited, also when it is the first route", () => {

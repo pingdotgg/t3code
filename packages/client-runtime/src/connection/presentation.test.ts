@@ -4,20 +4,25 @@ import * as Option from "effect/Option";
 
 import {
   BearerConnectionProfile,
+  SshConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
+  SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionCatalogDisplayUrl,
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
   presentConnectionState,
 } from "./presentation.ts";
+import { routingEnvironmentLabel } from "../pullRequestRoutingOptions.ts";
+import { projectEnvironmentConnectionSummary } from "../state/presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -157,5 +162,85 @@ describe("connection presentation", () => {
       "Approve this device on Mac mini. It shows code K7QM-2XFD.",
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
+  });
+
+  it("omits the username from SSH display URLs when none is configured", () => {
+    const sshEntry = (
+      environmentId: string,
+      target: {
+        readonly alias: string;
+        readonly hostname: string;
+        readonly username: string | null;
+        readonly port: number | null;
+      },
+    ): ConnectionCatalogEntry => {
+      const id = EnvironmentId.make(environmentId);
+      const connectionId = `ssh-${environmentId}`;
+      return {
+        target: new SshConnectionTarget({
+          environmentId: id,
+          label: "Build",
+          connectionId,
+        }),
+        profile: Option.some(
+          new SshConnectionProfile({
+            connectionId,
+            environmentId: id,
+            label: "Build",
+            target,
+          }),
+        ),
+        enabled: true,
+      };
+    };
+
+    const noUser = sshEntry("ssh-1", {
+      alias: "build-host",
+      hostname: "build-host",
+      username: null,
+      port: null,
+    });
+    const blankUser = sshEntry("ssh-2", {
+      alias: "build-host",
+      hostname: "build-host.internal",
+      username: "   ",
+      port: 22,
+    });
+    const withUser = sshEntry("ssh-3", {
+      alias: "build-host",
+      hostname: "build-host.internal",
+      username: "alice",
+      port: 22,
+    });
+    const aliasFallback = sshEntry("ssh-4", {
+      alias: "build-alias",
+      hostname: "   ",
+      username: null,
+      port: null,
+    });
+    const emptyHost = sshEntry("ssh-5", {
+      alias: "   ",
+      hostname: "",
+      username: "alice",
+      port: null,
+    });
+
+    expect(connectionCatalogDisplayUrl(noUser)).toBe("build-host");
+    expect(connectionCatalogDisplayUrl(blankUser)).toBe("build-host.internal");
+    expect(connectionCatalogDisplayUrl(withUser)).toBe("alice@build-host.internal");
+    expect(connectionCatalogDisplayUrl(aliasFallback)).toBe("build-alias");
+    expect(connectionCatalogDisplayUrl(emptyHost)).toBeNull();
+    expect(
+      projectEnvironmentConnectionSummary(noUser.target.environmentId, {
+        entry: noUser,
+        connection: { phase: "available", error: null, traceId: null },
+        serverConfig: null,
+        refusedRouteIds: [],
+      }).displayUrl,
+    ).toBe("build-host");
+    expect(routingEnvironmentLabel(noUser, [noUser, withUser])).toBe("Build · build-host");
+    expect(routingEnvironmentLabel(withUser, [noUser, withUser])).toBe(
+      "Build · alice@build-host.internal",
+    );
   });
 });
