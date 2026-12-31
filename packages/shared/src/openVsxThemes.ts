@@ -686,14 +686,9 @@ async function loadThemeObject(
       isRecord(defaultForeground) && isRecord(defaultForeground.settings)
         ? defaultForeground.settings.foreground
         : undefined;
-    const colors = isRecord(value.colors) ? value.colors : {};
-    if (
-      typeof foreground === "string" &&
-      foreground.length <= MAX_COLOR_VALUE_LENGTH &&
-      !("editor.foreground" in colors)
-    ) {
+    if (typeof foreground === "string" && foreground.length <= MAX_COLOR_VALUE_LENGTH) {
       value.colors = {
-        ...colors,
+        ...(isRecord(value.colors) ? value.colors : {}),
         "editor.foreground": foreground,
       };
     }

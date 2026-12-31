@@ -84,7 +84,7 @@ describe("Open VSX themes", () => {
     const [theme] = await importOpenVsxThemeExtension(EXTENSION);
 
     expect(theme?.syntax?.dark).toMatchObject({
-      foreground: { color: "#f8f8f2" },
+      foreground: { color: "#ddeeff" },
       keyword: { color: "#ff22cc" },
       string: { color: "#22ccff" },
     });
