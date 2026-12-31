@@ -4463,6 +4463,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("does not reopen text that the reconnect history already completed", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [{ type: "text", text: "one two" }],
+          time: { created: 2, streamed: 3 },
+          finish: undefined,
+        }),
+        ...openRequests(),
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: " two",
+        }),
+        textEnded("msg_assistant_gap", "one two"),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const texts = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : []));
+      assert.deepEqual([...new Set(texts)], ["one two"]);
+    }),
+  );
+
   it.effect("does not emit items again that settled before a reconnect", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([

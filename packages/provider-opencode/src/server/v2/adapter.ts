@@ -177,6 +177,8 @@ interface ActiveTurn {
   readonly input: TurnOwner;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly texts: Map<string, OpenBlock>;
+  /** Blocks a reconnect's history completed. The new stream can still hold their earlier events. */
+  readonly backfilledTexts: Set<string>;
   /** The last assistant text this turn completed. */
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
@@ -304,8 +306,28 @@ interface OpenBlock {
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
+  /** Set while deltas queued before a reconnect's history read may repeat what `text` got from it. */
+  replay?: { from: number; queued: string; overlap: number } | undefined;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
+}
+
+/**
+ * Adds a delta that history may already hold, or returns undefined while it still matches there.
+ * OpenCode sends no text offsets, but its history always ends where some delta ended.
+ */
+function appendDelta(block: OpenBlock | undefined, delta: string): string | undefined {
+  if (block?.replay === undefined) return (block?.text ?? "") + delta;
+  const { replay, text } = block;
+  replay.queued += delta;
+  const match = text.indexOf(replay.queued, replay.from);
+  if (match === -1) {
+    block.replay = undefined;
+    return text + replay.queued.slice(replay.overlap);
+  }
+  replay.from = match;
+  if (text.endsWith(replay.queued)) replay.overlap = replay.queued.length;
+  return undefined;
 }
 
 interface ThreadState {
@@ -2116,6 +2138,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       input: owner,
       providerTurn,
       texts: new Map(),
+      backfilledTexts: new Set(),
       answer: undefined,
       closingText: undefined,
       tools: new Map(),
@@ -3809,8 +3832,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.reasoning.ended": {
           const data = event.data;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
+          const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
+          if (!("text" in data) && turn.backfilledTexts.has(nativeId)) return;
+          if ("delta" in data) {
+            const text = appendDelta(turn.texts.get(nativeId), data.delta);
+            if (text === undefined) return;
+            return yield* emitText(state, turn, data, kind, () => text);
+          }
           return yield* emitText(state, turn, data, kind, (text) =>
-            "delta" in data ? text + data.delta : "text" in data ? data.text : text,
+            "text" in data ? data.text : text,
           );
         }
         case "session.tool.input.started":
@@ -5005,6 +5035,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 const open =
                   part.text === "" ||
                   (message.time.streamed === undefined && index === message.content.length - 1);
+                const from = turn.texts.get(nativeId)?.text.length ?? 0;
                 yield* emitText(
                   state,
                   turn,
@@ -5013,6 +5044,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   (text) => (open && !part.text.startsWith(text) ? text : part.text),
                   !open,
                 );
+                const entry = turn.texts.get(nativeId);
+                if (entry === undefined) turn.backfilledTexts.add(nativeId);
+                else
+                  entry.replay =
+                    entry.text.length > from ? { from, queued: "", overlap: 0 } : undefined;
                 continue;
               }
               if (part.type !== "tool") continue;
