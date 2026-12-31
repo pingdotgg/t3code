@@ -1141,7 +1141,21 @@ export const make = Effect.gen(function* () {
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
-          if (tab.relay === relay) tab.networkChildren.delete(owner);
+          if (tab.relay === relay) {
+            const child = tab.networkChildren.get(owner);
+            if (child !== undefined) {
+              // A browser-scoped detach only drops relay state; Chromium still holds
+              // the native session, so stop its recording before forgetting it.
+              child.generation += 1;
+              if (child.recording && !child.suspended) {
+                retireNetworkRequests(tab, false, owner);
+                void tab.debuggee.debugger
+                  .sendCommand("Network.disable", {}, owner)
+                  .catch(() => {});
+              }
+              tab.networkChildren.delete(owner);
+            }
+          }
           dropSessionHolds(tab, owner);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),

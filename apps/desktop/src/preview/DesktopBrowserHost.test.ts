@@ -1096,6 +1096,67 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.scoped),
   );
 
+  // regression: a browser-scoped detach names a native child without detaching
+  // it in Chromium, so forgetting its recording entry alone would leave the
+  // child recording with nobody left to turn it off.
+  it.effect("disables a child session's recording on a browser-scoped detach", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* send(1, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+      expect(yield* Queue.take(replies)).toBe(1);
+
+      // The detach names the child from the browser scope, so Chromium never
+      // detaches it; its recording has to stop before the entry is dropped.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 2,
+            method: "Target.detachFromTarget",
+            params: { sessionId: "WORKER-SESSION" },
+          }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(2);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+
+      // The entry is gone, so the turn ending sends nothing more for it.
+      yield* turn(false);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+    }).pipe(Effect.scoped),
+  );
+
   // regression: a root disable does not reach child sessions, so it must not
   // clear the requests a child suspension still has to retire.
   it.effect("keeps a child request when the root session disables recording", () =>
