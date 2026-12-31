@@ -41,7 +41,15 @@ internal class CodeWrapLayout(
   fun needsTokenLayout(
     previous: Map<String, List<DiffToken>>,
     next: Map<String, List<DiffToken>>,
-  ): Boolean = linesByRowId.keys.any { previous[it] != next[it] }
+  ): Boolean = linesByRowId.any { (id, lines) ->
+    val before = previous[id]
+    val after = next[id]
+    before != after &&
+      (lines.nativeLayout != null || before.changesGlyphWidths() || after.changesGlyphWidths())
+  }
+
+  private fun List<DiffToken>?.changesGlyphWidths(): Boolean =
+    orEmpty().any { it.fontStyle and 3 != 0 }
 
   fun lines(row: DiffRow): CodeLines = linesByRowId[row.id] ?: if (enabled) {
     CodeLines(IntArray(asciiLineCount(row)) { it * asciiColumns }, asciiLineHeight)
@@ -62,6 +70,14 @@ internal class CodeWrapLayout(
     private val SINGLE_LINE = CodeLines(intArrayOf(0), 0)
     val NONE = CodeWrapLayout(false, emptyMap())
   }
+}
+
+/** Some phones and font weights resolve "monospace" to a proportional font. */
+internal fun Paint.hasFixedPitchAscii(): Boolean {
+  val glyphs = CharArray(95) { (' '.code + it).toChar() }.concatToString()
+  val advances = FloatArray(glyphs.length)
+  getTextWidths(glyphs, advances)
+  return advances.all { it == advances[0] }
 }
 
 /** ASCII is fixed-pitch; other text needs the same shaping for measurement and drawing. */
@@ -107,6 +123,7 @@ internal class CodeLayoutCache {
     style: DiffStyle,
     theme: DiffTheme,
     width: Int,
+    stylePaints: List<Paint> = List(4) { paint },
     isCancelled: () -> Boolean = { false },
   ): CodeWrapLayout {
     if (!style.wordWrap || width < paint.measureText("M")) {
@@ -121,16 +138,24 @@ internal class CodeLayoutCache {
     }
     val characterWidth = paint.measureText("M")
     val columns = max(1, (width / characterWidth).toInt())
+    val fixedPitch = paint.hasFixedPitchAscii()
     val lineHeight = ceil(paint.fontMetrics.run { descent - ascent }).toInt()
+    val asciiWidths by lazy {
+      stylePaints.map { stylePaint ->
+        FloatArray(95) { stylePaint.measureText((' '.code + it).toChar().toString()) }
+      }
+    }
     val next = HashMap<String, Entry>()
     val layouts = HashMap<String, CodeLines>()
     for (row in rows) {
       if (isCancelled()) return CodeWrapLayout.NONE
-      if (row.kind != "line" || row.isPlainAscii) continue
+      if (!needsLines(row, fixedPitch)) continue
       val rowTokens = tokens[row.id]
       val cached = entries[row.id]
       val entry = if (cached?.row == row && cached.tokens == rowTokens) {
         cached
+      } else if (row.isPlainAscii) {
+        Entry(row, rowTokens, asciiLines(row, rowTokens, asciiWidths, width, lineHeight))
       } else {
         val text = styledCode(row, rowTokens, theme)
         Entry(row, rowTokens, createCodeLines(text, TextPaint(paint), width))
@@ -140,6 +165,38 @@ internal class CodeLayoutCache {
     }
     entries = next
     return CodeWrapLayout(true, layouts, columns, lineHeight)
+  }
+
+  private fun needsLines(row: DiffRow, fixedPitch: Boolean): Boolean =
+    row.kind == "line" && !(fixedPitch && row.isPlainAscii)
+
+  /** Summed glyph widths are far cheaper than a StaticLayout and leave colors to drawing. */
+  private fun asciiLines(
+    row: DiffRow,
+    tokens: List<DiffToken>?,
+    widthsByStyle: List<FloatArray>,
+    width: Int,
+    lineHeight: Int,
+  ): CodeLines {
+    val starts = mutableListOf(0)
+    var offset = 0
+    var x = 0f
+
+    fun add(text: String, fontStyle: Int) {
+      val widths = widthsByStyle[fontStyle and 3]
+      for (char in text) {
+        val advance = widths.getOrElse(char - ' ') { 0f }
+        if (x + advance > width && offset > starts.last()) {
+          starts += offset
+          x = 0f
+        }
+        x += advance
+        offset += 1
+      }
+    }
+    if (tokens.isNullOrEmpty()) add(row.content, 0)
+    tokens?.forEach { add(it.content, it.fontStyle) }
+    return CodeLines(starts.toIntArray(), lineHeight)
   }
 
   private fun styledCode(row: DiffRow, tokens: List<DiffToken>?, theme: DiffTheme): CharSequence {

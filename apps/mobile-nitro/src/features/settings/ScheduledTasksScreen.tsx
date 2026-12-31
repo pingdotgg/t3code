@@ -16,6 +16,7 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -59,6 +60,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -69,11 +71,12 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock, ValueRow } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -550,8 +553,8 @@ function ScheduledTaskEditor(props: {
   const automaticBaseRefCwd = automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null;
   const automaticBaseRefs = useScheduledTaskBranches(environmentId, automaticBaseRefCwd, "");
   const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.branches);
-  const automaticBaseRefLoading =
-    automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
+  // Until the project's refs load, the automatic base would save as `main`. A failed lookup is retried.
+  const automaticBaseRefLoading = automaticBaseRefCwd !== null && !automaticBaseRefs.loaded;
 
   const deliveryLabel = m(msg({ context: "how a scheduled task sends its prompt" })`Delivery`);
   const deliveryMode = m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].label);
@@ -756,12 +759,15 @@ function ScheduledTaskEditor(props: {
       { reportFailure: false },
     );
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
+    // A covered editor now edits the task it created, so saving again does not create another.
+    else if (task === null)
+      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
   };
 
   const scheduleOptions = [
@@ -805,6 +811,7 @@ function ScheduledTaskEditor(props: {
               ),
             );
 
+  const symbolOf = useEnvironmentSymbol();
   return (
     <SettingsPage lazy>
       {canOperate ? null : (
@@ -820,7 +827,7 @@ function ScheduledTaskEditor(props: {
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
-            chevron="down"
+            chevron="menu"
             disabled={task !== null || saving || !canMoveDraft}
             menu={
               task !== null || !canMoveDraft ? undefined : (
@@ -828,6 +835,7 @@ function ScheduledTaskEditor(props: {
                   items={targets.map((target) => ({
                     id: target.environmentId,
                     title: target.label,
+                    systemImage: symbolOf(target.environmentId),
                     group: "env",
                     on: target.environmentId === environmentId,
                   }))}
@@ -867,7 +875,7 @@ function ScheduledTaskEditor(props: {
             selectedProject?.title ??
             (projects.length > 0 ? m(msg("Choose project")) : m(msg("No projects available")))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled || projects.length === 0}
           menu={
             projects.length === 0 ? undefined : (
@@ -940,7 +948,7 @@ function ScheduledTaskEditor(props: {
         <ValueRow
           label={m(msg("Permissions"))}
           value={m(runtimeModeLabel)}
-          chevron="down"
+          chevron="menu"
           disabled={disabled || allowedRuntimeModes.length <= 1}
           menu={
             <MenuOverlay
@@ -965,7 +973,7 @@ function ScheduledTaskEditor(props: {
               key="thread-mode"
               label={m(msg("Runs go to"))}
               value={m(THREAD_MODE_LABELS[draft.threadMode])}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -997,7 +1005,7 @@ function ScheduledTaskEditor(props: {
               key="send-mode"
               label={deliveryLabel}
               value={deliveryMode}
-              chevron="down"
+              chevron="menu"
               disabled={disabled}
               menu={
                 <MenuOverlay
@@ -1039,7 +1047,7 @@ function ScheduledTaskEditor(props: {
                 ? m(msg("Project checkout"))
                 : m(msg("Specific checkout"))
           }
-          chevron="down"
+          chevron="menu"
           disabled={disabled}
           menu={
             <MenuOverlay
@@ -1321,8 +1329,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder='test -n "$(git status --porcelain)"'
+              placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
               defaultValue={draft.gateScript}
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
@@ -1349,6 +1356,7 @@ function ScheduledTaskEditor(props: {
           <Switch
             value={draft.enabled}
             disabled={disabled}
+            accessibilityTitle={m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
             onChange={(enabled) => updateDraft((current) => ({ ...current, enabled }))}
           />
         </View>
@@ -1514,7 +1522,7 @@ function WebhookFilterRows(props: {
           <ValueRow
             label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
-            chevron="down"
+            chevron="menu"
             disabled={props.disabled}
             menu={
               <MenuOverlay

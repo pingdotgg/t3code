@@ -1,0 +1,150 @@
+diff --git a/lib/permessage-deflate.js b/lib/permessage-deflate.js
+index c51d8f5..525c44d 100644
+--- a/lib/permessage-deflate.js
++++ b/lib/permessage-deflate.js
+@@ -14,6 +14,13 @@ const kCallback = Symbol('callback');
+ const kBuffers = Symbol('buffers');
+ const kError = Symbol('error');
+ 
++//
++// Async zlib runs on the libuv thread pool, so it waits whenever file system
++// calls occupy every thread. Data up to this size skips the pool: running zlib
++// on it takes microseconds.
++//
++const SYNC_MAX_BYTES = 1024;
++
+ //
+ // We limit zlib concurrency, which prevents severe memory fragmentation
+ // as documented in https://github.com/nodejs/node/issues/8871#issuecomment-250915913
+@@ -305,6 +312,11 @@ class PerMessageDeflate {
+    * @public
+    */
+   decompress(data, fin, callback) {
++    if (isSmall(data)) {
++      this._decompress(data, fin, callback);
++      return;
++    }
++
+     zlibLimiter.add((done) => {
+       this._decompress(data, fin, (err, result) => {
+         done();
+@@ -322,6 +334,11 @@ class PerMessageDeflate {
+    * @public
+    */
+   compress(data, fin, callback) {
++    if (isSmall(data)) {
++      this._compress(data, fin, callback);
++      return;
++    }
++
+     zlibLimiter.add((done) => {
+       this._compress(data, fin, (err, result) => {
+         done();
+@@ -361,6 +378,26 @@ class PerMessageDeflate {
+ 
+     this._inflate[kCallback] = callback;
+ 
++    if (isSmall(data)) {
++      const result = flushSync(
++        this._inflate,
++        fin ? Buffer.concat([data, TRAILER]) : data
++      );
++
++      // `inflateOnError()` calls the callback.
++      if (this._inflate.destroyed) return;
++
++      if (result.ended) {
++        this._inflate.close();
++        this._inflate = null;
++      } else if (fin && this.params[`${endpoint}_no_context_takeover`]) {
++        this._inflate.reset();
++      }
++
++      process.nextTick(callback, null, result.data);
++      return;
++    }
++
+     this._inflate.write(data);
+     if (fin) this._inflate.write(TRAILER);
+ 
+@@ -424,6 +461,19 @@ class PerMessageDeflate {
+       this._deflate.on('data', deflateOnData);
+     }
+ 
++    if (isSmall(data)) {
++      let { data: result } = flushSync(this._deflate, Buffer.from(data));
++
++      if (fin) result = result.subarray(0, -4);
++
++      if (fin && this.params[`${endpoint}_no_context_takeover`]) {
++        this._deflate.reset();
++      }
++
++      process.nextTick(callback, null, result);
++      return;
++    }
++
+     this._deflate[kCallback] = callback;
+ 
+     this._deflate.write(data);
+@@ -464,6 +514,60 @@ class PerMessageDeflate {
+ 
+ module.exports = PerMessageDeflate;
+ 
++/**
++ * Checks whether data is processed on the calling thread. Empty data is not, as
++ * zlib may produce no output for it.
++ *
++ * @param {(Buffer|String)} data The data
++ * @return {Boolean} `true` if the data skips the thread pool
++ * @private
++ */
++function isSmall(data) {
++  return data.length > 0 && data.length <= SYNC_MAX_BYTES;
++}
++
++/**
++ * Writes data to an idle zlib stream and flushes it on the calling thread. The
++ * stream keeps its context, so async writes can follow. `_processChunk()` is
++ * not used because it closes the stream.
++ *
++ * @param {(zlib.DeflateRaw|zlib.InflateRaw)} stream The zlib stream
++ * @param {Buffer} input The data to write
++ * @return {{data: Buffer, ended: Boolean}} The output, and whether the
++ *     compressed stream ended before the end of the input
++ * @private
++ */
++function flushSync(stream, input) {
++  const chunks = [];
++  let totalLength = 0;
++  let availIn = input.length;
++  let availOut;
++
++  do {
++    const chunk = Buffer.allocUnsafe(zlib.Z_DEFAULT_CHUNK);
++
++    stream._handle.writeSync(
++      zlib.Z_SYNC_FLUSH,
++      input,
++      input.length - availIn,
++      availIn,
++      chunk,
++      0,
++      chunk.length
++    );
++
++    // A zlib error destroys the stream, which then emits `'error'`.
++    if (stream.destroyed) break;
++
++    [availOut, availIn] = stream._writeState;
++    chunks.push(chunk.subarray(0, chunk.length - availOut));
++    totalLength += chunk.length - availOut;
++  } while (availOut === 0);
++
++  // Copied so that a queued small frame does not retain a whole chunk.
++  return { data: Buffer.concat(chunks, totalLength), ended: availIn > 0 };
++}
++
+ /**
+  * The listener of the `zlib.DeflateRaw` stream `'data'` event.
+  *

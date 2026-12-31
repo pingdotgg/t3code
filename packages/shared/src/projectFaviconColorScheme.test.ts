@@ -31,6 +31,17 @@ describe("resolveProjectFaviconColorScheme", () => {
     );
   });
 
+  it("resolves color-scheme queries behind a screen or all media type", () => {
+    const icon = `<svg xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}@media only screen and (prefers-color-scheme: dark){:root{color:#F8FAFC}}</style><style media="all and (prefers-color-scheme: dark)">.a{fill:#fff}</style>${PATH}</svg>`;
+
+    expect(decode(resolveProjectFaviconColorScheme(svgDataUrl(icon), "dark"))).toBe(
+      `<svg color="#F8FAFC" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}:root{color:#F8FAFC}</style><style>.a{fill:#fff}</style>${PATH}</svg>`,
+    );
+    expect(decode(resolveProjectFaviconColorScheme(svgDataUrl(icon), "light"))).toBe(
+      `<svg color="#111827" xmlns="http://www.w3.org/2000/svg"><style>:root{color:#111827}</style>${PATH}</svg>`,
+    );
+  });
+
   it("returns non-SVG and remote URLs unchanged", () => {
     const png = "data:image/png;base64,iVBORw0KGgo=";
     const remote = "https://host/api/assets/token/icon.svg";
