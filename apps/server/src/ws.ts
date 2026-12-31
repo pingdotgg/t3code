@@ -15,6 +15,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -4817,7 +4818,11 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
-          [WS_METHODS.filesystemGetMetadata]: (input) => getWorkspaceMetadata(input),
+          // The recovery answer is about a thread, which reading files alone does not open.
+          [WS_METHODS.filesystemGetMetadata]: (input) =>
+            currentSession.scopes.includes(AuthOrchestrationReadScope)
+              ? getWorkspaceMetadata(input)
+              : workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(
