@@ -1150,6 +1150,20 @@ describe("PullRequestSyncReactor", () => {
       linked: [],
     },
     {
+      name: "nothing when the one it falls back from is named in quotes",
+      input:
+        'PR_URL="$(gh pr view \'124\' --json url -q .url || gh pr create --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "nothing when a quoted create follows a quoted listing",
+      input:
+        'URL="$(gh pr list --head b --json url -q ".[0].url")"\n[ -n "$URL" ] || URL="$(gh pr create --fill)"\necho "$URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "a create whose token comes from a quoted lookup",
       input: 'GH_TOKEN="$(gh auth token)" gh pr create --fill',
       output: "https://github.com/owner/repository/pull/124",
@@ -1158,6 +1172,12 @@ describe("PullRequestSyncReactor", () => {
     {
       name: "a create after a quoted shift over two lines",
       input: 'echo "$((1 << 2\n))"\ngh pr create --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after a shift inside a quoted substitution",
+      input: 'X="$(echo $((1 << 2\n)))"\ngh pr create --fill',
       output: "https://github.com/owner/repository/pull/124",
       linked: [124],
     },

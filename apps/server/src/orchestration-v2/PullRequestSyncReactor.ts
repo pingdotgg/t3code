@@ -89,7 +89,8 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
+// A number after `<<` is a shift, as in `$((1 << 2))`.
+const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
 const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
@@ -134,9 +135,10 @@ function heredocBodyEnd(script: string, lineStart: number, tag: string): number 
 // Real scripts nest a few levels; deeper input is read as text instead of overflowing the stack.
 const MAX_SUBSTITUTION_DEPTH = 20;
 
-/** Where a double-quoted string opened at `at` ends, and the code of the `$(...)`s it runs. */
+/** Where a double-quoted string opened at `at` ends, and the `$(...)`s it runs. */
 function doubleQuoted(script: string, at: number, depth: number) {
   let runs = "";
+  const scripts: Array<string> = [];
   let index = at + 1;
   while (index < script.length && script[index] !== '"') {
     // `$((` is arithmetic, where `<<` shifts instead of opening a heredoc.
@@ -146,10 +148,11 @@ function doubleQuoted(script: string, at: number, depth: number) {
       const { pieces, end } = scanCarriedText(script, start, depth + 1);
       // On a line of its own, so `NAME="$(...)" gh pr create` still reads as an assignment.
       runs += `\n${runningCode(script, pieces, start, end)}`;
+      scripts.push(script.slice(start, end));
       index = end + 1;
     } else index += script[index] === "\\" ? 2 : 1;
   }
-  return { end: index + 1, runs };
+  return { end: index + 1, runs, scripts };
 }
 
 type CarriedText = {
@@ -159,6 +162,8 @@ type CarriedText = {
   readonly opener?: number;
   /** The commands a double-quoted string runs, as in `"$(gh pr create)"`. */
   readonly runs?: string;
+  /** The source of each of those `$(...)`s. */
+  readonly scripts?: ReadonlyArray<string>;
 };
 
 /**
@@ -174,8 +179,12 @@ function scanCarriedText(script: string, index: number, depth: number) {
   const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
   let parentheses = 0;
-  const carry = (end: number, kind: CarriedText["kind"], runs = "") => {
-    pieces.push({ start: index, end: Math.min(end, script.length), kind, runs });
+  const carry = (
+    end: number,
+    kind: CarriedText["kind"],
+    quoted?: Pick<CarriedText, "runs" | "scripts">,
+  ) => {
+    pieces.push({ start: index, end: Math.min(end, script.length), kind, ...quoted });
     index = end;
     wordStart = false;
   };
@@ -198,8 +207,8 @@ function scanCarriedText(script: string, index: number, depth: number) {
       const close = script.indexOf("'", index + 1);
       carry(close === -1 ? script.length : close + 1, "text");
     } else if (char === '"') {
-      const { end, runs } = doubleQuoted(script, index, depth);
-      carry(end, "text", runs);
+      const { end, ...quoted } = doubleQuoted(script, index, depth);
+      carry(end, "text", quoted);
     } else if (char === "#" && wordStart) {
       const lineEnd = script.indexOf("\n", index);
       carry(lineEnd === -1 ? script.length : lineEnd, "text");
@@ -302,6 +311,21 @@ function shellSegments(script: string): ReadonlyArray<string> {
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
 
+/** The commands beside a script's creates, with their quoted text. */
+function commandsBesideCreates(script: string, depth = 0): string {
+  if (depth > MAX_SUBSTITUTION_DEPTH) return "";
+  return shellSegments(script)
+    .flatMap((segment) =>
+      createCommandCount(shellCode(segment)) === 0
+        ? [segment]
+        : carriedText(segment)
+            .flatMap(({ scripts = [] }) => scripts)
+            .filter((quoted) => createCommandCount(shellCode(quoted)) > 0)
+            .map((quoted) => commandsBesideCreates(quoted, depth + 1)),
+    )
+    .join("\n");
+}
+
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
 /**
@@ -317,20 +341,16 @@ export function changeRequestsCreatedBy(input: string, output: string) {
   const creates = createCommandCount(code);
   if (creates === 0) return [];
   // Lookups go before quoted text does, which would hide what they filter by.
-  // What a quoted `$(...)` prints goes into its string, not the output.
-  const otherCommands = unquotedCode(script.replace(ACCOUNT_LOOKUP, ""))
+  // What a quoted `$(...)` prints goes into its string, not the output, unless the script prints
+  // that string, as it must for a create captured the same way.
+  const lookedUp = script.replace(ACCOUNT_LOOKUP, "");
+  const unquoted = unquotedCode(lookedUp);
+  const otherCommands = (createCommandCount(unquoted) > 0 ? unquoted : shellCode(lookedUp))
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");
   if (LISTS_CHANGE_REQUESTS.test(otherCommands)) return [];
-  const otherScript = shellSegments(script)
-    .flatMap((segment) => {
-      const segmentCode = shellCode(segment);
-      if (createCommandCount(segmentCode) === 0) return [segment];
-      // A quoted `$(...)` can run other commands beside the create.
-      return segmentCode.split(COMMAND_SEPARATOR).filter((part) => createCommandCount(part) === 0);
-    })
-    .join("\n");
+  const otherScript = commandsBesideCreates(script);
   const creators = new Set(
     CREATE_COMMANDS.filter(({ run }) => code.match(run) !== null).map(({ kind }) => kind),
   );
