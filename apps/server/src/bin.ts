@@ -44,12 +44,12 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
 function ignoreOutputError(): void {}
 
 if (import.meta.main) {
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
+  // oxlint-disable-next-line dume/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
     // `ps -ww -o args=` keep the full command line for SSH tunnel checks and monitors.
     try {
-      NodeFS.writeFileSync("/proc/self/comm", "t3");
+      NodeFS.writeFileSync("/proc/self/comm", "dume");
     } catch {}
   }
 

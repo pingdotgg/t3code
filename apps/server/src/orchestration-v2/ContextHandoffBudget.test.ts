@@ -1,4 +1,4 @@
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ContextHandoffId,
@@ -8,14 +8,14 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+} from "@dume/contracts/baseSchemas";
+import type { ChatAttachment } from "@dume/contracts/chatAttachment";
 import {
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -32,7 +32,7 @@ import {
   limitCommandOutput,
   selectHistory,
   historicalMessage,
-} from "@t3tools/provider-core/server/handoffBudget";
+} from "@dume/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 
@@ -93,7 +93,7 @@ const handoff: OrchestrationV2ContextHandoff = {
   summaryText: "",
   history: {
     messages,
-    coverage: "Historical context; retrieve thread:handoff with t3_thread_read.",
+    coverage: "Historical context; retrieve thread:handoff with dume_thread_read.",
     omittedItems: 0,
   },
   createdByProviderInstanceId: null,

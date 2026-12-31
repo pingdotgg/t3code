@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@dume/contracts/baseSchemas";
 import { assert, it } from "vite-plus/test";
 import { newGroupFor } from "./threadGroups.ts";
 

@@ -1,4 +1,4 @@
-import { DesktopCliCommandStateSchema } from "@t3tools/contracts/ipc";
+import { DesktopCliCommandStateSchema } from "@dume/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

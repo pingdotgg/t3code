@@ -4,8 +4,8 @@ import { TaskList } from "@tiptap/extension-task-list";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { collectComposerContextReferences } from "@dume/shared/composerContextReferences";
+import { insertInlineContextReference } from "@dume/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -30,7 +30,7 @@ import {
   skillChipReplacements,
   stepCaretAcrossStyledEdge,
   surroundSelectionWithMark,
-} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+} from "@dume/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({
@@ -192,7 +192,7 @@ describe("literal editor answers", () => {
 
 describe("composer rich text document model", () => {
   it("maps cursors from the serialized doc's own context references", () => {
-    const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+    const chip = (id: string) => `[${id}](dume-context://v1/thread/${id})`;
     const source = [
       `Intro ${chip("a")} @src/a.ts $skill`,
       "```ts",

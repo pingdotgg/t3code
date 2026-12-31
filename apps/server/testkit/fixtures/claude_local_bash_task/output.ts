@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderReplayTranscript } from "@dume/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -51,6 +51,6 @@ export function assertClaudeLocalBashTaskOutput(
 
   const command = projection.turnItems.find((item) => item.type === "command_execution");
   assert.isDefined(command);
-  assert.include(JSON.stringify(command ?? null), "vp run --filter @t3tools/web typecheck");
+  assert.include(JSON.stringify(command ?? null), "vp run --filter @dume/web typecheck");
   assert.include(JSON.stringify(command?.output ?? null), "tsgo --noEmit");
 }

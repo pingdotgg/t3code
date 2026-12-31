@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DesktopSshEnvironmentTargetSchema } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { DesktopSshEnvironmentTargetSchema } from "@dume/contracts/ipc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -8,8 +8,8 @@ import {
 import { buildCodexInitializeParams } from "../src/provider/CodexProvider.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { resolveSpawnCommand } from "@dume/shared/shell";
 import * as Console from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -56,7 +56,7 @@ import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
 const CODEX_REPLAY_PLAN_MODE_DEVELOPER_INSTRUCTIONS =
-  process.env.T3_CODEX_REPLAY_PLAN_DEVELOPER_INSTRUCTIONS ??
+  process.env.DUME_CODEX_REPLAY_PLAN_DEVELOPER_INSTRUCTIONS ??
   "You are in Plan mode. Prefer request_user_input for clarifying questions. When presenting a complete plan, wrap it in <proposed_plan> and </proposed_plan>.";
 // Match adapter frames so recordings replay unchanged.
 const CODEX_CLIENT_CAPABILITIES = {
@@ -65,7 +65,7 @@ const CODEX_CLIENT_CAPABILITIES = {
   extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },
 } as const;
 const CODEX_REPLAY_DEFAULT_MODEL = "gpt-6-luna";
-const CODEX_REPLAY_MODEL_OVERRIDE = readArgValue("--model") ?? process.env.T3_CODEX_REPLAY_MODEL;
+const CODEX_REPLAY_MODEL_OVERRIDE = readArgValue("--model") ?? process.env.DUME_CODEX_REPLAY_MODEL;
 
 const SCENARIO_NAMES = [
   "simple",
@@ -182,7 +182,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseScenarios(): ReadonlyArray<ScenarioName> {
   const rawValues = [
     ...readArgValues("--scenario"),
-    ...(process.env.T3_CODEX_REPLAY_SCENARIOS ? [process.env.T3_CODEX_REPLAY_SCENARIOS] : []),
+    ...(process.env.DUME_CODEX_REPLAY_SCENARIOS ? [process.env.DUME_CODEX_REPLAY_SCENARIOS] : []),
   ];
   const requested = rawValues.length > 0 ? rawValues : ["simple"];
   const names = requested.flatMap((value) =>
@@ -1005,7 +1005,7 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
       const { VP_TOOL_RECURSION: _vpToolRecursion, ...environment } =
         yield* HostProcess.Environment;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const commandName = environment.T3_CODEX_BIN ?? environment.CODEX_BIN ?? "codex";
+      const commandName = environment.DUME_CODEX_BIN ?? environment.CODEX_BIN ?? "codex";
       const spawnCommand = yield* resolveSpawnCommand(commandName, ["app-server"], {
         env: environment,
       });
@@ -1388,11 +1388,11 @@ const runScenario = Effect.fn("record-codex-app-server-replay-fixture.runScenari
 });
 
 const RecorderEnv = Config.all({
-  T3_CODEX_REPLAY_OUT_DIR: Config.String("T3_CODEX_REPLAY_OUT_DIR").pipe(
+  DUME_CODEX_REPLAY_OUT_DIR: Config.String("DUME_CODEX_REPLAY_OUT_DIR").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  T3_CODEX_REPLAY_OUT: Config.String("T3_CODEX_REPLAY_OUT").pipe(
+  DUME_CODEX_REPLAY_OUT: Config.String("DUME_CODEX_REPLAY_OUT").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -1403,15 +1403,15 @@ const program = Effect.gen(function* () {
   const path = yield* Path.Path;
   const requestedScenarios = parseScenarios();
   const allScenarios = scenarios();
-  const outDir = readArgValue("--out-dir") ?? recorderEnv.T3_CODEX_REPLAY_OUT_DIR;
-  const singleOutPath = readArgValue("--out") ?? recorderEnv.T3_CODEX_REPLAY_OUT;
+  const outDir = readArgValue("--out-dir") ?? recorderEnv.DUME_CODEX_REPLAY_OUT_DIR;
+  const singleOutPath = readArgValue("--out") ?? recorderEnv.DUME_CODEX_REPLAY_OUT;
   const selected = allScenarios.filter((scenario) => requestedScenarios.includes(scenario.name));
 
   if (selected.length === 0) {
     throw new Error("No replay scenarios selected.");
   }
   if (singleOutPath && selected.length !== 1) {
-    throw new Error("--out / T3_CODEX_REPLAY_OUT can only be used with exactly one --scenario.");
+    throw new Error("--out / DUME_CODEX_REPLAY_OUT can only be used with exactly one --scenario.");
   }
 
   yield* Effect.forEach(

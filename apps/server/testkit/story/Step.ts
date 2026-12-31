@@ -1,11 +1,11 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@dume/contracts/orchestrationV2";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

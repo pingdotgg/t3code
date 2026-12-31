@@ -1,4 +1,4 @@
-import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ContextTransferId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
@@ -11,7 +11,7 @@ import {
   OrchestrationV2ThreadProjection,
   sideChatContextThreadId,
   ThreadGroup,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -72,7 +72,7 @@ export interface ThreadForkServiceV2Shape {
 export class ThreadForkServiceV2 extends Context.Service<
   ThreadForkServiceV2,
   ThreadForkServiceV2Shape
->()("t3/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
+>()("dume/orchestration-v2/ThreadForkService/ThreadForkServiceV2") {}
 
 export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
   ThreadForkServiceV2,

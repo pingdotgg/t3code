@@ -1,10 +1,10 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { isProviderCheckPending } from "@dume/client-runtime/state/provider-instance-display";
+import { toServerClock } from "@dume/client-runtime/clock";
+import { deriveThreadTitleSeed } from "@dume/client-runtime/operations";
+import { replaceComposerContextReferences } from "@dume/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t3tools/contracts/assets";
+import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@dume/contracts/assets";
 import {
   type RunAttemptId,
   type CommandId,
@@ -14,66 +14,66 @@ import {
   type ThreadId,
   type RunId,
   ProjectId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatFileAttachment,
-} from "@t3tools/contracts/chatAttachment";
+} from "@dume/contracts/chatAttachment";
 import type {
   OrchestrationMessageContext,
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+} from "@dume/contracts/composerContext";
+import type { ScopedProjectRef, ScopedThreadRef } from "@dume/contracts/environment";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@dume/contracts/model";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   isProviderDriverKind,
   ProviderDriverKind,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
-import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
+} from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
+import type { ThreadLinkedPullRequest } from "@dume/contracts/threadPullRequest";
+import type { WorktreeSetupSnapshot } from "@dume/contracts/worktreeSetup";
+import { findRevertCheckpoint } from "@dume/client-runtime/state/thread-checkpoints";
+import { turnChanges } from "@dume/client-runtime/state/thread-repositories";
+import { COMPACT_COMMAND_PATTERN } from "@dume/client-runtime/state/context-window";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
 import {
   applyClaudePromptEffortPrefix,
   resolvePromptInjectedEffort,
   trimMessageText,
-} from "@t3tools/shared/model";
+} from "@dume/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import {
   translatableError,
   sanitizeThreadErrorMessage,
   thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
+} from "@dume/client-runtime/errors";
 import type {
   EnvironmentThread,
   ThreadOutline,
   ThreadRunSummary,
   ThreadStructure,
   ThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/shell";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+} from "@dume/client-runtime/state/shell";
+import { worktreeSetupAgentStarted } from "@dume/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { resolveAssetUrl } from "@dume/client-runtime/state/assets";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
-import { videoMimeType } from "@t3tools/shared/video";
-import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { videoMimeType } from "@dume/shared/video";
+import { presentThreadShell } from "@dume/client-runtime/state/shell";
 import {
   type ChatMessage,
   isFileAttachment,
@@ -103,13 +103,13 @@ import {
   formatInlineContextReference,
   removeInlineContextReference,
   stripInlineContextReferences,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+} from "@dume/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextLabel,
   reviewCommentContextLabel,
   terminalContextReference,
 } from "../lib/composerContextRecords";
-import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ComposerDispatchMode } from "@dume/client-runtime/state/composer-dispatch";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
@@ -126,7 +126,7 @@ import {
 type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
 
-export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
+export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "dume:last-invoked-script-by-project";
 export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 10;
 
 export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
@@ -371,7 +371,7 @@ export {
   holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   type HeldWorktreeSetup,
-} from "@t3tools/client-runtime/worktree-setup";
+} from "@dume/client-runtime/worktree-setup";
 
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
@@ -793,7 +793,7 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
 
 export { readFileAsDataUrl } from "../lib/imageCompression";
 
-export { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+export { resolveSendEnvMode } from "@dume/shared/projectSettings";
 
 export function resolveBackgroundDraftWorkspaceOptions(input: {
   envMode: DraftThreadEnvMode;
@@ -1314,7 +1314,7 @@ export function mergeDirectPreviewAnnotation(input: {
   return { images, previewAnnotations };
 }
 
-export { isThreadWokeUnseen } from "@t3tools/client-runtime/state/thread-settled";
+export { isThreadWokeUnseen } from "@dume/client-runtime/state/thread-settled";
 
 export function formatOutgoingPrompt(params: {
   provider: ProviderDriverKind;

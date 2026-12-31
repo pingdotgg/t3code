@@ -1,12 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { AuthEnvironmentScope } from "@dume/contracts/auth";
+import { AuthSessionId } from "@dume/contracts/baseSchemas";
 import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-} from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";

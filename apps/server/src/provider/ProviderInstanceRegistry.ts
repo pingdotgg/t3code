@@ -1,4 +1,4 @@
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { PROVIDER_DISPLAY_NAMES } from "@dume/contracts/model";
 import {
   ProviderInstanceId,
   type ProviderInstanceConfig,
@@ -6,15 +6,15 @@ import {
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
   type ResolvedProviderInstanceEnvironment,
-} from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
+} from "@dume/contracts/providerInstance";
+import type { SecretReference } from "@dume/contracts/secretReference";
+import type { ServerProvider } from "@dume/contracts/server";
+import { providerInstanceConfigEnabledFlag } from "@dume/contracts/settings";
 import {
   secretReferencesInSettings,
   withSettingsSecrets,
   type SettingsSecretSlot,
-} from "@t3tools/contracts/settingsSecretValue";
+} from "@dume/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,12 +29,12 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretResolver from "@dume/secret-provider-core/server/SecretResolver";
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
-import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { AnyProviderDriver, ProviderInstance } from "@dume/provider-core/server/driver";
+import { ProviderAdapterOpenSessionError } from "@dume/provider-core/server/ProviderAdapter";
 
 export class ProviderInstanceRegistry extends Context.Service<
   ProviderInstanceRegistry,
@@ -48,7 +48,7 @@ export class ProviderInstanceRegistry extends Context.Service<
     readonly streamChanges: Stream.Stream<void>;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
->()("t3/provider/ProviderInstanceRegistry") {}
+>()("dume/provider/ProviderInstanceRegistry") {}
 
 interface InstanceSecrets {
   readonly environment: ResolvedProviderInstanceEnvironment;

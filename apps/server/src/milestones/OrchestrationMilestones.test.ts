@@ -7,17 +7,17 @@ import {
   ProjectId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";

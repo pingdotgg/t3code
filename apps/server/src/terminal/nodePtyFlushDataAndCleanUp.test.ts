@@ -17,7 +17,7 @@ interface Agent {
 }
 
 // The native binding, sockets and worker thread are stand-ins; the agent and its output connection run
-// node-pty's own code (as patched by T3) on every platform.
+// node-pty's own code (as patched by Dum-E) on every platform.
 const makeAgent = () => {
   const worker = { terminate: vi.fn(() => Promise.resolve(0)) };
   const inSocket = { readable: true, destroy: vi.fn() };
@@ -74,7 +74,7 @@ const loopIteration = (ms: number, poll?: () => void) => {
 };
 
 // ConPTY never closes the output pipe after the shell exits, so node-pty ends the session on a timer.
-// T3 shortens it (patches/node-pty@1.2.0-beta.15.patch) so the terminal reports "exited" about 0.9 s sooner.
+// Dum-E shortens it (patches/node-pty@1.2.0-beta.15.patch) so the terminal reports "exited" about 0.9 s sooner.
 describe("node-pty Windows exit flush", () => {
   beforeEach(() => {
     now = 0;

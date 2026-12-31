@@ -14,7 +14,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type AuthGrantScope,
-} from "@t3tools/contracts/auth";
+} from "@dume/contracts/auth";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

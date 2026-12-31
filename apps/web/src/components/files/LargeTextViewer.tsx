@@ -7,13 +7,13 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
 
 import { getFormattingLocale } from "~/i18n/runtime";
 import { Spinner } from "~/components/ui/spinner";
-import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { parseDelimitedPreview } from "@dume/shared/delimitedPreview";
+import { formatAttachmentSize } from "@dume/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
@@ -125,7 +125,7 @@ export default function LargeTextViewer(props: {
   const pending = useRef(new Set<number>());
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the prefix fetch and indexing worker, cancelling requests and pending copies when the source changes or unmounts.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Own the prefix fetch and indexing worker, cancelling requests and pending copies when the source changes or unmounts.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- A replacement source must discard the previous worker's error and pages.
     setError(null);

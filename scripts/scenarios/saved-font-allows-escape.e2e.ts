@@ -1,12 +1,12 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Escape closes settings after a padded font name saves",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.open("/settings/appearance");
+  async ({ dume, app, browser, screen }) => {
+    await dume.open("/settings/appearance");
 
     await screen.getByRole("textbox", "Interface font family").fill("  monospace  ");
     await screen.getByRole("button", "Reset interface font to default").waitFor();

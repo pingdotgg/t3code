@@ -1,5 +1,5 @@
 import { shouldPasteToFocusComposer, shouldRedirectInputToComposer } from "./composerFocusRedirect";
-import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import { isPasteAsTextShortcut } from "@dume/client-runtime/text-paste";
 import { useEffect, useRef } from "react";
 import { isMacPlatform } from "../../lib/utils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -7,7 +7,7 @@ import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 /**
  * Paste-to-focus: the resting composer blurs on a click into the timeline, so a paste that
@@ -19,7 +19,7 @@ export function usePasteToFocusComposer(
 ) {
   const pasteAsTextShortcutUntilRef = useRef(0);
   const view = useOwnerWindow();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
   useEffect(() => {
     if (!activeThreadId) return;
     const keyHandler = (event: KeyboardEvent) => {

@@ -1,9 +1,9 @@
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFitHeight,
   type HtmlRenderReference,
-} from "@t3tools/shared/htmlRender";
+} from "@dume/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";

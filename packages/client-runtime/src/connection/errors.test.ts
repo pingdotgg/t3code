@@ -1,4 +1,4 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentAuthInvalidError } from "@dume/contracts/environmentHttp";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

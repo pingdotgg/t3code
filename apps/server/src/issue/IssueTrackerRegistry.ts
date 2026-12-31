@@ -1,13 +1,13 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { IssueTrackerKind } from "@dume/contracts/issue";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@dume/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
@@ -21,7 +21,7 @@ export class IssueTrackerRegistry extends Context.Service<
     readonly standalone: Effect.Effect<ReadonlyArray<StandaloneIssueTrackerApi>>;
     readonly standaloneKinds: ReadonlyArray<IssueTrackerKind>;
   }
->()("t3/issue/IssueTrackerRegistry") {}
+>()("dume/issue/IssueTrackerRegistry") {}
 
 /** Exported for tests, which stand a registry up from trackers they supply themselves. */
 export function fromTrackers(

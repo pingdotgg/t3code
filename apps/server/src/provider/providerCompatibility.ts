@@ -1,13 +1,13 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TrimmedNonEmptyString } from "@dume/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { ProviderSetupError } from "@dume/contracts/providerSetup";
 import {
   ServerProviderCompatibilityStatus,
   type ServerProvider,
   type ServerProviderCompatibilityAdvisory,
-} from "@t3tools/contracts/server";
-import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
-import { satisfiesSemverRange } from "@t3tools/shared/semver";
+} from "@dume/contracts/server";
+import { brokenVersionDetail } from "@dume/provider-core/server/compatibility";
+import { satisfiesSemverRange } from "@dume/shared/semver";
 import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 
@@ -33,7 +33,7 @@ const compilePattern = (pattern: string) => {
 };
 const Policy = Schema.Struct({
   driver: TrimmedNonEmptyString,
-  t3CodeRange: VersionRange,
+  dumeRange: VersionRange,
   /** Matches a reported version that is not plain `X.Y.Z`; its first group is the version to rate. */
   versionPattern: Schema.optionalKey(
     TrimmedNonEmptyString.pipe(
@@ -73,10 +73,10 @@ export function resolveProviderCompatibility(
   policies: ReadonlyArray<ProviderCompatibilityPolicy> | undefined,
   driver: ProviderDriverKind,
   version: string | null,
-  t3CodeVersion = packageJson.version,
+  dumeVersion = packageJson.version,
 ): ServerProviderCompatibilityAdvisory | undefined {
   const policy = policies?.find(
-    (entry) => entry.driver === driver && satisfiesSemverRange(t3CodeVersion, entry.t3CodeRange),
+    (entry) => entry.driver === driver && satisfiesSemverRange(dumeVersion, entry.dumeRange),
   );
   if (!policy) return undefined;
   const unprefixed = version?.replace(/^v/, "");
@@ -90,11 +90,11 @@ export function resolveProviderCompatibility(
       : "unknown";
   const message =
     status === "broken"
-      ? "This provider version is known to be incompatible with this T3 Code release."
+      ? "This provider version is known to be incompatible with this Dum-E release."
       : status === "unsupported"
-        ? "This provider version is outside the supported range for this T3 Code release."
+        ? "This provider version is outside the supported range for this Dum-E release."
         : status === "graceful"
-          ? "This provider version has limited compatibility with this T3 Code release."
+          ? "This provider version has limited compatibility with this Dum-E release."
           : null;
   const recommendedVersion = policy.recommendedVersion ?? null;
   const recommendedRange = policy.recommendedRange ?? null;

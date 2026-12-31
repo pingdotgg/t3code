@@ -1,4 +1,4 @@
-import type { GhosttyHost } from "@t3tools/terminal-ghostty/host";
+import type { GhosttyHost } from "@dume/terminal-ghostty/host";
 
 import { isMonospaceFamily } from "../../appearanceFonts";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";

@@ -12,7 +12,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
-import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@dume/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
 // A draft may have become a thread since the attachment started preparing.

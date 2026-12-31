@@ -1,10 +1,10 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
+import type { ServerSettings, ServerSettingsPatch } from "@dume/contracts/settings";
 import type {
   SourceControlDiscoveryResult,
   SourceControlProviderAuth,
   SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/sourceControl";
 
 import {
   type AccountRuleLabels,

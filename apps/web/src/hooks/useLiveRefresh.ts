@@ -118,7 +118,7 @@ export function useLiveRefresh(
   const viewId = key ?? fallbackViewId;
   const view = useOwnerWindow();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
   useEffect(() => {
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);

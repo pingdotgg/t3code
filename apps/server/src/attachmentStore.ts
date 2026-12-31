@@ -5,12 +5,12 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ChatAttachment } from "@dume/contracts/chatAttachment";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
-} from "@t3tools/shared/toolOutput";
+} from "@dume/shared/toolOutput";
 
 import {
   attachmentStoragePaths,

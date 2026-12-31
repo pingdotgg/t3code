@@ -8,8 +8,8 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -20,11 +20,11 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import { ProviderEventLoggers } from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { AgentScope } from "@dume/shared/AgentScope";
+import { ProviderEventLoggers } from "@dume/provider-core/server/ProviderEventLoggers";
+import { makeProviderFailure } from "@dume/provider-core/server/failure";
+import { signalProcessGroup } from "@dume/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Gateway from "../../mcp/McpGateway.ts";
@@ -90,7 +90,7 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-fork-config-",
+        prefix: "dume-claude-fork-config-",
       });
       const projectDir = yield* writeClaudeSession(configDir);
       const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
@@ -128,7 +128,7 @@ it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const configDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-claude-subagent-config-",
+        prefix: "dume-claude-subagent-config-",
       });
       const subagentsDir = path.join(
         yield* writeClaudeSession(configDir),
@@ -179,7 +179,7 @@ const resumedMcpQueryInput = {
     tools: [],
     permissionMode: "default",
     mcpServers: {
-      "t3-code": {
+      dume: {
         type: "http",
         url: "http://localhost:3773/mcp",
         headers: { Authorization: "Bearer test-mcp-credential" },
@@ -192,7 +192,7 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const configDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "t3-claude-large-history-",
+      prefix: "dume-claude-large-history-",
     });
     yield* writeClaudeSession(configDir, [
       sessionEntry("aaaaaaaa-0000-4000-8000-000000000001", null, {
@@ -253,7 +253,7 @@ it.effect(
       const secondRegistration = async (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
         secondRegistrationCalls.push(servers);
         return {
-          added: ["tracker", "offline", "t3-code"],
+          added: ["tracker", "offline", "dume"],
           removed: [],
           errors: { offline: "connection timed out" },
         };
@@ -340,7 +340,7 @@ it.effect("drops the user's MCP servers when registration stalls on the retry to
               setMcpServers: (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
                 registrations.push(servers);
                 if (attempt === 2) {
-                  return Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
+                  return Promise.resolve({ added: ["dume"], removed: [], errors: {} });
                 }
                 stalled[attempt]!.resolve();
                 return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
@@ -506,7 +506,7 @@ it.effect("times out a CLI that never boots", () =>
               setMcpServers: async () => {
                 waiting.resolve();
                 await booted.promise;
-                return { added: ["t3-code"], removed: [], errors: {} };
+                return { added: ["dume"], removed: [], errors: {} };
               },
               close: () => {},
               [Symbol.asyncDispose]: async () => {},
@@ -538,7 +538,7 @@ it.effect("times out a CLI that never boots", () =>
 );
 
 function fakeClaudeCli(script: string): string {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-cli-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-claude-cli-"));
   const cli = NodePath.join(dir, "claude");
   NodeFS.writeFileSync(cli, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return cli;
@@ -635,7 +635,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                     Effect.succeed({
                       command,
                       args,
-                      unit: missingScope ? "t3code-missing.scope" : undefined,
+                      unit: missingScope ? "dume-missing.scope" : undefined,
                     }),
                 }),
                 ServerSettingsService.layerTest(),
@@ -727,7 +727,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
               Layer.succeed(AgentScope, {
                 ...AgentScope.defaultValue(),
                 wrap: ({ command, args }) =>
-                  Effect.succeed({ command, args, unit: "t3code-claude-test.scope" }),
+                  Effect.succeed({ command, args, unit: "dume-claude-test.scope" }),
                 stop: (unit) => Deferred.succeed(stopped, unit).pipe(Effect.asVoid),
               }),
             ),
@@ -737,7 +737,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* Effect.promise(() => leftoverStarted);
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
-      assert.strictEqual(yield* Deferred.await(stopped), "t3code-claude-test.scope");
+      assert.strictEqual(yield* Deferred.await(stopped), "dume-claude-test.scope");
     }),
   );
 
@@ -756,7 +756,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                 Layer.succeed(AgentScope, {
                   ...AgentScope.defaultValue(),
                   wrap: ({ command, args }) =>
-                    Effect.succeed({ command, args, unit: "t3code-claude.scope" }),
+                    Effect.succeed({ command, args, unit: "dume-claude.scope" }),
                   stop: (_unit, options) =>
                     Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
                 }),
@@ -924,7 +924,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   it.effect("spares LaunchServices .app bundles but still stops other marked macOS jobs", () =>
     Effect.gen(function* () {
-      const marker = "T3CODE_CLAUDE_CLI=cli-test-id";
+      const marker = "DUME_CLAUDE_CLI=cli-test-id";
       const rows = [
         processRow(4728, 1, 10),
         processRow(4729, 4728, 11),

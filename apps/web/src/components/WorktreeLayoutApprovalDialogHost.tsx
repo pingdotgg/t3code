@@ -1,4 +1,4 @@
-import type { WorktreeLayoutCommandKind } from "@t3tools/contracts/workspaceFolders";
+import type { WorktreeLayoutCommandKind } from "@dume/contracts/workspaceFolders";
 import { msg, T, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -53,8 +53,8 @@ export function WorktreeLayoutApprovalDialogHost() {
             <AlertDialogDescription>
               <T>
                 <Var>{request?.projectTitle ?? ""}</Var> sets up worktree threads with its own
-                commands from <code>t3.json</code>. They run on this environment's machine with your
-                permissions, outside any agent sandbox. You are asked again whenever their text
+                commands from <code>dume.json</code>. They run on this environment's machine with
+                your permissions, outside any agent sandbox. You are asked again whenever their text
                 changes.
               </T>
             </AlertDialogDescription>

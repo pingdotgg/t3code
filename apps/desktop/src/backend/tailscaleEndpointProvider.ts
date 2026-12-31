@@ -1,9 +1,6 @@
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
-import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import type {
-  AdvertisedEndpoint,
-  AdvertisedEndpointProvider,
-} from "@t3tools/contracts/remoteAccess";
+import { createAdvertisedEndpoint } from "@dume/shared/advertisedEndpoint";
+import { ExecutionEnvironmentDescriptor } from "@dume/contracts/environment";
+import type { AdvertisedEndpoint, AdvertisedEndpointProvider } from "@dume/contracts/remoteAccess";
 import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   buildTailscaleHttpsBaseUrl,
@@ -13,7 +10,7 @@ import {
   readTailscaleStatus,
   type TailscaleHttpsProbeResult,
   type TailscaleStatus,
-} from "@t3tools/tailscale";
+} from "@dume/tailscale";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
@@ -118,7 +115,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
 
 // The backend may run elsewhere (WSL), so ask it for its id instead of reading the state dir.
 const probeServesThisBackend = (localHttpUrl: string) => (baseUrl: string) =>
-  HttpClient.get(new URL("/.well-known/t3/environment", localHttpUrl)).pipe(
+  HttpClient.get(new URL("/.well-known/dume/environment", localHttpUrl)).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
     Effect.flatMap(({ environmentId }) => probeTailscaleHttpsEndpoint({ baseUrl, environmentId })),

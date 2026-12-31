@@ -1,22 +1,22 @@
 import { useMessages, msg } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
-import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell, ThreadStructure } from "@dume/client-runtime/state/shell";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { SessionPhase } from "../../types";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@dume/contracts/auth";
+import type { EnvironmentId, MessageId, ThreadId, RunId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { findRevertCheckpoint } from "@dume/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";

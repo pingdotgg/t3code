@@ -8,13 +8,13 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   type ScheduledTask,
   type ScheduledTaskError,
   ScheduledTaskUpsertInput,
-} from "@t3tools/contracts/scheduledTask";
+} from "@dume/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,11 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@t3tools/contracts/environment";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ServerInstallation, ServerSelfUpdateCapability } from "@dume/contracts/environment";
+import type { ServerConfig } from "@dume/contracts/server";
+import type { ServerUpdateState } from "@dume/client-runtime/state/server";
+import { compareSemverVersions, parseSemver } from "@dume/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 
@@ -19,7 +16,7 @@ export interface VersionMismatch {
   readonly hint: string;
 }
 
-const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "t3code:version-mismatch-dismissals:v1";
+const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "dume:version-mismatch-dismissals:v1";
 
 const dismissedServerUpdateFailures = new WeakSet<ServerUpdateState>();
 
@@ -77,7 +74,7 @@ export function resolveVersionMismatch(
     clientVersion: normalizedClientVersion,
     serverVersion: normalizedServerVersion,
     hint: resolve(
-      msg("Version mismatch. Try syncing the client and server to the same T3 Code version."),
+      msg("Version mismatch. Try syncing the client and server to the same Dum-E version."),
     ),
   };
 }
@@ -107,15 +104,15 @@ export function manualServerUpdateCommand(
 ): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} t3@${targetVersion}`;
+    return `npm install --global --prefix ${quote(installation.prefix)} dume@${targetVersion}`;
   }
-  if (installation?.kind === "t3-launcher") {
-    // An inherited T3CODE_HOME would otherwise send the update to a home the launcher is not in.
+  if (installation?.kind === "dume-launcher") {
+    // An inherited DUME_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
   const runner =
     installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
-  return `${runner} t3@${targetVersion}`;
+  return `${runner} dume@${targetVersion}`;
 }
 
 export function buildVersionMismatchDismissalKey(

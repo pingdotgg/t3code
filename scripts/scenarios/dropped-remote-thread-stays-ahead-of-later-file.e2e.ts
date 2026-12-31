@@ -2,14 +2,18 @@
 import { expect } from "e2e";
 
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { makeState, test, WEB } from "./t3.ts";
+import { makeState, test, WEB } from "./dume.ts";
 
 test(
   "A thread dropped from an unlinked environment stays ahead of a file attached while it loads",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const target = await t3.thread({ project, title: "Target work", messages: ["Target prompt"] });
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    const target = await dume.thread({
+      project,
+      title: "Target work",
+      messages: ["Target prompt"],
+    });
     const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
     try {
@@ -19,7 +23,7 @@ test(
         title: "Remote notes",
         messages: ["Remote prompt"],
       });
-      await t3.open("/settings/connections");
+      await dume.open("/settings/connections");
       await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
@@ -39,7 +43,7 @@ test(
         }
         await route.continue();
       });
-      await t3.open(target);
+      await dume.open(target);
       await screen.getByText("Target prompt", { exact: true }).waitFor();
       const row = browser.locator("[data-sidebar-row]").filter({ hasText: "Remote notes" });
       await row.waitFor();

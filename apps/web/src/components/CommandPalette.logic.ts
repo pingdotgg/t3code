@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { errorDisplayMessage } from "@dume/client-runtime/errors";
+import { resolveThreadActivityTimestamp } from "@dume/client-runtime/state/thread-sort";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -13,12 +13,12 @@ import {
   type SearchMatchHint,
   type SearchRange,
   type ThreadSearchSubject,
-} from "@t3tools/shared/paletteSearch";
+} from "@dume/shared/paletteSearch";
 import {
   filterSearchableThreads,
   insertLead,
   threadSearchSubject,
-} from "@t3tools/client-runtime/state/thread-search";
+} from "@dume/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import type { ShortcutMatchContext } from "../keybindings";
@@ -28,23 +28,23 @@ import {
   buildAddProjectRemoteSourceReadiness,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
-} from "@t3tools/client-runtime/operations/projects";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef, EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
+} from "@dume/client-runtime/operations/projects";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef, EnvironmentMachineKind } from "@dume/contracts/environment";
+import type { FilesystemBrowseEntry } from "@dume/contracts/filesystem";
 import {
   type KeybindingCommand,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 import type {
   SourceControlDiscoveryResult,
   SourceControlRepositoryInfo,
-} from "@t3tools/contracts/sourceControl";
-import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
+} from "@dume/contracts/sourceControl";
+import { filterFilesystemBrowseEntries } from "@dume/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@dume/client-runtime/relative-time";
 import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -784,7 +784,7 @@ export function filterCommandPaletteGroups(
   ];
 }
 
-/** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */
+/** Every option inside a submenu as one row, e.g. "New thread in dume" or "Change theme: Dracula". */
 export function buildNestedSearchItems(
   items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
   query: string,

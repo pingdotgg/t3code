@@ -224,8 +224,8 @@ mod mac_process_identities {
     }
 
     unsafe extern "C" {
-        fn t3_physical_footprint(pid: i32) -> u64;
-        fn t3_process_identities(
+        fn dume_physical_footprint(pid: i32) -> u64;
+        fn dume_process_identities(
             context: *mut c_void,
             visit: extern "C" fn(*mut c_void, i32, i32, i32, i64, *const c_char),
         ) -> i32;
@@ -255,7 +255,7 @@ mod mac_process_identities {
 
     pub fn read(footprints: Option<&super::CollectorConfig>) -> Vec<Identity> {
         let mut rows = Vec::<Identity>::new();
-        if unsafe { t3_process_identities((&raw mut rows).cast(), visit) } != 0 {
+        if unsafe { dume_process_identities((&raw mut rows).cast(), visit) } != 0 {
             rows.clear();
         }
         if let Some(config) = footprints {
@@ -284,7 +284,7 @@ mod mac_process_identities {
             rows.retain(|row| tracked.contains(&(row.pid as u32)));
             for row in &mut rows {
                 // SAFETY: the kernel validates the PID and the C helper owns the output buffer.
-                let bytes = unsafe { t3_physical_footprint(row.pid) };
+                let bytes = unsafe { dume_physical_footprint(row.pid) };
                 row.footprint_bytes = (bytes > 0).then_some(bytes);
             }
         }
@@ -587,7 +587,7 @@ impl Collector {
     }
 
     // sysinfo opens every process it lists with PROCESS_VM_READ, which anti-cheat
-    // software flags. List with Toolhelp instead and open only possible T3 descendants.
+    // software flags. List with Toolhelp instead and open only possible Dum-E descendants.
     #[cfg(target_os = "windows")]
     fn discovery_rows(&mut self, config: &CollectorConfig) -> (Vec<(u32, u32, u64)>, usize) {
         let listed = windows_processes::list();

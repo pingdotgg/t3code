@@ -1,4 +1,4 @@
-import { getCustomMobileThemeVariables, readSavedMobileThemes } from "@t3tools/shared/mobileTheme";
+import { getCustomMobileThemeVariables, readSavedMobileThemes } from "@dume/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

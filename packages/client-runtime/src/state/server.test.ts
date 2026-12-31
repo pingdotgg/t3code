@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
-import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerConfig, ServerConfigStreamEvent } from "@dume/contracts/server";
+import { UsageDay, type UsageSummary } from "@dume/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -239,9 +239,9 @@ describe("server state projection", () => {
     }),
   );
 
-  it("splits a trailing T3 docs More info link and rejects other or unsafe URLs", () => {
+  it("splits a trailing Dum-E docs More info link and rejects other or unsafe URLs", () => {
     const url =
-      "https://github.com/prnvtripathi/navcode/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
+      "https://github.com/prnvtripathi/dum-e/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
     expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
       text: "Server update failed: Restart first.",
       moreInfoUrl: url,
@@ -260,10 +260,10 @@ describe("server state projection", () => {
     });
     expect(
       splitMoreInfoLink(
-        "Failed. More info: https://github.com/prnvtripathi/navcode/blob/main/docs/../../evil",
+        "Failed. More info: https://github.com/prnvtripathi/dum-e/blob/main/docs/../../evil",
       ),
     ).toEqual({
-      text: "Failed. More info: https://github.com/prnvtripathi/navcode/blob/main/docs/../../evil",
+      text: "Failed. More info: https://github.com/prnvtripathi/dum-e/blob/main/docs/../../evil",
       moreInfoUrl: null,
     });
   });

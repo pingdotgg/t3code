@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dum-E App Testing"
+  short_description: "Test web and desktop in Dum-E's Browser panel"
+  default_prompt: "Use $test-dume-app to verify the affected web or desktop flow through Dum-E's Browser panel."

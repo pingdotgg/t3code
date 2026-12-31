@@ -10,7 +10,7 @@ import { __setClientSettingsForTests } from "../hooks/useSettings";
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@dume/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
   ]);

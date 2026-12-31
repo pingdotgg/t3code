@@ -1,6 +1,6 @@
 import { useMessages } from "gt-react";
-import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import { hiddenSettingsVisible } from "@dume/client-runtime/hidden-settings";
+import { AuthEnvironmentMaintainScope } from "@dume/contracts/auth";
 
 import { isElectron } from "~/env";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -11,7 +11,7 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
-import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
+import { isProviderSettingsEnvironmentAvailable } from "@dume/client-runtime/provider-instance-settings";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,

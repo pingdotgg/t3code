@@ -25,8 +25,8 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { isHiddenSettingsPhrase } from "@t3tools/client-runtime/hidden-settings";
-import { resolveEventKeys } from "@t3tools/shared/keybindings";
+import { isHiddenSettingsPhrase } from "@dume/client-runtime/hidden-settings";
+import { resolveEventKeys } from "@dume/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
@@ -143,7 +143,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setActiveResultIndex(maxResultIndex);
   }
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for the find and slash search shortcuts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- window keydown listener for the find and slash search shortcuts
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -183,7 +183,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
   useEffect(() => {
     if (compactSearchOpen) searchInputRef.current?.focus();
   }, [compactSearchOpen]);

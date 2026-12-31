@@ -1,20 +1,20 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   StorageCleanupReport,
   StorageCleanupSettings,
   WorktreeCleanupRules,
-} from "@t3tools/contracts/settings";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolvePastedPath } from "@t3tools/shared/path";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+} from "@dume/contracts/settings";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
+import { resolvePastedPath } from "@dume/shared/path";
+import { resolveWorktreeCleanup } from "@dume/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   atomCommandFailureMessage,
-} from "@t3tools/client-runtime/state/runtime";
-import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
+} from "@dume/client-runtime/state/runtime";
+import { visibleLinkedThreads } from "@dume/client-runtime/state/threads";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useAnyEnvironmentHiding, useEnvironmentThreadRefs } from "../../state/entities";
@@ -25,8 +25,8 @@ import { environmentThreadShells } from "../../state/threads";
 import { useThreadTitle } from "../../state/threadTitles";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { WORKTREE_KEEP_WHEN } from "@t3tools/client-runtime/worktree-cleanup-settings";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { WORKTREE_KEEP_WHEN } from "@dume/client-runtime/worktree-cleanup-settings";
+import { formatRelativeTimeLabel } from "@dume/client-runtime/relative-time";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDebouncedValue } from "../../state/queries";
 import { AnimatedHeight } from "../AnimatedHeight";
@@ -85,7 +85,7 @@ export function WorktreesDirectoryRow() {
   return (
     <SettingsRow
       {...setting("storage-worktrees-location")}
-      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`}
+      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Dum-E home folder.`}
       serverScoped
       settingKeys={["worktreesDirectory"]}
       resetAction={

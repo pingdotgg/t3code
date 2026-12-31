@@ -4,9 +4,9 @@ export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 export const MCP_APP_EXTENSION_ID = "io.modelcontextprotocol/ui";
 export const MCP_APP_RESOURCE_SCHEME = "ui://";
-export const MCP_APP_OUTPUT_KEY = "t3McpApp";
+export const MCP_APP_OUTPUT_KEY = "dumeMcpApp";
 /** Frame URL query parameter carrying the host's color scheme before `ui/initialize`. */
-export const MCP_APP_COLOR_SCHEME_PARAM = "t3-color-scheme";
+export const MCP_APP_COLOR_SCHEME_PARAM = "dume-color-scheme";
 
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
@@ -164,7 +164,7 @@ export function mcpAppToolCallableByApp(meta: unknown): boolean {
   return !Array.isArray(visibility) || visibility.includes("app");
 }
 
-/** Block undeclared origins, including self, which would expose T3's API. */
+/** Block undeclared origins, including self, which would expose Dum-E's API. */
 export function mcpAppContentSecurityPolicy(csp: McpAppCsp | undefined): string {
   const resources = csp?.resourceDomains?.join(" ") ?? "";
   const list = (domains: ReadonlyArray<string> | undefined, fallback: string) =>
@@ -251,7 +251,7 @@ export function injectMcpAppCookieBootstrap(html: string): string {
   return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
 }
 
-export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
+export const MCP_APP_DOCUMENT_MESSAGE = "dume-mcp-app-document";
 export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
 
 /**
@@ -264,7 +264,7 @@ export function injectMcpAppDocumentBootstrap(html: string, proof?: string): str
 var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
 var post=port.postMessage.bind(port),close=port.close.bind(port);
 // document.open() clears document listeners even when the Document object survives.
-var check=new Event("t3-mcp-app-document-check"),confirmed=false;
+var check=new Event("dume-mcp-app-document-check"),confirmed=false;
 var checkDocument=document.dispatchEvent.bind(document);
 document.addEventListener(check.type,function(event){if(event===check)confirmed=true;},true);
 document.currentScript.remove();
@@ -291,7 +291,7 @@ port.onmessage=function(event){
     window.dispatchEvent(relayed);
   }
 };
-host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+host.postMessage({dume:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
   // Preserve captured CSP ahead of executable code, including this bootstrap.
   const prefix =

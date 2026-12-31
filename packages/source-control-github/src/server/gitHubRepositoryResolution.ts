@@ -1,7 +1,7 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
-import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import { trimAsciiWhitespace } from "@dume/contracts/baseSchemas";
+import { normalizeGitRemoteUrl } from "@dume/shared/git";
+import { isSshRemoteUrl } from "@dume/shared/sourceControl";
+import { parseGitRemoteHost } from "@dume/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
 import { isGitHubHost } from "./GitHubCredentials.ts";
 

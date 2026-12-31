@@ -1,20 +1,20 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { CommandId, type MessageId, type ThreadId } from "@dume/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@dume/contracts/chatAttachment";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
+import * as ProviderContinuationRequests from "@dume/provider-core/server/ProviderContinuationRequests";
+import { expandAssistantCitationsForProvider } from "@dume/shared/assistantCitations";
+import { graphemePrefix } from "@dume/shared/graphemes";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";

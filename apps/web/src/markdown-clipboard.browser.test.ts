@@ -8,7 +8,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "@t3tools/shared/markdownClipboard";
+} from "@dume/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 it("keeps checkbox states as text in the rich copy", () => {
@@ -81,10 +81,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
-      html: '<p>See <a href="https://t3.codes/">https://t3.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t3.codes/docs">https://T3.CODES/docs</a>, <a href="https://t3.codes/docs">https://t3.codes:443/docs</a>, <a href="http://t3.codes/docs">http://t3.codes:80/docs</a>, <a href="https://t3.codes/?q=1">https://t3.codes?q=1</a>, and <a href="https://t3.codes/#top">https://t3.codes#top</a>.</p>',
+        "See https://dume.invalid, https://de.wikipedia.org/wiki/Straße, https://DUME.INVALID/docs, https://dume.invalid:443/docs, http://dume.invalid:80/docs, https://dume.invalid?q=1, and https://dume.invalid#top.",
+      html: '<p>See <a href="https://dume.invalid/">https://dume.invalid</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://dume.invalid/docs">https://DUME.INVALID/docs</a>, <a href="https://dume.invalid/docs">https://dume.invalid:443/docs</a>, <a href="http://dume.invalid/docs">http://dume.invalid:80/docs</a>, <a href="https://dume.invalid/?q=1">https://dume.invalid?q=1</a>, and <a href="https://dume.invalid/#top">https://dume.invalid#top</a>.</p>',
       expected:
-        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+        "See https://dume.invalid, https://de.wikipedia.org/wiki/Straße, https://DUME.INVALID/docs, https://dume.invalid:443/docs, http://dume.invalid:80/docs, https://dume.invalid?q=1, and https://dume.invalid#top.",
     },
     {
       case: "links inside a numbered list whose plain text writes the numbers",

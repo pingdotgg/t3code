@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,7 +18,7 @@ import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
 
 const layer = Layer.merge(
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-document-text-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "dume-document-text-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 

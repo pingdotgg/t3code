@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ServerProvider } from "@dume/contracts/server";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
@@ -8,7 +8,7 @@ import {
   TextGeneratorConfig,
   type TextGeneratorKind,
   type TextGeneratorUpdate,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";

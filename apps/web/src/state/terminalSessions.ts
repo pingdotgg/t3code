@@ -6,10 +6,10 @@ import {
   selectRunningSubprocessTerminalIds,
   type KnownTerminalSession,
   type TerminalSessionState,
-} from "@t3tools/client-runtime/state/terminal";
-import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { TerminalAttachInput, type TerminalSummary } from "@t3tools/contracts/terminal";
+} from "@dume/client-runtime/state/terminal";
+import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@dume/contracts/auth";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import { TerminalAttachInput, type TerminalSummary } from "@dume/contracts/terminal";
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,12 +1,12 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { textDirection } from "~/textDirection";
-import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
+import { runStopReasonLabel } from "@dume/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
+import { projectedSubagentsToRuntime } from "@dume/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
-import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import type { SideThreadOpenIntent } from "@dume/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -14,7 +14,7 @@ import { BACKGROUND_WORK_TOOLTIP } from "./threadDetailsPanelStyles";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopeProjectRef } from "@dume/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
 import {
   EMPTY_SERVER_PROVIDERS,
@@ -32,13 +32,13 @@ import {
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchLabel,
-} from "@t3tools/client-runtime/handoff";
+} from "@dume/client-runtime/handoff";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
-} from "@t3tools/client-runtime/state/subagent-display";
-import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+} from "@dume/client-runtime/state/subagent-display";
+import type { ThreadId, EnvironmentId, NodeId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Notification,
@@ -46,10 +46,10 @@ import type {
   OrchestrationV2TurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, type ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
+import type { TimestampFormat } from "@dume/contracts/settings";
 import {
   BotIcon,
   CheckIcon,
@@ -82,9 +82,9 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { T3Wordmark } from "../T3Wordmark";
+import { DumeWordmark } from "../DumeWordmark";
 
-export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+export type { HandoffTimelineRun } from "@dume/client-runtime/handoff";
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
@@ -191,7 +191,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<DumeWordmark className="size-4 text-icon-muted" aria-hidden />}
         label={
           item.title ? (
             <T>

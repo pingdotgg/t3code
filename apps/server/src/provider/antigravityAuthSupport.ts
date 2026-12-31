@@ -1,11 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { AntigravityAuthMethod } from "@dume/contracts/settings";
+import { writeFileStringAtomically } from "@dume/shared/atomicWrite";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@dume/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -19,8 +19,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { collectUint8StreamText } from "@dume/provider-core/server/collectStreamText";
+import type * as AcpSessionRuntime from "@dume/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
@@ -28,7 +28,7 @@ import {
 
 export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
   "Open the following link to authenticate the ACP server: ";
-export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
+export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__DUME_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
 
@@ -59,7 +59,7 @@ const browserHelperSource =
   `process.stderr.on("error",()=>process.exit(0)).write(` +
   `"${ANTIGRAVITY_AUTH_BROWSER_MARKER}"+JSON.stringify(process.argv[1])+"\\n",` +
   `()=>process.exit(0))`;
-const browserPreflightUrl = "https://example.invalid/t3-antigravity-browser-preflight";
+const browserPreflightUrl = "https://example.invalid/dume-antigravity-browser-preflight";
 
 const removedEnvironmentKeys = new Set([
   "GEMINI_API_KEY",
@@ -266,7 +266,7 @@ function antigravityEnvironment(
 
 /**
  * Separates what belongs to one thread, which a process that serves several must not carry. That is
- * every T3 Code variable the thread adds: one left in would also keep each thread from sharing.
+ * every Dum-E variable the thread adds: one left in would also keep each thread from sharing.
  */
 export const splitSessionEnvironment = (
   environment: NodeJS.ProcessEnv,
@@ -275,7 +275,7 @@ export const splitSessionEnvironment = (
   const session: Record<string, string> = {};
   const process: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
-    if (/^T3(?:CODE)?_/.test(name) && value !== instanceEnvironment[name]) {
+    if (/^DUME_/.test(name) && value !== instanceEnvironment[name]) {
       if (value !== undefined) session[name] = value;
     } else process[name] = value;
   }
@@ -449,7 +449,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
           );
       if (current !== undefined && current !== "" && current !== desired) {
         const legacyCopy = yield* fs
-          .readFileString(path.join(input.profileDirectory, ".t3-rule-copies.json"))
+          .readFileString(path.join(input.profileDirectory, ".dume-rule-copies.json"))
           .pipe(
             Effect.map(
               (text) => Option.getOrUndefined(decodeRuleCopies(text))?.["config/skills.json"],
@@ -490,7 +490,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
           Effect.gen(function* () {
             const tempPath = yield* fs.makeTempFileScoped({
               directory: path.dirname(profileSkillsJson),
-              prefix: "t3-skills-",
+              prefix: "dume-skills-",
             });
             yield* fs.writeFileString(tempPath, desired);
             yield* fs.rename(tempPath, profileSkillsJson);
@@ -600,7 +600,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const manifestPath = path.join(input.profileDirectory, ".t3-rule-copies.json");
+    const manifestPath = path.join(input.profileDirectory, ".dume-rule-copies.json");
     const readOptional = (file: string) =>
       fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
     const manifestText = yield* readOptional(manifestPath);
@@ -698,7 +698,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     helperExecutable.includes("%s")
   ) {
     return yield* authSupportError(
-      "The T3 runtime path cannot be used to suppress Antigravity browser launches.",
+      "The Dum-E runtime path cannot be used to suppress Antigravity browser launches.",
     );
   }
 

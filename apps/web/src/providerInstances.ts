@@ -1,18 +1,18 @@
 import * as Function from "effect/Function";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@dume/contracts/model";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderDriverKind,
-} from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/providerInstance";
 import type {
   ServerProvider,
   ServerProviderModel,
   ServerProviderState,
-} from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+} from "@dume/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@dume/contracts/settings";
 import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
@@ -20,13 +20,13 @@ import {
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@dume/client-runtime/state/provider-instance-display";
 
 export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
-  instanceId: ProviderInstanceId.make("t3code_no_provider"),
+  instanceId: ProviderInstanceId.make("dume_no_provider"),
   model: "",
 };
 

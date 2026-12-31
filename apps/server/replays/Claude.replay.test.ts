@@ -1,16 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId } from "@dume/contracts/baseSchemas";
 import {
   isProviderNativeSubagentThread,
   type ProviderReplayEntry,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../src/orchestration-v2/UserFacingErrors.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
@@ -29,7 +29,7 @@ import {
   runReplayFixture,
   type ReplayFixtureCase,
 } from "../testkit/ProviderReplayFixtures.ts";
-import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
+import { readProviderReplayTranscript } from "@dume/provider-testing/replayTranscript";
 
 const readTranscript = Effect.fn("readClaudeReplayFixture")(function* (file: URL) {
   return yield* readProviderReplayTranscript(file);

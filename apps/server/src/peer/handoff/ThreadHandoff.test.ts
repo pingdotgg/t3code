@@ -12,18 +12,18 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+} from "@dume/contracts/baseSchemas";
+import { ComposerContextId } from "@dume/contracts/composerContext";
 import {
   linkOriginIsFenced,
   OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { Project } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+} from "@dume/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
+import type { Project } from "@dume/contracts/project";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { TaskFolder } from "@dume/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -109,7 +109,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 const makeRepos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+  const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-thread-handoff-" });
   const origin = path.join(root, "origin.git");
   const seed = path.join(root, "seed");
   yield* fileSystem.makeDirectory(seed);
@@ -361,20 +361,20 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  (tool.name === "t3_thread_import" &&
+                  (tool.name === "dume_thread_import" &&
                   unknownImportArgument !== undefined &&
                   Predicate.hasProperty(input, unknownImportArgument)
                     ? Effect.fail(
                         new OrchestratorMcpFailure({
                           code: "invalid_request",
-                          message: `Invalid parameters for tool 't3_thread_import': Unknown argument "${unknownImportArgument}". Accepted arguments: source, messages.`,
+                          message: `Invalid parameters for tool 'dume_thread_import': Unknown argument "${unknownImportArgument}". Accepted arguments: source, messages.`,
                         }),
                       )
                     : peer.call(scope, tool, environmentId, input)
                   ).pipe(
                     Effect.result,
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import" && lostImportReplies !== undefined
+                      tool.name === "dume_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -676,7 +676,7 @@ it.live.each([
               ? Array.from({ length: 220 }, () => ({ text: "OLD_HISTORY ".padEnd(20_000, "a") }))
               : []),
             {
-              text: "Fix [cart.js L2](t3-context://v1/review-comment/comment)",
+              text: "Fix [cart.js L2](dume-context://v1/review-comment/comment)",
               context,
             },
             ...(lost === 0
@@ -846,7 +846,7 @@ it.live("a move to an older machine leaves the context behind, not the messages"
           text: `HISTORY_${index} `.padEnd(20_000, "a"),
         })),
         {
-          text: "Explain [Terminal](t3-context://v1/terminal/excerpt)",
+          text: "Explain [Terminal](dume-context://v1/terminal/excerpt)",
           context: {
             version: 1 as const,
             records: [
@@ -887,7 +887,7 @@ it.live("a move to an older machine leaves the context behind, not the messages"
       const arrived = new Set(there.messages.map(({ text }) => text));
       expect(messages.filter(({ text }) => !arrived.has(text))).toEqual([]);
       const [firstTurn] = yield* Ref.get(boxTurns);
-      expect(firstTurn?.text).toContain("T3 Code on this machine is older");
+      expect(firstTurn?.text).toContain("Dum-E on this machine is older");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1057,7 +1057,7 @@ it.live.each([
       expect(firstTurn?.text).toContain("USER_CORRECTION");
       expect(firstTurn?.text).toContain('scheduled task "scheduled-task:nightly" sent this prompt');
       expect(firstTurn?.text).toContain(
-        'the agent in T3 thread "thread:laptop-reviewer" on linked environment "environment-laptop" sent this message, not the user. You are running on "Box"',
+        'the agent in Dum-E thread "thread:laptop-reviewer" on linked environment "environment-laptop" sent this message, not the user. You are running on "Box"',
       );
     }),
   ).pipe(Effect.provide(layerTestHost)),
@@ -1212,7 +1212,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       );
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
-      const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
+      const branch = `dume/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
       expect(there.thread.movedSubagentBranches).toEqual([branch]);
       const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
       expect(first?.text).toContain(`${branch} (Git LFS pointers)`);
@@ -1241,7 +1241,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-handoff-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-scratch-handoff-" });
       const scratch = path.join(root, "laptop-state", "scratch");
       const folder = path.join(scratch, "login");
       yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });
@@ -1310,7 +1310,7 @@ it.live("a thread outside git does not arrive without its files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-thread-handoff-" });
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");
       yield* fileSystem.makeDirectory(laptopFolder);
@@ -1435,8 +1435,8 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
       const taskRoot = path.join(root, "task");
       const taskApp = path.join(taskRoot, "app");
       const taskLib = path.join(taskRoot, "lib");
-      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "t3/task", taskApp]);
-      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "t3/task", taskLib]);
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "dume/task", taskApp]);
+      yield* git(laptopLib, ["worktree", "add", "--quiet", "-b", "dume/task", taskLib]);
       const taskFolder: TaskFolder = {
         root: taskRoot,
         projectId: ProjectId.make("project:laptop"),
@@ -2190,7 +2190,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-thread-handoff-" });
       // A folder with no commit: the move is refused only once it departs.
       const laptopFolder = path.join(root, "laptop-scratch");
       const boxFolder = path.join(root, "box-scratch");

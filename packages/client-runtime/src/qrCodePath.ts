@@ -1,4 +1,4 @@
-import { QrCode } from "@t3tools/shared/qrCode";
+import { QrCode } from "@dume/shared/qrCode";
 
 const ERROR_CORRECTION_LEVELS = {
   L: QrCode.Ecc.LOW,

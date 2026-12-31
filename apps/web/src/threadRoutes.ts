@@ -1,8 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
+import type { EnvironmentShellStatus } from "@dume/client-runtime/state/shell";
+import type { EnvironmentThreadState } from "@dume/client-runtime/state/threads";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import * as Option from "effect/Option";
 import type { DraftId } from "./composerDraftStore";
 

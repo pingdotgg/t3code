@@ -1,6 +1,6 @@
 import { useId, type CSSProperties, type SVGProps } from "react";
 
-import type { ProviderIcon } from "@t3tools/provider-core/client";
+import type { ProviderIcon } from "@dume/provider-core/client";
 
 import { cn } from "~/lib/utils";
 

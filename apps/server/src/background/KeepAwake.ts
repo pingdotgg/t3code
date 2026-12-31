@@ -11,13 +11,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type { OrchestrationV2DomainEvent } from "@dume/contracts/orchestrationV2";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
 
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "../orchestration-v2/pullRequestWatch.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import { windowsPowerShellPath } from "@dume/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
@@ -42,7 +42,7 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
 ]);
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
-const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
+const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace Dume -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
 
 /**
  * Each command writes a line to stdout once it holds its inhibitor, holds it until it exits, and
@@ -86,7 +86,7 @@ function inhibitorCommand(
         command: "systemd-inhibit",
         args: [
           "--what=sleep",
-          "--who=T3 Code",
+          "--who=Dum-E",
           "--why=Agents are working",
           "--mode=block",
           // systemd-inhibit starts this only after logind grants the lock.
@@ -146,7 +146,7 @@ const retryWithBackoff =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
+      // oxlint-disable-next-line dume/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
 

@@ -1,0 +1,14 @@
+{
+  "name": "@dume/oxlint-plugin-dume",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@oxlint/plugins": "^1.63.0",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

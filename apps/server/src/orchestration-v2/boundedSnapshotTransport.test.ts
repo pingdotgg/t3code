@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationReadScope } from "@dume/contracts/auth";
 import {
   AuthSessionId,
   CheckpointId,
@@ -13,16 +13,16 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
+} from "@dume/contracts/environment";
 import {
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-} from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/environmentHttp";
 import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadHistoryPage,
@@ -32,9 +32,9 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { boundedSnapshotProjection } from "@dume/shared/orchestrationV2BoundedSnapshot";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -339,7 +339,7 @@ function bodiesEvents(at: DateTime.Utc): OrchestrationV2DomainEvent[] {
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: 1,
-        ref: CheckpointRef.make(`refs/t3/${BODIES}`),
+        ref: CheckpointRef.make(`refs/dume/${BODIES}`),
         status: "ready",
         files,
         capturedAt: at,

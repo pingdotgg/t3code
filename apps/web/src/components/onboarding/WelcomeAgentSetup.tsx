@@ -1,25 +1,25 @@
 import { textDirection } from "~/textDirection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@dume/contracts/providerSetup";
+import type { ServerProvider } from "@dume/contracts/server";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { resolveProviderInstanceDisplayName as agentName } from "@dume/client-runtime/state/provider-instance-display";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
-import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
-import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+} from "@dume/client-runtime/state/runtime";
+import { plaintextStorageQuestion } from "@dume/client-runtime/provider-sign-in";
+import { vendorInstallerNote } from "@dume/client-runtime/provider-install";
+import { vendorCliInstallCommand } from "@dume/shared/vendorCliInstall";
 import type * as Atom from "effect/reactivity/Atom";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { isWebUrl } from "@t3tools/shared/url";
+import { isWebUrl } from "@dume/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -198,7 +198,7 @@ export function useWelcomeSetup({
   const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
     const controllers = controllersRef.current;
     closedRef.current = false;
@@ -570,7 +570,7 @@ export function SetupAgentRow({
   const name = agentName(provider);
   const state = welcomeAgentState(provider, settings);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {
     if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
       setup.beginSignIn(provider);

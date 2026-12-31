@@ -1,12 +1,12 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { ProjectId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import {
   type PullRequestListInput,
   type PullRequestReviewCapabilities,
   type PullRequestReviewerCapabilities,
   PullRequestOperationError,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/pullRequest";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -16,16 +16,16 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@dume/contracts/settings";
 import {
   fakePullRequestProvider,
   fakeSourceControlProvider,
-} from "@t3tools/source-control-testing/fakeSourceControlDriver";
+} from "@dume/source-control-testing/fakeSourceControlDriver";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
   type PullRequestProviderApi,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@dume/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
@@ -368,7 +368,7 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
       result.entries.map(({ host, number }) => [host, number]),
       [["code.example.test", 42]],
     );
-    // Agents get the forge tools only where the host is one T3 reads.
+    // Agents get the forge tools only where the host is one Dum-E reads.
     assert.isTrue(yield* service.servesProject("p1" as ProjectId));
     assert.isFalse(yield* service.servesProject("p2" as ProjectId));
     // ...and those tools build PR URLs through the same refined forge.
@@ -484,7 +484,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
     const listed: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({ id: "p2", title: "notes", workspaceRoot: "/b" }),
         project({
           id: "p3",
@@ -530,7 +530,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
       ],
       providers: [
@@ -681,7 +681,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -860,7 +860,7 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "dume",
             workspaceRoot: "/a",
             repository: "pingdotgg/t3code",
           }),
@@ -907,10 +907,10 @@ it.effect("reads a repository once when several worktrees share it", () =>
     let calls = 0;
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({
           id: "p2",
-          title: "t3code worktree",
+          title: "dume worktree",
           workspaceRoot: "/b",
           repository: "PingDotGG/T3Code",
         }),
@@ -941,7 +941,7 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({ id: "p2", title: "broken", workspaceRoot: "/b", repository: "pingdotgg/broken" }),
       ],
       providers: [
@@ -1501,7 +1501,7 @@ it.effect("refuses a repository that does not belong to the requested project", 
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
       ],
       providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
     });
@@ -1849,7 +1849,7 @@ it.effect("reads a host's repositories in one search, and files the rows back un
     const separately: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({
           id: "p3",
@@ -1907,7 +1907,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "dume", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
       ],
@@ -3179,7 +3179,7 @@ it.effect(
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "dume",
             workspaceRoot: "/a",
             repository: "pingdotgg/t3code",
           }),

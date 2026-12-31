@@ -13,7 +13,7 @@ import {
   threadErrorText,
   type ThreadSyncError,
   type ThreadSyncPhase,
-} from "@t3tools/client-runtime/state/threads";
+} from "@dume/client-runtime/state/threads";
 
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel } from "../../threadSync";
@@ -65,7 +65,7 @@ function ThreadNowLine({
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const textRef = useRef<HTMLSpanElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
   useLayoutEffect(() => {
     const text = textRef.current;
     if (!text) return;

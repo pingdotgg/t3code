@@ -1,11 +1,11 @@
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@dume/client-runtime/contract-labels";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   BrowserImportFailureReason,
   type BrowserImportSource,
-} from "@t3tools/contracts/browserImport";
+} from "@dume/contracts/browserImport";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
@@ -14,7 +14,7 @@ import {
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
   type BrowserProfile,
-} from "@t3tools/contracts/browserProfile";
+} from "@dume/contracts/browserProfile";
 import {
   BROWSER_RECORDING_FRAME_RATES,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
@@ -27,7 +27,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
-} from "@t3tools/contracts/preview";
+} from "@dume/contracts/preview";
 import {
   type BrowserLinkTarget,
   BrowserSearchEngine,
@@ -37,10 +37,10 @@ import {
   DEFAULT_BROWSER_SEARCH_ENGINE,
   DEFAULT_BROWSER_VIEWPORT,
   DEFAULT_SERVER_SETTINGS,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
-import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
-import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
+import { isValidSearchUrlTemplate } from "@dume/shared/preview";
+import { PREVIEW_VIEWPORT_PRESETS } from "@dume/shared/previewViewport";
 import { MoreVertical, Plus as PlusIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
@@ -55,7 +55,7 @@ import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { previewEnvironment } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
 import { isElectron } from "../../env";
 
 import { Badge } from "../ui/badge";
@@ -685,7 +685,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
 
 const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   system: msg("Your default browser"),
-  app: "T3 Code",
+  app: "Dum-E",
 };
 
 function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
@@ -837,11 +837,11 @@ export function PullRequestLinksOpenInAppSetting() {
   return (
     <SettingsRow
       {...searchableSetting("pull-request-links-open-in-app")}
-      description={gt`Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.`}
+      description={gt`Clicking a pull request link opens it in Dum-E. Turn off to open pull request links like any other link, on your git host.`}
       resetAction={
         openInApp ? null : (
           <SettingResetButton
-            ariaLabel={gt`Reset open pull requests in T3 Code to default`}
+            ariaLabel={gt`Reset open pull requests in Dum-E to default`}
             onClick={() => updateSettings({ pullRequestLinksOpenInApp: true })}
           />
         )
@@ -852,7 +852,7 @@ export function PullRequestLinksOpenInAppSetting() {
           onCheckedChange={(checked) =>
             updateSettings({ pullRequestLinksOpenInApp: Boolean(checked) })
           }
-          aria-label={gt`Open pull requests in T3 Code`}
+          aria-label={gt`Open pull requests in Dum-E`}
         />
       }
     />

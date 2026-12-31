@@ -1,5 +1,5 @@
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
-import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
+import { isSshRemoteUrl } from "@dume/shared/sourceControl";
+import { parseDiffFilePaths } from "@dume/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -18,8 +18,8 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
@@ -80,14 +80,14 @@ import {
   type PullRequestThreadCommentsInput,
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateInput,
-} from "@t3tools/contracts/pullRequest";
+} from "@dume/contracts/pullRequest";
 import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
-import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+} from "@dume/contracts/sourceControl";
+import type { ThreadPullRequestKey } from "@dume/contracts/threadPullRequest";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
+import { foldPullRequestCompletionSearch } from "@dume/shared/pullRequestComposerTrigger";
 import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -96,8 +96,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import type { SourceControlProviderContext } from "@dume/source-control-core/server/SourceControlProvider";
+import * as SourceControlRateLimit from "@dume/source-control-core/server/SourceControlRateLimit";
 import {
   type ProviderArtifacts,
   type ProviderChangeRequest,
@@ -115,7 +115,7 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
   PullRequestProviderError,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@dume/source-control-core/server/PullRequestProvider";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -190,7 +190,7 @@ export type PullRequestError = PullRequestUnavailableError | PullRequestOperatio
 const routingCredential = Context.Reference<{
   readonly credentialFingerprint: string;
   readonly viewer: string;
-} | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
+} | null>("dume/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 const refillFailed = Symbol("pullRequestListRefillFailed");
@@ -306,7 +306,7 @@ export class PullRequestService extends Context.Service<
     /** Emits when the host reports a change; empty where the host has no event feed. */
     /** Resolves the project when run, so a caller's shared project reads cover it. */
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
-    /** Whether the project's checkout is on a forge T3 reads change requests from. */
+    /** Whether the project's checkout is on a forge Dum-E reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
@@ -388,7 +388,7 @@ export class PullRequestService extends Context.Service<
       options?: { readonly notifyReaders?: boolean },
     ) => Effect.Effect<void>;
   }
->()("t3/pullRequest/PullRequestService") {}
+>()("dume/pullRequest/PullRequestService") {}
 
 const VERDICT_LABELS: Record<PullRequestReviewVerdict, string> = {
   comment: "review",
@@ -463,7 +463,7 @@ interface WorkspaceProjects {
 const sharedProjectReads = Context.Reference<{
   open: boolean;
   readonly reads: Map<string, Effect.Effect<WorkspaceProjects, PullRequestError>>;
-} | null>("t3/PullRequestService/sharedProjectReads", { defaultValue: () => null });
+} | null>("dume/PullRequestService/sharedProjectReads", { defaultValue: () => null });
 
 interface RepositoryBatch {
   readonly key: string;

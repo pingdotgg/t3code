@@ -1,15 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   isProviderSignedIn,
   isProviderSignInActive,
   providerNames,
-} from "@t3tools/client-runtime/provider-sign-in";
+} from "@dume/client-runtime/provider-sign-in";
 import {
   isProviderCheckPending,
   isProviderSnapshotHealthy,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@dume/client-runtime/state/provider-instance-display";
 import { useGT, useMessages } from "gt-react";
 
 import { useEnvironmentQuery } from "../../state/query";

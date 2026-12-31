@@ -2,7 +2,7 @@ import {
   type ServerSettings,
   type SourceControlWritingStyleMode,
   type SourceControlWritingStyleSettings,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { msg } from "gt-i18n";
 
 export const SOURCE_CONTROL_WRITING_STYLES: Readonly<

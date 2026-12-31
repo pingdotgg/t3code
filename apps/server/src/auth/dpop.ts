@@ -1,8 +1,8 @@
 import {
   type DpopVerificationFailureCode as DpopVerificationFailureCodeType,
   verifyDpopProof,
-} from "@t3tools/shared/dpop";
-import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
+} from "@dume/shared/dpop";
+import type { DpopFailureReason } from "@dume/contracts/baseSchemas";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

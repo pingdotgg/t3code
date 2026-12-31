@@ -1,6 +1,6 @@
-import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
-import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
-import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import { CommandId, MessageId, type ProjectId, type RunId } from "@dume/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@dume/contracts/git";
+import type { TaskFolderError } from "@dume/contracts/workspaceFolders";
 import {
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
@@ -8,9 +8,9 @@ import {
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
-} from "@t3tools/contracts/worktreeMcp";
-import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+} from "@dume/contracts/worktreeMcp";
+import { isTemporaryWorktreeBranch } from "@dume/shared/git";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,7 +49,7 @@ export class WorktreeMcpService extends Context.Service<
       },
     ) => Effect.Effect<VcsListRefsResult, GitCommandError | PlatformError.PlatformError>;
   }
->()("t3/mcp/WorktreeMcpService") {}
+>()("dume/mcp/WorktreeMcpService") {}
 
 function failure(code: WorktreeMcpFailure["code"], message: string): WorktreeMcpFailure {
   return new WorktreeMcpFailure({ code, message });
@@ -89,7 +89,7 @@ const make = Effect.gen(function* () {
       ? Effect.fail(
           failure(
             "thread_credential_required",
-            "Worktree handoff and status act as the calling T3 thread, so they need an agent running inside T3 Code.",
+            "Worktree handoff and status act as the calling Dum-E thread, so they need an agent running inside Dum-E.",
           ),
         )
       : Effect.succeed(scope as McpThreadInvocationScope);

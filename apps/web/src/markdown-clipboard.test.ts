@@ -6,7 +6,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "@t3tools/shared/markdownClipboard";
+} from "@dume/shared/markdownClipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
 import { markdownTree } from "./markdown/wordsHast";
@@ -212,7 +212,7 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it.each([
-    String.raw`see C:\me\.t3\shot.png`,
+    String.raw`see C:\me\.dume\shot.png`,
     String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`,
     "a*word*b and a_word_b; ~~literal~~ and ~single~",
     "- item\n+ item\n* item",

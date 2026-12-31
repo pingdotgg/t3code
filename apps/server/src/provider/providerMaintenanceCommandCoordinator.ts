@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import { check, lock } from "proper-lockfile";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -30,7 +30,7 @@ class MachineLockError extends Schema.TaggedError<MachineLockError>()("MachineLo
   cause: Schema.Defect(),
 }) {}
 
-const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "t3code-provider-updates");
+const lockDirectory = () => NodePath.join(NodeOS.tmpdir(), "dume-provider-updates");
 
 const hash = (value: string) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -65,14 +65,14 @@ const warnMachineLockUnusable = (lockKey: string, error: MachineLockError) =>
     cause: String(error.cause),
   });
 
-// Other T3 servers on this machine can run the same installation's updater; one replacing its own
+// Other Dum-E servers on this machine can run the same installation's updater; one replacing its own
 // files makes the other's spawn or capability check fail. Without a usable lock directory, run anyway.
 const withMachineLock = <A, E, R>(
   lockKey: string,
   run: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => {
   const acquire = acquireMachineLock(lockKey).pipe(
-    // oxlint-disable-next-line t3code/no-unbounded-retry -- lock wait: retries only while another server or an update check holds the update lock; ends when it is released or its lease goes stale
+    // oxlint-disable-next-line dume/no-unbounded-retry -- lock wait: retries only while another server or an update check holds the update lock; ends when it is released or its lease goes stale
     Effect.retry({ while: (error) => error.held, schedule: Schedule.spaced("1 second") }),
     Effect.catch((error) => warnMachineLockUnusable(lockKey, error)),
   );
@@ -102,7 +102,7 @@ const WORK_LEASE_PREFIX = "work-";
 const WORK_LEASE_STALE_MS = 60_000;
 
 /**
- * Held while this server has active work, so other T3 servers on this machine can see it. `lost`
+ * Held while this server has active work, so other Dum-E servers on this machine can see it. `lost`
  * ends if the lease is lost, as after a suspend longer than its stale window.
  */
 export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLease")(function* (
@@ -131,7 +131,7 @@ export const workLease = Effect.fn("providerMaintenanceCommandCoordinator.workLe
 });
 
 /**
- * Whether any T3 server on this machine, this one included, holds a live work lease. A missing
+ * Whether any Dum-E server on this machine, this one included, holds a live work lease. A missing
  * directory means none has published work; a lease or directory that cannot be read counts as work.
  */
 export const machineHasWork = (directory = lockDirectory()) =>
@@ -208,7 +208,7 @@ export const makeProviderMaintenanceCommandCoordinator = Effect.fn(
 
 const INSTALLING_STALE_MS = 20_000;
 
-/** Tells other T3 servers on this machine, through lock files, that an installation is replaced. */
+/** Tells other Dum-E servers on this machine, through lock files, that an installation is replaced. */
 export const fileInstallingMarker = (directory = lockDirectory()): InstallingMarker => {
   const prefix = (installation: Installation) => `installing-${hash(installation.provider)}-`;
   const file = (installation: LocatedInstallation) =>

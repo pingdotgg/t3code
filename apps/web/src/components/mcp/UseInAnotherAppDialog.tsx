@@ -1,17 +1,17 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { localEnvironmentMcpUrl } from "@t3tools/client-runtime/connection";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { localEnvironmentMcpUrl } from "@dume/client-runtime/connection";
 import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
-} from "@t3tools/client-runtime/contract-labels";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+} from "@dume/client-runtime/contract-labels";
+import { offersLinkedEnvironments } from "@dume/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   mcpClientScopes,
   sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Result from "effect/Result";
@@ -48,7 +48,7 @@ import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
   const gt = useGT();
-  const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
+  const title = `${gt`Use Dum-E in another app (MCP)`} · ${label ?? "Dum-E"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
@@ -232,7 +232,7 @@ function GateScreen({
     case "disconnected":
       return <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />;
     case "update":
-      return <GateMessage title={gt`Update T3 Code on ${{ environment: name }}`} />;
+      return <GateMessage title={gt`Update Dum-E on ${{ environment: name }}`} />;
     case "no-address":
       return (
         <GateMessage

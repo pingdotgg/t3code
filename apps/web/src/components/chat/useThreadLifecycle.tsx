@@ -4,11 +4,11 @@ import {
   errorDisplayMessage,
   gitCommandErrorDetail,
   thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+} from "@dume/client-runtime/errors";
+import type { EnvironmentServerConfig } from "@dume/client-runtime/connection";
+import type { EnvironmentThreadShell } from "@dume/client-runtime/state/shell";
+import { threadRuntimeCanArchive } from "@dume/client-runtime/state/models";
+import { hasUnseenCompletion } from "@dume/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -23,34 +23,31 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@dume/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@dume/contracts/providerPolicy";
+import { effectiveSnoozed, threadWokeAt } from "@dume/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@dume/client-runtime/state/thread-execution";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
 import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@dume/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon } from "lucide-react";
@@ -92,10 +89,10 @@ import {
 } from "./ThreadActivityBanners";
 import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
-import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
+import type { RunStopPresentation } from "@dume/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails } from "../../state/threads";
-import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { type SideThreadOpenIntent, sideThreadKindOf } from "@dume/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;

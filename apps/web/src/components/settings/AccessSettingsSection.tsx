@@ -3,7 +3,7 @@ import {
   type AccessEnvironment,
   permissionRows,
   permissionsSummary,
-} from "@t3tools/client-runtime/access-matrix";
+} from "@dume/client-runtime/access-matrix";
 import {
   ACCESS_SETTINGS,
   type AccessSettingId,
@@ -13,13 +13,13 @@ import {
   createAccessSettingWriter,
   isAccessSettingSaving,
   isAccessSettingShown,
-} from "@t3tools/client-runtime/access-settings";
+} from "@dume/client-runtime/access-settings";
 import {
   environmentWriteFailure,
   matrixState,
   matrixStateLabel,
-} from "@t3tools/client-runtime/environment-matrix";
-import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
+} from "@dume/client-runtime/environment-matrix";
+import { scopedSwitch } from "@dume/client-runtime/scoped-switch";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

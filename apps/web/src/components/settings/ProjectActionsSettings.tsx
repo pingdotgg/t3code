@@ -1,19 +1,19 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { scopedSettingsTargetMember } from "./scopedSettings";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
+import { AuthSettingsWriteScope } from "@dume/contracts/auth";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { DumeProjectFileScript } from "@dume/contracts/dumeProjectFile";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+} from "@dume/client-runtime/state/runtime";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@dume/shared/keybindings";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { useMessages, T, useGT } from "gt-react";
 import { useState } from "react";
-import { useT3ProjectFileState } from "../../hooks/useT3ProjectFileScripts";
+import { useDumeProjectFileState } from "../../hooks/useDumeProjectFileScripts";
 import { textDirection } from "../../textDirection";
 import { useEnvironments } from "../../state/environments";
 import {
@@ -82,11 +82,11 @@ export function ProjectActionsSettings() {
   );
 
   const representativeMember = target ? scopedSettingsTargetMember(scope, target) : undefined;
-  const t3File = useT3ProjectFileState(
+  const dumeFile = useDumeProjectFileState(
     representativeMember?.environmentId ?? EnvironmentId.make("none"),
     representativeMember?.workspaceRoot ?? null,
   );
-  const importableScripts = t3File.scripts.filter(
+  const importableScripts = dumeFile.scripts.filter(
     (fileScript) =>
       !scripts.some(
         (script) =>
@@ -94,7 +94,7 @@ export function ProjectActionsSettings() {
           script.name.toLowerCase() === fileScript.name.toLowerCase(),
       ),
   );
-  const importFileScript = async (fileScript: T3ProjectFileScript) => {
+  const importFileScript = async (fileScript: DumeProjectFileScript) => {
     const payload: NewProjectScriptInput = {
       name: fileScript.name,
       command: fileScript.command,
@@ -150,7 +150,7 @@ export function ProjectActionsSettings() {
         <MenuPopup align="end">
           <MenuGroup>
             <MenuGroupLabel>
-              <T>Import from t3.json</T>
+              <T>Import from dume.json</T>
             </MenuGroupLabel>
             <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
               <T>Add actions declared by this checkout without editing them first.</T>
@@ -236,10 +236,10 @@ export function ProjectActionsSettings() {
           </Button>
         }
       />
-      {t3File.status === "invalid" ? (
+      {dumeFile.status === "invalid" ? (
         <SettingsRow
-          title={gt`t3.json is invalid`}
-          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
+          title={gt`dume.json is invalid`}
+          description={gt`A dume.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
           className="text-warning"
         />
       ) : null}

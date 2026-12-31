@@ -1,6 +1,6 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { VcsStatusResult } from "@t3tools/contracts/git";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ProjectId } from "@dume/contracts/baseSchemas";
+import type { VcsStatusResult } from "@dume/contracts/git";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

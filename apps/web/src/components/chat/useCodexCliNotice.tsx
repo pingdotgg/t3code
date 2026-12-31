@@ -2,11 +2,11 @@ import {
   CodexCliNoticeDismissals,
   hideCodexCliNotice,
   showsCodexCliNotice,
-} from "@t3tools/client-runtime/codex-cli-switch";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+} from "@dume/client-runtime/codex-cli-switch";
+import { AuthProvidersManageScope } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
 import { useMessages } from "gt-react";
 import { AlertTriangleIcon } from "lucide-react";
 import { useState } from "react";
@@ -17,7 +17,7 @@ import { CODEX_CLI_SWITCH } from "../settings/codexCliSwitchCopy";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
-const DISMISSALS_KEY = "t3code:codex-cli-notice-dismissals";
+const DISMISSALS_KEY = "dume:codex-cli-notice-dismissals";
 const NO_DISMISSALS: CodexCliNoticeDismissals = {};
 
 /** Points a thread on a ChatGPT connection to its provider's page, where it can be switched. */

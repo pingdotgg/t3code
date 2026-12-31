@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { managedUpdatesDenial } from "@dume/client-runtime/contract-labels";
+import type { DesktopBridge, DesktopUpdateState } from "@dume/contracts/ipc";
+import { CLI_RELEASES_PAGE_URL } from "@dume/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -242,7 +242,7 @@ export async function confirmAndInstallLocalUpdate(
 function ManualUpdateNotice({ version }: { version: string }) {
   const gt = useGT();
   const messages = useMessages();
-  const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
+  const [dismissed, dismiss] = useLocalStorage("dume:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
   return (
@@ -514,7 +514,7 @@ function SidebarUpdateControl() {
       rows={everything.rows}
       notes={[
         ...(manualVersion
-          ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
+          ? [gt`Update Dum-E to ${{ version: manualVersion }} manually on this machine.`]
           : []),
         ...(everything.uncheckedProvidersNote === null ? [] : [everything.uncheckedProvidersNote]),
       ]}

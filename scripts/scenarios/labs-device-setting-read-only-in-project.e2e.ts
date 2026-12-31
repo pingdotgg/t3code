@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Labs' device settings are read-only while a project is selected",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
-    await t3.open("/settings/labs");
+  async ({ dume, app, browser, screen }) => {
+    await dume.project("demo");
+    await dume.open("/settings/labs");
     await expect(screen.getByRole("switch", "Broadcast mode")).toBeVisible();
 
     await screen.getByRole("button", "Project scope: All projects").tap();

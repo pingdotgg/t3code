@@ -1,4 +1,4 @@
-import type { VcsBranchStatus } from "@t3tools/contracts/git";
+import type { VcsBranchStatus } from "@dume/contracts/git";
 
 /**
  * The branch a checkout is on, from its live VCS status: `null` on a detached HEAD.

@@ -10,16 +10,16 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+} from "@dume/contracts/baseSchemas";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
+import type { ServerProvider } from "@dume/contracts/server";
+import { checkpointWorkspace } from "@dume/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -91,7 +91,7 @@ const clientLaunchHarness = (input: {
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-client-launch-",
+    prefix: "dume-client-launch-",
     name: "mcp-project-handlers",
     environmentDescriptor: {
       environmentId,
@@ -387,7 +387,7 @@ it.effect(
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
             });
             const result = yield* call(
-              "t3_thread_launch",
+              "dume_thread_launch",
               targeted === false ? input : { ...input, projectId },
             );
             return { result: result.at(-1)?.result, launched, projectId, modelSelection };
@@ -402,7 +402,7 @@ it.effect(
       expect(belowCeiling.result).toMatchObject({
         projectId: belowCeiling.projectId,
         modelSelection: belowCeiling.modelSelection,
-        link: `[Fix](t3-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
+        link: `[Fix](dume-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
@@ -443,11 +443,11 @@ it.effect(
 
       const aboveCeiling = yield* launchWith("auto-accept-edits", "full-access", {
         title: "Fix",
-        hostedAppUrl: "https://t3.example.com",
+        hostedAppUrl: "https://dume.example.com",
       });
       expect(aboveCeiling.launched[0]?.runtimeMode).toBe("auto-accept-edits");
       expect(aboveCeiling.result).toMatchObject({
-        link: `https://t3.example.com/threads/environment/${encodeURIComponent(aboveCeiling.launched[0]?.threadId ?? "")}`,
+        link: `https://dume.example.com/threads/environment/${encodeURIComponent(aboveCeiling.launched[0]?.threadId ?? "")}`,
       });
 
       const requested = yield* launchWith("full-access", "approval-required", {
@@ -518,7 +518,7 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
             },
           ],
         });
-        const result = yield* call("t3_thread_launch", {
+        const result = yield* call("dume_thread_launch", {
           projectId,
           title: "Fix",
           modelSelection: { instanceId: pi, model: "pi-model" },
@@ -552,7 +552,7 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
           pullRequests,
         });
         const launch = (reviewPullRequest: string) =>
-          call("t3_thread_launch", {
+          call("dume_thread_launch", {
             projectId,
             modelSelection,
             title: "Review",
@@ -586,7 +586,7 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
         runtimeModeCeiling: "full-access",
         launched,
       });
-      const result = yield* call("t3_thread_launch", {
+      const result = yield* call("dume_thread_launch", {
         projectId,
         modelSelection,
         title: "Reuse",
@@ -605,7 +605,7 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
       expect(launched).toHaveLength(0);
       expect(result.at(-1)?.result).toMatchObject({
         code: "invalid_request",
-        message: expect.stringContaining("t3_attachment_prepare_upload"),
+        message: expect.stringContaining("dume_attachment_prepare_upload"),
       });
     }),
   ),
@@ -634,7 +634,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      const result = yield* call("t3_thread_launch", {
+      const result = yield* call("dume_thread_launch", {
         projectId,
         title: "Worker",
         modelSelection,
@@ -642,7 +642,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       });
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
-      // T3 can wake a thread, so only callers outside one are told to wait.
+      // Dum-E can wake a thread, so only callers outside one are told to wait.
       expect(result.at(-1)?.result).toMatchObject({ runId: expect.any(String) });
       expect(result.at(-1)?.result).not.toHaveProperty("next");
     }),
@@ -719,7 +719,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         overrideModel: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
       });
       const launchWith = (instanceId: string, model: string) =>
-        call("t3_thread_launch", {
+        call("dume_thread_launch", {
           title: "Fix",
           projectId,
           modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
@@ -749,7 +749,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
           options: [{ id: "serviceTier", value: "default" }],
         },
       });
-      const byDefault = yield* call("t3_thread_launch", { title: "Fix", projectId });
+      const byDefault = yield* call("dume_thread_launch", { title: "Fix", projectId });
       expect(byDefault.at(-1)?.result).toMatchObject({
         modelSelection: { model: "gpt-5.4", options: [{ id: "serviceTier", value: "default" }] },
       });
@@ -763,7 +763,7 @@ it.effect("a launch takes saved effort, but the agent's own mode only by a full-
     Effect.gen(function* () {
       const agent = ProviderInstanceId.make("acp-agent");
       const effort = { id: "effort", value: "high" };
-      const yolo = { id: "_t3/session-mode", value: "yolo" };
+      const yolo = { id: "_dume/session-mode", value: "yolo" };
       const launchAs = (
         runtimeModeCeiling: "approval-required" | "full-access",
         options?: ModelSelection["options"],
@@ -792,7 +792,7 @@ it.effect("a launch takes saved effort, but the agent's own mode only by a full-
                     capabilities: {
                       optionDescriptors: [
                         {
-                          id: "_t3/session-mode",
+                          id: "_dume/session-mode",
                           label: "Mode",
                           type: "select",
                           options: [
@@ -819,7 +819,7 @@ it.effect("a launch takes saved effort, but the agent's own mode only by a full-
               },
             ],
           });
-          const result = yield* call("t3_thread_launch", {
+          const result = yield* call("dume_thread_launch", {
             projectId,
             title: "Fix",
             message: "Fix the bug",
@@ -854,7 +854,7 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
         launched,
       });
       const launch = (clientRequestId: string | undefined) =>
-        call("t3_thread_launch", {
+        call("dume_thread_launch", {
           title: "Fix",
           projectId,
           message: "Fix the bug",
@@ -879,7 +879,7 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       // Without a key every launch is new.
       expect(ids[3]).not.toEqual(ids[4]);
 
-      const idle = (yield* call("t3_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
+      const idle = (yield* call("dume_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
       expect(idle).not.toHaveProperty("next");
     }),
   ),
@@ -891,7 +891,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     const path = yield* Path.Path;
     // Git registers resolved paths, and a launch keeps the registered one.
     const root = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-worktree-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-launch-worktree-" }),
     );
     const repo = path.join(root, "repo");
     const worktree = path.join(root, "feature");
@@ -925,7 +925,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
     }
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
-      call("t3_thread_launch", {
+      call("dume_thread_launch", {
         title: "Fix",
         projectId,
         ...(clientRequestId === undefined ? {} : { clientRequestId }),
@@ -953,7 +953,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: worktree },
     ]);
 
-    const imported = yield* call("t3_thread_import", {
+    const imported = yield* call("dume_thread_import", {
       source: {
         environmentId: EnvironmentId.make("elsewhere"),
         threadId: ThreadId.make("thread-there"),
@@ -985,7 +985,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
             ? Effect.void
-            : workspaceStrategy.baseRef === "t3/renamed"
+            : workspaceStrategy.baseRef === "dume/renamed"
               ? Effect.fail(
                   new ThreadLaunch.ThreadLaunchBaseRefError({
                     projectId,
@@ -1005,7 +1005,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                 : Effect.void,
       });
       const launchFrom = (baseRef: string, branch?: string) =>
-        call("t3_thread_launch", {
+        call("dume_thread_launch", {
           title: "Fix",
           projectId,
           workspaceStrategy: {
@@ -1016,11 +1016,11 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
           },
         });
 
-      const refused = (yield* launchFrom("t3/renamed")).at(-1)?.result;
+      const refused = (yield* launchFrom("dume/renamed")).at(-1)?.result;
       expect(refused).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining(
-          'Base ref "t3/renamed" does not resolve to a commit in project "Client target" (/projects/client-target). No thread was created. Pass a branch, tag, or commit that exists there',
+          'Base ref "dume/renamed" does not resolve to a commit in project "Client target" (/projects/client-target). No thread was created. Pass a branch, tag, or commit that exists there',
         ),
       });
       expect((yield* launchFrom("main", "feature/taken")).at(-1)?.result).toMatchObject({
@@ -1040,8 +1040,8 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const branch = "topic\u00a0";
-    for (const source of ["setting", "t3.json"] as const) {
-      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-env-mode-" });
+    for (const source of ["setting", "dume.json"] as const) {
+      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-launch-env-mode-" });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, built, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
@@ -1056,13 +1056,13 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       ]) {
         yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
       }
-      if (source === "t3.json")
+      if (source === "dume.json")
         yield* fileSystem.writeFileString(
-          `${repo}/t3.json`,
+          `${repo}/dume.json`,
           JSON.stringify({ defaultThreadEnvMode: "worktree" }),
         );
       for (const workspaceStrategy of [undefined, { type: "root" as const }]) {
-        yield* call("t3_thread_launch", {
+        yield* call("dume_thread_launch", {
           title: "Fix",
           projectId,
           ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -1087,7 +1087,7 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
       ["branch tip object missing", "worktree"],
       ["git refuses the repository", "refused"],
     ] as const) {
-      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-head-" });
+      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-launch-head-" });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, built, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
@@ -1117,7 +1117,9 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
           `[include]\n\tpath = ${repo}/not a git repository\n`,
         );
       }
-      const result = (yield* call("t3_thread_launch", { title: "Fix", projectId })).at(-1)?.result;
+      const result = (yield* call("dume_thread_launch", { title: "Fix", projectId })).at(
+        -1,
+      )?.result;
 
       if (expected === "refused") {
         expect(result, checkout).toMatchObject({ code: "orchestration_error" });
@@ -1139,7 +1141,7 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
         runtimeModeCeiling: "full-access",
         launched: [],
       });
-      const result = yield* call("t3_thread_import", {
+      const result = yield* call("dume_thread_import", {
         source: {
           environmentId: EnvironmentId.make("elsewhere"),
           threadId: ThreadId.make("thread-there"),
@@ -1187,7 +1189,7 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         fallbackModel,
         providers,
       });
-      const result = yield* call("t3_thread_launch", {
+      const result = yield* call("dume_thread_launch", {
         projectId,
         title: "Fallback",
       });
@@ -1229,7 +1231,7 @@ it.effect("a client's launch passes over a hidden environment default", () =>
           },
         ],
       });
-      yield* call("t3_thread_launch", { projectId, title: "Hidden default" });
+      yield* call("dume_thread_launch", { projectId, title: "Hidden default" });
       expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
     }),
   ),
@@ -1248,7 +1250,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
         },
       });
 
-      const refused = yield* call("t3_project_delete", { projectId, force: true });
+      const refused = yield* call("dume_project_delete", { projectId, force: true });
 
       expect(deleted).toEqual([]);
       expect(refused.at(-1)?.result).toMatchObject({
@@ -1270,7 +1272,7 @@ it.effect("a project read reports the workspace and automatic pull saved in Sett
         launched: [],
       });
 
-      const result = yield* call("t3_project_read", { projectId });
+      const result = yield* call("dume_project_read", { projectId });
 
       expect(result.at(-1)?.result).toMatchObject({
         id: projectId,
@@ -1300,7 +1302,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
     });
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launch-notice-" });
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "dume-launch-notice-" });
     const databaseLayer = SqlitePersistence.layerFromPath(
       path.join(directory, "state.sqlite"),
     ).pipe(Layer.provide(NodeServices.layer));
@@ -1311,7 +1313,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
         Layer.provideMerge(
           Layer.mergeAll(
             McpToolkitSupport.makeMcpTestBaseLayer({
-              prefix: "t3-launch-notice-",
+              prefix: "dume-launch-notice-",
               name: "launch-notice-restart",
               databaseLayer,
               adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
@@ -1443,7 +1445,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
       const caller = yield* turnStarted(0);
       const toolkit = yield* ProjectToolkit;
       yield* toolkit
-        .handle("t3_thread_launch", {
+        .handle("dume_thread_launch", {
           title: "Child",
           message: "Long work",
           notifyOnCompletion: true,

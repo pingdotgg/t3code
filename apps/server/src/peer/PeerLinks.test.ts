@@ -1,6 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ExecutionEnvironmentDescriptor } from "@dume/contracts/environment";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
 import type * as Undici from "undici";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -195,7 +195,7 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       });
       // B lists the link under A's name, where it can be revoked.
       expect((yield* linkedSessions(b)).map((session) => session.client.label)).toEqual([
-        "T3 Code · Laptop",
+        "Dum-E · Laptop",
       ]);
       expect(
         (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
@@ -204,8 +204,8 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       // The caller's limits narrow the link's access; they never widen it.
       expect(
         yield* probe(a, { runtimeMode: "approval-required", interactionMode: "plan" }),
-      ).toEqual({ caller: "T3 Code · Laptop", modes: "approval-required/plan" });
-      expect(yield* probe(a)).toEqual({ caller: "T3 Code · Laptop", modes: "auto/default" });
+      ).toEqual({ caller: "Dum-E · Laptop", modes: "approval-required/plan" });
+      expect(yield* probe(a)).toEqual({ caller: "Dum-E · Laptop", modes: "auto/default" });
 
       // A refusal keeps the peer's reason.
       const notFound = yield* probe(a, undefined, "refuse").pipe(Effect.flip);
@@ -250,10 +250,10 @@ it.effect("the peer names a linked environment by its current name after it is r
         })).credential,
         access: "auto",
       });
-      expect((yield* probe(a)).caller).toBe("T3 Code · Laptop");
+      expect((yield* probe(a)).caller).toBe("Dum-E · Laptop");
 
       renamable.label = "Desk";
-      expect((yield* probe(a)).caller).toBe("T3 Code · Desk");
+      expect((yield* probe(a)).caller).toBe("Dum-E · Desk");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -289,7 +289,7 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
       );
       // Answers as B, then sends every linking request on to another address.
       const front = yield* serveRaw((request) =>
-        request.url.startsWith("/.well-known/t3/environment")
+        request.url.startsWith("/.well-known/dume/environment")
           ? HttpClient.get(`${b.url}${request.url}`).pipe(
               Effect.flatMap((response) => response.text),
               Effect.map((body) =>
@@ -482,7 +482,7 @@ it.effect("lists a peer as reachable at another address while its first one slee
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/dume/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );
@@ -509,7 +509,7 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveB(box);
-      const described = yield* HttpClient.get(`${b.url}/.well-known/t3/environment`).pipe(
+      const described = yield* HttpClient.get(`${b.url}/.well-known/dume/environment`).pipe(
         Effect.flatMap((response) => response.text),
         Effect.provide(FetchHttpClient.layer),
       );

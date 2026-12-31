@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { EnvironmentId, TrimmedNonEmptyString } from "@dume/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -44,7 +44,7 @@ const peerLinksLayer = (disabledByOrg?: string) => {
         },
   );
   const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const config = ServerConfig.layerTest(process.cwd(), { prefix: "t3-workflow-agent-links-" });
+  const config = ServerConfig.layerTest(process.cwd(), { prefix: "dume-workflow-agent-links-" });
   const secrets = ServerSecretStore.layer.pipe(Layer.provide(config), Layer.provide(node));
   const environment = ServerEnvironment.layer.pipe(
     Layer.provide(secrets),
@@ -213,11 +213,11 @@ const assistant = (
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
     const there = peer({
-      t3_project_list: [
+      dume_project_list: [
         { projects: [project("p-other", "/work/other")], nextCursor: 1 },
         { projects: [project("p-app", "/work/app")], nextCursor: null },
       ],
-      t3_thread_launch: [launched],
+      dume_thread_launch: [launched],
     });
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
@@ -271,9 +271,9 @@ it.effect("registers a folder that is not a project there yet", () =>
       ["C:\\work\\app", "app"],
     ] as const) {
       const there = peer({
-        t3_project_list: [{ projects: [], nextCursor: null }],
-        t3_project_create: [project("p-new", projectPath)],
-        t3_thread_launch: [launched],
+        dume_project_list: [{ projects: [], nextCursor: null }],
+        dume_project_create: [project("p-new", projectPath)],
+        dume_thread_launch: [launched],
       });
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -289,9 +289,9 @@ it.effect("registers a folder that is not a project there yet", () =>
       assert.deepStrictEqual(
         there.calls.map((call) => [call.tool, call.arguments.projectId ?? call.arguments.title]),
         [
-          ["t3_project_list", undefined],
-          ["t3_project_create", title],
-          ["t3_thread_launch", "p-new"],
+          ["dume_project_list", undefined],
+          ["dume_project_create", title],
+          ["dume_thread_launch", "p-new"],
         ],
       );
     }
@@ -315,12 +315,12 @@ it.effect("does not start anything while a policy turns links off", () =>
 it.effect("waits in pieces, rides out a dropped route, and returns the output and reply", () =>
   Effect.gen(function* () {
     const there = peer({
-      t3_thread_wait: [
+      dume_thread_wait: [
         { ...waited, timedOut: true },
         new OrchestratorMcpFailure({ code: "orchestration_error", message: "unreachable" }),
         { ...waited, timedOut: false, output: { branch: "fix/1" } },
       ],
-      t3_thread_read: [
+      dume_thread_read: [
         run("completed"),
         readPage({
           items: [
@@ -348,7 +348,7 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       reply: "Done, pushed.",
       output: { branch: "fix/1" },
     });
-    assert.equal(there.calls.filter((call) => call.tool === "t3_thread_wait").length, 3);
+    assert.equal(there.calls.filter((call) => call.tool === "dume_thread_wait").length, 3);
   }),
 );
 
@@ -363,10 +363,10 @@ it.effect("a restarted turn there gives the result of the turn that continued it
         threadRun("turn-1", "interrupted", 1),
       ];
       const there = peer({
-        t3_thread_wait: [
+        dume_thread_wait: [
           { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
         ],
-        t3_thread_read: [
+        dume_thread_read: [
           readPage({ recentRuns: history.slice(0, 50) }),
           readPage({ items: [assistant(3, "turn-2", "Done, pushed.")] }),
         ],
@@ -390,9 +390,9 @@ it.effect("a restarted turn there gives the result of the turn that continued it
 it.effect("a turn someone stopped there is stopped, and a refused link fails at once", () =>
   Effect.gen(function* () {
     const stopped = peer({
-      t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [run("interrupted")],
-      t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
+      dume_thread_wait: [{ ...waited, timedOut: false }],
+      dume_thread_read: [run("interrupted")],
+      dume_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -415,7 +415,7 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     });
 
     const revoked = peer({
-      t3_thread_wait: [
+      dume_thread_wait: [
         new OrchestratorMcpFailure({ code: "capability_denied", message: "link revoked" }),
       ],
     });
@@ -437,10 +437,10 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     const working = { ...waited, status: "running", timedOut: true };
     const finished = { ...waited, status: "completed", timedOut: false };
     for (const { seen, ...answers } of [
-      { seen: false, t3_thread_wait: down },
-      { seen: true, t3_thread_wait: [working, ...down] },
-      { seen: false, t3_thread_wait: [finished], t3_thread_read: down },
-      { seen: true, t3_thread_wait: [working, finished], t3_thread_read: down },
+      { seen: false, dume_thread_wait: down },
+      { seen: true, dume_thread_wait: [working, ...down] },
+      { seen: false, dume_thread_wait: [finished], dume_thread_read: down },
+      { seen: true, dume_thread_wait: [working, finished], dume_thread_read: down },
     ]) {
       const links = yield* Effect.provide(WorkflowAgentLinks.make, peer(answers).layer);
       const reading = yield* links
@@ -464,8 +464,8 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     };
     const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
     const there = peer({
-      t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [page, page, page],
+      dume_thread_wait: [{ ...waited, timedOut: false }],
+      dume_thread_read: [page, page, page],
     });
     const result = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -479,14 +479,14 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
     assert.isUndefined(result.refused);
 
     // The error comes with the status read: ending the step costs no extra call.
-    assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
+    assert.equal(there.calls.filter((call) => call.tool === "dume_thread_read").length, 1);
 
     // regression: #69022 a refusal lost on the way back has the step send the prompt again
     const refusals = [];
     for (const latestRunId of ["turn-1", "turn-2"]) {
       const refusing = peer({
-        t3_thread_wait: [{ ...waited, timedOut: false }],
-        t3_thread_read: [
+        dume_thread_wait: [{ ...waited, timedOut: false }],
+        dume_thread_read: [
           { ...page, thread: { ...threadDetail, latestRunId, lastErrorCode: "refusal" } },
         ],
       });
@@ -506,7 +506,7 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({
-      t3_thread_wait: [
+      dume_thread_wait: [
         // The turn ended. The agent is waiting to be woken, and has submitted nothing.
         { ...waited, timedOut: false },
         // Quiet for five minutes, in 45 s pieces. A turn that woke in between is under way...
@@ -514,7 +514,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
         // ...so the wait starts over, and that turn submits.
         { ...waited, timedOut: false, output: { head: "abc" } },
       ],
-      t3_thread_read: [
+      dume_thread_read: [
         run("completed"),
         readPage({ recentRuns: [threadRun("turn-2", "running", 2)] }),
         readPage({}),
@@ -529,7 +529,7 @@ it.effect("a turn that ended without its result is waited past until a later tur
       there.layer,
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     assert.deepStrictEqual(result.output, { head: "abc" });
-    const waits = there.calls.filter((call) => call.tool === "t3_thread_wait");
+    const waits = there.calls.filter((call) => call.tool === "dume_thread_wait");
     assert.isTrue(waits.slice(1).every((call) => call.arguments.untilOutput === true));
     assert.isTrue(waits.every((call) => Number(call.arguments.timeoutMs) <= 45_000));
   }),
@@ -538,11 +538,11 @@ it.effect("a turn that ended without its result is waited past until a later tur
 it.effect("a thread that stays quiet gives the turn back without a result", () =>
   Effect.gen(function* () {
     const there = peer({
-      t3_thread_wait: [
+      dume_thread_wait: [
         { ...waited, timedOut: false },
         ...Array.from({ length: 7 }, () => ({ ...waited, timedOut: true })),
       ],
-      t3_thread_read: [
+      dume_thread_read: [
         run("completed"),
         // Nothing has run since the turn the step knows.
         run("completed"),
@@ -572,7 +572,7 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     ] as const;
     for (const { code, ended, final } of cases) {
       const there = peer({
-        t3_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
+        dume_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
       });
       const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.interrupt("thread-1", "env-b", "turn-1", { once: true }),

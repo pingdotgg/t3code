@@ -1,13 +1,13 @@
 (() => {
   const finish = () => {
-    globalThis.__t3PreviewComposition?.resolve();
-    delete globalThis.__t3PreviewComposition;
+    globalThis.__dumePreviewComposition?.resolve();
+    delete globalThis.__dumePreviewComposition;
   };
   document.addEventListener(
     "compositionstart",
     () => {
       finish();
-      globalThis.__t3PreviewComposition = Promise.withResolvers();
+      globalThis.__dumePreviewComposition = Promise.withResolvers();
     },
     true,
   );

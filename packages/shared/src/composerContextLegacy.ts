@@ -5,7 +5,7 @@ import {
   type TerminalContextRecord,
   ComposerContextRecord,
   ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
+} from "@dume/contracts/composerContext";
 import * as Schema from "effect/Schema";
 
 import {

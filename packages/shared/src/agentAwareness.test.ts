@@ -1,13 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  type EnvironmentId,
-  type ThreadId,
-  RuntimeRequestId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { Project } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type EnvironmentId, type ThreadId, RuntimeRequestId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@dume/contracts/orchestrationV2";
+import type { Project } from "@dume/contracts/project";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
@@ -15,7 +11,7 @@ import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts"
 const NOW = "2026-05-22T12:00:00.000Z";
 
 const project = {
-  title: "t3code",
+  title: "dume",
 } satisfies Pick<Project, "title">;
 
 describe("projectThreadAwarenessV2", () => {

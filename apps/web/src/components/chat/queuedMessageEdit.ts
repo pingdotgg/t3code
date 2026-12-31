@@ -1,10 +1,10 @@
-import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveQueuedEditExit } from "@dume/client-runtime/queued-run-edit";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
   ChatImageAttachment,
-} from "@t3tools/contracts/chatAttachment";
+} from "@dume/contracts/chatAttachment";
 import type {
   ComposerContextId,
   ComposerContextRecord,
@@ -13,22 +13,22 @@ import type {
   PreviewAnnotationContextRecord,
   ResponseContextRecord,
   ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+} from "@dume/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import { collectComposerPromptInlineTokens } from "@dume/client-runtime/composer-editor/mentions";
 import {
   collectInlineContextIds,
   formatInlineContextReference,
   producerIdFromComposerContextId,
   removeInlineContextReference,
   type ComposerContextReference,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+} from "@dume/client-runtime/composer-editor/inline-context-references";
 import {
   replaceComposerContextReferences,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
-import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+} from "@dume/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@dume/shared/composerInlineTokens";
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,

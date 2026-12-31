@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
-import * as NetService from "@t3tools/shared/Net";
+import * as NetService from "@dume/shared/Net";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
@@ -25,7 +25,7 @@ export class DesktopWslBackend extends Context.Service<
     readonly reconcile: Effect.Effect<void>;
     readonly lastPreflightError: Effect.Effect<Option.Option<string>>;
   }
->()("@t3tools/desktop/wsl/DesktopWslBackend") {}
+>()("@dume/desktop/wsl/DesktopWslBackend") {}
 
 const { logInfo: logWslBackendInfo, logWarning: logWslBackendWarning } =
   DesktopObservability.makeComponentLogger("desktop-wsl-backend");
@@ -128,7 +128,7 @@ export const layer = Layer.effect(
             failure.kind === "incompatible-database" ? recordRefusal(failure.reason) : Effect.void,
           onStateDirOwned: () =>
             recordRefusal(
-              "Another T3 Code server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try `t3 update` in the distro. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI in the distro. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command.",
+              "Another Dum-E server is using this distro's Dum-E home, or an older background service is set up for it. Stop that server or pair with it, or try `dume update` in the distro. If the older launcher cannot update, run `dume service uninstall` and optionally reinstall with `dume service install` from a current CLI in the distro. Reinstall the CLI if `dume` is missing or outdated, and pass `--base-dir` with the service's Dum-E home to each command.",
             ),
           onReady: () =>
             Ref.set(refusedInstanceRef, Option.none()).pipe(

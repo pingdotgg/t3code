@@ -1,5 +1,5 @@
-import { GitCommandError } from "@t3tools/contracts/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { GitCommandError } from "@dume/contracts/git";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -18,10 +18,10 @@ const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
 const encodeFolders = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CREATION_LOCK_REASON =
-  /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  /^dume-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Kept in the worktree's Git admin folder while its files move out, naming where they go. It
 // outlasts a killed server and leaves with the worktree.
-export const REMOVAL_MARK = "t3-removing";
+export const REMOVAL_MARK = "dume-removing";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -361,7 +361,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
     return yield* notAWorktree;
-  // Git counts the file's existence as a lock. T3 passes at most one
+  // Git counts the file's existence as a lock. Dum-E passes at most one
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.
   const lockFile = path.join(adminDir, "locked");
@@ -381,7 +381,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     // Storage cleanup reports only the first line. The reason alone cannot prove the lock is stale.
     if (CREATION_LOCK_REASON.test(reason)) {
       return yield* refuse(
-        `cannot remove a locked working tree (${reason}). If T3 worktree creation was interrupted, confirm this is still your lock and that Git and all hooks have stopped. Save any local work, run 'git worktree unlock -- .' from the worktree root, then retry cleanup.`,
+        `cannot remove a locked working tree (${reason}). If Dum-E worktree creation was interrupted, confirm this is still your lock and that Git and all hooks have stopped. Save any local work, run 'git worktree unlock -- .' from the worktree root, then retry cleanup.`,
       );
     }
     return yield* refuse(

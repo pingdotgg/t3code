@@ -1,12 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type {
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@dume/contracts/managedPolicy";
+import type { ProviderInstanceConfig, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@dume/contracts/server";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { usesChatGptSharing } from "@dume/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 import {
@@ -16,7 +13,7 @@ import {
 } from "./providerInstanceSettings.ts";
 
 /**
- * Moving a Codex instance from its ChatGPT connection, where T3 Code runs its own Codex, to the
+ * Moving a Codex instance from its ChatGPT connection, where Dum-E runs its own Codex, to the
  * Codex CLI and that CLI's sign-in, and back.
  */
 

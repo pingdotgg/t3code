@@ -1,4 +1,4 @@
-import type { IssueDetail, IssueState } from "@t3tools/contracts/issue";
+import type { IssueDetail, IssueState } from "@dume/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import { issueWriteAccess } from "./issuePresentation.ts";

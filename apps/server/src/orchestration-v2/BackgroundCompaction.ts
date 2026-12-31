@@ -1,15 +1,15 @@
-import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderSessionId, ProviderThreadId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@dume/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { modelSelectionsEqual } from "@dume/shared/model";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 
 // Codex starts its own background compaction at 65% of its compaction point
 // (model_async_compact_threshold_percent), so other harnesses start there too.

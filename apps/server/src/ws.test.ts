@@ -9,15 +9,15 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds FIFO paths outside Effect services.
 import * as NodePath from "node:path";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
 import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@dume/provider-core/server/driver";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@dume/provider-core/server/maintenanceResolver";
+import { fromRunner } from "@dume/provider-core/server/textGenerationOperations";
+import * as FeatureFlags from "@dume/shared/FeatureFlags";
+import * as HostProcess from "@dume/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
@@ -25,7 +25,7 @@ import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   type AuthAccessStreamEvent,
-} from "@t3tools/contracts/auth";
+} from "@dume/contracts/auth";
 import {
   AuthSessionId,
   CheckpointId,
@@ -40,14 +40,14 @@ import {
   TurnItemId,
   ProviderSessionId,
   RunId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-} from "@t3tools/contracts/environment";
-import { GitManagerError } from "@t3tools/contracts/git";
-import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+} from "@dume/contracts/environment";
+import { GitManagerError } from "@dume/contracts/git";
+import type { ProviderOptionDescriptor } from "@dume/contracts/model";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ThreadFamily,
@@ -62,16 +62,16 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
-import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@dume/contracts/providerUsageLimits";
+import { CALM_HOST_PRESSURE } from "@dume/contracts/resourceTelemetry";
 import {
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
-} from "@t3tools/contracts/rpc";
+} from "@dume/contracts/rpc";
 import {
   ServerConfigStreamEvent,
   applyServerProviderDeltas,
@@ -79,18 +79,18 @@ import {
   expandProviderModelCapabilities,
   serverConfigSnapshotDigest,
   type ServerProvider,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerSettingsUpdateResult,
   applyServerSettingsWirePatch,
-} from "@t3tools/contracts/settings";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+} from "@dume/contracts/settings";
+import { UsageLimitSourceId } from "@dume/contracts/usageLimitSourceId";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+} from "@dume/shared/keybindings";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -147,7 +147,7 @@ import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import { USAGE_LIMITS_COMMAND } from "@dume/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -430,7 +430,7 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
 
 const makeLayerConfigSources = () => {
   const base = ServerEnvironment.layerIdentity.pipe(
-    Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-config-" })),
+    Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "dume-ws-config-" })),
   );
   const platform = Layer.mergeAll(
     FeatureFlags.layer,
@@ -532,7 +532,7 @@ const ReplayTestLayer = Layer.mergeAll(
   OrchestrationEventStore.layer,
   ThreadViewers.layer,
   CommandOutputHub.layer,
-).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-replay-" })));
+).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "dume-ws-replay-" })));
 
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
   Effect.gen(function* () {
@@ -1700,7 +1700,7 @@ it.live.each([
   Effect.gen(function* () {
     const url = yield* serveWebSocketRoute(subject);
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
+      Effect.sync(() => new WebSocket(url, { origin: "dume://app" })),
       (socket) => Effect.sync(() => socket.terminate()),
     );
     yield* Effect.promise(
@@ -1759,7 +1759,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ws-wedge-"));
+          const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-ws-wedge-"));
           const fifos = Array.from({ length: 4 }, (_, index) => NodePath.join(dir, `${index}`));
           NodeChildProcess.execFileSync("mkfifo", fifos);
           for (const fifo of fifos) NodeFS.open(fifo, "r", () => {});
@@ -2101,7 +2101,7 @@ it.effect(
         overrideService(ManagedProjectFolders.ManagedProjectFolders, {
           scratchRoot: Effect.succeedNone,
           settledScratchRoot: Deferred.await(finishScratch).pipe(
-            Effect.as(Option.some("/t3/scratch")),
+            Effect.as(Option.some("/dume/scratch")),
           ),
           namedProjectsRoot: process.cwd(),
         }),
@@ -2176,7 +2176,7 @@ it.effect(
       yield* Deferred.succeed(finishScratch, undefined);
       const recovered = yield* Queue.take(responses);
       if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
-      assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+      assert.equal(recovered.config.scratchWorkspaceRoot, "/dume/scratch");
       yield* acknowledge;
 
       const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
@@ -3318,7 +3318,7 @@ it.effect(
       const t0 = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
       const t1 = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
       const t2 = DateTime.makeUnsafe("2026-10-13T00:00:02.000Z");
-      const t3 = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
+      const dume = DateTime.makeUnsafe("2026-10-13T00:00:03.000Z");
       const t4 = DateTime.makeUnsafe("2026-10-13T00:00:04.000Z");
       const threadId = ThreadId.make("thread:text-deltas-resume");
       const projectId = ProjectId.make("project:text-deltas-resume");
@@ -3461,18 +3461,18 @@ it.effect(
       });
       yield* persistEvent({
         type: "message.updated",
-        occurredAt: t3,
-        payload: makeReply("Hello, world", true, t3),
+        occurredAt: dume,
+        payload: makeReply("Hello, world", true, dume),
       });
       yield* persistEvent({
         type: "turn-item.updated",
-        occurredAt: t3,
-        payload: makeReplyItem("Hello, world", true, t3),
+        occurredAt: dume,
+        payload: makeReplyItem("Hello, world", true, dume),
       });
       const replayEndSequence = yield* persistEvent({
         type: "turn-item.updated",
-        occurredAt: t3,
-        payload: makeToolItem("item:resume-tool-3", 4, t3),
+        occurredAt: dume,
+        payload: makeToolItem("item:resume-tool-3", 4, dume),
       });
 
       // Live tail events arriving after resume completes the turn.
@@ -3698,11 +3698,11 @@ it.effect.each([
       `;
       const identity = isRepository
         ? ({
-            canonicalKey: "github.com/t3/idle",
+            canonicalKey: "github.com/dume/idle",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "git@github.com:t3/idle",
+              remoteUrl: "git@github.com:dume/idle",
             },
           } as const)
         : null;
@@ -4812,7 +4812,7 @@ it.effect(
         parentCheckpointId: null,
         ordinalWithinScope: 1,
         appRunOrdinal: 1,
-        ref: CheckpointRef.make("refs/t3/1"),
+        ref: CheckpointRef.make("refs/dume/1"),
         status: "ready",
         files: [{ path: "src/index.ts", kind: "modified", additions: 10, deletions: 2 }],
         capturedAt: now,

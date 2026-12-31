@@ -1,7 +1,7 @@
-import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
-import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
+import type { PullRequestAction } from "@dume/contracts/pullRequest";
+import { type EnvironmentPullRequestEntry } from "@dume/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@dume/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";

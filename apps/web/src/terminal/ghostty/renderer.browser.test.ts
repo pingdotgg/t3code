@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { GhosttyCell, GhosttySnapshot } from "@t3tools/terminal-ghostty/core";
-import { renderGhosttySnapshot } from "@t3tools/terminal-ghostty/renderer";
+import type { GhosttyCell, GhosttySnapshot } from "@dume/terminal-ghostty/core";
+import { renderGhosttySnapshot } from "@dume/terminal-ghostty/renderer";
 
 const background = { r: 255, g: 255, b: 255 };
 

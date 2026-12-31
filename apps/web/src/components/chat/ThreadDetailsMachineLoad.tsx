@@ -3,12 +3,9 @@ import {
   type HostStorageSummary,
   percentOf,
   summarizeHostStorage,
-} from "@t3tools/client-runtime/host-storage";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  HostPressureLevel,
-  HostResourcesSnapshot,
-} from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/client-runtime/host-storage";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { HostPressureLevel, HostResourcesSnapshot } from "@dume/contracts/resourceTelemetry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";
@@ -45,7 +42,7 @@ function DiskTooltip({
   const diskCount = storage.disks.length;
   const hasWarning = diskPressure === "severe" || diskPressure === "elevated";
   const warningFreeBytes =
-    storage.primarySource === "t3"
+    storage.primarySource === "dume"
       ? pressureFreeBytes != null
         ? Math.min(storage.primary.freeBytes, pressureFreeBytes)
         : storage.primary.freeBytes
@@ -121,8 +118,8 @@ function DiskTooltip({
                 >
                   {disk.displayName}
                 </span>
-                {disk.isT3Storage ? (
-                  <span className="shrink-0 text-3xs text-muted-foreground">T3</span>
+                {disk.isDumeStorage ? (
+                  <span className="shrink-0 text-3xs text-muted-foreground">Dum-E</span>
                 ) : null}
               </span>
               <span className="whitespace-nowrap text-end text-foreground/80">

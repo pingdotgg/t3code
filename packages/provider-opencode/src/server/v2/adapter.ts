@@ -17,19 +17,19 @@ import {
 } from "@opencode/client/effect";
 import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import { mcpServerVariableRecord } from "@dume/contracts/agentTools";
 import {
   type MessageId,
   type PlanId,
   type RunId,
   type RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+} from "@dume/contracts/chatAttachment";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import {
   isOrchestrationV2WorkActive,
   parseGoalCommand,
@@ -47,9 +47,9 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ProviderApprovalDecision } from "@dume/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -69,57 +69,54 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as ProviderHost from "@dume/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import { isServerFault } from "../requestFailure.ts";
-import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import {
-  splitsSurrogatePair,
-  userTextOfExpandedCitations,
-} from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import * as McpProviderSession from "@dume/provider-core/server/mcpSession";
+import * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
+import { buildRuntimeInstructions } from "@dume/provider-core/server/runtimeInstructions";
+import { dumeOrchestrationSystemPrompt } from "@dume/provider-core/server/orchestrationInstructions";
+import { splitsSurrogatePair, userTextOfExpandedCitations } from "@dume/shared/assistantCitations";
+import { SKILL_MENTION_PATTERN } from "@dume/shared/composerInlineTokens";
+import { HTML_RENDER_TOOL_NAME } from "@dume/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
-import { causeErrorTag } from "@t3tools/shared/observability";
+} from "@dume/shared/toolOutput";
+import { compareSemverVersions } from "@dume/shared/semver";
+import * as KeyedLock from "@dume/shared/KeyedLock";
+import { modelSelectionsEqual, trimMessageText } from "@dume/shared/model";
+import { causeErrorTag } from "@dume/shared/observability";
 
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@dume/provider-core/server/attachmentPrompt";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import {
   backgroundWorkNotification,
   type BackgroundWorkReport,
-} from "@t3tools/provider-core/server/notification";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+} from "@dume/provider-core/server/notification";
+import * as ProviderContinuationRequests from "@dume/provider-core/server/ProviderContinuationRequests";
 import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
-} from "@t3tools/provider-core/server/failure";
+} from "@dume/provider-core/server/failure";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+} from "@dume/provider-core/server/subagentProjection";
+import * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
+import { turnScopedSelectionTransition } from "@dume/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   appNotesText,
@@ -185,7 +182,7 @@ interface ActiveTurn {
       readonly name: string;
       input: Record<string, unknown>;
       canBackground?: boolean;
-      /** T3 asked OpenCode to move this call for a steer; the agent was waiting on it. */
+      /** Dum-E asked OpenCode to move this call for a steer; the agent was waiting on it. */
       movedForSteer?: boolean;
     }
   >;
@@ -227,7 +224,7 @@ interface ActiveTurn {
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
   stoppedJobs: Set<string> | undefined;
   unsent: boolean;
-  /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
+  /** Dum-E's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
   /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
   awaitingFirstMessage: boolean;
@@ -345,7 +342,7 @@ interface ThreadState {
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
-  /** When a stored thread was loaded; T3 does not track children created before it. */
+  /** When a stored thread was loaded; Dum-E does not track children created before it. */
   loadedAt?: DateTime.Utc;
   /** Those children's rows whose end is already being asked for. */
   readonly leftovers: Set<string>;
@@ -370,7 +367,7 @@ interface ThreadState {
   >;
   readonly stoppedChildren: Set<string>;
   readonly strandedSteers: Set<string>;
-  /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
+  /** Prompts other clients queued while no Dum-E turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
     | {
@@ -449,18 +446,18 @@ interface PendingRequest {
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
- * server name leaves room for the longest T3 tool name. */
-export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId: string) {
+ * server name leaves room for the longest Dum-E tool name. */
+export const dumeMcpServerName = Effect.fn("dumeMcpServerName")(function* (threadId: string) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
     .pipe(Effect.orDie);
-  return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
+  return `dume-${Hex.encode(digest).slice(0, 16)}`;
 });
 
 /**
- * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
+ * The user's servers are registered per directory like Dum-E's own, so each
+ * thread registers its own copies under `dmu-<thread digest>-<name>` (at most
  * 61 characters, under OpenCode's 64) and its rules allow only those.
  */
 const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
@@ -468,12 +465,12 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
   const digest = yield* crypto
     .digest(Digest.sha256, new TextEncoder().encode(threadId))
     .pipe(Effect.orDie);
-  return `t3u-${Hex.encode(digest).slice(0, 8)}`;
+  return `dmu-${Hex.encode(digest).slice(0, 8)}`;
 });
 
 /**
- * The rules that keep T3's MCP servers to their own thread, after the mode's:
- * the last matching rule wins, so every thread's T3 server is denied and then
+ * The rules that keep Dum-E's MCP servers to their own thread, after the mode's:
+ * the last matching rule wins, so every thread's Dum-E server is denied and then
  * this thread's own is allowed again, in every mode. A subagent's session
  * inherits the thread's.
  */
@@ -485,15 +482,15 @@ const mcpRules = (
   ...(mcpServerName === null
     ? []
     : [
-        { action: "t3-code-*", resource: "*", effect: "deny" as const },
+        { action: "dume-*", resource: "*", effect: "deny" as const },
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
   ...(mcpServerName === null && userMcpServers.length === 0 && staleUserMcpServers.length === 0
     ? []
-    : [rule("t3u-*", "deny")]),
-  // Only the servers settings give the thread, so one T3 failed to remove stays denied. Names may
+    : [rule("dmu-*", "deny")]),
+  // Only the servers settings give the thread, so one Dum-E failed to remove stays denied. Names may
   // hold "_", so `docs_*` also matches `docs_wiki`'s tools: the longer pattern goes last and wins.
   ...[
     ...userMcpServers.map((name) => rule(`${name}_*`, "allow")),
@@ -507,7 +504,7 @@ const nativeSchedulerDenials = ["create", "update", "pause", "resume", "delete"]
 );
 
 interface UserToolRules {
-  /** OpenCode's `browser` tools need its desktop app, which a server T3 started never has. */
+  /** OpenCode's `browser` tools need its desktop app, which a server Dum-E started never has. */
   readonly denyNativeBrowser: boolean;
   readonly denyNativeScheduler: boolean;
   /** Registered names of the thread's MCP servers. */
@@ -739,7 +736,7 @@ const usageLimitResetAt = (body: string | undefined) =>
   );
 
 const INTERRUPT_TIMEOUT = 10_000;
-const INSTRUCTIONS_KEY = "t3-code";
+const INSTRUCTIONS_KEY = "dume";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = "2 seconds";
 const RECONCILE_TIMEOUT = "15 seconds";
@@ -786,7 +783,7 @@ const whileAlive = <A, E, R>(
   processExit === undefined
     ? effect
     : effect.pipe(
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- the race with processExit below ends it
+        // oxlint-disable-next-line dume/no-unbounded-retry -- the race with processExit below ends it
         Effect.retry(OWNED_RECOVERY_RETRY),
         Effect.raceFirst(
           processExit.pipe(Effect.andThen(Effect.fail(new OpenCode2ServerExitedError()))),
@@ -797,7 +794,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
   {},
 ) {}
 const LOST_BACKGROUND =
-  "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
+  "Dum-E lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
@@ -826,15 +823,17 @@ const deliver = <E>(answer: Effect.Effect<void, E>) =>
 
 type ModelRef = ReturnType<typeof Model.Ref.make>;
 
-// msg_ IDs cannot cross sessions; include session identity because T3 IDs repeat across environments.
+// msg_ IDs cannot cross sessions; include session identity because Dum-E IDs repeat across environments.
 // Pre-acknowledgement IDs also establish fork/rollback boundaries.
-// A restored T3 database repeats attempt IDs, and OpenCode runs nothing for an ID it already holds,
+// A restored Dum-E database repeats attempt IDs, and OpenCode runs nothing for an ID it already holds,
 // so the ID also carries the time the turn was sent.
 const turnPromptId = (sessionId: string, attemptId: string, sentAt: DateTime.Utc) =>
-  SessionMessage.ID.make(`msg_t3_turn_${sessionId}:${attemptId}:${DateTime.toEpochMillis(sentAt)}`);
+  SessionMessage.ID.make(
+    `msg_dume_turn_${sessionId}:${attemptId}:${DateTime.toEpochMillis(sentAt)}`,
+  );
 const steerPromptId = (sessionId: string, messageId: string) =>
-  SessionMessage.ID.make(`msg_t3_steer_${sessionId}:${messageId}`);
-const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_t3_");
+  SessionMessage.ID.make(`msg_dume_steer_${sessionId}:${messageId}`);
+const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_dume_");
 
 const promptOf = (turn: OrchestrationV2ProviderTurn) => {
   const nativeId = turn.nativeTurnRef?.nativeId;
@@ -843,7 +842,7 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
 
 // A dropped prompt left nothing in history, but its turn may have joined a wake or a steer.
 const isAbsentFromHistory = (turn: OrchestrationV2ProviderTurn) =>
-  turn.promptDropped === true && promptOf(turn)?.startsWith("msg_t3_turn_") !== false;
+  turn.promptDropped === true && promptOf(turn)?.startsWith("msg_dume_turn_") !== false;
 
 const COMMAND_CURSOR = "command-cursor:";
 
@@ -950,7 +949,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
-    t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+    dumeMcpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
     userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
@@ -1261,7 +1260,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     >();
 
-    // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
+    // A held wake routes its shell launches only when Dum-E starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
       sessionsOf(state)
         .flatMap((session) => session.wakes)
@@ -1559,7 +1558,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     });
 
-    // T3's own prompts are sent while their turn is active, so only other clients reach here.
+    // Dum-E's own prompts are sent while their turn is active, so only other clients reach here.
     const emitExternalPrompt = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -1817,7 +1816,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }> = nestedSentMessages.map(({ index, messageId, sentMessage }) => ({
         index,
         id: messageId,
-        toolName: `t3-code.${SEND_TO_USER_TOOL_NAME}`,
+        toolName: `dume.${SEND_TO_USER_TOOL_NAME}`,
         input: { message: sentMessage },
         output: { sentMessage },
       }));
@@ -1830,7 +1829,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoveredItems.push({
           index,
           id: pageId,
-          toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
+          toolName: `dume.${HTML_RENDER_TOOL_NAME}`,
           input: { title: page.title, height: page.height },
           output: { htmlRender: page },
         });
@@ -2189,7 +2188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const backgroundTasks = (state: ThreadState) => {
       const sessions = sessionsOf(state);
       const roster: Array<
-        import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
+        import("@dume/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
       > = runningCalls(state)
         .filter((call) => call.background)
         .map((call) => ({
@@ -2676,7 +2675,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.catch((cause) => {
             instructions.sessions.delete(sessionId);
             return Effect.logWarning(
-              "Could not give an OpenCode subagent T3 Code's instructions.",
+              "Could not give an OpenCode subagent Dum-E's instructions.",
               cause,
             );
           }),
@@ -3228,7 +3227,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, {
         status: "failed",
         failure: makeProviderFailure({
-          message: "OpenCode is waiting on a request T3 Code couldn't answer.",
+          message: "OpenCode is waiting on a request Dum-E couldn't answer.",
           class: "provider_error",
         }),
       });
@@ -3245,7 +3244,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return true;
     });
 
-    // The orchestrator already recorded T3-owned answers; only forget them here.
+    // The orchestrator already recorded Dum-E-owned answers; only forget them here.
     const settleRequest = Effect.fnUntraced(function* (
       entry: PendingRequest,
       status: "resolved" | "cancelled",
@@ -3315,7 +3314,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             );
 
-    // T3 expired pre-load requests and no longer shows them; stop them so OpenCode cannot wait forever.
+    // Dum-E expired pre-load requests and no longer shows them; stop them so OpenCode cannot wait forever.
     const stopLeftoverRequests = Effect.fnUntraced(function* (state: ThreadState) {
       const sessionID = Session.ID.make(state.sessionId);
       const listed = yield* Effect.all([
@@ -3608,7 +3607,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       // Cancel reports user Stop; record failure here and skip that execution end.
-      yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
+      yield* Effect.logWarning("Declined an OpenCode form Dum-E cannot show.", {
         reason: mapped.unsupported,
       });
       const cancelled = yield* deliver(
@@ -3621,7 +3620,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(asker, {
         status: "failed",
         failure: makeProviderFailure({
-          message: `OpenCode asked for ${mapped.unsupported}, which T3 Code can't show. The question was declined.`,
+          message: `OpenCode asked for ${mapped.unsupported}, which Dum-E can't show. The question was declined.`,
           class: "provider_error",
         }),
       });
@@ -4343,7 +4342,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.annotateLogs({ errorTag: error._tag }),
           );
         }),
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- a new execution, Stop, or the turn's end interrupts this fiber
+        // oxlint-disable-next-line dume/no-unbounded-retry -- a new execution, Stop, or the turn's end interrupts this fiber
         Effect.retry({
           schedule: RECOVERY_BACKOFF,
           while: (error) =>
@@ -4729,7 +4728,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
-      // No T3 turn existed while a wake held these, so its user items came from another client.
+      // No Dum-E turn existed while a wake held these, so its user items came from another client.
       if (
         event.type === "session.inbox.enqueued" &&
         event.data.item.type === "user" &&
@@ -4737,7 +4736,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         const text = event.data.item.payload.text;
         if (state.subagent !== undefined) state.subagent.prompt ??= text;
-        // T3's own prompts can be admitted after a failed submit ended their turn.
+        // Dum-E's own prompts can be admitted after a failed submit ended their turn.
         else if (!isOwnPrompt(event.data.inboxID)) {
           state.externalPrompts.set(event.data.inboxID, {
             text,
@@ -5119,7 +5118,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                       status: "failed",
                       failure: makeProviderFailure({
                         message:
-                          "OpenCode ended the turn with an error while T3 Code was reconnecting.",
+                          "OpenCode ended the turn with an error while Dum-E was reconnecting.",
                         class: "provider_error",
                       }),
                     }
@@ -5211,7 +5210,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       currentScope = scope;
       yield* Scope.close(previous, Exit.void);
-      // A restarted server forgot T3's MCP servers; the next turn adds them again.
+      // A restarted server forgot Dum-E's MCP servers; the next turn adds them again.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
@@ -5369,7 +5368,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
 
-    // External servers outlive T3; stop their turns before losing observation.
+    // External servers outlive Dum-E; stop their turns before losing observation.
     if (connection.external) {
       yield* Effect.addFinalizer(() =>
         Effect.forEach(
@@ -5452,7 +5451,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         {
           // An external server may be that desktop app, so its browser stays.
           denyNativeBrowser: !connection.external,
-          // External servers never receive T3's scheduler. A temporary MCP failure on a managed
+          // External servers never receive Dum-E's scheduler. A temporary MCP failure on a managed
           // server must not silently send a follow-up outside the thread.
           denyNativeScheduler: appThreadId !== null && !connection.external,
           mcpServers,
@@ -5583,7 +5582,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    // OpenCode 2.0.18 executes even unstaged revert clears; wait so that end cannot settle a T3 turn.
+    // OpenCode 2.0.18 executes even unstaged revert clears; wait so that end cannot settle a Dum-E turn.
     const clearRevert = Effect.fnUntraced(function* (sessionId: string) {
       const settled = yield* Deferred.make<void>();
       clearing.set(sessionId, settled);
@@ -5598,7 +5597,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Failed/interrupted rollbacks must clear staged reverts before the next prompt commits them.
-    // Leave files to T3 checkpoints; history-only rewinds must preserve them.
+    // Leave files to Dum-E checkpoints; history-only rewinds must preserve them.
     const rollBackTo = Effect.fnUntraced(function* (
       sessionId: string,
       boundary: SessionMessage.ID,
@@ -5670,8 +5669,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (operation === "fork" || prompt === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
-            detail:
-              "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
+            detail: "Dum-E could not locate the exact turn boundary in this OpenCode conversation.",
           });
         }
       }
@@ -5794,7 +5792,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const promptImages = Effect.fnUntraced(function* (attachments: ReadonlyArray<ChatAttachment>) {
       const images: Array<PromptImages.PromptImage> = [];
-      // An external server may not share T3's attachment directory.
+      // An external server may not share Dum-E's attachment directory.
       if (connection.external) return images;
       for (const attachment of attachments) {
         if (!isProviderNativeImageAttachment(attachment)) continue;
@@ -5914,8 +5912,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
       mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
     ) {
-      // Unlike T3's own endpoint, the user's servers do not depend on reaching
-      // T3, so an external OpenCode server gets them too.
+      // Unlike Dum-E's own endpoint, the user's servers do not depend on reaching
+      // Dum-E, so an external OpenCode server gets them too.
       const servers = mcpSession?.tools?.servers ?? [];
       if (servers.length === 0 && state.userMcp.length === 0) return;
       const prefix = yield* userMcpPrefixFor(threadId);
@@ -5947,7 +5945,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         toAdd,
         Effect.fnUntraced(function* ({ server, mcp }) {
           // One start at a time: a second one beside it could connect the server twice.
-          // Its settings stay the same meanwhile: T3 reads them only when it attaches the thread.
+          // Its settings stay the same meanwhile: Dum-E reads them only when it attaches the thread.
           if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
             // OpenCode adds one server of a directory at a time and connects it before the next, so
             // one that hangs would hold up all others. Added disabled, each connects on its own.
@@ -6012,14 +6010,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }),
         { concurrency: "unbounded", discard: true },
       );
-      // As for T3's server: before 2.2.6 a new server's tools load 100 ms after it connects.
+      // As for Dum-E's server: before 2.2.6 a new server's tools load 100 ms after it connects.
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
     });
 
-    /** Adds T3's own server and reconnects it if OpenCode left it failed. True once connected. */
-    const startT3Mcp = Effect.fnUntraced(function* (
+    /** Adds Dum-E's own server and reconnects it if OpenCode left it failed. True once connected. */
+    const startDumeMcp = Effect.fnUntraced(function* (
       mcp: NonNullable<ThreadState["mcp"]>,
       endpoint: string,
     ) {
@@ -6037,7 +6035,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       });
       let settle = mcp.connected === undefined;
-      // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
+      // Idle Location eviction drops runtime MCP servers without clearing Dum-E's cache.
       // Re-adding an unchanged config keeps its existing connection, or its failure.
       yield* addMcp(
         mcp,
@@ -6079,7 +6077,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // OpenCode offers a session only the MCP servers of the directory it is in.
       const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
-      // An external server may not reach T3's MCP endpoint, as with 1.x.
+      // An external server may not reach Dum-E's MCP endpoint, as with 1.x.
       const wanted =
         mcpSession === undefined || connection.external
           ? undefined
@@ -6098,11 +6096,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const mcp: NonNullable<ThreadState["mcp"]> = (state.mcp ??= wanted);
         if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
           mcp.start = {
-            fiber: yield* startT3Mcp(mcp, mcpSession!.endpoint).pipe(
+            fiber: yield* startDumeMcp(mcp, mcpSession!.endpoint).pipe(
               // Longer than OpenCode tries, so that it is not cut short.
               Effect.timeout("1 minute"),
               Effect.catchCause((cause) =>
-                Effect.logWarning("Could not add T3 Code's MCP server to OpenCode.", cause).pipe(
+                Effect.logWarning("Could not add Dum-E's MCP server to OpenCode.", cause).pipe(
                   Effect.as(false),
                 ),
               ),
@@ -6115,7 +6113,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.timeoutOrElse({
             duration: INVENTORY_TIMEOUT,
             orElse: () =>
-              Effect.logWarning("T3 Code's MCP server in OpenCode is still starting.").pipe(
+              Effect.logWarning("Dum-E's MCP server in OpenCode is still starting.").pipe(
                 Effect.as(false),
               ),
           }),
@@ -6138,12 +6136,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         runtimePolicy: turnInput.runtimePolicy,
       };
       const guidance = [
-        t3OrchestrationSystemPrompt(
+        dumeOrchestrationSystemPrompt(
           mcpAvailable,
           mcpSession?.capabilities?.has("preview") === true,
         ),
         mcpAvailable
-          ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
+          ? 'To wait for a background shell you started (tests, a build), call `dume_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
       ];
       const withGuidance = (runtimeInstructions: string) =>
@@ -6520,7 +6518,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                         : {
                             status: "failed",
                             failure: makeProviderFailure({
-                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              message: "Dum-E couldn't confirm how the OpenCode command ended.",
                               class: "provider_error",
                             }),
                           },

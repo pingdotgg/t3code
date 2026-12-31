@@ -4,7 +4,7 @@ import { FileDiff } from "@pierre/diffs/react";
 import {
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
-} from "@t3tools/shared/reviewCommentFormat";
+} from "@dume/shared/reviewCommentFormat";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import diffThemeCss from "../../lib/diffTheme.css?inline";

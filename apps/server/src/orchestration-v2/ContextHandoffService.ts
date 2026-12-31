@@ -1,17 +1,17 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { graphemePrefix } from "@dume/shared/graphemes";
+import { ProviderThreadId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   type OrchestrationV2AppThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2ContextHandoff,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import type {
   ElementContextDetails,
   KnownComposerContextRecord,
-} from "@t3tools/contracts/composerContext";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/composerContext";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,13 +32,13 @@ import {
   limitCommandOutput,
   renderHistory,
   selectHistory,
-} from "@t3tools/provider-core/server/handoffBudget";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@dume/provider-core/server/handoffBudget";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import {
   collectComposerContextReferences,
   formatComposerContextProviderPayload,
-} from "@t3tools/shared/composerContextReferences";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+} from "@dume/shared/composerContextReferences";
+import { createOrchestrationV2TurnItemVisibility } from "@dume/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -121,7 +121,7 @@ export interface ContextHandoffServiceV2Shape {
 export class ContextHandoffServiceV2 extends Context.Service<
   ContextHandoffServiceV2,
   ContextHandoffServiceV2Shape
->()("t3/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
+>()("dume/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
 
 function compactText(text: string, maxLength = 240): string {
   const compacted = text.replace(/\s+/g, " ").trim();
@@ -367,7 +367,7 @@ export function makeSideChatContext(input: {
     "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
-  const footer = `Use t3_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
+  const footer = `Use dume_thread_read on thread ${input.parentThreadId} to see the main thread's live state.`;
   const kept: Array<string> = [];
   let omitted = false;
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
@@ -481,12 +481,12 @@ function withContextSources(
     if (record.kind === "response" && "citation" in record) {
       const { threadId, environmentId } = record.citation;
       const source = escapeHandoffJson({ threadId, environmentId, itemId: record.itemId });
-      text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+      text += `\n[Reply ${record.contextId}: dume_thread_read(${source})]`;
       emitted.add(key);
     } else if (record.kind === "thread" && "threadId" in record) {
       const { threadId, environmentId } = record;
       const source = escapeHandoffJson({ threadId, environmentId });
-      text += `\n[Thread ${record.contextId}: t3_thread_read(${source})]`;
+      text += `\n[Thread ${record.contextId}: dume_thread_read(${source})]`;
       emitted.add(key);
     }
   }

@@ -19,7 +19,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "Look at [Terminal 1 lines 509-510](t3-context://v1/terminal/legacy_terminal_1) and [Build line 7](t3-context://v1/terminal/legacy_terminal_2) please",
+      "Look at [Terminal 1 lines 509-510](dume-context://v1/terminal/legacy_terminal_1) and [Build line 7](dume-context://v1/terminal/legacy_terminal_2) please",
     );
     expect(upgraded.records).toEqual([
       {
@@ -50,11 +50,11 @@ describe("upgradeLegacyContextMessage", () => {
   it("appends references for terminal entries without placeholders and drops extra placeholders", () => {
     const text = "￼ and ￼\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
     expect(upgradeLegacyContextMessage(text).text).toBe(
-      "[T line 1](t3-context://v1/terminal/legacy_terminal_1) and",
+      "[T line 1](dume-context://v1/terminal/legacy_terminal_1) and",
     );
     const noPlaceholder = "hi\n\n<terminal_context>\n- T line 1:\n  1 | x\n</terminal_context>";
     expect(upgradeLegacyContextMessage(noPlaceholder).text).toBe(
-      "hi\n\n[T line 1](t3-context://v1/terminal/legacy_terminal_1)",
+      "hi\n\n[T line 1](dume-context://v1/terminal/legacy_terminal_1)",
     );
   });
 
@@ -62,14 +62,14 @@ describe("upgradeLegacyContextMessage", () => {
     const url = "https://example.com/?q=@shell:4&x=1";
     const block = "<terminal_context>\n- shell line 4:\n  okay\n</terminal_context>";
     expect(upgradeLegacyContextMessage(`See ${url} and @shell:4\n\n${block}`).text).toBe(
-      `See ${url} and [shell line 4](t3-context://v1/terminal/legacy_terminal_1)`,
+      `See ${url} and [shell line 4](dume-context://v1/terminal/legacy_terminal_1)`,
     );
   });
 
   it("ignores path, URL, and colon-prefixed neighbors around inline terminal labels", () => {
     const block = (range: string) =>
       `\n\n<terminal_context>\n- shell ${range}:\n  okay\n</terminal_context>`;
-    const ref = (range: string) => `[shell ${range}](t3-context://v1/terminal/legacy_terminal_1)`;
+    const ref = (range: string) => `[shell ${range}](dume-context://v1/terminal/legacy_terminal_1)`;
     for (const text of [
       "src/@shell:4",
       "C:\\repo\\@shell:4",
@@ -118,7 +118,9 @@ describe("upgradeLegacyContextMessage", () => {
       "</element_context>",
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
-    expect(upgraded.text).toBe("fix this\n\n[<Button>](t3-context://v1/element/legacy_element_1)");
+    expect(upgraded.text).toBe(
+      "fix this\n\n[<Button>](dume-context://v1/element/legacy_element_1)",
+    );
     expect(upgraded.records).toEqual([
       {
         version: 1,
@@ -162,7 +164,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "bigger\n\n[Checkout](t3-context://v1/preview-annotation/legacy_preview-annotation_1)",
+      "bigger\n\n[Checkout](dume-context://v1/preview-annotation/legacy_preview-annotation_1)",
     );
     expect(upgraded.records).toEqual([
       {
@@ -214,7 +216,7 @@ describe("upgradeLegacyContextMessage", () => {
       ].join("\n"),
     );
     expect(upgraded.text).toBe(
-      "Compare\n\n[First](t3-context://v1/preview-annotation/legacy_preview-annotation_1) [Second](t3-context://v1/preview-annotation/legacy_preview-annotation_2)",
+      "Compare\n\n[First](dume-context://v1/preview-annotation/legacy_preview-annotation_1) [Second](dume-context://v1/preview-annotation/legacy_preview-annotation_2)",
     );
     expect(upgraded.records).toMatchObject([
       { annotationId: "annotation-1", comment: "First comment" },
@@ -240,7 +242,7 @@ describe("upgradeLegacyContextMessage", () => {
     ].join("\n");
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
-      "Before\n[b.ts L4-L6](t3-context://v1/review-comment/legacy_review-comment_1)\nAfter",
+      "Before\n[b.ts L4-L6](dume-context://v1/review-comment/legacy_review-comment_1)\nAfter",
     );
     expect(upgraded.records).toEqual([
       {
@@ -268,7 +270,7 @@ describe("upgradeLegacyContextMessage", () => {
     for (const mention of ["<review_comment>", "<review_comment", longPath]) {
       const upgraded = upgradeLegacyContextMessage(`Handle ${mention} tags:\n\n${review}`);
       expect(upgraded.text).toBe(
-        `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
+        `Handle ${mention} tags:\n\n[f.ts line](dume-context://v1/review-comment/legacy_review-comment_1)`,
       );
       expect(upgraded.records).toMatchObject([{ filePath: "f.ts", text: "note" }]);
     }
@@ -390,10 +392,10 @@ describe("upgradeLegacyContextMessage", () => {
     const upgraded = upgradeLegacyContextMessage(text);
     expect(upgraded.text).toBe(
       [
-        "See [T line 1](t3-context://v1/terminal/legacy_terminal_1)",
-        "[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)",
+        "See [T line 1](dume-context://v1/terminal/legacy_terminal_1)",
+        "[f.ts line](dume-context://v1/review-comment/legacy_review-comment_1)",
         "",
-        "[<div>](t3-context://v1/element/legacy_element_1) [P](t3-context://v1/preview-annotation/legacy_preview-annotation_1)",
+        "[<div>](dume-context://v1/element/legacy_element_1) [P](dume-context://v1/preview-annotation/legacy_preview-annotation_1)",
       ].join("\n"),
     );
     expect(upgraded.records.map((record) => record.contextId)).toEqual([

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
-import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@dume/contracts/desktopBootstrap";
+import { DesktopUpdateStateSchema } from "@dume/contracts/ipc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -53,7 +53,7 @@ describe("DesktopUpdates", () => {
 
       const listed = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/usr/share/doc/t3code\n/opt/T3 Code/t3code\n",
+        dpkgFileList: "/usr/share/doc/dume-desktop\n/opt/Dum-E (Beta)/dume-desktop\n",
       });
       assert.equal(listed.state.status, "idle");
       assert.isTrue(listed.canInstallUpdates);
@@ -64,7 +64,7 @@ describe("DesktopUpdates", () => {
 
       const repackaged = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/opt/T3 Code (Nightly)/t3code\n",
+        dpkgFileList: "/opt/Dum-E (Nightly)/dume-desktop\n",
       });
       assert.equal(repackaged.state.status, "disabled");
       assert.isFalse(repackaged.canInstallUpdates);
@@ -850,9 +850,9 @@ describe("DesktopUpdates", () => {
   // regression: #20103 Squirrel.Mac renamed the app on a channel switch and could not relaunch it
   it.effect("keeps the installed macOS app name when installing an update", () => {
     const harness = makeHarness();
-    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/com.t3tools.t3code.ShipIt/ShipItState.plist`;
+    const statePath = `/tmp/dume-desktop-updates-home-${process.pid}/Library/Caches/com.dume.app.ShipIt/ShipItState.plist`;
     const staged = {
-      targetBundleURL: "file:///Applications/T3%20Code%20(Nightly).app/",
+      targetBundleURL: "file:///Applications/Dum-E%20(Nightly).app/",
       launchAfterInstallation: false,
     };
     harness.files.set(statePath, JSON.stringify({ ...staged, useUpdateBundleName: true }));
@@ -1119,7 +1119,7 @@ describe("describeUpdateErrorCause", () => {
 });
 
 describe("DesktopUpdates under a managed policy", () => {
-  const message = "Example Corp manages T3 Code updates.";
+  const message = "Example Corp manages Dum-E updates.";
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({
@@ -1151,8 +1151,8 @@ describe("DesktopUpdates under a managed policy", () => {
   it.effect("updates from the administrator's feed", () => {
     const harness = makeHarness({
       // Any user can set the mock flag; it must not redirect a managed feed.
-      env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
-      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      env: { DUME_DESKTOP_MOCK_UPDATES: "true" },
+      policy: managed({ feedUrl: "https://updates.example.com/dume" }),
     });
 
     return Effect.scoped(
@@ -1161,7 +1161,7 @@ describe("DesktopUpdates under a managed policy", () => {
         yield* updates.configure;
         assert.equal((yield* updates.getState).status, "idle");
         assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "https://updates.example.com/t3code" },
+          { provider: "generic", url: "https://updates.example.com/dume" },
         ]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1185,7 +1185,7 @@ describe("DesktopUpdates under a managed policy", () => {
     const harness = makeHarness({
       appVersion: "1.2.3-nightly.20261028.1",
       // A managed app ignores the mock feed, so give it a real one.
-      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
+      policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/dume" }),
     });
 
     return Effect.scoped(

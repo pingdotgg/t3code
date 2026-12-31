@@ -1,4 +1,4 @@
-import type { HostPowerSnapshot } from "@t3tools/contracts/background";
+import type { HostPowerSnapshot } from "@dume/contracts/background";
 import {
   type ResourceMonitorCapabilities,
   type ResourceMonitorCommand,
@@ -11,7 +11,7 @@ import {
   RESOURCE_MONITOR_PROTOCOL_VERSION,
   ResourceMonitorCommand as ResourceMonitorCommandSchema,
   ResourceMonitorEvent as ResourceMonitorEventSchema,
-} from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/contracts/resourceTelemetry";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -224,7 +224,7 @@ export class NativeTelemetryClient extends Context.Service<
       Scope.Scope
     >;
   }
->()("t3/resourceTelemetry/NativeTelemetryClient") {}
+>()("dume/resourceTelemetry/NativeTelemetryClient") {}
 
 interface ClientState {
   readonly status: ResourceTelemetrySourceStatus;

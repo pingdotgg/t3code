@@ -1,5 +1,5 @@
-import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
-import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentHttpCommonError } from "@dume/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@dume/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -133,7 +133,7 @@ export class ShellSnapshotLoader extends Context.Service<
       options?: ShellSnapshotOptions,
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
   }
->()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
+>()("@dume/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
 export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClient> = Layer.effect(
   ShellSnapshotLoader,

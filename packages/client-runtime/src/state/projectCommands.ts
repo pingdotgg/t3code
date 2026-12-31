@@ -1,9 +1,9 @@
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
-import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@dume/contracts/environment";
+import type { ProjectReadFileResult } from "@dume/contracts/project";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,7 +29,7 @@ import {
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
-import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@dume/shared/path";
 
 export type {
   CreateProjectInput,

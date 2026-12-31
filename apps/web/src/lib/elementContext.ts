@@ -3,13 +3,13 @@ import {
   COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
-} from "@t3tools/contracts/composerContext";
+} from "@dume/contracts/composerContext";
 import type {
   PickedElementPayload,
   PickedElementStackFrame,
   PreviewAnnotationPayload,
-} from "@t3tools/contracts/ipc";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@dume/contracts/ipc";
+import { splitsSurrogatePair } from "@dume/shared/assistantCitations";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;
 const ELEMENT_CONTEXT_STYLES_LIMIT = 4000;

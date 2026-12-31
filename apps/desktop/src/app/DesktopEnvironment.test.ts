@@ -14,9 +14,9 @@ const defaultInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "0.0.22",
-  appPath: "/Applications/T3 Code.app/Contents/Resources/app.asar",
+  appPath: "/Applications/Dum-E.app/Contents/Resources/app.asar",
   isPackaged: false,
-  resourcesPath: "/Applications/T3 Code.app/Contents/Resources",
+  resourcesPath: "/Applications/Dum-E.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
@@ -69,21 +69,21 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.navcode/dev");
-      assert.equal(production.stateDir, "/Users/alice/.navcode/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.dume/dev");
+      assert.equal(production.stateDir, "/Users/alice/.dume/userdata");
     }),
   );
 
   // regression: #67749
-  it.effect("expands a home-relative T3CODE_HOME the way the server does", () =>
+  it.effect("expands a home-relative DUME_HOME the way the server does", () =>
     Effect.gen(function* () {
-      const nested = yield* makeEnvironment({}, { T3CODE_HOME: "~/t3-data" });
-      const bare = yield* makeEnvironment({}, { T3CODE_HOME: "~" });
+      const nested = yield* makeEnvironment({}, { DUME_HOME: "~/dume-data" });
+      const bare = yield* makeEnvironment({}, { DUME_HOME: "~" });
 
-      assert.equal(nested.stateDir, "/Users/alice/t3-data/userdata");
+      assert.equal(nested.stateDir, "/Users/alice/dume-data/userdata");
       assert.equal(bare.stateDir, "/Users/alice/userdata");
       // The AppImage link handler starts the app with this one.
-      assert.deepEqual(nested.configuredT3Home, Option.some("/Users/alice/t3-data"));
+      assert.deepEqual(nested.configuredDumeHome, Option.some("/Users/alice/dume-data"));
     }),
   );
 

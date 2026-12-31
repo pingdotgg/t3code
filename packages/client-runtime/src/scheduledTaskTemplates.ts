@@ -1,5 +1,5 @@
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ExecutionEnvironmentPlatformOs } from "@dume/contracts/environment";
+import type { ScheduledTask } from "@dume/contracts/scheduledTask";
 import { msg } from "gt-i18n";
 
 export interface ScheduledTaskTemplate {

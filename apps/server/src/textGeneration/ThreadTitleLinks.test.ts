@@ -3,8 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   SourceControlProviderError,
   SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+} from "@dume/contracts/sourceControl";
+import * as TestSourceControlHost from "@dume/source-control-testing/TestSourceControlHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -22,7 +22,9 @@ import { resolveThreadTitleLinks } from "./ThreadTitleLinks.ts";
 const layerRegistry = (
   resolveLink: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveLink"],
 ) => {
-  const serverConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-title-links-" });
+  const serverConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "dume-thread-title-links-",
+  });
   const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   return Layer.effect(
     SourceControlProviderRegistry.SourceControlProviderRegistry,

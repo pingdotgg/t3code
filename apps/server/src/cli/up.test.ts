@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NetService from "@dume/shared/Net";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -47,8 +47,8 @@ const SERVICE = {
   supported: true,
   installed: true,
   current: true,
-  unitPath: "/home/me/.config/systemd/user/navcode.service",
-  logPath: "/home/me/.navcode/userdata/logs/boot-service.log",
+  unitPath: "/home/me/.config/systemd/user/dume.service",
+  logPath: "/home/me/.dume/userdata/logs/boot-service.log",
 } as const;
 
 // Prompts run only when both streams are terminals.
@@ -88,7 +88,7 @@ const answering = (text: string) =>
 
 it.layer(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, FetchHttpClient.layer),
-)("t3 up", (it) => {
+)("dume up", (it) => {
   it.effect.each<{
     readonly label: string;
     readonly installed: boolean;
@@ -112,21 +112,21 @@ it.layer(
     {
       label: "nothing changed",
       installed: true,
-      env: "T3CODE_LAN=false\n",
+      env: "DUME_LAN=false\n",
       args: ["--no-lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
+      envAfter: "DUME_LAN=false\n",
     },
     {
       label: "the local network opens",
-      prints: ["Run `t3 pair --base-dir <baseDir>`."],
+      prints: ["Run `dume pair --base-dir <baseDir>`."],
       installed: true,
-      env: "T3CODE_LAN=false\n",
+      env: "DUME_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 1,
-      envAfter: "T3CODE_LAN=true\n",
+      envAfter: "DUME_LAN=true\n",
     },
     {
       label: "a new service starts with its settings",
@@ -135,22 +135,22 @@ it.layer(
       args: ["--lan"],
       installs: 1,
       restarts: 0,
-      envAfter: "T3CODE_LAN=true\n",
+      envAfter: "DUME_LAN=true\n",
     },
     {
       label: "preserves multiline values under keys with punctuation",
       installed: false,
-      env: 'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\n',
+      env: 'build.profile="local\nDUME_LAN=false\n"\napp:mode="dev\nDUME_LAN=false\n"\n',
       args: ["--lan"],
       installs: 1,
       restarts: 0,
       envAfter:
-        'build.profile="local\nT3CODE_LAN=false\n"\napp:mode="dev\nT3CODE_LAN=false\n"\nT3CODE_LAN=true\n',
+        'build.profile="local\nDUME_LAN=false\n"\napp:mode="dev\nDUME_LAN=false\n"\nDUME_LAN=true\n',
     },
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
+      prints: ["Fix that, then run `dume up --base-dir <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -164,22 +164,22 @@ it.layer(
       label: "a failed restart puts service.env back and restarts on it",
       installed: true,
       restartFails: true,
-      env: "T3CODE_LAN=false\n",
+      env: "DUME_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 2,
-      envAfter: "T3CODE_LAN=false\n",
+      envAfter: "DUME_LAN=false\n",
     },
     {
       label: "declining an update changes nothing",
       installed: true,
       status: { current: false },
       answer: "n",
-      env: "T3CODE_LAN=false\n",
+      env: "DUME_LAN=false\n",
       args: ["--lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
+      envAfter: "DUME_LAN=false\n",
     },
     {
       label: "no service manager still records the choice",
@@ -189,7 +189,7 @@ it.layer(
       args: ["--lan"],
       installs: 0,
       restarts: 0,
-      envAfter: "T3CODE_LAN=true\n",
+      envAfter: "DUME_LAN=true\n",
     },
     {
       label: "the old default is kept",
@@ -198,12 +198,12 @@ it.layer(
       args: ["--yes"],
       installs: 0,
       restarts: 0,
-      envAfter: "T3CODE_LAN=true\n",
+      envAfter: "DUME_LAN=true\n",
     },
   ])("keeps service changes and access settings consistent: $label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
       let installs = 0;
       let restarts = 0;
@@ -238,7 +238,7 @@ it.layer(
               : Effect.sync(() => {
                   installs++;
                   return {
-                    program: ["t3"],
+                    program: ["dume"],
                     baseDir,
                     unitPath: status.unitPath,
                     logPath: status.logPath,
@@ -291,23 +291,23 @@ it.layer(
 });
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
-  const before = ["# my settings", "T3CODE_PORT=4000", "export T3CODE_LAN=0", "T3CODE_LAN=1", ""];
-  expect(upsertServiceEnv(before.join("\n"), { T3CODE_LAN: "true", T3CODE_HOST: undefined })).toBe(
-    ["# my settings", "T3CODE_PORT=4000", "T3CODE_LAN=true", ""].join("\n"),
+  const before = ["# my settings", "DUME_PORT=4000", "export DUME_LAN=0", "DUME_LAN=1", ""];
+  expect(upsertServiceEnv(before.join("\n"), { DUME_LAN: "true", DUME_HOST: undefined })).toBe(
+    ["# my settings", "DUME_PORT=4000", "DUME_LAN=true", ""].join("\n"),
   );
-  expect(upsertServiceEnv("", { T3CODE_LAN: "false" })).toBe("T3CODE_LAN=false\n");
+  expect(upsertServiceEnv("", { DUME_LAN: "false" })).toBe("DUME_LAN=false\n");
   expect(
-    upsertServiceEnv('T3CODE_LAN="a\nb"\nCUSTOM="x\nT3CODE_LAN=y"\nT3CODE_LAN=true\n', {
-      T3CODE_LAN: "false",
+    upsertServiceEnv('DUME_LAN="a\nb"\nCUSTOM="x\nDUME_LAN=y"\nDUME_LAN=true\n', {
+      DUME_LAN: "false",
     }),
-  ).toBe('T3CODE_LAN=false\nCUSTOM="x\nT3CODE_LAN=y"\n');
+  ).toBe('DUME_LAN=false\nCUSTOM="x\nDUME_LAN=y"\n');
   expect(
-    upsertServiceEnv('T3CODE_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nT3CODE_LAN=true\n', {
-      T3CODE_LAN: "false",
+    upsertServiceEnv('DUME_LAN=\u00a0"unused\nCUSTOM=keep\nEND="\nDUME_LAN=true\n', {
+      DUME_LAN: "false",
     }),
-  ).toBe('T3CODE_LAN=false\nCUSTOM=keep\nEND="\n');
+  ).toBe('DUME_LAN=false\nCUSTOM=keep\nEND="\n');
   const long = `CUSTOM="${"\n".repeat(130_000)}"\n`;
-  expect(upsertServiceEnv(`${long}T3CODE_LAN=true\n`, { T3CODE_LAN: "false" })).toBe(
-    `${long}T3CODE_LAN=false\n`,
+  expect(upsertServiceEnv(`${long}DUME_LAN=true\n`, { DUME_LAN: "false" })).toBe(
+    `${long}DUME_LAN=false\n`,
   );
 });

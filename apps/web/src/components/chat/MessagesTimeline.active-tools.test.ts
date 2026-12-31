@@ -1,4 +1,4 @@
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { RunId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveMessagesTimelineRows, liveWorkEntryLabel } from "./MessagesTimeline.logic";
 

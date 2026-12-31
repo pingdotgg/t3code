@@ -1,18 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { EventId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@dume/contracts/managedPolicy";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { OrchestrationV2AppThread } from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
+import type { ServerProvider } from "@dume/contracts/server";
+import type { ProviderInstance } from "@dume/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 

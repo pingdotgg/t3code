@@ -1,5 +1,5 @@
-import { sessionHasLegacyPermissions } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { sessionHasLegacyPermissions } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -37,8 +37,7 @@ const unscopedEnvironmentIdsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
 
-const dismissalKey = (environmentId: EnvironmentId) =>
-  `t3code:permission-update:v1:${environmentId}`;
+const dismissalKey = (environmentId: EnvironmentId) => `dume:permission-update:v1:${environmentId}`;
 
 /** Shows the notice and returns a withdraw that closes it without recording a dismissal. */
 function showPermissionNotice(

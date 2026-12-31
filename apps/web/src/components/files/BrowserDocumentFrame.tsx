@@ -1,4 +1,4 @@
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@dume/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
   frameCitationSourceAnchor,
@@ -11,13 +11,13 @@ import {
   selectionClipRects,
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
@@ -37,13 +37,13 @@ import {
   readHtmlRenderSelection,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
-} from "@t3tools/shared/htmlRender";
+} from "@dume/shared/htmlRender";
 import {
   isMacPlatform,
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
-} from "@t3tools/shared/keybindings";
+} from "@dume/shared/keybindings";
 import {
   type MouseEvent,
   type ReactNode,
@@ -262,10 +262,10 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
   let post = view === window ? undefined : popoutPosters.get(view);
   if (view !== window && post === undefined) {
     const script = view.document.createElement("script");
-    script.textContent = "window.t3PostMessage=function(t,m){t.postMessage(m,'*')}";
+    script.textContent = "window.dumePostMessage=function(t,m){t.postMessage(m,'*')}";
     view.document.head.append(script);
     script.remove();
-    const posted: unknown = Reflect.get(view, "t3PostMessage");
+    const posted: unknown = Reflect.get(view, "dumePostMessage");
     if (typeof posted === "function") {
       post = (to, data) => Reflect.apply(posted, undefined, [to, data]);
       popoutPosters.set(view, post);
@@ -325,13 +325,13 @@ function FileDocument(props: {
       reveal(next);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- listens for the frames' scroll reports
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
   }, [view]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- swaps in a revision whose load event never arrives
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- swaps in a revision whose load event never arrives
   useEffect(() => {
     if (next === null) return;
     const timer = setTimeout(() => setFrames(showRevision(next)), FILE_DOCUMENT_SWAP_TIMEOUT_MS);
@@ -439,7 +439,7 @@ export function HtmlRenderDocument(props: {
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
@@ -479,7 +479,7 @@ export function HtmlRenderDocument(props: {
       htmlRenderShortcutsMessage(shortcuts, blocked),
     );
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
   // shortcut.
@@ -522,7 +522,7 @@ export function HtmlRenderDocument(props: {
     void openLink(url, { event: modifiers }).catch((cause: unknown) => console.error(cause));
   });
   const { onFullscreenChange } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- reports fullscreen to the parent while the image viewer is open, and clears it on unmount
   useEffect(() => {
     if (expandedImage === null) return;
     onFullscreenChange?.(true);
@@ -590,7 +590,7 @@ export function HtmlRenderDocument(props: {
     }
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;

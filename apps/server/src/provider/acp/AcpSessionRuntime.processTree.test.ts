@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as AcpSessionRuntime from "@dume/provider-acp/server/AcpSessionRuntime";
+import { AgentScope } from "@dume/shared/AgentScope";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ describe("AcpSessionRuntime process scope", () => {
           const scope = yield* Scope.make();
           yield* AcpSessionRuntime.make({
             cwd: process.cwd(),
-            clientInfo: { name: "t3-test", version: "0.0.0" },
+            clientInfo: { name: "dume-test", version: "0.0.0" },
             spawn: { command: "/bin/sh", args: ["-c", script], shell: false },
           }).pipe(
             Effect.provideService(Scope.Scope, scope),
@@ -30,7 +30,7 @@ describe("AcpSessionRuntime process scope", () => {
             Effect.provideService(AgentScope, {
               ...AgentScope.defaultValue(),
               wrap: ({ command, args }) =>
-                Effect.succeed({ command, args, unit: "t3code-acp.scope" }),
+                Effect.succeed({ command, args, unit: "dume-acp.scope" }),
               stop: (_unit, options) =>
                 Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
             }),

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "organization": "Example Corp",
-  "supportUrl": "https://it.example/t3",
+  "supportUrl": "https://it.example/dume",
   "settings": {
     "addProjectBaseDirectory": {
       "value": "",
@@ -422,7 +422,7 @@
     },
     "updates": {
       "mode": "auto",
-      "feedUrl": "https://updates.example/t3",
+      "feedUrl": "https://updates.example/dume",
       "allowNightly": false
     }
   }

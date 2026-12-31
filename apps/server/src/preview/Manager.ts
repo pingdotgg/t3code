@@ -14,12 +14,12 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   PreviewControlRequiredError,
-} from "@t3tools/contracts/preview";
+} from "@dume/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
   normalizePreviewUrl,
-} from "@t3tools/shared/preview";
+} from "@dume/shared/preview";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -73,7 +73,7 @@ export class PreviewManager extends Context.Service<
     readonly events: Stream.Stream<PreviewEvent>;
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
->()("t3/preview/Manager/PreviewManager") {}
+>()("dume/preview/Manager/PreviewManager") {}
 
 interface ManagerState {
   readonly sessions: ReadonlyMap<string, PreviewSessionSnapshot>;

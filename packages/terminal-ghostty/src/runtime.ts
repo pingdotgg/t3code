@@ -262,6 +262,7 @@ export class GhosttyRuntime {
   private async installWritePtyTrampoline(module: WebAssembly.Module): Promise<void> {
     const instance = await WebAssembly.instantiate(module, {
       env: {
+        // The name the prebuilt vendor/ghostty-write-pty.wasm imports; renaming it means rebuilding that file.
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata);
           if (!writer || length === 0) return;

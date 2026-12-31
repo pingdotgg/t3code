@@ -1,13 +1,13 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   VcsListRefsInput,
   VcsListRefsResult,
   VcsRefreshStatusResponse,
   VcsStatusResult,
   VcsStatusSubscriptionInput,
-} from "@t3tools/contracts/git";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { ServerConfig } from "@t3tools/contracts/server";
+} from "@dume/contracts/git";
+import { WS_METHODS } from "@dume/contracts/rpc";
+import type { ServerConfig } from "@dume/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -534,7 +534,7 @@ export async function readRefExists<E>(
           cwd: target.cwd,
           query: target.name.slice(0, 256),
           includeMatchingRemoteRefs: true,
-          // Only a refresh confirms a ref created outside T3 Code since the last listing.
+          // Only a refresh confirms a ref created outside Dum-E since the last listing.
           refresh: cursor === undefined,
           ...(cursor === undefined ? {} : { cursor }),
         },

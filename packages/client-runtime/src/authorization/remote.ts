@@ -6,8 +6,8 @@ import {
   type AuthEnvironmentScope,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
-} from "@t3tools/contracts/auth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+} from "@dume/contracts/auth";
+import { encodeOAuthScope } from "@dume/shared/oauthScope";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";

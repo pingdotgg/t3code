@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { WindowsPathRegistry, type WindowsPathReader } from "@t3tools/shared/shell";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { WindowsPathRegistry, type WindowsPathReader } from "@dume/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -39,11 +39,7 @@ const decodeCache = Schema.decodeUnknownEffect(cacheCodec);
 
 function envOutput(values: Readonly<Record<string, string>>): string {
   return Object.entries(values)
-    .flatMap(([name, value]) => [
-      `__T3CODE_ENV_${name}_START__`,
-      value,
-      `__T3CODE_ENV_${name}_END__`,
-    ])
+    .flatMap(([name, value]) => [`__DUME_ENV_${name}_START__`, value, `__DUME_ENV_${name}_END__`])
     .join("\n");
 }
 
@@ -187,12 +183,13 @@ describe("DesktopShellEnvironment", () => {
       const fs = yield* FileSystem.FileSystem;
       const stateDir = yield* fs.makeTempDirectoryScoped();
       const cachePath = `${stateDir}/shell-environment-cache.json`;
-      const inheritedPath = "/tmp/.mount_T3-Codold123/usr/bin:/launcher/bin:/opt/t3.AppDir/usr/bin";
-      const cachedPath = "/cached/bin:/tmp/.mount_T3-Codcache1/usr/bin";
-      const discoveredPath = "/fresh/bin:/tmp/.mount_T3-Codprobe1/usr/bin";
-      const retainedPath = "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/t3.AppDir-backup/bin";
+      const inheritedPath =
+        "/tmp/.mount_Dum-E-old123/usr/bin:/launcher/bin:/opt/dume.AppDir/usr/bin";
+      const cachedPath = "/cached/bin:/tmp/.mount_Dum-E-cache1/usr/bin";
+      const discoveredPath = "/fresh/bin:/tmp/.mount_Dum-E-probe1/usr/bin";
+      const retainedPath = "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/dume.AppDir-backup/bin";
       const env: NodeJS.ProcessEnv = {
-        APPDIR: "/opt/t3.AppDir/",
+        APPDIR: "/opt/dume.AppDir/",
         SHELL: "/bin/bash",
         PATH: `${inheritedPath}:${retainedPath}`,
       };
@@ -330,7 +327,7 @@ describe("DesktopShellEnvironment", () => {
         const source = [
           "const values = { PATH: '/fresh/bin:' + process.env.PATH, __MISE_DIFF: 'fresh-mise', JAVA_HOME: process.env.JAVA_HOME, SSL_CERT_FILE: process.env.SSL_CERT_FILE };",
           "for (const [name, value] of Object.entries(values)) {",
-          "  if (value !== undefined) process.stdout.write('__T3CODE_ENV_' + name + '_START__\\n' + value + '\\n__T3CODE_ENV_' + name + '_END__\\n');",
+          "  if (value !== undefined) process.stdout.write('__DUME_ENV_' + name + '_START__\\n' + value + '\\n__DUME_ENV_' + name + '_END__\\n');",
           "}",
         ].join("\n");
         let calls = 0;

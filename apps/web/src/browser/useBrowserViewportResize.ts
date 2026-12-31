@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting, PreviewViewportSize } from "@t3tools/contracts/preview";
+import type { PreviewViewportSetting, PreviewViewportSize } from "@dume/contracts/preview";
 import {
   useEffect,
   useLayoutEffect,
@@ -72,7 +72,7 @@ export function useBrowserViewportResize(options: {
       ? resolveBrowserDeviceViewportLayout(containerSize, effectiveViewport, zoomFactor)
       : resolveBrowserViewportLayout(containerSize, effectiveViewport, zoomFactor);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the drag and the keyboard commit timer when the component unmounts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- cancels the drag and the keyboard commit timer when the component unmounts
   useEffect(
     () => () => {
       dragVersionRef.current += 1;
@@ -86,7 +86,7 @@ export function useBrowserViewportResize(options: {
     [],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending keyboard commit and releases an active pointer drag once the source viewport changes externally
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- cancels the pending keyboard commit and releases an active pointer drag once the source viewport changes externally
   useLayoutEffect(() => {
     const pending = keyboardViewportRef.current;
     if (pending && !matchesSource(pending, sourceViewportKey)) {

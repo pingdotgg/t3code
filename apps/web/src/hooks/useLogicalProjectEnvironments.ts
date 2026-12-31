@@ -1,14 +1,14 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { availableScratchWorkspaceRoot } from "@dume/client-runtime/operations/projects";
+import { isScratchProject } from "@dume/client-runtime/state/projects";
+import type { EnvironmentProject } from "@dume/client-runtime/state/shell";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@dume/contracts/server";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
   selectGroupProjectPerEnvironment,
   selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@dume/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";

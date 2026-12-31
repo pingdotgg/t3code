@@ -1,12 +1,12 @@
 {
-  "name": "@t3tools/source-control-definitions",
+  "name": "@dume/source-control-definitions",
   "private": true,
   "type": "module",
   "exports": {
     "./registry": "./src/registry.ts"
   },
   "dependencies": {
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-github": "workspace:*"
+    "@dume/source-control-core": "workspace:*",
+    "@dume/source-control-github": "workspace:*"
   }
 }

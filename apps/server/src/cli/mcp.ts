@@ -1,5 +1,5 @@
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
+import { isLocalLoopbackHost } from "@dume/shared/hostClassification";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,7 +38,7 @@ const mcpUrlCommand = Command.make("url", {
       if (Option.isNone(running)) {
         return yield* new CliError.UserError({
           cause: "server-not-running",
-          userMessage: `No running T3 Code server uses ${config.baseDir}. Start T3 Code, then retry.`,
+          userMessage: `No running Dum-E server uses ${config.baseDir}. Start Dum-E, then retry.`,
         });
       }
       const { origin } = running.value;
@@ -54,7 +54,7 @@ const mcpUrlCommand = Command.make("url", {
           (cause) =>
             new CliError.UserError({
               cause,
-              userMessage: "Could not reach the running T3 Code server.",
+              userMessage: "Could not reach the running Dum-E server.",
             }),
         ),
       );

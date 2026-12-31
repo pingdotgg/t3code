@@ -12,17 +12,17 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProjectMutation } from "@t3tools/contracts/project";
-import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/orchestrationV2";
+import type { ProjectMutation } from "@dume/contracts/project";
+import { ProviderInstanceId, ProviderDriverKind } from "@dume/contracts/providerInstance";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -213,7 +213,7 @@ describe("V2 environment commands", () => {
             parentCheckpointId: null,
             ordinalWithinScope: 0,
             appRunOrdinal: null,
-            ref: CheckpointRef.make("refs/t3/thread-start"),
+            ref: CheckpointRef.make("refs/dume/thread-start"),
             status: "ready",
             files: [],
             capturedAt: v2Now,
@@ -228,7 +228,7 @@ describe("V2 environment commands", () => {
             parentCheckpointId: null,
             ordinalWithinScope: 0,
             appRunOrdinal: null,
-            ref: CheckpointRef.make("refs/t3/repository-start"),
+            ref: CheckpointRef.make("refs/dume/repository-start"),
             status: "ready",
             files: [],
             capturedAt: v2Now,
@@ -1399,7 +1399,7 @@ describe("V2 environment commands", () => {
               parentCheckpointId: null,
               ordinalWithinScope: 0,
               appRunOrdinal: null,
-              ref: CheckpointRef.make("refs/t3/start"),
+              ref: CheckpointRef.make("refs/dume/start"),
               status: "ready",
               files: [],
               capturedAt: v2Now,

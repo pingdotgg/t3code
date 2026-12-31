@@ -1,2 +1,2 @@
-/** Upstream's hosted app. Thread and prompt links written there still open here. */
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+/** Link format only. The reserved .invalid host never resolves, so links open in the app and nowhere else. */
+export const DEFAULT_HOSTED_APP_URL = "https://app.dume.invalid";

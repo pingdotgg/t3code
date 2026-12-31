@@ -1,5 +1,5 @@
-import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ConnectionTarget } from "@dume/client-runtime/connection";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { isLoopbackHostname } from "../environments/primary/target";
 import { environmentPresentations } from "./presentation";

@@ -1,16 +1,16 @@
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { scopedSettingsAreMixed } from "@dume/client-runtime/scoped-settings";
+import { EnvironmentAuthorizationError } from "@dume/contracts/auth";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { applyServerSettingsPatch } from "@dume/shared/serverSettings";
 import * as Cause from "effect/Cause";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { resolveWorktreeCleanup } from "@dume/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -274,7 +274,7 @@ describe("scoped settings writes", () => {
     const unsupported = [
       {
         label: server.label,
-        message: "This environment does not support this setting. Update T3 Code on it.",
+        message: "This environment does not support this setting. Update Dum-E on it.",
       },
     ];
 
@@ -301,7 +301,7 @@ describe("scoped settings writes", () => {
         upgradedLaptop({ reviewGuidesEnabled: true }),
       );
       expect(result.failed).toHaveLength(1);
-      expect(result.failed[0]!.message).not.toContain("Update T3 Code on it");
+      expect(result.failed[0]!.message).not.toContain("Update Dum-E on it");
     });
 
     it("accepts a write that matches what the environment already had", async () => {

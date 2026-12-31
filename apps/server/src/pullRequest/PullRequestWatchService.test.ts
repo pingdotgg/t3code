@@ -1,16 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { EventId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ServerCommand as OrchestrationCommand,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { PullRequestSummary } from "@dume/contracts/pullRequest";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
+import { PullRequestProviderError } from "@dume/source-control-core/server/PullRequestProvider";
+import { fakePullRequestProvider } from "@dume/source-control-testing/fakeSourceControlDriver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,7 +49,7 @@ function makeProject(): OrchestrationProjectShell {
       provider: SourceControlProviderKind.make("github"),
       displayName: "T3Tools/T3Code",
       owner: "T3Tools",
-      name: "T3Code",
+      name: "Dume",
     },
     createdAt: "2026-08-01T00:00:00.000Z",
     updatedAt: "2026-08-01T00:00:00.000Z",

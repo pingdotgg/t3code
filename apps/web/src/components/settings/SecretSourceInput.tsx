@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
-import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contracts/settings";
-import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { SecretReference, type SecretProviderId } from "@dume/contracts/secretReference";
+import type { SecretProviderConfig, SecretProviderKind } from "@dume/contracts/settings";
+import { builtInSecretProviderDefinitions } from "@dume/secret-provider-definitions/registry";
 import {
   invalidSecretReferenceText,
   supportsSecretReferences,
-} from "@t3tools/client-runtime/secret-request";
+} from "@dume/client-runtime/secret-request";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

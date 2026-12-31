@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -63,7 +63,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         // points omitted items at the fork, which still shows them once the source is deleted.
         Story.turnStarts(
           child,
-          /t3_thread_read\(\{threadId:"thread:portable-child"[\s\S]*PARENT_DISCOVERY_42[\s\S]*build on discovery/,
+          /dume_thread_read\(\{threadId:"thread:portable-child"[\s\S]*PARENT_DISCOVERY_42[\s\S]*build on discovery/,
         ),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
@@ -72,7 +72,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.when(Thread.send(side, "side question")),
         Story.turnStarts(
           side,
-          /t3_thread_read\(\{threadId:"thread:portable-side"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
+          /dume_thread_read\(\{threadId:"thread:portable-side"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
         ),
       );
     },

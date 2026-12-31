@@ -1,4 +1,4 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind } from "@dume/contracts/environment";
 import { CloudIcon, LaptopIcon, MonitorIcon, ServerIcon, type LucideProps } from "lucide-react";
 import type { FunctionComponent, SVGProps } from "react";
 import { LinuxIcon } from "./Icons";

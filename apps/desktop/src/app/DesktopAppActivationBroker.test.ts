@@ -1,5 +1,5 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
+import { ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { DesktopAppActivationRequest } from "@dume/contracts/desktopAppActivation";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";

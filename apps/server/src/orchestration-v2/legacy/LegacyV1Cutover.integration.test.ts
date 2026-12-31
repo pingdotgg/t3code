@@ -8,14 +8,14 @@ import {
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -48,8 +48,8 @@ import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@dume/provider-testing/replayWorkspace";
+import * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "../Adapters/CodexAdapterSupport.ts";
 
 const PROJECT_ID = "project:cutover";
@@ -781,7 +781,7 @@ describe("orchestration v2 legacy v1 cutover", () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const workspace = yield* checkpointWorkspace("legacy-v1-cutover");
-        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v1-cutover-state-" });
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-v1-cutover-state-" });
         const fixturePath = path.join(stateDir, "v1-source.sqlite");
         const copyPath = path.join(stateDir, "userdata", "state.sqlite");
         yield* fs.makeDirectory(path.join(stateDir, "userdata"), { recursive: true });

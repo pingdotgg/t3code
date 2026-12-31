@@ -1,4 +1,4 @@
-import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
+import type { OfficePreviewKind } from "@dume/shared/filePreview";
 import { useState } from "react";
 
 import { lazyPanel } from "~/lib/lazyPanel";

@@ -1,4 +1,4 @@
-import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts/editor";
+import { EDITORS, EditorId, REMOTE_CAPABLE_EDITOR_IDS } from "@dume/contracts/editor";
 import {
   DesktopAppBrandingSchema,
   DesktopEnvironmentBootstrapSchema,
@@ -10,11 +10,11 @@ import {
   SystemSettingsPaneSchema,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
-} from "@t3tools/contracts/ipc";
-import { DatabaseMigrationProgress } from "@t3tools/contracts/server";
-import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
-import { resolveEditorCommand } from "@t3tools/shared/editor";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@dume/contracts/ipc";
+import { DatabaseMigrationProgress } from "@dume/contracts/server";
+import { PROJECT_FAVICON_EXTENSIONS } from "@dume/shared/projectFavicon";
+import { resolveEditorCommand } from "@dume/shared/editor";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";

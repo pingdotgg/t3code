@@ -31,7 +31,7 @@ export default function PreviewImageContent(props: {
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
     if (error) return;
     const node = ref.current;
@@ -81,7 +81,7 @@ export default function PreviewImageContent(props: {
     if (event.type === "gesturechange") changeZoom(next / gestureScale.current);
     gestureScale.current = next;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
   useEffect(() => {
     if (error) return;
     const node = ref.current;

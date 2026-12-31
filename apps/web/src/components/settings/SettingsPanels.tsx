@@ -1,5 +1,5 @@
-import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopedIdleCompaction } from "@dume/client-runtime/provider-advanced";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { BoringSidebarRow } from "./BoringSidebarSettings";
@@ -14,8 +14,8 @@ import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { DesktopUpdateChannel } from "@dume/contracts/ipc";
+import { ProviderDriverKind, type ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   IDLE_COMPACTION_MODES,
   globalIdleCompaction,
@@ -30,14 +30,11 @@ import {
   type DiffLayout,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
-} from "@t3tools/contracts/settings";
-import {
-  managedUpdatesDenial,
-  managedUpdatesMessage,
-} from "@t3tools/client-runtime/contract-labels";
-import { CLI_RELEASES_PAGE_URL, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@dume/contracts/settings";
+import { managedUpdatesDenial, managedUpdatesMessage } from "@dume/client-runtime/contract-labels";
+import { CLI_RELEASES_PAGE_URL, desktopUpdateChannelOf } from "@dume/shared/cliRelease";
+import { createModelSelection, pickModelSelection } from "@dume/shared/model";
+import { resolvePastedPath } from "@dume/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -2708,7 +2705,7 @@ export function AboutSettingsPanel() {
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}
+          description={gt`Notices for dependencies, assets, and optional tools used by Dum-E.`}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

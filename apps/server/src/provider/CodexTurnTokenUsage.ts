@@ -1,4 +1,4 @@
-import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { TurnTokenUsage } from "@dume/contracts/providerRuntime";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
 type CodexCumulativeTokenUsage = {

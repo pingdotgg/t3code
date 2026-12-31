@@ -1,4 +1,4 @@
-import type { KeybindingWhenNode } from "@t3tools/contracts/keybindings";
+import type { KeybindingWhenNode } from "@dume/contracts/keybindings";
 
 type KnownWhenContext = Readonly<Record<string, boolean>>;
 

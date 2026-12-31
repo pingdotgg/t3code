@@ -8,7 +8,7 @@ import {
   type XlsxRangeTarget,
 } from "@betteroffice/xlsx";
 import type { CellRange } from "@betteroffice/xlsx/headless";
-import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
+import { isSignedNumberDisplay } from "@dume/client-runtime/signed-number";
 import { anchorRange, attempt, lastCell, parseRange, parseSpans } from "./sheet-cells";
 import type { WorkbookView } from "../officePreviewProtocol";
 import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";

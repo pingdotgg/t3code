@@ -1,4 +1,4 @@
-import type { ServerConfigIssue, ServerRemoveKeybindingInput } from "@t3tools/contracts/server";
+import type { ServerConfigIssue, ServerRemoveKeybindingInput } from "@dume/contracts/server";
 import { msg } from "gt-i18n";
 
 /** What is wrong with a keybinding issue, as a message to resolve where it renders. */
@@ -8,7 +8,7 @@ export function keybindingIssueReason(issue: ServerConfigIssue): string {
   }
   switch (issue.invalidField) {
     case "command":
-      return msg("This version of T3 Code has no command with this name.");
+      return msg("This version of Dum-E has no command with this name.");
     case "key":
       return msg("This is not a valid key combination.");
     case "when":

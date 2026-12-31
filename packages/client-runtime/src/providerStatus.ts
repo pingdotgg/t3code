@@ -1,4 +1,4 @@
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { isProviderAvailable, type ServerProvider } from "@dume/contracts/server";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { providerClients } from "./providerClients.ts";
@@ -166,7 +166,7 @@ export function getProviderInstanceSummary(
     : { headline: resolve(msg({ context: "setting state" })`Off`), detail: null };
 }
 
-/** The version a provider runs. One not installed may still name the version T3 Code would install. */
+/** The version a provider runs. One not installed may still name the version Dum-E would install. */
 export const installedProviderVersion = (provider: ServerProvider | undefined) =>
   provider?.installed === true ? getProviderVersionLabel(provider.version) : null;
 

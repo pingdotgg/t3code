@@ -1,7 +1,7 @@
-import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import type { ProviderMentionSkill } from "@dume/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind } from "@dume/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -10,16 +10,16 @@ import {
   type MessageId,
   type ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
-import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
-import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
+} from "@dume/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@dume/contracts/environment";
+import type { OrchestrationV2LinkedSender } from "@dume/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@dume/contracts/orchestratorMcp";
+import { messageSenderReference, threadReferenceRef } from "@dume/client-runtime/thread-origin";
 import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-} from "@t3tools/client-runtime/user-message";
+} from "@dume/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -27,8 +27,8 @@ import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environm
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { replaceComposerContextReferences } from "@dume/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@dume/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
@@ -81,13 +81,13 @@ import {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+} from "@dume/shared/composerContextReferences";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+} from "@dume/shared/composerContextClipboard";
+import { chatMarkdownClipboardPayload } from "@dume/shared/markdownClipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
@@ -102,8 +102,8 @@ import {
   OwnerMessageAuthorContext,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
-import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
-import { linkPastedSecretReferences } from "@t3tools/client-runtime/secret-request";
+import { loneVideoFrame } from "@dume/client-runtime/lone-video-frame";
+import { linkPastedSecretReferences } from "@dume/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
@@ -744,7 +744,7 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
-  const author = userMessage.attribution === "t3code" ? "T3 Code" : ownerAuthor;
+  const author = userMessage.attribution === "dume" ? "Dum-E" : ownerAuthor;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -1177,12 +1177,9 @@ function UserTimelineRow({
       className="group @container flex flex-col items-end gap-1"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
-      {userMessage.attribution === "t3code" ? (
-        <p
-          className="me-1 text-2xs text-muted-foreground/70"
-          data-user-message-attribution="t3code"
-        >
-          <T>Sent by T3 Code</T>
+      {userMessage.attribution === "dume" ? (
+        <p className="me-1 text-2xs text-muted-foreground/70" data-user-message-attribution="dume">
+          <T>Sent by Dum-E</T>
         </p>
       ) : null}
       <UserMessageDeliveryMarker row={row} />

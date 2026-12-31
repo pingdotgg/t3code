@@ -2,7 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
 import * as WindowsProcessEnvironment from "./windowsProcessEnvironment.ts";
@@ -13,16 +13,16 @@ const nativeHost =
 
 it.live.skipIf(!nativeHost)("reads process environments through FFI without PowerShell", () =>
   Effect.gen(function* () {
-    const marker = "t3-peb-native-test-marker";
+    const marker = "dume-peb-native-test-marker";
     const child = yield* Effect.acquireRelease(
       Effect.sync(() =>
         NodeChildProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", marker], {
           stdio: "ignore",
           env: {
             ...process.env,
-            T3CODE_AGENT_THREAD_ID: "thread-native-ffi-1",
-            T3CODE_EMPTY_TEST_VAR: "",
-            T3CODE_SECOND_TEST_VAR: "second",
+            DUME_AGENT_THREAD_ID: "thread-native-ffi-1",
+            DUME_EMPTY_TEST_VAR: "",
+            DUME_SECOND_TEST_VAR: "second",
           },
         }),
       ),
@@ -37,8 +37,8 @@ it.live.skipIf(!nativeHost)("reads process environments through FFI without Powe
       runner,
       process.env,
       [pid, process.pid, 999_999_999],
-      "t3code_agent_thread_id",
-      "T3CODE_SECOND_TEST_VAR",
+      "dume_agent_thread_id",
+      "DUME_SECOND_TEST_VAR",
     );
     const childRow = found?.get(pid);
     assert.strictEqual(childRow?.parentPid, process.pid);
@@ -51,7 +51,7 @@ it.live.skipIf(!nativeHost)("reads process environments through FFI without Powe
       runner,
       process.env,
       [pid],
-      "T3CODE_EMPTY_TEST_VAR",
+      "DUME_EMPTY_TEST_VAR",
     );
     assert.strictEqual(empty?.get(pid)?.value, "");
   }).pipe(Effect.scoped),

@@ -13,7 +13,7 @@
         const deadline = new AbortController();
         const timer = setTimeout(() => {
           const message =
-            "No passkey or security key answered in this T3 Code browser tab. Choose another sign-in method, or use your own browser.";
+            "No passkey or security key answered in this Dum-E browser tab. Choose another sign-in method, or use your own browser.";
           console.warn(message);
           deadline.abort(new DOMException(message, "NotAllowedError"));
         }, 30_000);

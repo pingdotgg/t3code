@@ -1,17 +1,17 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type {
   DesktopSnapShotShortcutAvailability,
   DesktopSnapShotSetupAction,
-} from "@t3tools/contracts/ipc";
+} from "@dume/contracts/ipc";
 import {
   isModifierPairShortcut,
   type ClientSettingsPatch,
   type SnapShotShortcut,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { PlayIcon } from "lucide-react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@dume/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -274,7 +274,7 @@ export function SnapShotSettings() {
   const shortcutStatus = recording
     ? (recordingHint ?? gt`Press your shortcut. Esc cancels.`)
     : candidateConflict
-      ? gt`T3 Code already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
+      ? gt`Dum-E already uses this for "${{ command: commandLabel(candidateConflict, messages) }}".`
       : shortcutCheck.status === "checking"
         ? gt`Checking shortcut…`
         : shortcutCheck.availability

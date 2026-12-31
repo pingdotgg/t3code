@@ -1,6 +1,6 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { backgroundCompactionDescription } from "@dume/client-runtime/contract-labels";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
-import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
+import { hiddenSettingInUse, hiddenSettingsVisible } from "@dume/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react";
 import { isElectron } from "~/env";
 import {
@@ -148,8 +148,8 @@ function KeepRunningInTrayRow() {
       devicePreference
       description={
         navigator.platform.toLowerCase().includes("linux")
-          ? gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits T3 Code.`
-          : gt`Closing the window keeps T3 Code running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
+          ? gt`Closing the window keeps Dum-E running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon. If your desktop has no system tray, closing the window quits Dum-E.`
+          : gt`Closing the window keeps Dum-E running in the system tray, so agents and remote connections keep working. Open or quit it from the tray icon.`
       }
       status={permissionMessage}
       control={
@@ -233,7 +233,7 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-      description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
+      description={gt`Run multi-step workflows from files in the workflows folder of this server's Dum-E home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}

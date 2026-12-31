@@ -9,12 +9,12 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+} from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@dume/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -91,7 +91,7 @@ const cancelBackgroundOnlyTask = (
       const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-task-cancel-" });
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "dume-task-cancel-" });
       const databaseLayer = SqlitePersistence.layerFromPath(
         path.join(directory, "state.sqlite"),
       ).pipe(Layer.provide(NodeServices.layer));
@@ -102,7 +102,7 @@ const cancelBackgroundOnlyTask = (
         OrchestratorMcpService.layer.pipe(
           Layer.provideMerge(
             McpToolkitSupport.makeMcpTestBaseLayer({
-              prefix: "t3-task-cancel-native-",
+              prefix: "dume-task-cancel-native-",
               name: "task-cancel-native-subagent",
               databaseLayer,
               adapterRegistry: layerAdapters,

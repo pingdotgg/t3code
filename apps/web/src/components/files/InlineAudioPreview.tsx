@@ -1,5 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@dume/contracts/assets";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { use, useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -48,7 +48,7 @@ export function InlineAudioPreview(props: {
         : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
   useEffect(() => {
     const element = container.current;
     if (!element) return;

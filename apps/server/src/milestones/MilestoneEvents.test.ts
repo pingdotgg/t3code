@@ -2,9 +2,9 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
+import { type MilestoneEvent, MilestoneId } from "@dume/contracts/milestones";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Mac from "effect/crypto/Mac";
 import * as Base64 from "effect/encoding/Base64";
@@ -318,7 +318,7 @@ const layerSessionStore = SessionStore.layer.pipe(
       getEnvironmentId: Effect.succeed(environmentId),
     }),
   ),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-milestone-events-test-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "dume-milestone-events-test-" })),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 

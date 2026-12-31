@@ -1,10 +1,10 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId } from "@dume/contracts/baseSchemas";
 import type {
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
-} from "@t3tools/contracts/threadPullRequest";
+} from "@dume/contracts/threadPullRequest";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+import { threadSearchPullRequests } from "@dume/shared/threadPullRequests";
 
 import {
   isBranchPullRequestLinkedElsewhere,

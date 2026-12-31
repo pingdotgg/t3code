@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

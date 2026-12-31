@@ -28,7 +28,7 @@ const withTempHome = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-home-owner-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "dume-desktop-home-owner-" });
     yield* fs.makeDirectory(`${home}/userdata`, { recursive: true });
     return yield* run(`${home}/userdata`).pipe(
       Effect.provide(
@@ -44,7 +44,7 @@ const withTempHome = <A, E>(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: home })),
+            Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ DUME_HOME: home })),
           ),
         ),
       ),
@@ -197,20 +197,23 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
 });
 
 describe("DesktopHomeOwner.homeOwnedMessage", () => {
-  it("gives a background service owner a stop command that names the T3 home", () => {
+  it("gives a background service owner a stop command that names the Dum-E home", () => {
     const message = DesktopHomeOwner.homeOwnedMessage(
       Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
-      "C:\\Users\\me\\.navcode",
+      "C:\\Users\\me\\.dume",
     );
-    assert.match(message, /t3 service uninstall --base-dir \S+/);
-    assert.include(message, 't3 service uninstall --base-dir "C:\\Users\\me\\.navcode"');
+    assert.match(message, /dume service uninstall --base-dir \S+/);
+    assert.include(message, 'dume service uninstall --base-dir "C:\\Users\\me\\.dume"');
   });
 
   it("names a known home when no owner is recorded, and stays generic when the home is unknown", () => {
     assert.include(
-      DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.navcode"),
-      '`--base-dir "/home/me/.navcode"`',
+      DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.dume"),
+      '`--base-dir "/home/me/.dume"`',
     );
     assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), '--base-dir "');
+    // The npm name `dume` is not ours, so no hint may tell the user to run it.
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), "npx");
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.dume"), "npx");
   });
 });

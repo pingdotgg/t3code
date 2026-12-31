@@ -29,6 +29,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dume-resource-monitor"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "windows",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -208,17 +219,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "objc2-open-directory",
- "windows",
-]
-
-[[package]]
-name = "t3-resource-monitor"
-version = "0.1.0"
-dependencies = [
- "cc",
- "serde",
- "serde_json",
- "sysinfo",
  "windows",
 ]
 

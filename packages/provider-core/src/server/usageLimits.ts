@@ -2,9 +2,9 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts/providerUsageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { planUsageWindows } from "@t3tools/shared/usageLimits";
+} from "@dume/contracts/providerUsageLimits";
+import type { ServerProvider } from "@dume/contracts/server";
+import { planUsageWindows } from "@dume/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError } from "@t3tools/contracts/server";
+import { ServerNpmReleaseError } from "@dume/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
@@ -9,7 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as NpmRelease from "./npmRelease.ts";
 
-const RELEASES = "https://github.com/prnvtripathi/navcode/releases";
+const RELEASES = "https://github.com/prnvtripathi/dum-e/releases";
 const manifest = (version: string) => JSON.stringify({ version, databaseMigration: 42 });
 
 const makeService = Effect.fnUntraced(function* (respond: (url: string) => Response) {

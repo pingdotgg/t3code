@@ -1,6 +1,6 @@
-import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { CommandId, ProjectId, type ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import { isListedThreadLineage } from "@dume/contracts/orchestrationV2";
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type Project,
@@ -8,11 +8,11 @@ import {
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
-} from "@t3tools/contracts/project";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@dume/contracts/project";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import * as Clock from "effect/Clock";
-import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isWslSharePath, normalizeProjectPathForComparison } from "@dume/shared/path";
 import * as CliError from "effect/cli/CliError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,7 +28,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -209,7 +209,7 @@ export class ProjectService extends Context.Service<
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
   }
->()("t3/project/ProjectService") {}
+>()("dume/project/ProjectService") {}
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 

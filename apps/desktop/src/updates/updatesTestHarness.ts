@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { DesktopUpdateState } from "@dume/contracts/ipc";
 import * as Effect from "effect/Effect";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
@@ -46,7 +46,7 @@ export interface UpdatesHarnessOptions {
   readonly packageType?: string | undefined;
   /** Whether `dpkg --search` finds the running executable. */
   readonly dpkgSearchFinds?: boolean;
-  /** dpkg's file list for the t3code package. /opt links to /srv/opt, where the app runs. */
+  /** dpkg's file list for the dume package. /opt links to /srv/opt, where the app runs. */
   readonly dpkgFileList?: string;
   readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
@@ -205,7 +205,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
-    homeDirectory: `/tmp/t3-desktop-updates-home-${process.pid}`,
+    homeDirectory: `/tmp/dume-desktop-updates-home-${process.pid}`,
     platform: options.platform ?? "darwin",
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
@@ -219,9 +219,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         NodeServices.layer,
         NodePath.layerPosix,
         DesktopConfig.layerTest({
-          T3CODE_HOME: `/tmp/t3-desktop-updates-test-${process.pid}`,
-          T3CODE_DESKTOP_MOCK_UPDATES: "true",
-          T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
+          DUME_HOME: `/tmp/dume-desktop-updates-test-${process.pid}`,
+          DUME_DESKTOP_MOCK_UPDATES: "true",
+          DUME_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
           ...options.env,
         }),
       ),
@@ -277,7 +277,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const deletedFiles = new Set<string>();
   const packageFiles: Record<string, string | undefined> = {
     "/missing/resources/package-type": options.packageType,
-    "/var/lib/dpkg/info/t3code.list": options.dpkgFileList,
+    "/var/lib/dpkg/info/dume.list": options.dpkgFileList,
   };
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
@@ -349,7 +349,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
     ),
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
-    Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/T3 Code/t3code")),
+    Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/Dum-E (Beta)/dume-desktop")),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provide(
@@ -375,9 +375,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(
       DesktopConfig.layerTest({
-        T3CODE_HOME: `/tmp/t3-desktop-updates-test-${process.pid}`,
-        T3CODE_DESKTOP_MOCK_UPDATES: "true",
-        T3CODE_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
+        DUME_HOME: `/tmp/dume-desktop-updates-test-${process.pid}`,
+        DUME_DESKTOP_MOCK_UPDATES: "true",
+        DUME_DESKTOP_MOCK_UPDATE_SERVER_PORT: "4141",
         ...options.env,
       }),
     ),

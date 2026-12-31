@@ -1,8 +1,8 @@
 import {
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
-} from "@t3tools/contracts/ipc";
-import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+} from "@dume/contracts/ipc";
+import { AdvertisedEndpoint } from "@dume/contracts/remoteAccess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

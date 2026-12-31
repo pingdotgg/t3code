@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./dume.ts";
 
 declare global {
   interface Window {
@@ -13,9 +13,9 @@ declare global {
 test(
   "Closing an editor retries the newest draft if its first write fails",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "notes.txt": "Original notes" });
-    const thread = await t3.thread({ project, title: "Edit notes", messages: ["Start"] });
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo", { "notes.txt": "Original notes" });
+    const thread = await dume.thread({ project, title: "Edit notes", messages: ["Start"] });
 
     await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
@@ -72,7 +72,7 @@ test(
       };
     });
 
-    await t3.open(thread);
+    await dume.open(thread);
     await screen
       .getByRole("button", "Fork from this response", { exact: true })
       .waitFor({ state: "attached" });

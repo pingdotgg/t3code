@@ -5,11 +5,11 @@ import {
   AuthMcpClientAccess,
   AuthMcpAuthorizationRequest,
   parseMcpApprovalCode,
-} from "@t3tools/contracts/auth";
-import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
-import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
+} from "@dume/contracts/auth";
+import { isRuntimeModeAbove } from "@dume/contracts/providerPolicy";
+import { managedRuntimeModeCeilingMessage } from "@dume/client-runtime/contract-labels";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+import { isLoopbackHost } from "@dume/shared/preview";
 import { EyeIcon, type LucideIcon } from "lucide-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -176,7 +176,7 @@ function McpConsent({
   const [errorMessage, setErrorMessage] = useState("");
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the MCP OAuth approval and redirects the window or stores details, ignoring stale answers
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- fetches the MCP OAuth approval and redirects the window or stores details, ignoring stale answers
   useEffect(() => {
     let cancelled = false;
     void transport.load(authorization).then((answer) => {
@@ -198,7 +198,7 @@ function McpConsent({
     };
   }, [authorization, transport]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Approve off briefly after the page shows or regains focus, so a click aimed at another window cannot land on it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- keeps Approve off briefly after the page shows or regains focus, so a click aimed at another window cannot land on it
   useEffect(() => {
     if (loaded.status !== "ready") return;
     let timer = window.setTimeout(() => setArmed(true), ARM_DELAY_MS);
@@ -269,7 +269,7 @@ function McpConsent({
               On a device already connected to this environment, open Settings → Sharing & access
               and approve the code. Or run{" "}
               <code>
-                t3 auth connect-device approve <Var>{loaded.deviceCode}</Var>
+                dume auth connect-device approve <Var>{loaded.deviceCode}</Var>
               </code>{" "}
               on the environment's machine. Then reload this page.
             </T>
@@ -286,7 +286,7 @@ function McpConsent({
     pending === null &&
     access !== null &&
     resolveApprovalDecision({ code: pairingCode, access, details }) !== null;
-  // A code from "Use T3 Code in another app" names its level, so the page does not ask again.
+  // A code from "Use Dum-E in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
 
@@ -378,8 +378,8 @@ function McpConsent({
             />
             <p className="text-xs text-muted-foreground">
               <T>
-                Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>t3 auth pairing create</code> on this machine.
+                Get one from Use Dum-E in another app (MCP), Settings → Sharing & access, or{" "}
+                <code>dume auth pairing create</code> on this machine.
               </T>
             </p>
           </div>

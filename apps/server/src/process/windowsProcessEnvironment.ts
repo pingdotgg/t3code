@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { windowsPowerShellPath } from "@dume/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,8 +10,8 @@ import type * as ProcessRunner from "../processRunner.ts";
 
 const QUERY_TIMEOUT = Duration.seconds(10);
 const QUERY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-const KERNEL32 = "t3-peb-kernel32";
-const NTDLL = "t3-peb-ntdll";
+const KERNEL32 = "dume-peb-kernel32";
+const NTDLL = "dume-peb-ntdll";
 const PROCESS_QUERY_INFORMATION_VM_READ = 0x0410;
 const PROCESS_BASIC_INFORMATION_BYTES = 48;
 const PROCESS_PARAMETERS_BYTES = 0x3f8;
@@ -31,7 +31,7 @@ export interface WindowsProcessEnvironment {
 
 /** Lazily loads `ffi-rs` and opens kernel32/ntdll on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/process/windowsProcessEnvironment/NativeBinding",
+  "dume/process/windowsProcessEnvironment/NativeBinding",
   {
     defaultValue: () => {
       try {
@@ -170,7 +170,7 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-public static class T3ProcessEnvironment {
+public static class DumeProcessEnvironment {
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr handle, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
@@ -216,7 +216,7 @@ public static class T3ProcessEnvironment {
 }
 '@
 foreach ($id in ([Console]::In.ReadToEnd() -split ',')) {
-  $row = [T3ProcessEnvironment]::Describe([int]$id, '${variable}', '${secondVariable}')
+  $row = [DumeProcessEnvironment]::Describe([int]$id, '${variable}', '${secondVariable}')
   if ($row) { Write-Output $row }
 }
 `;

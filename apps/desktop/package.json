@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/desktop",
+  "name": "@dume/desktop",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,13 +10,13 @@
   },
   "dependencies": {
     "@crowecawcaw/xa11y": "0.15.4",
+    "@dume/client-runtime": "workspace:*",
+    "@dume/contracts": "workspace:*",
+    "@dume/shared": "workspace:*",
+    "@dume/ssh": "workspace:*",
+    "@dume/tailscale": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@napi-rs/keyring": "^1.3.0",
-    "@t3tools/client-runtime": "workspace:*",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/ssh": "workspace:*",
-    "@t3tools/tailscale": "workspace:*",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.13.3",
@@ -39,5 +39,5 @@
     "tailwindcss": "^4.0.0",
     "vite-plus": "catalog:"
   },
-  "productName": "T3 Code (Beta)"
+  "productName": "Dum-E (Beta)"
 }

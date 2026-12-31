@@ -1,15 +1,15 @@
-import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+import { graphemePrefixByCodePoints } from "@dume/shared/graphemes";
 
 import type {
   McpServerConfig,
   McpServerProjectOverride,
   McpServerVariable,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
+} from "@dume/contracts/agentTools";
+import type { ProjectId, SecretRef } from "@dume/contracts/baseSchemas";
+import { isManagedSettingPath } from "@dume/contracts/managedPolicy";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { mcpServerStartsEagerly } from "@dume/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
@@ -54,7 +54,7 @@ export function preferences(settings: ServerSettings) {
 }
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
-/** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
+/** MCP servers as `dume_mcp_servers_read` shows them: a secret only as `{ stored }`. */
 function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefined) {
   const servers: { readonly [name: string]: McpServerEntry } =
     projectId === undefined
@@ -307,7 +307,7 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_environment_read: McpToolAccess.reads(() =>
+  dume_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -321,7 +321,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       };
     }),
   ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
+  dume_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -338,7 +338,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
-  t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
+  dume_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -346,7 +346,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return mcpServersView(current, projectId);
     }),
   ),
-  t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
+  dume_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;

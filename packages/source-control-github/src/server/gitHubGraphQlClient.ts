@@ -1,4 +1,4 @@
-import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { normalizeHost } from "@dume/source-control-core/server/pullRequestUtils";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
@@ -13,19 +13,16 @@ import * as Headers from "effect/http/Headers";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
 import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import {
-  collectUint8StreamChunks,
-  decodeUtf8,
-} from "@t3tools/provider-core/server/collectStreamText";
+import * as SourceControlRateLimit from "@dume/source-control-core/server/SourceControlRateLimit";
+import { collectUint8StreamChunks, decodeUtf8 } from "@dume/provider-core/server/collectStreamText";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 /** Added to the answer, never sent: names the credential an errored answer was given to. */
-const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
-const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
+const CREDENTIAL_SOURCE_HEADER = "x-dume-credential-source";
+const CREDENTIAL_ACCOUNT_HEADER = "x-dume-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
 const hasQueryCost = Schema.is(
   Schema.Struct({
@@ -74,7 +71,7 @@ export class GitHubGraphQlTarget extends Context.Service<
     /** A longer answer fails as a `GitHubApiResponseError`. Defaults to 8 MB. */
     readonly maxResponseBytes?: number | undefined;
   }
->()("@t3tools/source-control-github/server/gitHubGraphQlClient/GitHubGraphQlTarget") {}
+>()("@dume/source-control-github/server/gitHubGraphQlClient/GitHubGraphQlTarget") {}
 
 // Group traces by query without exposing query text.
 function queryHash(query: string): string {
@@ -116,7 +113,7 @@ export const describeErrors = (error: GraphQLClientError.GraphQLClientError) =>
 export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
   GitHubGraphQlAuth,
   { requires: GitHubGraphQlTarget; error: GitHubRequestPolicy.GitHubApiError }
->()("@t3tools/source-control-github/server/gitHubGraphQlClient/GitHubGraphQlAuth") {
+>()("@dume/source-control-github/server/gitHubGraphQlClient/GitHubGraphQlAuth") {
   static readonly layer = Layer.effect(
     GitHubGraphQlAuth,
     Effect.gen(function* () {

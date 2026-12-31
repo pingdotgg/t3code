@@ -13,7 +13,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ContextHandoff,
@@ -23,14 +23,14 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { boundedSnapshotProjection } from "@dume/shared/orchestrationV2BoundedSnapshot";
 
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -318,7 +318,7 @@ describe("compact bounded snapshots", () => {
           parentCheckpointId: null,
           ordinalWithinScope: 1,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/checkpoints/stream"),
+          ref: CheckpointRef.make("refs/dume/checkpoints/stream"),
           status: "ready",
           files: checkpointFiles,
           capturedAt: NOW,
@@ -730,7 +730,7 @@ describe("withLiveTextDeltas", () => {
         const initial = emptyProjection();
         const t1 = atMs(50);
         const t2 = atMs(100);
-        const t3 = atMs(150);
+        const dume = atMs(150);
         const t4 = atMs(200);
         const t5 = atMs(250);
         const batches: Array<ReadonlyArray<OrchestrationV2ThreadStreamItem>> = [
@@ -769,7 +769,7 @@ describe("withLiveTextDeltas", () => {
             }),
             eventItem(6, {
               type: "turn-item.updated",
-              occurredAt: t3,
+              occurredAt: dume,
               payload: replyItemPayload("Hi there!", { phase: "commentary", updatedAt: t2 }),
             }),
           ],

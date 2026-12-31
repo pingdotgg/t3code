@@ -10,26 +10,26 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+} from "@dume/contracts/baseSchemas";
+import { ComposerContextId } from "@dume/contracts/composerContext";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
 const layerTest = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),
   Layer.provide(NodeCrypto.layerSecureRandom),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "dume-handoff-" })),
   Layer.provide(NodeServices.layer),
 );
 
@@ -151,7 +151,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       const reply = importedItem({
         role: "user",
         id: "reply",
-        text: "[Plan](t3-context://v1/response/plan) Use that.",
+        text: "[Plan](dume-context://v1/response/plan) Use that.",
         ordinal: 3,
       });
       if (reply.type !== "user_message") return assert.fail("Expected a user message");
@@ -209,7 +209,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         "Write a plan",
         replyText,
         reply.text +
-          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+          '\n[Reply plan: dume_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
       ];
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
@@ -237,7 +237,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         const followUp = importedItem({
           role: "user",
           id: "attached-thread",
-          text: `Coordinate with [Example attached thread](t3-context://v1/thread/${contextId}).`,
+          text: `Coordinate with [Example attached thread](dume-context://v1/thread/${contextId}).`,
           ordinal: 1,
         });
         if (followUp.type !== "user_message") return assert.fail("Expected a user message");
@@ -289,7 +289,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         });
         const expected = [
           followUp.text +
-            `\n[Thread ${contextId}: t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
+            `\n[Thread ${contextId}: dume_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
         ];
         assert.deepEqual(
           handoff.history?.messages.map((message) => message.text),
@@ -377,7 +377,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       const commented = importedItem({
         role: "user",
         id: "commented",
-        text: "Fix [cart.ts L4](t3-context://v1/review-comment/comment) [Cart](t3-context://v1/preview-annotation/annotation) [button](t3-context://v1/element/picked) [zsh 1-2](t3-context://v1/terminal/terminal)",
+        text: "Fix [cart.ts L4](dume-context://v1/review-comment/comment) [Cart](dume-context://v1/preview-annotation/annotation) [button](dume-context://v1/element/picked) [zsh 1-2](dume-context://v1/terminal/terminal)",
         ordinal: 1,
       });
       if (commented.type !== "user_message") return assert.fail("Expected a user message");
@@ -500,7 +500,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
     assert.isTrue(context.isWellFormed());
     assert.isTrue(
       context.endsWith(
-        `Use t3_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
+        `Use dume_thread_read on thread ${parentThreadId} to see the main thread's live state.`,
       ),
     );
 

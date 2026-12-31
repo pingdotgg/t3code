@@ -2,15 +2,15 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { DUME_HOME } from "../e2e.config.ts";
+import { runPromise, test, WEB } from "./dume.ts";
 
 test(
   "Editing one inherited shortcut keeps the other shortcut for the same command",
   WEB,
-  async ({ t3, app, screen }) => {
-    await t3.project("inherited-shortcuts");
-    const keybindingsPath = `${T3_HOME}/userdata/keybindings.json`;
+  async ({ dume, app, screen }) => {
+    await dume.project("inherited-shortcuts");
+    const keybindingsPath = `${DUME_HOME}/userdata/keybindings.json`;
     const original = await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(keybindingsPath)),
     );
@@ -24,7 +24,7 @@ test(
           ),
         ),
       );
-      await t3.open("/settings/keybindings");
+      await dume.open("/settings/keybindings");
       const search = screen.getByLabel("Search keybindings");
       await search.fill("Command Palette");
       await screen

@@ -1,7 +1,7 @@
-import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
-import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { ExecutionEnvironmentDescriptor } from "@dume/contracts/environment";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NetService from "@dume/shared/Net";
+import { isLocalLoopbackHost, normalizeHostname } from "@dume/shared/hostClassification";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,7 +17,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 export const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 /**
  * Bounds `tailscale status` and `tailscale debug prefs`. Allows the 1.8-2.6 s
- * `tailscale status` has been measured at when T3 Code spawns it on Windows.
+ * `tailscale status` has been measured at when Dum-E spawns it on Windows.
  * A CLI that never answers takes longer than this to fail, because the kill
  * that follows the timeout also takes time (`taskkill` on Windows).
  */
@@ -934,13 +934,13 @@ export const probeTailscaleHttpsEndpoint = Effect.fn("tailscale.probeTailscaleHt
     readonly timeout?: Duration.Input;
   }): Effect.fn.Return<TailscaleHttpsProbeResult, never, HttpClient.HttpClient> {
     const client = yield* HttpClient.HttpClient;
-    const url = new URL("/.well-known/t3/environment", input.baseUrl);
+    const url = new URL("/.well-known/dume/environment", input.baseUrl);
     let receivedResponse = false;
     // Any HTTP response over TLS proves Tailscale Serve is actively terminating HTTPS on this port.
     const matched = yield* Effect.gen(function* () {
       const response = yield* client.execute(HttpClientRequest.get(url.toString()));
       receivedResponse = true;
-      // Another app or another T3 server can hold the Serve port; only our own descriptor counts.
+      // Another app or another Dum-E server can hold the Serve port; only our own descriptor counts.
       const ok = yield* HttpClientResponse.filterStatusOk(response);
       const descriptor = yield* HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)(
         ok,

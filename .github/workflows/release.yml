@@ -1,4 +1,4 @@
-# Push a tag such as v1.2.0 to publish a release. The server archives are what `t3 update`, the
+# Push a tag such as v1.2.0 to publish a release. The server archives are what `dume update`, the
 # install scripts and SSH setup download; the desktop files are what the app's updater reads.
 # A manual run builds the same files as workflow artifacts and publishes nothing.
 name: Release
@@ -63,17 +63,17 @@ jobs:
           vp run build:resource-monitor
           monitor="$RUNNER_TEMP/resource-monitor"
           mkdir -p "$monitor/$KEY" out
-          cp native/resource-monitor/target/release/t3-resource-monitor* "$monitor/$KEY/"
+          cp native/resource-monitor/target/release/dume-resource-monitor* "$monitor/$KEY/"
           rm -f "$monitor/$KEY"/*.d "$monitor/$KEY"/*.pdb
 
           node apps/server/scripts/cli.ts build-exe --verbose
           node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" \
             --version "$version" --resource-monitor-dir "$monitor" --output-dir out
-          node scripts/smoke-cli-archive.ts --archive out/t3-* --expect-version "$version"
+          node scripts/smoke-cli-archive.ts --archive out/dume-* --expect-version "$version"
 
           if [[ -n "$TARGET" ]]; then
             args=(--platform "$PLATFORM" --target "$TARGET" --arch "$ARCH" --build-version "$version" --skip-build --verbose)
-            if [[ "$PLATFORM" == win ]]; then args+=(--wsl-runtime "$PWD"/wsl/t3-*-linux-x64.tar.gz); fi
+            if [[ "$PLATFORM" == win ]]; then args+=(--wsl-runtime "$PWD"/wsl/dume-*-linux-x64.tar.gz); fi
             vp run dist:desktop:artifact "${args[@]}"
             shopt -s nullglob
             rm -f release/builder-debug.yml
@@ -140,6 +140,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/write-release-manifest.ts --version "${GITHUB_REF_NAME#v}" --output-dir out
-          (cd out && sha256sum t3-*.tar.gz t3-*.zip > SHA256SUMS)
+          (cd out && sha256sum dume-*.tar.gz dume-*.zip > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" out/* --draft --verify-tag --generate-notes
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

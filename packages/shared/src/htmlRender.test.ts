@@ -57,7 +57,7 @@ describe("injectHtmlRenderBootstrap", () => {
     const html =
       "<!doctype html><html><head><style>:root{--background:red}</style></head><body>x</body></html>";
     const injected = injectHtmlRenderBootstrap(html);
-    const themeAt = injected.indexOf('<style id="t3-theme">');
+    const themeAt = injected.indexOf('<style id="dume-theme">');
     expect(themeAt).toBeGreaterThan(injected.indexOf("<head>"));
     expect(themeAt).toBeLessThan(injected.indexOf(":root{--background:red}"));
     expect(injected).toContain('<meta charset="utf-8">');
@@ -114,7 +114,7 @@ describe("readHtmlRenderLinkRequest", () => {
       }),
     ).toBeUndefined();
     expect(
-      readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
+      readHtmlRenderLinkRequest({ type: "dume-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
   });
 });
@@ -123,7 +123,7 @@ describe("readHtmlRenderImageRequest", () => {
   it("accepts http(s) and inline image URLs in an open-image notification", () => {
     const image = (params: unknown) => ({
       jsonrpc: "2.0",
-      method: "t3/notifications/open-image",
+      method: "dume/notifications/open-image",
       params,
     });
     expect(
@@ -152,7 +152,7 @@ describe("readHtmlRenderImageRequest", () => {
     expect(
       readHtmlRenderImageRequest({
         jsonrpc: "2.0",
-        method: "t3/notifications/open-image",
+        method: "dume/notifications/open-image",
         params: { src, name: "Photo", images: [{ src, name: "Photo" }], index: 0 },
       }),
     ).toEqual({ images: [{ src, name: "Photo" }], index: 0 });
@@ -160,7 +160,7 @@ describe("readHtmlRenderImageRequest", () => {
       expect(
         readHtmlRenderImageRequest({
           jsonrpc: "2.0",
-          method: "t3/notifications/open-image",
+          method: "dume/notifications/open-image",
           params: { src: generic },
         }),
       ).toEqual({ images: [{ src: generic, name: "Image" }], index: 0 });
@@ -173,15 +173,15 @@ describe("htmlRenderFromToolItem", () => {
 
   it("reads the reference from each provider's result envelope", () => {
     for (const [toolName, output] of [
-      ["mcp__t3-code__html_render", [{ type: "text", text: JSON.stringify(result) }]],
-      ["t3-code.html_render", { structuredContent: result, content: [] }],
-      ["t3-code-thread_1_html_render", JSON.stringify(result)],
+      ["mcp__dume__html_render", [{ type: "text", text: JSON.stringify(result) }]],
+      ["dume.html_render", { structuredContent: result, content: [] }],
+      ["dume-thread_1_html_render", JSON.stringify(result)],
       ["html_render", result],
       // OpenCode 2 Code Mode reports a script's nested html_render call as one `execute` item.
       ["execute", JSON.stringify(result)],
       // Antigravity runs the `acp-mcp-call` terminal fallback and wraps its stdout.
       [
-        "t3-code.html_render",
+        "dume.html_render",
         {
           output: `Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\nCommand exited with code 0.\n\nCommand output:\n${JSON.stringify({ content: [], structuredContent: result, isError: false })}\r\n`,
           exit_code: 0,

@@ -1,5 +1,5 @@
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderAuthState } from "@dume/contracts/providerSetup";
+import type { ServerProvider } from "@dume/contracts/server";
 import { type M, mSource, type Msg, msg } from "gt-i18n";
 
 import { getProviderClient } from "./providerClients.ts";
@@ -41,7 +41,7 @@ export const isDiscoveringSignInMethods = (
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth);
 
-/** Whether T3 Code has no way to sign this provider in, so that takes the provider's own tools. */
+/** Whether Dum-E has no way to sign this provider in, so that takes the provider's own tools. */
 export const signsInOutsideApp = (
   provider: Pick<ServerProvider, "driver" | "auth" | "setup">,
   auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
@@ -53,7 +53,7 @@ export const signsInOutsideApp = (
 
 /**
  * Whether a provider's page has anything to say or do about its account. Not for an agent that
- * works and that T3 Code can't sign in, such as a local one without accounts.
+ * works and that Dum-E can't sign in, such as a local one without accounts.
  */
 export const providerAccountHasContent = (
   provider: ServerProvider,
@@ -98,13 +98,13 @@ export function providerAccountStatus(
   if (signsInOutsideApp(provider, auth)) {
     return resolve(
       provider.auth.status === "unauthenticated"
-        ? msg`Sign in to ${{ provider: name }} outside T3 Code.`
-        : msg`If ${{ provider: name }} needs an account, sign in outside T3 Code.`,
+        ? msg`Sign in to ${{ provider: name }} outside Dum-E.`
+        : msg`If ${{ provider: name }} needs an account, sign in outside Dum-E.`,
     );
   }
   if (!provider.installed) return resolve(msg`Install ${{ provider: program }} to sign in.`);
   if (provider.auth.status === "unknown") {
-    return resolve(msg("T3 Code can't tell whether you're signed in."));
+    return resolve(msg("Dum-E can't tell whether you're signed in."));
   }
   if (providerUsesCredentials(provider)) return resolve(msg("Not connected."));
   return resolve(

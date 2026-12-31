@@ -2,14 +2,14 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   type ModelCapabilities,
-} from "@t3tools/contracts/model";
+} from "@dume/contracts/model";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
-import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+} from "@dume/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@dume/contracts/server";
+import { createModelCapabilities, resolveSelectableModel } from "@dume/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],

@@ -1,13 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
-import {
-  defaultInstanceIdForDriver,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
+import { defaultInstanceIdForDriver, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   resolveProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import {
   type UsageAccessRequest,
   type UsageProviderKind,
@@ -17,9 +14,9 @@ import {
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   UsageReadError,
-} from "@t3tools/contracts/usage";
-import { readOnly } from "@t3tools/shared/nodeSqliteClient";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@dume/contracts/usage";
+import { readOnly } from "@dume/shared/nodeSqliteClient";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -39,18 +36,18 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@dume/shared/atomicWrite";
+import { formatMalformedUsageWarning } from "@dume/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
-import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import type { ProviderDriver } from "@dume/provider-core/server/driver";
+import { mergeProviderInstanceEnvironment } from "@dume/provider-core/server/instanceEnvironment";
 import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
-} from "@t3tools/provider-core/server/usage";
+} from "@dume/provider-core/server/usage";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -327,7 +324,7 @@ export class UsageService extends Context.Service<
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
->()("t3/usage/UsageService") {}
+>()("dume/usage/UsageService") {}
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
@@ -340,9 +337,9 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
 
-  // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
-  // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
+  // Without them usage still adds up, only not how much of it Dum-E ran. An imported session ran
+  // elsewhere until Dum-E resumes it, and then a run attempt names it.
+  const readDumeSessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
     SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
@@ -364,23 +361,23 @@ export const make = Effect.gen(function* () {
   `.pipe(
     readOnly,
     Effect.map((rows) => {
-      const t3Sessions = new Set<string>();
-      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
+      const dumeSessions = new Set<string>();
+      const dumeProviderSessions = new Map<UsageProviderKind, Set<string>>();
       for (const { sessionId, driver } of rows) {
-        t3Sessions.add(sessionId);
+        dumeSessions.add(sessionId);
         const reader = driver === null ? undefined : readersByDriver.get(driver);
         const recordedId = reader?.sessionIdOf?.(sessionId);
         if (reader === undefined || recordedId === undefined) continue;
-        const ids = t3ProviderSessions.get(reader.provider);
-        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
+        const ids = dumeProviderSessions.get(reader.provider);
+        if (ids === undefined) dumeProviderSessions.set(reader.provider, new Set([recordedId]));
         else ids.add(recordedId);
       }
-      return { t3Sessions, t3ProviderSessions };
+      return { dumeSessions, dumeProviderSessions };
     }),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(Effect.as({})),
+      Effect.logWarning("Could not read which sessions Dum-E ran", cause).pipe(Effect.as({})),
     ),
-    Effect.withSpan("UsageService.readT3Sessions"),
+    Effect.withSpan("UsageService.readDumeSessions"),
   );
   const hostScope = hostEnvironment[DESKTOP_HOST_SCOPE_ENV]?.trim();
   // A mount or a directory's on-disk name does not change under a running server.
@@ -561,7 +558,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
   const hostIdPath = path.join(config.baseDir, "usage-host-id");
-  const explicitHostId = hostEnvironment["T3CODE_HOST_ID"]?.trim();
+  const explicitHostId = hostEnvironment["DUME_HOST_ID"]?.trim();
   const hostId =
     explicitHostId ||
     (yield* fileSystem.readFileString(hostIdPath).pipe(
@@ -2209,7 +2206,7 @@ export const make = Effect.gen(function* () {
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
-    const t3SessionOptions = yield* readT3Sessions;
+    const dumeSessionOptions = yield* readDumeSessions;
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
@@ -2221,7 +2218,7 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: rateModelResolver,
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
-      ...t3SessionOptions,
+      ...dumeSessionOptions,
     });
 
     let resolvedAny = false;

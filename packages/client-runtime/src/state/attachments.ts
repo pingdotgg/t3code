@@ -2,17 +2,17 @@ import type {
   AttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
-} from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/assets";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/chatAttachment";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@dume/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";

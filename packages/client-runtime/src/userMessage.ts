@@ -1,29 +1,29 @@
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ScheduledTaskId } from "@dume/contracts/baseSchemas";
+import type { ChatAttachment, ChatFileAttachment } from "@dume/contracts/chatAttachment";
 import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
   ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
+} from "@dume/contracts/composerContext";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2IdleCompaction,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { imageMimeType } from "@t3tools/shared/image";
-import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@dume/shared/composerContextReferences";
+import { filePreviewKind } from "@dume/shared/filePreview";
+import { imageMimeType } from "@dume/shared/image";
+import { isFileQuoteReviewComment } from "@dume/shared/reviewCommentFormat";
+import { videoMimeType } from "@dume/shared/video";
 import { msg } from "gt-i18n";
 
-/** The working row while T3 Code's own compaction runs. */
+/** The working row while Dum-E's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   onReturn: msg("Compacting…"),
@@ -119,7 +119,7 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | null;
+  readonly attribution: "automation" | "agent" | "dume" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
 } {
   if (message.role !== "user") {
@@ -150,11 +150,7 @@ export function resolveUserMessagePresentation(message: {
     // The agent needs words to start a turn; people sent only the attachments.
     text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
     attribution:
-      message.createdBy !== "agent"
-        ? null
-        : message.creationSource === "server"
-          ? "t3code"
-          : "agent",
+      message.createdBy !== "agent" ? null : message.creationSource === "server" ? "dume" : "agent",
     scheduledTaskId: undefined,
   };
 }

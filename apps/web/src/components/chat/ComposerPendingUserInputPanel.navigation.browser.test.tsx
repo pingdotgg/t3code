@@ -4,13 +4,13 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@dume/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@dume/contracts/orchestrationV2";
 import {
   derivePendingThreadRequests,
   makeThreadRequestsResolvedAnnouncer,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@dume/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -21,10 +21,10 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 }));
 
 import { act, fakeTimers, render } from "../../../test/render";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { threadContextRecord } from "@dume/shared/composerContextReferences";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { threadContextReference } from "../../lib/composerContextRecords";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@dume/client-runtime/composer-editor/inline-context-references";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";

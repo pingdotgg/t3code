@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
@@ -26,34 +26,31 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { T, useGT, useMessages } from "gt-react";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@dume/contracts/auth";
 import type {
   KeybindingCommand,
   KeybindingRule,
   KeybindingShortcut,
   KeybindingWhenNode,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 import type {
   ServerConfigIssue,
   ServerRemoveKeybindingInput,
   ServerUpsertKeybindingInput,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
-} from "@t3tools/shared/keybindings";
+} from "@dume/shared/keybindings";
 import {
   keybindingIssueReason,
   removableKeybindingIssueTarget,
-} from "@t3tools/client-runtime/keybinding-issues";
-import {
-  omitUnsetWhenConditions,
-  unsetWhenCondition,
-} from "@t3tools/client-runtime/keybinding-when";
+} from "@dume/client-runtime/keybinding-issues";
+import { omitUnsetWhenConditions, unsetWhenCondition } from "@dume/client-runtime/keybinding-when";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
@@ -280,7 +277,7 @@ function UnknownWhenVariableWarning({
   return (
     <WarningTooltipIcon label={label} focusable={focusable} className="size-4.5">
       <T>
-        T3 Code does not recognize this condition yet. It can still be saved, but it may not match
+        Dum-E does not recognize this condition yet. It can still be saved, but it may not match
         unless the runtime provides it.
       </T>
     </WarningTooltipIcon>
@@ -1550,7 +1547,7 @@ function KeybindingIssuesSection({
       title={gt`Needs attention`}
       description={
         issues.some((issue) => issue.kind === "keybindings.invalid-entry")
-          ? gt`T3 Code ignores these entries in keybindings.json until they are fixed or removed.`
+          ? gt`Dum-E ignores these entries in keybindings.json until they are fixed or removed.`
           : undefined
       }
     >

@@ -13,12 +13,12 @@ import {
   ComposerModelPicker,
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import type { EffortDisplay } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
+import type { ServerProvider } from "@dume/contracts/server";
+import type { EffortDisplay } from "@dume/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -132,7 +132,7 @@ export function ComposerControlsBar(props: {
     getModelDisabledReason,
   } = props;
   const pickerOpen = useStore(modelPickerOpen);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss the portaled menu before hidden composer controls paint
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- dismiss the portaled menu before hidden composer controls paint
   useLayoutEffect(() => {
     if (composerControlsHidden && pickerOpen) modelPickerOpen.setState(false);
   }, [composerControlsHidden, pickerOpen, modelPickerOpen]);

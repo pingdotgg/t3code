@@ -1,7 +1,7 @@
 import {
   type PullRequestReviewCommentDraft,
   PullRequestReviewCommentDraft as CommentSchema,
-} from "@t3tools/contracts/pullRequest";
+} from "@dume/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & {

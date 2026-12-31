@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
+import * as FeatureFlags from "@dume/shared/FeatureFlags";
+import * as SourceControlRateLimit from "@dume/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@dume/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.t
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
+import * as DumeProjectFileLoader from "../src/project/DumeProjectFileLoader.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -118,7 +118,7 @@ const makeIsolatedSupport = (prefix: string) => {
       Layer.mergeAll(
         layerEmptyIdentityResolver,
         ProjectFaviconResolver.layer.pipe(
-          Layer.provide(Layer.mergeAll(layerWorkspacePaths, T3ProjectFileLoader.layer)),
+          Layer.provide(Layer.mergeAll(layerWorkspacePaths, DumeProjectFileLoader.layer)),
         ),
       ),
     ),
@@ -221,7 +221,7 @@ const isolateMemoMap = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E,
 export const layerRealGit = isolateMemoMap(
   Layer.unwrap(
     Effect.sync(() => {
-      const support = makeIsolatedSupport("t3-recreate-");
+      const support = makeIsolatedSupport("dume-recreate-");
       return support.layerGitWorkflow.pipe(
         Layer.provideMerge(support.layerGitVcsDriver),
         Layer.provideMerge(support.layerVcsProcess),
@@ -234,7 +234,7 @@ export const layerRealGit = isolateMemoMap(
 
 // Real TaskFolders over an empty isolated SQLite store: no project tracks folders unless created.
 export const layerNoTaskFolders = isolateMemoMap(
-  Layer.unwrap(Effect.sync(() => makeIsolatedSupport("t3-task-folders-").layerTaskFolders)).pipe(
+  Layer.unwrap(Effect.sync(() => makeIsolatedSupport("dume-task-folders-").layerTaskFolders)).pipe(
     Layer.orDie,
   ),
 );
@@ -245,7 +245,7 @@ export const layer = Layer.mergeAll(
   isolateMemoMap(
     Layer.unwrap(
       Effect.sync(() => {
-        const support = makeIsolatedSupport("t3-turn-start-");
+        const support = makeIsolatedSupport("dume-turn-start-");
         return Layer.mergeAll(
           support.layerTaskFolders,
           support.layerGitWorkflow,

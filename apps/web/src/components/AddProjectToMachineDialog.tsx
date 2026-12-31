@@ -1,26 +1,26 @@
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { pastedSecretReferenceFiles } from "@dume/client-runtime/secret-request";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@dume/client-runtime/environment";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryPath,
   projectPathWhitespaceMessage,
   projectSubdirectory,
-} from "@t3tools/client-runtime/operations/projects";
-import { hasUnrepresentableProjectPathWhitespace } from "@t3tools/client-runtime/state/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+} from "@dume/client-runtime/operations/projects";
+import { hasUnrepresentableProjectPathWhitespace } from "@dume/client-runtime/state/projects";
+import { resolvePastedPath } from "@dume/shared/path";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@dume/contracts/environment";
+import type { ProjectIgnoredFile } from "@dume/contracts/project";
+import { resolveEnvironmentMachineKind } from "@dume/contracts/server";
 import {
   type CloneProtocol,
   cloneUrlForProtocol,
   cloneUrlProtocol,
   withoutRemoteUrlCredentials,
-} from "@t3tools/shared/cloneUrl";
+} from "@dume/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useMessages, T, useGT, Var, plural, part } from "gt-react";

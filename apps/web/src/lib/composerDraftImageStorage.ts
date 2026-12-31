@@ -1,7 +1,7 @@
 import type { StateStorage } from "./storage";
 import { randomUUID } from "./utils";
 
-const IMAGE_KEY_PREFIX = "t3code:composer-draft-image:v1:";
+const IMAGE_KEY_PREFIX = "dume:composer-draft-image:v1:";
 
 interface DraftWithImages {
   readonly attachments: ReadonlyArray<{ readonly dataUrl: string }>;

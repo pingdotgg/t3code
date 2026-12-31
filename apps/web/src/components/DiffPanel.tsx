@@ -5,14 +5,14 @@ import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ReviewBranchCommitsResult } from "@t3tools/contracts/review";
+} from "@dume/client-runtime/state/runtime";
+import { safeErrorLogAttributes } from "@dume/client-runtime/errors";
+import { scopedThreadKey, scopeThreadRef } from "@dume/client-runtime/environment";
+import type { EnvironmentThreadStructure } from "@dume/client-runtime/state/shell";
+import type { RunId } from "@dume/contracts/baseSchemas";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@dume/contracts/checkpointDiff";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { ReviewBranchCommitsResult } from "@dume/contracts/review";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -46,7 +46,7 @@ import {
   branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
-} from "@t3tools/client-runtime/state/revisionedQuery";
+} from "@dume/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import {
@@ -59,10 +59,10 @@ import {
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { isTestChangedFile } from "@dume/shared/changedFileKind";
+import { sanitizeNewRefName } from "@dume/shared/git";
+import { workspaceRelativeFilePath } from "@dume/shared/path";
+import { isWorkspaceImagePreviewPath } from "@dume/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
 import { workspaceAssetResource } from "./files/filePreviewMode";
 import { useHideTestFiles } from "./diffs/useHideTestFiles";
@@ -141,7 +141,7 @@ import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { RelativeTime } from "./RelativeTime";
-import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
+import { projectCommitUrl } from "@dume/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
   repositorySectionForPath,
@@ -149,7 +149,7 @@ import {
   threadGitRepositories,
   turnDiffSections,
   type TurnDiffSection,
-} from "@t3tools/client-runtime/state/thread-repositories";
+} from "@dume/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
 
 type DiffThemeType = "light" | "dark";
@@ -159,7 +159,7 @@ const THREAD_FOLDER = "__thread_folder__";
 const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object.freeze([]);
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
-const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
+const DIFF_FILE_TREE_STORAGE_KEY = "dume.diffFileTreeOpen";
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
 
@@ -506,7 +506,7 @@ export default function DiffPanel({
   );
 
   const threadLoaded = repositoryStructure !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when the selected turn disappears
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- rewrites the persisted diff store selection when the selected turn disappears
   useEffect(() => {
     if (!threadRef || !threadLoaded || storedDiffSelection.kind !== "turn") return;
     useDiffPanelStore.getState().reconcileTurnSelection(
@@ -536,7 +536,7 @@ export default function DiffPanel({
           runRolledBack(repositoryStructure, subagent.runId),
       ) ??
         false));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
   useEffect(() => {
     if (!threadRef || !toolCallRolledBack) return;
     useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
@@ -972,7 +972,7 @@ export default function DiffPanel({
   const refreshBranchDiffPreview = refreshPreviewQuery;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
 
-  // The panel stays mounted while hidden, and edits made outside T3 Code bump no mutation id, so
+  // The panel stays mounted while hidden, and edits made outside Dum-E bump no mutation id, so
   // showing it revalidates the diff; that also stands in for focus events missed while hidden.
   // A git diff is too costly to repeat on a timer nobody asked for. A diff read within the floor,
   // such as a mutation's refetch while hidden, already counts as that revalidation.
@@ -1146,7 +1146,7 @@ export default function DiffPanel({
       rememberExternalReveal();
     }
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- reveals an externally requested file in the diff viewer, retrying as the diff DOM loads
   useEffect(() => {
     if (
       queuedExternalRevealRef.current !== null &&
@@ -2216,7 +2216,7 @@ export default function DiffPanel({
                 {fileTreeOpen ? (
                   <FileExplorerPane
                     resizable
-                    storageKey="t3code:diff-file-tree-width"
+                    storageKey="dume:diff-file-tree-width"
                     defaultWidthFraction={0.4}
                     resizeLabel={gt`Resize Changes files`}
                   >

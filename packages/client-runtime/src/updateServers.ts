@@ -1,8 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@dume/contracts/environment";
+import type { ServerConfig } from "@dume/contracts/server";
+import { cliReleaseChannelOf } from "@dume/shared/cliRelease";
+import { compareSemverVersions } from "@dume/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
@@ -30,7 +30,7 @@ export interface UpdatableMachine {
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
-export const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+export const UPDATE_ON_THAT_MACHINE = msg("update Dum-E on that machine");
 
 export function machineUnavailableReason(
   machine: UpdatableMachine,

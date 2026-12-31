@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
@@ -10,7 +10,7 @@ import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
-import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { setMarkdownTaskChecked } from "@dume/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
@@ -21,7 +21,7 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
 const parsedSources = vi.hoisted(() => [] as string[]);
 const resolvedFaviconUrls = vi.hoisted(() => new Set<string>());
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
-vi.mock(import("@t3tools/shared/favicon"), async (original) => {
+vi.mock(import("@dume/shared/favicon"), async (original) => {
   const actual = await original();
   return {
     ...actual,
@@ -55,7 +55,7 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
 });
 
 const modelMentionScans = vi.hoisted(() => ({ count: 0 }));
-vi.mock(import("@t3tools/client-runtime/composer-model-mentions"), async (original) => {
+vi.mock(import("@dume/client-runtime/composer-model-mentions"), async (original) => {
   const actual = await original();
   return {
     ...actual,
@@ -113,7 +113,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts/auth");
+  const { AuthStandardClientScopes } = await import("@dume/contracts/auth");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -213,7 +213,7 @@ import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
   serializeTableElementToHtml,
-} from "@t3tools/shared/markdownClipboard";
+} from "@dume/shared/markdownClipboard";
 
 function setup() {
   appearance.value = "light";
@@ -269,7 +269,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     <ChatMarkdown
       cwd={undefined}
       text={[
-        "- [Hosted](https://app.t3.codes/threads/env-1/thread-1)",
+        "- [Hosted](https://app.dume.invalid/threads/env-1/thread-1)",
         `- [Short](${origin}/env-1/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
@@ -1174,10 +1174,10 @@ describe("ChatMarkdown copy", () => {
     {
       label: "a non-drive backslash in a theme image",
       theme: "dark",
-      markdown: String.raw`See <picture><source media="(prefers-color-scheme: dark)" srcset="dir\.t3\shot.png"><img src="fallback.png" alt="Shot"></picture> now.`,
-      copy: String.raw`![Shot](dir\\.t3\\shot.png)`,
-      pastedCopy: "![Shot](dir%5C.t3%5Cshot.png)",
-      target: String.raw`/tmp/project/dir\.t3\shot.png`,
+      markdown: String.raw`See <picture><source media="(prefers-color-scheme: dark)" srcset="dir\.dume\shot.png"><img src="fallback.png" alt="Shot"></picture> now.`,
+      copy: String.raw`![Shot](dir\\.dume\\shot.png)`,
+      pastedCopy: "![Shot](dir%5C.dume%5Cshot.png)",
+      target: String.raw`/tmp/project/dir\.dume\shot.png`,
     },
   ];
 

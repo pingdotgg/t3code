@@ -1,4 +1,4 @@
-import type { BrowserSearchEngine } from "@t3tools/contracts/settings";
+import type { BrowserSearchEngine } from "@dume/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import {

@@ -1,11 +1,11 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopPreviewTabState } from "@t3tools/contracts/ipc";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { DesktopPreviewTabState } from "@dume/contracts/ipc";
 import {
   type PreviewReportStatusInput,
   type PreviewSessionSnapshot,
   truncatePreviewTitle,
-} from "@t3tools/contracts/preview";
+} from "@dume/contracts/preview";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { recordFaviconForThread } from "~/browserFaviconStore";
@@ -89,7 +89,7 @@ export function usePreviewBridge(input: {
       });
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to preview bridge state changes and capture activity for the current tab
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- subscribes to preview bridge state changes and capture activity for the current tab
   useEffect(() => {
     if (!previewBridge || typeof window === "undefined") return;
     lastReportedUrl.current = null;

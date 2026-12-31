@@ -1,7 +1,7 @@
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+} from "@dume/client-runtime/state/thread-settled";
 
 export type ThreadNotificationKind = "input" | "completion";
 

@@ -1,5 +1,5 @@
-import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { normalizeHost } from "@dume/source-control-core/server/pullRequestUtils";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as SourceControlRateLimit from "@dume/source-control-core/server/SourceControlRateLimit";
 
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -21,7 +21,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 const DEFAULT_TIMEOUT = Duration.seconds(30);
 /** GitHub's secondary limits penalize concurrent bursts. */
 const CONCURRENCY = 8;
-const REQUEST_HEADERS = { "x-github-api-version": "2022-11-28", "user-agent": "t3code" };
+const REQUEST_HEADERS = { "x-github-api-version": "2022-11-28", "user-agent": "dume" };
 
 /** Pin requests to this host's credential across account switches. Keep it out of RPCs/cache keys. */
 export const PinnedGitHubCredential = Context.Reference<{
@@ -30,7 +30,7 @@ export const PinnedGitHubCredential = Context.Reference<{
   readonly credentialFingerprint: string;
   readonly source?: GitHubCredentials.GitHubCredentialSource;
   readonly account?: string;
-} | null>("@t3tools/source-control-github/server/GitHubRequestPolicy/PinnedGitHubCredential", {
+} | null>("@dume/source-control-github/server/GitHubRequestPolicy/PinnedGitHubCredential", {
   defaultValue: () => null,
 });
 
@@ -43,7 +43,7 @@ export const GitHubCredentialRepository = Context.Reference<{
   readonly host: string;
   readonly repository: string;
   readonly held: GitHubHeldCredential | undefined;
-} | null>("@t3tools/source-control-github/server/GitHubRequestPolicy/GitHubCredentialRepository", {
+} | null>("@dume/source-control-github/server/GitHubRequestPolicy/GitHubCredentialRepository", {
   defaultValue: () => null,
 });
 
@@ -327,7 +327,7 @@ export class GitHubRequestPolicy extends Context.Service<
     /** Whether a background read would go out now, past both quota reserves and any pause. */
     readonly admitsRead: (host: string, repository: string) => Effect.Effect<boolean>;
   }
->()("@t3tools/source-control-github/server/GitHubRequestPolicy") {}
+>()("@dume/source-control-github/server/GitHubRequestPolicy") {}
 
 /** Where a credential came from and whose it is: safe to put in an error, unlike the token. */
 export interface GitHubCredentialOrigin {

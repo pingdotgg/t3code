@@ -4,17 +4,17 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodePathLayer from "@effect/platform-node/NodePath";
-import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexAuthHandoffUrl, readCodexAuthDelivery } from "@dume/shared/codexAuthHandoff";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import * as HostProcess from "@dume/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
-const testStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
+const testStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-desktop-launch-"));
 afterAll(() => {
   NodeFS.rmSync(testStateDir, { recursive: true, force: true });
 });
@@ -132,25 +132,25 @@ describe("DesktopLaunch", () => {
       name: "packaged macOS",
       isDevelopment: false,
       platform: "darwin" as const,
-      userData: "/tmp/app-data/navcode",
+      userData: "/tmp/app-data/dume",
     },
     {
       name: "packaged Windows",
       isDevelopment: false,
       platform: "win32" as const,
-      userData: "/tmp/app-data/navcode",
+      userData: "/tmp/app-data/dume",
     },
     {
       name: "development",
       isDevelopment: true,
       platform: "win32" as const,
-      userData: "/tmp/app-data/navcode-dev",
+      userData: "/tmp/app-data/dume-dev",
     },
   ])(
     "claims the profile and listens for launches before startup can yield to the event loop ($name)",
     ({ isDevelopment, platform, userData }) => {
       const events: string[] = [];
-      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- The assertion IS that the layer builds synchronously; it.effect would mask a regression to async.
+      // oxlint-disable-next-line dume/no-manual-effect-runtime-in-tests -- The assertion IS that the layer builds synchronously; it.effect would mask a regression to async.
       Effect.runSync(
         Effect.scoped(
           Layer.build(
@@ -190,11 +190,11 @@ describe("DesktopLaunch", () => {
 
       return Effect.gen(function* () {
         const launch = yield* DesktopLaunch.DesktopLaunch;
-        if (entry === "before configure") listeners.get("second-instance")?.({}, ["t3"]);
+        if (entry === "before configure") listeners.get("second-instance")?.({}, ["dume"]);
         yield* launch.configure();
 
         assert.equal(quit.mock.calls.length, 0);
-        if (entry === "after configure") listeners.get("second-instance")!({}, ["t3"]);
+        if (entry === "after configure") listeners.get("second-instance")!({}, ["dume"]);
         assert.strictEqual(yield* Effect.promise(() => revealed.promise), window);
       }).pipe(
         Effect.scoped,
@@ -228,7 +228,7 @@ describe("DesktopLaunch", () => {
           revealed.resolve();
         }),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code/t3code" };
+    const launcher = { stageLabel: "Dev", execPath: "/opt/Dum-E (Beta)/dume-desktop" };
 
     return Effect.gen(function* () {
       const launch = yield* DesktopLaunch.DesktopLaunch;
@@ -236,14 +236,14 @@ describe("DesktopLaunch", () => {
       yield* launch.configure();
       // A restart or update install also sets quitting, but keeps the window and owns the exit.
       yield* Ref.set(state.quitting, true);
-      listeners.get("second-instance")!({}, ["t3code"], "/tmp", launcher);
+      listeners.get("second-instance")!({}, ["dume"], "/tmp", launcher);
       yield* Effect.promise(() => revealed.promise);
       assert.deepEqual(relaunches, []);
       assert.equal(reveal.mock.calls.length, 1);
 
       yield* Ref.set(state.quitClosedWindows, true);
-      listeners.get("second-instance")!({}, ["t3code", "--flag"], "/tmp", launcher);
-      listeners.get("second-instance")!({}, ["t3code", "--again"], "/tmp", launcher);
+      listeners.get("second-instance")!({}, ["dume", "--flag"], "/tmp", launcher);
+      listeners.get("second-instance")!({}, ["dume", "--again"], "/tmp", launcher);
 
       assert.deepEqual(relaunches, [{ execPath: launcher.execPath, args: ["--flag"] }]);
       assert.equal(reveal.mock.calls.length, 1);
@@ -261,10 +261,10 @@ describe("DesktopLaunch", () => {
   it.effect("delivers each queued startup link once, before later links", () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const received: string[] = [];
-    const first = "t3code://new?prompt=first";
-    const second = "t3code://threads/env-1/thread-1";
-    const later = "t3code://new?prompt=later";
-    const launchPair = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
+    const first = "dume://new?prompt=first";
+    const second = "dume://threads/env-1/thread-1";
+    const later = "dume://new?prompt=later";
+    const launchPair = "dume://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     const delivered = Promise.withResolvers<void>();
     const electronApp = {
       on: (name: string, listener: (...args: unknown[]) => void) =>
@@ -275,14 +275,14 @@ describe("DesktopLaunch", () => {
 
     return Effect.gen(function* () {
       const launch = yield* DesktopLaunch.DesktopLaunch;
-      listeners.get("second-instance")?.({}, ["t3", first]);
-      listeners.get("second-instance")?.({}, ["t3", second]);
+      listeners.get("second-instance")?.({}, ["dume", first]);
+      listeners.get("second-instance")?.({}, ["dume", second]);
       listeners.get("open-url")?.({ preventDefault: () => undefined }, launchPair);
       listeners.get("open-file")?.({ preventDefault: () => undefined }, "/tmp/page.html");
       assert.deepEqual(received, []);
 
       yield* launch.configure();
-      listeners.get("second-instance")!({}, ["t3", later]);
+      listeners.get("second-instance")!({}, ["dume", later]);
       yield* Effect.promise(() => delivered.promise);
 
       assert.deepEqual(received, [launchPair, "file:///tmp/page.html", first, second, later]);
@@ -329,7 +329,7 @@ describe("DesktopLaunch", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit));
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/navcode",
+          "setPath:userData:/tmp/app-data/dume",
           "requestSingleInstanceLock",
           "completeForwardedLaunch",
           "quit",
@@ -366,20 +366,20 @@ describe("DesktopLaunch", () => {
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     const nightly = {
       stageLabel: "Nightly",
-      execPath: NodePath.join(testStateDir, "T3 Code (Nightly)"),
+      execPath: NodePath.join(testStateDir, "Dum-E (Nightly)"),
     };
 
     return Effect.gen(function* () {
       const launch = yield* DesktopLaunch.DesktopLaunch;
       assert.deepEqual(requestSingleInstanceLockMock.mock.calls, [
-        [{ stageLabel: "Beta", execPath: "/opt/T3-Beta.AppImage" }],
+        [{ stageLabel: "Beta", execPath: "/opt/Dum-E-Beta.AppImage" }],
       ]);
       yield* launch.configure({ relaunch });
 
       // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
       listeners.get("second-instance")!(
         {},
-        ["nightly", "t3code://app/?__clerk_oauth_attempt=abc"],
+        ["nightly", "dume://app/?__clerk_oauth_attempt=abc"],
         "/tmp",
         nightly,
       );
@@ -421,7 +421,7 @@ describe("DesktopLaunch", () => {
           NodePathLayer.layer,
         ),
       ),
-      Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/T3-Beta.AppImage" }),
+      Effect.provideService(HostProcess.Environment, { APPIMAGE: "/opt/Dum-E-Beta.AppImage" }),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronDialog.ElectronDialog, electronDialog),
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
@@ -452,19 +452,17 @@ it.effect(
       const launch = yield* DesktopLaunch.DesktopLaunch;
       yield* launch.configure();
       const event = { preventDefault: vi.fn() };
-      listeners.get("open-url")!(event, "t3code-dev://app/auth/callback?code=other-code");
-      listeners.get("open-url")!(event, "t3code://app/welcome");
+      listeners.get("open-url")!(event, "dume-dev://app/auth/callback?code=other-code");
+      listeners.get("open-url")!(event, "dume://app/welcome");
       assert.equal(loadURL.mock.calls.length, 0);
       assert.equal(event.preventDefault.mock.calls.length, 0);
       listeners.get("second-instance")!({}, [
-        "t3",
-        "t3code-dev://app/settings/providers?instanceId=work&code=never-forward",
+        "dume",
+        "dume-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
       yield* Effect.promise(() => revealed.promise);
-      assert.deepEqual(loadURL.mock.calls, [
-        ["t3code-dev://app/settings/providers?instanceId=work"],
-      ]);
-      listeners.get("open-url")!(event, "t3code-dev://app/welcome#agents:machine-id");
+      assert.deepEqual(loadURL.mock.calls, [["dume-dev://app/settings/providers?instanceId=work"]]);
+      listeners.get("open-url")!(event, "dume-dev://app/welcome#agents:machine-id");
       assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
       Effect.scoped,
@@ -537,7 +535,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       yield* Effect.gen(function* () {
         const launch = yield* DesktopLaunch.DesktopLaunch;
         if (entry === "early-second-instance") {
-          listeners.get("second-instance")?.({}, ["t3", link]);
+          listeners.get("second-instance")?.({}, ["dume", link]);
         }
         yield* launch.configure();
         if (entry === "open-url") {
@@ -552,7 +550,10 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         assert.strictEqual(delivery?.returnUrl, request.returnUrl);
       }).pipe(
         Effect.provide(layerDesktopLaunch(true, [], "darwin", undefined, shell, listeners)),
-        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
+        Effect.provideService(
+          HostProcess.Arguments,
+          entry === "startup" ? ["dume", link] : ["dume"],
+        ),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(
@@ -576,7 +577,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
         }),
     } as unknown as ElectronApp.ElectronApp["Service"];
     const received: Array<string> = [];
-    const pairLink = "t3code://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
+    const pairLink = "dume://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
     yield* Effect.gen(function* () {
       const launch = yield* DesktopLaunch.DesktopLaunch;
       yield* launch.configure();
@@ -587,23 +588,23 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       };
       assert.strictEqual(open("https://example.com/page"), 1);
       assert.strictEqual(open("http://localhost:3000/"), 1);
-      assert.strictEqual(open("t3code://new?prompt=hi"), 1);
-      assert.strictEqual(open("t3code://threads/env-1/thread-1"), 1);
+      assert.strictEqual(open("dume://new?prompt=hi"), 1);
+      assert.strictEqual(open("dume://threads/env-1/thread-1"), 1);
       assert.strictEqual(open(pairLink), 1);
-      assert.strictEqual(open("t3code://pair"), 0);
+      assert.strictEqual(open("dume://pair"), 0);
       assert.strictEqual(open("mailto:hello@example.com"), 0);
-      assert.strictEqual(open("t3code://somewhere-else"), 0);
+      assert.strictEqual(open("dume://somewhere-else"), 0);
       yield* Effect.yieldNow;
       assert.deepStrictEqual(received, [
         "https://example.com/page",
         "http://localhost:3000/",
-        "t3code://new?prompt=hi",
-        "t3code://threads/env-1/thread-1",
+        "dume://new?prompt=hi",
+        "dume://threads/env-1/thread-1",
         pairLink,
       ]);
     }).pipe(
       Effect.provide(layerDesktopLaunch(true, [], "darwin", undefined, undefined, listeners)),
-      Effect.provideService(HostProcess.Arguments, ["t3"]),
+      Effect.provideService(HostProcess.Arguments, ["dume"]),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
       Effect.provideService(

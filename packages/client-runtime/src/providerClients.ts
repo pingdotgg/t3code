@@ -1,9 +1,9 @@
-import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { makeProviderClientRegistry } from "@t3tools/provider-core/client";
-import { modelShortName } from "@t3tools/provider-core/modelShortName";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
+import { isProviderDriverKind, ProviderDriverKind } from "@dume/contracts/providerInstance";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@dume/contracts/settings";
+import { acpRegistryClient } from "@dume/provider-acp-registry/client";
+import { makeProviderClientRegistry } from "@dume/provider-core/client";
+import { modelShortName } from "@dume/provider-core/modelShortName";
+import { openCodeClient } from "@dume/provider-opencode/client";
 
 export const providerClients = makeProviderClientRegistry([
   {

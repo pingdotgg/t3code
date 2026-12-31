@@ -379,7 +379,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   });
 
   const activeAnchor = state?.open ? state.anchor : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby
   useEffect(() => {
     if (!activeAnchor) return;
     setAriaDescribedBy(activeAnchor, popupId, true);
@@ -457,7 +457,7 @@ export function useSharedTooltip(
   // A trigger that appears under a resting pointer (Save in a popover that opens beneath it) gets
   // pointerenter without any pointermove; it opens only once the pointer moves over it.
   const awaitingPointerMove = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- refreshes an open shared tooltip when its trigger's label changes, closes it when the trigger is disabled, and opens it when a hovered trigger is enabled
   useEffect(() => {
     const anchor = anchorRef.current;
     if (!api || !anchor) return;
@@ -476,7 +476,7 @@ export function useSharedTooltip(
     hoveredWhileDisabled.current = false;
     api.refresh(anchor, content);
   }, [api, content, enabled, scrollTracker]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
   useEffect(
     () => () => {
       if (api && anchorRef.current) api.release(anchorRef.current);

@@ -2,9 +2,9 @@ import {
   detectComposerTrigger,
   isLineReferenceQuery,
   type ComposerTrigger,
-} from "@t3tools/shared/composerTrigger";
-import { foldSearchText } from "@t3tools/shared/path";
-import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
+} from "@dume/shared/composerTrigger";
+import { foldSearchText } from "@dume/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@dume/shared/searchRanking";
 import { composerModelMentionMatcher } from "../composerModelMentions.ts";
 
 export interface ComposerTriggerSnapshot {

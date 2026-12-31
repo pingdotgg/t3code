@@ -6,18 +6,18 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
-} from "@t3tools/contracts/filesystem";
+} from "@dume/contracts/filesystem";
 import type {
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts/project";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { isNetworkPath } from "@t3tools/shared/path";
+} from "@dume/contracts/project";
+import { expandHomePath } from "@dume/provider-core/server/pathExpansion";
+import { fileContentRevision } from "@dume/shared/fileContentRevision";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as KeyedLock from "@dume/shared/KeyedLock";
+import { isNetworkPath } from "@dume/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -63,7 +63,7 @@ const realpathWithFallback = (target: string) =>
   });
 
 export const Realpath = Context.Reference<(target: string) => Promise<string>>(
-  "t3/workspace/WorkspaceFileSystem/Realpath",
+  "dume/workspace/WorkspaceFileSystem/Realpath",
   {
     defaultValue: () => realpathWithFallback,
   },
@@ -179,7 +179,7 @@ export class WorkspaceFileSystem extends Context.Service<
       | KnownWorkspaces.UnknownWorkspaceError
     >;
   }
->()("t3/workspace/WorkspaceFileSystem") {}
+>()("dume/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
 

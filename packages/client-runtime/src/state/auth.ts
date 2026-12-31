@@ -5,8 +5,8 @@ import type {
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
   AuthRevokePairingLinkInput,
-} from "@t3tools/contracts/auth";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/auth";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

@@ -5,8 +5,8 @@ import {
   resolvePullRequestAuthorFilter,
   type PullRequestListEntry,
   type PullRequestListResult,
-} from "@t3tools/contracts/pullRequest";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+} from "@dume/contracts/pullRequest";
+import { foldPullRequestCompletionSearch } from "@dume/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";

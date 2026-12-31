@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
-import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ProviderInstallState } from "@dume/contracts/providerSetup";
+import { withVendorCliInstallPath } from "@dume/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@dume/shared/HostProcess";
+import type { VendorCliInstallDriver } from "@dume/shared/vendorCliInstall";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -29,9 +29,9 @@ const claudeCli = `#!/bin/sh\nprintf '%s\\n' '2.1.400 (Claude Code)'\n`;
 /** A temp HOME and a fake vendor script; the service runs `sh <script>` in place of the vendor's. */
 const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function* (script: string) {
   const fs = yield* FileSystem.FileSystem;
-  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-vendor-install-" });
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "dume-vendor-install-" });
   const scriptPath = `${home}/install.sh`;
-  yield* fs.writeFileString(scriptPath, script.replaceAll("$T3_TEST_HOME", home));
+  yield* fs.writeFileString(scriptPath, script.replaceAll("$DUME_TEST_HOME", home));
   const service = yield* VendorCliInstallation.make({
     scriptCommand: () => ({ command: "/bin/sh", args: [scriptPath] }),
   }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
@@ -92,7 +92,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
   it.live("never reruns the script while a usable CLI is on PATH", () =>
     Effect.gen(function* () {
       const { fs, home, service, env, finished } = yield* makeHarness(
-        `touch "$T3_TEST_HOME/script-ran"\n`,
+        `touch "$DUME_TEST_HOME/script-ran"\n`,
       );
       yield* fs.makeDirectory(`${home}/.local/bin`, { recursive: true });
       yield* fs.writeFileString(`${home}/.local/bin/claude`, claudeCli, { mode: 0o755 });
@@ -119,7 +119,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const { fs, home, service, env, finished } = yield* makeHarness(
-        `sleep 600 &\necho $! > "$T3_TEST_HOME/ready"\nwait\n`,
+        `sleep 600 &\necho $! > "$DUME_TEST_HOME/ready"\nwait\n`,
       );
       // A FIFO, so the test reads the pid once the script wrote it, without polling.
       yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/ready`]));
@@ -240,7 +240,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const { fs, home, service, env, finished } = yield* makeHarness(
-        `[ -e "$T3_TEST_HOME/ran" ] && exit 0\ntouch "$T3_TEST_HOME/ran"\necho ready > "$T3_TEST_HOME/ready"\nread _ < "$T3_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
+        `[ -e "$DUME_TEST_HOME/ran" ] && exit 0\ntouch "$DUME_TEST_HOME/ran"\necho ready > "$DUME_TEST_HOME/ready"\nread _ < "$DUME_TEST_HOME/gate"\nmkdir -p "$HOME/.local/bin"\ncat > "$HOME/.local/bin/claude" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/.local/bin/claude"\n`,
       );
       yield* spawner.exitCode(ChildProcess.make("mkfifo", [`${home}/gate`, `${home}/ready`]));
       const first = yield* service.start({ driver: "claudeAgent", env });

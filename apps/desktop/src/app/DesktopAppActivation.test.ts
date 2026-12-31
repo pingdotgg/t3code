@@ -4,13 +4,13 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
-} from "@t3tools/contracts/desktopAppActivation";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@dume/contracts/desktopAppActivation";
+import { resolveDesktopAppControlAddress } from "@dume/shared/desktopAppControl";
+import * as HostProcess from "@dume/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";
@@ -90,7 +90,9 @@ describe("desktop app control server", () => {
       const userId = yield* HostProcess.UserId;
       if (platform === "win32") return;
       yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-takeover-test-"));
+        const root = await NodeFSP.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "dume-app-takeover-test-"),
+        );
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
         const older = await startOkServer(target, userId, platform);
         await startOkServer(target, userId, platform);

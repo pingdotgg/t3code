@@ -1,7 +1,7 @@
 import * as NodeUtil from "node:util";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { PosixProbeTimeoutStart } from "@dume/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,7 +19,7 @@ import * as ServerOwnership from "./serverOwnership.ts";
 const layerServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    // Before anything opens the database: one server per T3 home.
+    // Before anything opens the database: one server per Dum-E home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
     yield* ServerOwnership.claimServerOwnerMachine(config.serverRuntimeStatePath);
 

@@ -1,5 +1,5 @@
-import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
-import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+import type { DesktopAppBranding } from "@dume/contracts/ipc";
+import { CLI_RELEASES_PAGE_URL } from "@dume/shared/cliRelease";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
@@ -20,7 +20,7 @@ const hostedAppChannel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLower
 export const HOSTED_APP_CHANNEL =
   hostedAppChannel === "latest" || hostedAppChannel === "nightly" ? hostedAppChannel : null;
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
-export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "T3 Code";
+export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "Dum-E";
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({

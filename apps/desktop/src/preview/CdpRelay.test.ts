@@ -25,7 +25,7 @@ const makeRelay = (target: CdpRelayTarget, write: (raw: string) => void) =>
   createCdpRelayConnection(target, write, () => {});
 
 // Each relay reply resolves after a few microtasks; one macrotask lets them all land.
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+// oxlint-disable-next-line dume/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("CDP relay", () => {
@@ -41,7 +41,7 @@ describe("CDP relay", () => {
       {
         method: "Target.attachedToTarget",
         params: expect.objectContaining({
-          sessionId: "t3-preview-page",
+          sessionId: "dume-preview-page",
           targetInfo: expect.objectContaining({ targetId: "GUEST-TARGET", type: "page" }),
         }),
       },
@@ -61,7 +61,7 @@ describe("CDP relay", () => {
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
-      JSON.stringify({ id: 5, method: "Page.captureScreenshot", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 5, method: "Page.captureScreenshot", sessionId: "dume-preview-page" }),
     );
     relay.receive(JSON.stringify({ id: 6, method: "DOM.enable", sessionId: "iframe-session" }));
     pending[1]!();
@@ -76,7 +76,7 @@ describe("CDP relay", () => {
     expect(written.at(-1)).toEqual({
       id: 5,
       result: { method: "Page.captureScreenshot" },
-      sessionId: "t3-preview-page",
+      sessionId: "dume-preview-page",
     });
   });
 
@@ -87,7 +87,7 @@ describe("CDP relay", () => {
       JSON.stringify({
         id: 1,
         method: "Runtime.runIfWaitingForDebugger",
-        sessionId: "t3-preview-page",
+        sessionId: "dume-preview-page",
       }),
     );
     relay.receive(
@@ -113,7 +113,7 @@ describe("CDP relay", () => {
     relay.event("Page.loadEventFired", { timestamp: 1 }, "");
     relay.event("Runtime.consoleAPICalled", {}, "iframe-session");
     expect(written.slice(-2)).toEqual([
-      { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "t3-preview-page" },
+      { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "dume-preview-page" },
       { method: "Runtime.consoleAPICalled", params: {}, sessionId: "iframe-session" },
     ]);
   });
@@ -136,7 +136,7 @@ describe("CDP relay", () => {
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     await settle();
     const page = (id: number, method: string) =>
-      relay!.receive(JSON.stringify({ id, method, sessionId: "t3-preview-page" }));
+      relay!.receive(JSON.stringify({ id, method, sessionId: "dume-preview-page" }));
     page(2, "Page.getFrameTree");
     page(3, "Runtime.enable");
     page(4, "Inspector.enable");
@@ -150,11 +150,11 @@ describe("CDP relay", () => {
     answerFrameTree();
     await settle();
     expect(written.slice(0, 2)).toEqual([
-      { id: 2, result: { frameTree: { frame: { id: "F" } } }, sessionId: "t3-preview-page" },
+      { id: 2, result: { frameTree: { frame: { id: "F" } } }, sessionId: "dume-preview-page" },
       {
         method: "Page.frameNavigated",
         params: { frame: { id: "F" } },
-        sessionId: "t3-preview-page",
+        sessionId: "dume-preview-page",
       },
     ]);
     expect(send.mock.calls.map(([method]) => method)).toContain("Runtime.enable");
@@ -219,7 +219,7 @@ describe("CDP relay extra sessions", () => {
     };
     frame(1);
     expect(delivered()).toEqual([
-      ["t3-preview-page", 1],
+      ["dume-preview-page", 1],
       [extra, 1],
     ]);
     // A session that has not acknowledged its frame gets only the newest one, on its ack.
@@ -255,7 +255,7 @@ describe("CDP relay extra sessions", () => {
     expect(delivered()).toEqual([[extra, 102]]);
     // Other events still reach a session while its frame is unacknowledged.
     relay.event("Page.loadEventFired", { timestamp: 1 }, undefined);
-    expect(delivered().map(([session]) => session)).toEqual(["t3-preview-page", extra]);
+    expect(delivered().map(([session]) => session)).toEqual(["dume-preview-page", extra]);
   });
 });
 
@@ -275,7 +275,7 @@ describe("CDP relay downloads", () => {
         method: "Browser.setDownloadBehavior",
         params: {
           behavior: "allowAndName",
-          browserContextId: "t3-preview",
+          browserContextId: "dume-preview",
           downloadPath: "/srv/artifacts",
           eventsEnabled: true,
         },
@@ -308,10 +308,10 @@ describe("CDP relay payload budget", () => {
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(
-      JSON.stringify({ id: 1, method: "DOM.getDocument", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 1, method: "DOM.getDocument", sessionId: "dume-preview-page" }),
     );
     relay.receive(
-      JSON.stringify({ id: 2, method: "Page.captureScreenshot", sessionId: "t3-preview-page" }),
+      JSON.stringify({ id: 2, method: "Page.captureScreenshot", sessionId: "dume-preview-page" }),
     );
     await settle();
 
@@ -373,7 +373,7 @@ describe("CDP relay reconnects", () => {
       current.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
       await settle();
       current.receive(
-        JSON.stringify({ id: 2, method: "Runtime.enable", sessionId: "t3-preview-page" }),
+        JSON.stringify({ id: 2, method: "Runtime.enable", sessionId: "dume-preview-page" }),
       );
       await settle();
       return written.filter((m) => m["method"] === "Runtime.executionContextCreated");
@@ -382,7 +382,7 @@ describe("CDP relay reconnects", () => {
       {
         method: "Runtime.executionContextCreated",
         params: context,
-        sessionId: "t3-preview-page",
+        sessionId: "dume-preview-page",
       },
     ];
     expect(await connect()).toEqual(expected);
@@ -421,10 +421,10 @@ describe("CDP relay reconnects", () => {
 
     const bySession = (method: string) =>
       written.filter((m) => m["method"] === method).map((m) => m["sessionId"]);
-    expect(bySession("Network.requestWillBeSent")).toEqual(["t3-preview-page", extraA.sessionId]);
-    expect(bySession("Runtime.consoleAPICalled")).toEqual(["t3-preview-page"]);
+    expect(bySession("Network.requestWillBeSent")).toEqual(["dume-preview-page", extraA.sessionId]);
+    expect(bySession("Runtime.consoleAPICalled")).toEqual(["dume-preview-page"]);
     expect(bySession("Page.loadEventFired")).toEqual([
-      "t3-preview-page",
+      "dume-preview-page",
       extraA.sessionId,
       extraB.sessionId,
     ]);
@@ -448,7 +448,7 @@ describe("CDP relay reconnects", () => {
       relay.receive(
         JSON.stringify({ id, method: "Runtime.addBinding", params: { name }, sessionId }),
       );
-    addBinding(3, "pageBinding", "t3-preview-page");
+    addBinding(3, "pageBinding", "dume-preview-page");
     addBinding(4, "extraBinding", extra.sessionId);
     await settle();
     written.length = 0;
@@ -459,7 +459,7 @@ describe("CDP relay reconnects", () => {
 
     expect(written.map((m) => [(m["params"] as { name: string }).name, m["sessionId"]])).toEqual([
       ["extraBinding", extra.sessionId],
-      ["pageBinding", "t3-preview-page"],
+      ["pageBinding", "dume-preview-page"],
     ]);
   });
 });

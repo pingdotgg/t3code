@@ -2,13 +2,13 @@ import {
   AuthProvidersManageScope,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import {
   isManagedDriverAllowed,
   isManagedSettingPath,
   type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
+} from "@dume/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -16,9 +16,9 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceMutation,
-} from "@t3tools/contracts/providerInstance";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+} from "@dume/contracts/providerInstance";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { ServerConfig, ServerProvider } from "@dume/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   disallowedProviderMessage,
@@ -29,8 +29,8 @@ import {
   type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
-import type { ProviderSignInKey } from "@t3tools/provider-core/client";
+} from "@dume/contracts/settings";
+import type { ProviderSignInKey } from "@dume/provider-core/client";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {
@@ -536,9 +536,7 @@ export function settleProviderInstanceSave(
   return providerInstanceFieldsDropped(sent.instance, instance)
     ? {
         saved: false,
-        error: resolve(
-          msg("This environment does not support this setting. Update T3 Code on it."),
-        ),
+        error: resolve(msg("This environment does not support this setting. Update Dum-E on it.")),
       }
     : { saved: true, instance };
 }
@@ -675,7 +673,7 @@ export function describeProviderInstance(
             msg`The selected project has no checkout on ${{ environment: config.environment.label }}.`,
           )
         : enablement.projectDenial === "unsupported"
-          ? resolve(msg("This environment does not support this setting. Update T3 Code on it."))
+          ? resolve(msg("This environment does not support this setting. Update Dum-E on it."))
           : enablement.mixed
             ? resolve(msg("On in some of this project's checkouts, off in others."))
             : enablement.overridden
@@ -691,7 +689,7 @@ export function describeProviderInstance(
       isManagedSettingPath(managedPolicy, `providerInstances.${instanceId}`)
         ? resolve(msg`Managed by ${{ organization: managedPolicy.organization }}.`)
         : undefined,
-    /** A managed Codex runtime takes its path and home from T3 Code, so it has no fields. */
+    /** A managed Codex runtime takes its path and home from Dum-E, so it has no fields. */
     configFields:
       definition === undefined ||
       (driver === "codex" && readCodexSetupMode(instance.config) === "managed")

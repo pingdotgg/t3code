@@ -1,4 +1,4 @@
-import { sameDataIgnoring } from "@t3tools/client-runtime/state/same-data";
+import { sameDataIgnoring } from "@dume/client-runtime/state/same-data";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";

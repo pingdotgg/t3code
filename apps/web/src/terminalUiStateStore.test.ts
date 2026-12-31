@@ -1,5 +1,5 @@
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef, scopedThreadKey } from "@dume/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "./lib/storage";

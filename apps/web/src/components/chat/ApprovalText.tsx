@@ -1,7 +1,7 @@
 import {
   type ApprovalTextPart,
   approvalTextParts,
-} from "@t3tools/client-runtime/state/thread-requests";
+} from "@dume/client-runtime/state/thread-requests";
 import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
 import { getFormattingLocale } from "~/i18n/runtime";

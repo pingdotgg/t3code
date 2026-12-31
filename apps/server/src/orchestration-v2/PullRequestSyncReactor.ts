@@ -1,17 +1,17 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ThreadId } from "@dume/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+} from "@dume/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@dume/contracts/pullRequest";
 import type {
   ThreadPullRequestKey,
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
-} from "@t3tools/contracts/threadPullRequest";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@dume/contracts/threadPullRequest";
+import { makeDrainableWorker } from "@dume/shared/DrainableWorker";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import {
   threadPullRequestKeyOf,
   normalizeThreadPullRequestKey,
@@ -36,7 +36,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { PullRequestProviderError } from "@dume/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -515,7 +515,7 @@ export class PullRequestSyncReactor extends Context.Service<
     /** Forces reread on the next sweep, including terminal snapshots; rate-limited hosts wait until the pause ends. */
     readonly requestSync: (key: ThreadPullRequestKey) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/PullRequestSyncReactor") {}
+>()("dume/orchestration-v2/PullRequestSyncReactor") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

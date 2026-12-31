@@ -3,22 +3,17 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import {
-  EnvironmentId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ScheduledTask } from "@dume/contracts/scheduledTask";
+import type { ServerProvider } from "@dume/contracts/server";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@dume/contracts/settings";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { createModelCapabilities } from "@dume/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";

@@ -1,7 +1,7 @@
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
+} from "@dume/contracts/threadPullRequest";
 
 import { parseUrl } from "./url.ts";
 

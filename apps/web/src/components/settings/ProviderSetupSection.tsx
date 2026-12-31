@@ -1,22 +1,22 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 import {
   isProviderInstallActive,
   providerRuntimeState,
   vendorInstallerNote,
-} from "@t3tools/client-runtime/provider-install";
-import { isProviderSignInActive } from "@t3tools/client-runtime/provider-sign-in";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { providerVersionState } from "@t3tools/client-runtime/provider-update";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+} from "@dume/client-runtime/provider-install";
+import { isProviderSignInActive } from "@dume/client-runtime/provider-sign-in";
+import { isProviderCheckPending } from "@dume/client-runtime/state/provider-instance-display";
+import { providerVersionState } from "@dume/client-runtime/provider-update";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
 import { T, useGT, useMessages } from "gt-react";
 import { Fragment, type ReactNode, useRef, useState } from "react";
 
@@ -47,7 +47,7 @@ interface ProviderSetupSectionProps {
   readonly readOnly: boolean;
   // The name the user sees, such as "Antigravity" or "Claude Code".
   readonly displayName: string;
-  // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH.
+  // Antigravity can also download a runtime Dum-E manages, next to a CLI on PATH.
   readonly managedRuntime?: boolean;
 }
 
@@ -105,7 +105,7 @@ export function ProviderSetupSection(
   );
 }
 
-/** The program a provider runs, and what T3 Code can do about it. */
+/** The program a provider runs, and what Dum-E can do about it. */
 function useProviderRuntime({
   environmentId,
   instanceId,
@@ -141,7 +141,7 @@ function useProviderRuntime({
     megabytes,
     m,
   );
-  // A provider that is off isn't checked, so only what T3 Code downloaded itself is known. The
+  // A provider that is off isn't checked, so only what Dum-E downloaded itself is known. The
   // page's header offers version updates.
   const offer =
     runtime.install !== null &&
@@ -295,7 +295,7 @@ function ProviderInstallationRow(
       : program.customBinary
         ? gt`Check the command below.`
         : provider.setup?.canInstall !== true
-          ? gt`T3 Code can't install it here. Install it yourself or set its command below.`
+          ? gt`Dum-E can't install it here. Install it yourself or set its command below.`
           : installerNote === null
             ? null
             : m(installerNote);

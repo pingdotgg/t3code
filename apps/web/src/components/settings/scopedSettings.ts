@@ -1,5 +1,5 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage } from "@dume/client-runtime/errors";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import {
   ClientSettingsSchema,
   globalIdleCompaction,
@@ -10,22 +10,22 @@ import {
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   type ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
-import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
+} from "@dume/contracts/settings";
+import type { DumeProjectFile } from "@dume/contracts/dumeProjectFile";
+import type { EnvironmentConnectionPhase } from "@dume/client-runtime/connection";
+import { patchProjectOverrides } from "@dume/client-runtime/scoped-settings";
 import {
   createSettingsSaveQueue,
   droppedSettingKeys,
-} from "@t3tools/client-runtime/settings-save-queue";
-import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
-import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
+} from "@dume/client-runtime/settings-save-queue";
+import { isSettingsConfigPending } from "@dume/client-runtime/state/shared-settings";
+import { environmentWorktreeCleanupPatch } from "@dume/client-runtime/worktree-cleanup-settings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
   type ProjectSettingSource,
-} from "@t3tools/shared/projectSettings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+} from "@dume/shared/projectSettings";
+import { applyServerSettingsPatch } from "@dume/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
@@ -164,7 +164,7 @@ export function resolveScopedSettingsTargets(
   scope: ResolvedSettingsScope,
   connectedEnvironments: readonly ScopedSettingsEnvironment[],
   // A member absent here has no file tier yet; null is a missing or invalid file.
-  projectFiles?: ReadonlyMap<string, T3ProjectFile | null>,
+  projectFiles?: ReadonlyMap<string, DumeProjectFile | null>,
 ): readonly ScopedSettingsTarget[] {
   const byId = new Map(
     connectedEnvironments.map((environment) => [environment.environmentId, environment]),
@@ -243,8 +243,8 @@ export function scopedSettingsSource(
     ? "mixed"
     : sources.has("project")
       ? "project"
-      : sources.has("t3.json")
-        ? "t3.json"
+      : sources.has("dume.json")
+        ? "dume.json"
         : "environment";
 }
 
@@ -625,12 +625,8 @@ async function persistScopedSettingsPlan(
           message:
             environment.serverVersion !== undefined &&
             resolveVersionMismatch(environment.serverVersion) === null
-              ? m(
-                  msg(
-                    "This setting no longer exists in the T3 Code version this environment runs.",
-                  ),
-                )
-              : m(msg("This environment does not support this setting. Update T3 Code on it.")),
+              ? m(msg("This setting no longer exists in the Dum-E version this environment runs."))
+              : m(msg("This environment does not support this setting. Update Dum-E on it.")),
         },
       ];
     }

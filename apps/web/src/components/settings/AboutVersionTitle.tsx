@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";

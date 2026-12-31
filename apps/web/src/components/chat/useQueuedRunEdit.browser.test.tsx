@@ -1,28 +1,22 @@
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  MessageId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type { ThreadStructure } from "@dume/client-runtime/state/shell";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
+import { EnvironmentId, MessageId, RunId, ThreadId, TurnItemId } from "@dume/contracts/baseSchemas";
+import { ChatAttachmentId } from "@dume/contracts/chatAttachment";
 import {
   ComposerContextId,
   type ElementContextRecord,
   type PreviewAnnotationContextRecord,
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/composerContext";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+} from "@dume/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
@@ -32,7 +26,7 @@ import {
   useComposerThreadDraft,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { formatInlineContextReference } from "@dume/client-runtime/composer-editor/inline-context-references";
 import {
   previewAnnotationContextId,
   responseContextRecord,

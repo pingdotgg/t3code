@@ -1,13 +1,13 @@
 /// <reference lib="dom" />
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import { ThreadId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@dume/contracts/terminal";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { DUME_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./dume.ts";
 
 const TAIL = "end-of-first-paste";
 const OTHER_INPUT = "second-client-input";
@@ -43,9 +43,9 @@ interface PasteGate {
 test(
   "A second connection cannot insert input inside a web terminal paste",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const cwd = await t3.project("demo", { "paste-probe.mjs": PROBE });
-    const thread = await t3.thread({
+  async ({ dume, app, browser, screen }) => {
+    const cwd = await dume.project("demo", { "paste-probe.mjs": PROBE });
+    const thread = await dume.thread({
       project: cwd,
       title: "Shared terminal paste",
       messages: ["hello"],
@@ -62,7 +62,7 @@ test(
       );
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, origin);
+        const client = yield* rpcClient(DUME_HOME, origin);
         yield* client["terminal.open"]({ threadId, terminalId, cwd });
       }).pipe(Effect.scoped),
     );
@@ -87,7 +87,7 @@ test(
       };
     }, TAIL);
     await browser.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
-    await t3.open(thread);
+    await dume.open(thread);
     await screen.getByRole("button", "Toggle terminal drawer").tap();
     const terminal = screen.getByLabel("Terminal input");
     // The terminal surface can appear before its session can accept keystrokes.
@@ -129,7 +129,7 @@ test(
 
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, origin);
+        const client = yield* rpcClient(DUME_HOME, origin);
         const write = yield* client["terminal.write"]({
           threadId,
           terminalId,

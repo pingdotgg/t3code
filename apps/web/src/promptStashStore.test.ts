@@ -111,9 +111,9 @@ describe("promptStashStore", () => {
 
   it("takeEntry returns images and drop metadata finalized after a menu snapshot", () => {
     const store = usePromptStashStore.getState();
-    const kept = "![shot.png](t3-context://v1/image/image_img-finalized)";
-    const dropped = "![shot.png](t3-context://v1/image/image_img-dropped)";
-    const unreadable = "![unreadable.png](t3-context://v1/image/image_img-unreadable)";
+    const kept = "![shot.png](dume-context://v1/image/image_img-finalized)";
+    const dropped = "![shot.png](dume-context://v1/image/image_img-dropped)";
+    const unreadable = "![unreadable.png](dume-context://v1/image/image_img-unreadable)";
     store.stashEntry({
       ...makeEntry({
         id: "pending-restore",
@@ -317,7 +317,7 @@ describe("promptStashStore", () => {
         let asked = nextAskAbout("encoding-image");
         stashPendingInA(
           "encoding-image",
-          "Check this screenshot ![shot.png](t3-context://v1/image/image_encoding-image-img)",
+          "Check this screenshot ![shot.png](dume-context://v1/image/image_encoding-image-img)",
         );
         await asked;
         asked = nextAskAbout("encoding-image");
@@ -413,7 +413,7 @@ describe("promptStashStore", () => {
         ...makeEntry({
           id: "pending-image",
           prompt:
-            "Compare ![shot.png](t3-context://v1/image/image_img-1) with [Terminal 1](t3-context://v1/terminal/ctx-1) here",
+            "Compare ![shot.png](dume-context://v1/image/image_img-1) with [Terminal 1](dume-context://v1/terminal/ctx-1) here",
         }),
         pendingImageCount: 1,
       });
@@ -424,7 +424,9 @@ describe("promptStashStore", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.prompt).toBe("Compare with [Terminal 1](t3-context://v1/terminal/ctx-1) here");
+      expect(entry?.prompt).toBe(
+        "Compare with [Terminal 1](dume-context://v1/terminal/ctx-1) here",
+      );
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
@@ -456,7 +458,7 @@ describe("prompt stash context records", () => {
             {
               id: "entry-records",
               createdAt: "2026-01-01T00:00:00.000Z",
-              prompt: "see [Terminal 1 line 4](t3-context://v1/terminal/ctx-1)",
+              prompt: "see [Terminal 1 line 4](dume-context://v1/terminal/ctx-1)",
               attachments: [],
               droppedImageNames: [],
               records,

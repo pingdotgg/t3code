@@ -2,12 +2,12 @@ import * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import {
   CommandAvailability,
   PosixProbeTimeoutError,
   WindowsShellEnvironment,
-} from "@t3tools/shared/shell";
+} from "@dume/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -59,9 +59,7 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
       Effect.provideService(HostProcess.Environment, env),
       Effect.provideService(PosixShellProbe, () => {
         calls += 1;
-        return Effect.succeed(
-          "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
-        );
+        return Effect.succeed("__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n");
       }),
       Effect.provide(NodeServices.layer),
     );
@@ -94,7 +92,7 @@ it.effect("falls back to existing CLI dirs when probes return no PATH", () =>
       {
         localBin: true,
         inherited: () => "/usr/bin",
-        probe: "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+        probe: "__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n",
         expected: () => "/opt/tools/bin:/usr/bin",
       },
     ];
@@ -132,7 +130,7 @@ it.effect("waits longer for a login shell that times out at startup", () =>
         // This profile takes 8 seconds while the machine is under load.
         Duration.toSeconds(timeout) < 8
           ? Effect.fail(new PosixProbeTimeoutError({ file }))
-          : Effect.succeed("__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
+          : Effect.succeed("__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n"),
       ),
       Effect.provide(NodeServices.layer),
     );
@@ -155,9 +153,7 @@ it.effect("fills a missing SHELL from the account shell but keeps an explicit on
         Effect.provideService(PosixAccountShell, () => "/bin/zsh"),
         Effect.provideService(PosixShellProbe, (file) => {
           probedShells.push(file);
-          return Effect.succeed(
-            "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
-          );
+          return Effect.succeed("__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n");
         }),
         Effect.provide(NodeServices.layer),
       );

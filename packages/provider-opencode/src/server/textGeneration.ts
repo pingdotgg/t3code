@@ -2,16 +2,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
-import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
+import { NonNegativeInt } from "@dume/contracts/baseSchemas";
+import { TextGenerationError } from "@dume/contracts/git";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import { settingsSecretLiteral } from "@dume/contracts/settingsSecretValue";
+import { brokenVersionDetail } from "@dume/provider-core/server/compatibility";
 import type { OpenCodeSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue } from "@dume/shared/model";
 
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ProviderHost from "@dume/provider-core/server/ProviderHost";
+import * as TextGenerationOperations from "@dume/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import { httpFailureDetail, isServerFault } from "./requestFailure.ts";
@@ -227,7 +227,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           try: (signal) =>
             client.session.create(
               {
-                title: `T3 Code ${input.operation}`,
+                title: `Dum-E ${input.operation}`,
                 // OpenCode Zen refuses free-model requests that carry no tools, so keep read.
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },

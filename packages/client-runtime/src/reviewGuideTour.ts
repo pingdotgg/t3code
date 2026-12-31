@@ -1,14 +1,11 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import type {
-  PullRequestDiffResult,
-  PullRequestReviewThread,
-} from "@t3tools/contracts/pullRequest";
+import type { PullRequestDiffResult, PullRequestReviewThread } from "@dume/contracts/pullRequest";
 import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideStop,
-} from "@t3tools/contracts/pullRequestReviewGuide";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+} from "@dume/contracts/pullRequestReviewGuide";
+import { quoteGitPatchPath } from "@dume/shared/gitPatchPath";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

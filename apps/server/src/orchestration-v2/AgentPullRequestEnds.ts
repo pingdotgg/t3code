@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
@@ -16,7 +16,7 @@ export interface AgentPullRequestEnd {
 export class AgentPullRequestEnds extends Context.Service<
   AgentPullRequestEnds,
   { readonly byThread: Map<ThreadId, Map<string, AgentPullRequestEnd>> }
->()("t3/orchestration-v2/AgentPullRequestEnds") {}
+>()("dume/orchestration-v2/AgentPullRequestEnds") {}
 
 export const layer = Layer.sync(AgentPullRequestEnds, () => ({ byThread: new Map() }));
 

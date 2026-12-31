@@ -1,4 +1,4 @@
-import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

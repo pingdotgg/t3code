@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import { eventStreamResponse } from "./eventStreamResponse.ts";
 import * as ServerHttp from "./http.ts";
@@ -318,7 +318,7 @@ describe("HTTP compression and SSE stream delivery", () => {
 // Blocks each of Node's 4 default libuv workers in open() on a FIFO, as a pending macOS privacy prompt does.
 const wedgeLibuvPool = Effect.acquireRelease(
   Effect.sync(() => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-libuv-wedge-"));
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-libuv-wedge-"));
     const fifos = Array.from({ length: 4 }, (_, index) => NodePath.join(dir, `fifo-${index}`));
     for (const fifo of fifos) NodeChildProcess.execFileSync("mkfifo", [fifo]);
     for (const fifo of fifos) NodeFS.open(fifo, "r", () => {});
@@ -344,7 +344,7 @@ const status = (url: string, headers: Record<string, string>) =>
 
 describe("HTTP compression with a starved libuv pool", () => {
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "still answers /.well-known/t3/environment to clients that accept gzip",
+    "still answers /.well-known/dume/environment to clients that accept gzip",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -357,7 +357,7 @@ describe("HTTP compression with a starved libuv pool", () => {
           const layerRoutes = Layer.mergeAll(
             HttpRouter.add(
               "GET",
-              "/.well-known/t3/environment",
+              "/.well-known/dume/environment",
               HttpServerResponse.text(descriptor, { contentType: "application/json" }),
             ),
             ServerHttp.layerHttpCompression,
@@ -369,7 +369,7 @@ describe("HTTP compression with a starved libuv pool", () => {
           );
           const address = Context.get(services, HttpServer.HttpServer).address;
           if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP address");
-          const url = `http://127.0.0.1:${address.port}/.well-known/t3/environment`;
+          const url = `http://127.0.0.1:${address.port}/.well-known/dume/environment`;
 
           yield* wedgeLibuvPool;
           const plain = yield* status(url, {}).pipe(Effect.timeoutOption("2 seconds"));

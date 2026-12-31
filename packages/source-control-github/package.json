@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-github",
+  "name": "@dume/source-control-github",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,18 +10,18 @@
     "generate": "graphqlgen"
   },
   "dependencies": {
+    "@dume/contracts": "workspace:*",
+    "@dume/provider-core": "workspace:*",
+    "@dume/shared": "workspace:*",
+    "@dume/source-control-core": "workspace:*",
     "@effect/platform-node": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
     "effect": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
+    "@dume/source-control-testing": "workspace:*",
     "@effect/graphql-generator": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t3tools/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

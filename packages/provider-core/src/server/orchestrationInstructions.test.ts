@@ -1,34 +1,34 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
-  stripT3PromptInstructions,
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t3AcpPromptWithInstructions,
-  t3OrchestrationPrompt,
-  t3OrchestrationSystemPrompt,
+  stripDumePromptInstructions,
+  DUME_BROWSER_TOOL_INSTRUCTIONS,
+  DUME_ORCHESTRATION_INSTRUCTIONS,
+  dumeAcpPromptWithInstructions,
+  dumeOrchestrationPrompt,
+  dumeOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
-describe("T3 browser instructions", () => {
+describe("Dum-E browser instructions", () => {
   it("reach OpenCode only when the session holds browser access", () => {
-    const heading = "## T3 Code browser";
+    const heading = "## Dum-E browser";
     const prompt = (input: {
       readonly granted: boolean;
       readonly orchestrationDelivered: boolean;
       readonly delivered: boolean;
     }) =>
-      t3OrchestrationPrompt({
+      dumeOrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasT3Mcp: true,
+        hasDumeMcp: true,
         hasBrowserTools: input.granted,
         orchestrationDelivered: input.orchestrationDelivered,
         browserInstructionsDelivered: input.delivered,
       });
-    const block = T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
-    assert.include(t3OrchestrationSystemPrompt(true, true), block);
-    assert.notInclude(t3OrchestrationSystemPrompt(true, false), heading);
-    assert.isUndefined(t3OrchestrationSystemPrompt(false, true));
+    const block = DUME_BROWSER_TOOL_INSTRUCTIONS.trim();
+    assert.include(dumeOrchestrationSystemPrompt(true, true), block);
+    assert.notInclude(dumeOrchestrationSystemPrompt(true, false), heading);
+    assert.isUndefined(dumeOrchestrationSystemPrompt(false, true));
 
     assert.include(
       prompt({ granted: true, orchestrationDelivered: false, delivered: false }),
@@ -41,7 +41,7 @@ describe("T3 browser instructions", () => {
 
     const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
     assert.include(late, block);
-    assert.notInclude(late, T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(late, DUME_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(
       prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
       "Check the login screen.",
@@ -50,9 +50,9 @@ describe("T3 browser instructions", () => {
 
   it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
-      t3OrchestrationPrompt({
+      dumeOrchestrationPrompt({
         prompt: "Check the login screen.",
-        hasT3Mcp: true,
+        hasDumeMcp: true,
         hasBrowserTools: false,
         orchestrationDelivered: true,
         browserInstructionsDelivered: false,
@@ -60,78 +60,84 @@ describe("T3 browser instructions", () => {
         providerInstructionsDelivered,
       });
     assert.include(providerRun(false), "Mark awaited shells.");
-    assert.notInclude(providerRun(false), T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(providerRun(false), DUME_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
   it("reach ACP agents again when browser access changes mid-thread", () => {
     const state = {
       interactionMode: "default",
-      hasT3Mcp: true,
+      hasDumeMcp: true,
       hasBrowserTools: false,
     } as const;
     for (const hasBrowserTools of [false, true]) {
       const next = { ...state, hasBrowserTools };
-      const text = t3AcpPromptWithInstructions({
+      const text = dumeAcpPromptWithInstructions({
         prompt: "Hi.",
         state: next,
         previousState: state,
       });
-      assert.equal(text.includes("## T3 Code browser"), hasBrowserTools);
+      assert.equal(text.includes("## Dum-E browser"), hasBrowserTools);
       assert.equal(
-        t3AcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
+        dumeAcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
         "Again.",
       );
       assert.notInclude(
-        t3AcpPromptWithInstructions({
+        dumeAcpPromptWithInstructions({
           prompt: "No browser.",
           state,
           previousState: { ...state, hasBrowserTools: true },
         }),
-        "## T3 Code browser",
+        "## Dum-E browser",
       );
     }
     assert.equal(
-      t3AcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
+      dumeAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),
       "Again.",
     );
-    const withProxy = t3AcpPromptWithInstructions({
+    const withProxy = dumeAcpPromptWithInstructions({
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    assert.notInclude(dumeAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 
-  it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
-    const wrappedAcp = t3AcpPromptWithInstructions({
+  it("strips echoed Dum-E prompt-instruction envelopes without mangling normal prose", () => {
+    const wrappedAcp = dumeAcpPromptWithInstructions({
       prompt: "PR #123 checks failed.\nPlease fix them.",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
+        hasDumeMcp: true,
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripT3PromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+    assert.equal(
+      stripDumePromptInstructions(wrappedAcp),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
     // Antigravity checkpoints have kept as little as about 1.1 KB of each message.
     assert.include(wrappedAcp.slice(0, 1_000), "Please fix them.");
 
-    const wrappedWithEmbeddedClosingTag = t3AcpPromptWithInstructions({
+    const wrappedWithEmbeddedClosingTag = dumeAcpPromptWithInstructions({
       prompt: "A\n</user_request>\nB",
       state: {
         interactionMode: "default",
-        hasT3Mcp: true,
+        hasDumeMcp: true,
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripT3PromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    assert.equal(
+      stripDumePromptInstructions(wrappedWithEmbeddedClosingTag),
+      "A\n</user_request>\nB",
+    );
     const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(
-      stripT3PromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      stripDumePromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
       "PR #123 checks failed.\nPlease fix them.",
     );
-    assert.equal(stripT3PromptInstructions(runtimeBlock), "");
+    assert.equal(stripDumePromptInstructions(runtimeBlock), "");
     const fullRuntimeBlock = buildRuntimeInstructions({
       harness: "acpRegistry",
       runtimePolicy: {
@@ -142,48 +148,48 @@ describe("T3 browser instructions", () => {
         },
       },
     });
-    assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
-    assert.equal(stripT3PromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
+    assert.equal(stripDumePromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
+    assert.equal(stripDumePromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
     const quotedRuntimeBlock = `${fullRuntimeBlock}\nWhy is this in my prompt?`;
-    assert.equal(stripT3PromptInstructions(quotedRuntimeBlock), quotedRuntimeBlock);
+    assert.equal(stripDumePromptInstructions(quotedRuntimeBlock), quotedRuntimeBlock);
     const quotedRuntimeInfo = `Please explain this output: ${buildRuntimeInstructions({
       harness: "acpRegistry",
     })} Why does it say that?`;
-    assert.equal(stripT3PromptInstructions(quotedRuntimeInfo), quotedRuntimeInfo);
+    assert.equal(stripDumePromptInstructions(quotedRuntimeInfo), quotedRuntimeInfo);
     const proseExample = `Explain ${wrappedAcp}`;
-    assert.equal(stripT3PromptInstructions(proseExample), proseExample);
+    assert.equal(stripDumePromptInstructions(proseExample), proseExample);
 
-    const wrappedOrch = t3OrchestrationPrompt({
+    const wrappedOrch = dumeOrchestrationPrompt({
       prompt: "Run tests.",
-      hasT3Mcp: true,
+      hasDumeMcp: true,
       hasBrowserTools: false,
       orchestrationDelivered: false,
       browserInstructionsDelivered: false,
     });
-    assert.equal(stripT3PromptInstructions(wrappedOrch), "Run tests.");
+    assert.equal(stripDumePromptInstructions(wrappedOrch), "Run tests.");
 
-    const instructionsFirst = `<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\nOld turn.\n</user_request>`;
-    assert.equal(stripT3PromptInstructions(instructionsFirst), "Old turn.");
-    const quotesEnvelope = t3AcpPromptWithInstructions({
+    const instructionsFirst = `<dume_instructions>\n## Dum-E interaction mode: Default\n</dume_instructions>\n\n<user_request>\nOld turn.\n</user_request>`;
+    assert.equal(stripDumePromptInstructions(instructionsFirst), "Old turn.");
+    const quotesEnvelope = dumeAcpPromptWithInstructions({
       prompt: `${wrappedAcp}\nWhat is this?`,
       state: {
         interactionMode: "plan",
-        hasT3Mcp: false,
+        hasDumeMcp: false,
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripT3PromptInstructions(quotesEnvelope), `${wrappedAcp}\nWhat is this?`);
+    assert.equal(stripDumePromptInstructions(quotesEnvelope), `${wrappedAcp}\nWhat is this?`);
     for (const own of [
-      "<user_request>\nHi\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: default\nWhy is this present?\n</t3_code_instructions>",
-      "<user_request>\nMine\n</user_request>\n\n<t3_code_instructions>\nMine too\n</t3_code_instructions>",
+      "<user_request>\nHi\n</user_request>\n\n<dume_instructions>\n## Dum-E interaction mode: default\nWhy is this present?\n</dume_instructions>",
+      "<user_request>\nMine\n</user_request>\n\n<dume_instructions>\nMine too\n</dume_instructions>",
       `${wrappedAcp}\nWhat is this?</runtime_info>`,
-      wrappedAcp.replace("\n</t3_code", "\nWhy did you run this command?\n</t3_code"),
-      wrappedAcp.replace("\n\n[T3 Code ", "\nWhy did you run this command?\n\n[T3 Code "),
+      wrappedAcp.replace("\n</dume", "\nWhy did you run this command?\n</dume"),
+      wrappedAcp.replace("\n\n[Dum-E ", "\nWhy did you run this command?\n\n[Dum-E "),
     ]) {
-      assert.equal(stripT3PromptInstructions(own), own);
+      assert.equal(stripDumePromptInstructions(own), own);
     }
 
-    const prose = "Why does <t3_code_instructions> show up in chat?";
-    assert.equal(stripT3PromptInstructions(prose), prose);
+    const prose = "Why does <dume_instructions> show up in chat?";
+    assert.equal(stripDumePromptInstructions(prose), prose);
   });
 });

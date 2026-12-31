@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   allowsPreviewTunnel,
   isManagedSettingPath,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+} from "@dume/contracts/managedPolicy";
+import type { ServerSettingsPatch } from "@dume/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type Msg } from "gt-i18n";

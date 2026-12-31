@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { PullRequestRef } from "@dume/contracts/pullRequest";
+import type { PullRequestReviewGuide } from "@dume/contracts/pullRequestReviewGuide";
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -27,7 +27,7 @@ import {
   useGuideRunStore,
   type GuideProgress,
 } from "./guideRunStore";
-import { stepTourPosition, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
+import { stepTourPosition, stopFilePaths } from "@dume/client-runtime/review-guide-tour";
 import { useGuideDiffFiles } from "./useGuideDiffFiles";
 
 export function GuideTour({
@@ -117,7 +117,7 @@ export function GuideTour({
     event.preventDefault();
     step(key === "j" ? 1 : -1);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => stepFromKey(event);

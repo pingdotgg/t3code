@@ -8,13 +8,13 @@ import {
   RunId,
   ThreadId,
   type ProjectId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
   type OrchestrationV2AppThread,
-} from "@t3tools/contracts/orchestrationV2";
-import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+} from "@dume/contracts/orchestrationV2";
+import { VcsProcessExitError } from "@dume/contracts/vcs";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -27,7 +27,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -37,7 +37,7 @@ import * as Semaphore from "effect/Semaphore";
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -320,7 +320,7 @@ export interface CheckpointServiceV2Shape {
 export class CheckpointServiceV2 extends Context.Service<
   CheckpointServiceV2,
   CheckpointServiceV2Shape
->()("t3/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
+>()("dume/orchestration-v2/CheckpointService/CheckpointServiceV2") {}
 
 const refKey = Effect.fnUntraced(function* (id: string) {
   const crypto = yield* Digest.Digest;
@@ -1115,7 +1115,7 @@ export const layer: Layer.Layer<
       yield* Effect.forEach(
         input.targets,
         (target) =>
-          // Under the workspace lock, so T3's own Git work in the folder is not taken for another's.
+          // Under the workspace lock, so Dum-E's own Git work in the folder is not taken for another's.
           withWorkspaceLock(target.scope.cwd, checkpointStore.isIndexLocked(target.scope.cwd)).pipe(
             Effect.flatMap((locked) =>
               locked

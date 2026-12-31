@@ -1,4 +1,4 @@
-import type { EnvironmentTheme } from "@t3tools/contracts/server";
+import type { EnvironmentTheme } from "@dume/contracts/server";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,7 +24,7 @@ import {
   THEME_BLACK_FOREGROUND,
   THEME_WHITE_FOREGROUND,
   type ThemeRgbColor,
-} from "@t3tools/shared/themeColors";
+} from "@dume/shared/themeColors";
 import {
   getThemeColorsForMode,
   getThemeModes,
@@ -39,14 +39,14 @@ import {
   parseThemeSyntax,
   THEME_FILE_VERSION,
   type ThemeFile,
-} from "@t3tools/shared/themeFile";
+} from "@dume/shared/themeFile";
 import {
   BUILT_IN_THEMES,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
-  T3_CHAT_THEME,
+  BLOSSOM_THEME,
   RESERVED_THEME_IDS,
   APP_THEME_VARIABLES,
   THEME_COLOR_ROLES,
@@ -56,24 +56,20 @@ import {
   type ThemeDefinition,
   type ThemeSyntax,
   type ThemeVariants,
-} from "@t3tools/shared/themePalettes";
+} from "@dume/shared/themePalettes";
 import {
   CONTEXT_CHIP_ACCENTS,
   contextChipColorVariable,
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
 
-import {
-  markedTextEnglish,
-  translatableError,
-  type MarkedText,
-} from "@t3tools/client-runtime/errors";
+import { markedTextEnglish, translatableError, type MarkedText } from "@dume/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, BLOSSOM_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 export {
   createVividThemeColors,
@@ -82,33 +78,26 @@ export {
   themeColorToHex,
   toCanonicalThemeColor,
   updateThemeColorFamily,
-} from "@t3tools/shared/themeColors";
+} from "@dume/shared/themeColors";
 export {
   getThemeColorsForMode,
   getThemeModes,
   themeIdFromName,
   THEME_FILE_VERSION,
   withInstalledThemeId,
-} from "@t3tools/shared/themeFile";
+} from "@dume/shared/themeFile";
 export type {
   ThemeCollection,
   ThemeColorOverrides,
   ThemeFile,
   ThemeVariantOverrides,
-} from "@t3tools/shared/themeFile";
+} from "@dume/shared/themeFile";
 
-const T3_CHAT_THEME_ID = "t3-chat" as const;
-const GROVE_THEME_ID = "grove" as const;
-const OCEAN_THEME_ID = "ocean" as const;
-const EMBER_THEME_ID = "ember" as const;
-const IRIS_THEME_ID = "iris" as const;
-export const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
-const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-
-const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
+export const CUSTOM_THEMES_STORAGE_KEY = "dume:themes:v1";
+export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "dume:theme-follow-system";
+export const THEME_APPEARANCE_MODE_STORAGE_KEY = "dume:theme-appearance-mode";
+export const THEME_HALVES_STORAGE_KEY = "dume:theme-halves:v1";
+const ENVIRONMENT_THEMES_STORAGE_KEY = "dume:environment-themes:v1";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
@@ -338,7 +327,7 @@ function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
 
 /**
  * Published palettes this client can render. Reserved ids are dropped here rather
- * than rendered: a published `t3-iris.json` would show this palette on its
+ * than rendered: a published `dume-iris.json` would show this palette on its
  * card while "Use" resolved the built-in, and a published `dark.json` would
  * capture everyone whose stored preference is the stock `"dark"`.
  */
@@ -436,32 +425,6 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   };
 }
 
-const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
-  [LEGACY_T3_CHAT_DARK_THEME_ID]: T3_CHAT_THEME_ID,
-  "t3-grove": GROVE_THEME_ID,
-  "t3-ocean": OCEAN_THEME_ID,
-  "t3-ember": EMBER_THEME_ID,
-  "t3-iris": IRIS_THEME_ID,
-};
-
-function normalizeThemeId(themeId: string): string {
-  return Object.hasOwn(LEGACY_THEME_ID_ALIASES, themeId)
-    ? (LEGACY_THEME_ID_ALIASES[themeId] ?? themeId)
-    : themeId;
-}
-
-export function canonicalThemePreference(theme: string): string {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
-}
-
-function themeIdFromPreference(theme: ThemePreference): string {
-  return normalizeThemeId(theme);
-}
-
-function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? "dark" : null;
-}
-
 // Roles where index.css visibly differs from the shared palette mobile uses: the message
 // bubbles, and the true black dark canvas, chrome, toolbar and terminal.
 const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
@@ -545,19 +508,17 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
-  const themeId = themeIdFromPreference(theme);
   return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
-    getCustomThemes().find((definition) => definition.id === themeId) ??
-    getEnvironmentThemes().find((definition) => definition.id === themeId) ??
+    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === theme) ??
+    getCustomThemes().find((definition) => definition.id === theme) ??
+    getEnvironmentThemes().find((definition) => definition.id === theme) ??
     null
   );
 }
 
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
-  const themeId = themeIdFromPreference(theme);
   return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
+    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === theme)?.sidebarArtwork ===
     true
   );
 }
@@ -571,8 +532,6 @@ export function singleAppearanceOf(theme: ThemeDefinition): ThemeAppearance | nu
 export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance | null {
   if (theme === "system") return null;
   if (theme === "light" || theme === "dark") return theme;
-  const legacyMode = legacyThemeMode(theme);
-  if (legacyMode) return legacyMode;
   return getThemeDefinition(theme)?.appearance ?? null;
 }
 
@@ -852,7 +811,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
 
   if (palette) {
     root.dataset.themeId = palette.id;
-    const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
+    const mode = appearance ?? palette.appearance;
     const colors = getThemeColorsForMode(palette, mode) ?? palette.colors;
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);

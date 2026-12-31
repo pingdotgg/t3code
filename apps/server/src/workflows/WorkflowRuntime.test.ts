@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -34,11 +34,11 @@ import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 /** Waits to be let go. */
-const hold = `T3.workflow("hold", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
-  Effect.map(T3.wait("go", { returns: Schema.String }), (said) => Option.getOrElse(said, () => "nobody")),
+const hold = `Dume.workflow("hold", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(Dume.wait("go", { returns: Schema.String }), (said) => Option.getOrElse(said, () => "nobody")),
 );
 `;
-const greet = (says: string) => `const { workflow } = T3;
+const greet = (says: string) => `const { workflow } = Dume;
 workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
   Effect.succeed(${JSON.stringify(says)}),
 );
@@ -94,7 +94,7 @@ const waitForProblem = (
 const makeFolder = Effect.fn("makeFolder")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-defs-" });
+  const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-workflow-defs-" });
   const directory = path.join(home, "workflows");
   const at = (name: string) => path.join(directory, name);
   yield* fileSystem.makeDirectory(directory);
@@ -167,7 +167,7 @@ it.effect(
         yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
 
         // A file that does not parse is not written, and says where it breaks.
-        const broken = yield* definitions.save("greet.ts", "T3.workflow(\n  'x',\n];\n");
+        const broken = yield* definitions.save("greet.ts", "Dume.workflow(\n  'x',\n];\n");
         assert.isFalse(broken.changed);
         assert.deepStrictEqual(
           broken.problems.map((problem) => [problem.file, problem.line]),
@@ -193,32 +193,32 @@ it.effect(
         // Nor one with an option nothing reads, or a time a schedule cannot fire at.
         const misspelt = yield* definitions.save(
           "misspelt.ts",
-          'T3.workflow("misspelt", { version: 1, payload: Schema.Struct({}), retries: 2 }, () => Effect.void);\n',
+          'Dume.workflow("misspelt", { version: 1, payload: Schema.Struct({}), retries: 2 }, () => Effect.void);\n',
         );
         assert.include(misspelt.problems[0]?.message ?? "", "does not take `retries`");
         const late = yield* definitions.save(
           "late.ts",
-          'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
+          'Dume.workflow("late", { version: 1, payload: Dume.Tick, triggers: [Dume.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
         const weekday = yield* definitions.save(
           "weekday.ts",
-          'T3.workflow("weekday", { version: 1, payload: T3.Tick, triggers: [T3.daily("09:00", 1)] }, () => Effect.void);\n',
+          'Dume.workflow("weekday", { version: 1, payload: Dume.Tick, triggers: [Dume.daily("09:00", 1)] }, () => Effect.void);\n',
         );
         assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
-          'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',
+          'Dume.workflow("banana", { version: 1, payload: Dume.Tick, triggers: [Dume.every("banana")] }, () => Effect.void);\n',
         );
         assert.include(banana.problems[0]?.message ?? "", 'Write one such as "5 minutes"');
         const minute = yield* definitions.save(
           "minute.ts",
-          'T3.workflow("minute", { version: 1, payload: Schema.Struct({}), resumeAfter: [{ minute: 5 }] }, () => Effect.void);\n',
+          'Dume.workflow("minute", { version: 1, payload: Schema.Struct({}), resumeAfter: [{ minute: 5 }] }, () => Effect.void);\n',
         );
         assert.include(minute.problems[0]?.message ?? "", "does not take `minute`");
         const twoHooks = yield* definitions.save(
           "hooks.ts",
-          'T3.workflow("hooks", { version: 1, payload: T3.WebhookRequest, triggers: [T3.webhook("in"), T3.webhook("in")] }, () => Effect.void);\n',
+          'Dume.workflow("hooks", { version: 1, payload: Dume.WebhookRequest, triggers: [Dume.webhook("in"), Dume.webhook("in")] }, () => Effect.void);\n',
         );
         assert.include(twoHooks.problems[0]?.message ?? "", 'two hooks named "in"');
         assert.include((yield* definitions.remove("hold.ts")).problems[0]?.message ?? "", "hold@1");
@@ -236,7 +236,7 @@ it.effect(
         );
         // Only that file is held back: another file's change still runs, and the held one says why.
         const other =
-          'T3.workflow("other", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n';
+          'Dume.workflow("other", { version: 1, payload: Schema.Struct({}) }, () => Effect.void);\n';
         // A file the folder's naming leaves out says so, instead of never running without a word.
         yield* fileSystem.writeFileString(at("my flow.ts"), other);
         assert.deepStrictEqual(yield* definitions.save("other.ts", other), {
@@ -286,7 +286,7 @@ it.effect(
 
         // Someone breaks a file outside the app: its last good version keeps running, and the
         // other files go on changing.
-        yield* writeOutside("greet.ts", "T3.workflow(");
+        yield* writeOutside("greet.ts", "Dume.workflow(");
         yield* waitForProblem(workflows, true);
         const read = yield* definitions.read;
         assert.deepStrictEqual(
@@ -401,7 +401,7 @@ it.effect("a definition without a payload is reported and keeps the other files'
     const { fileSystem, at, runtime } = yield* setup();
     yield* fileSystem.writeFileString(
       at("nopayload.ts"),
-      'T3.workflow("nopayload", { version: 1 }, () => Effect.succeed("hi"));\n',
+      'Dume.workflow("nopayload", { version: 1 }, () => Effect.succeed("hi"));\n',
     );
     yield* Effect.gen(function* () {
       const workflows = yield* Workflows.Workflows;
@@ -432,7 +432,7 @@ it.live("a file loads again with the current version of the helpers it imports",
     yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
     yield* fileSystem.writeFileString(
       at("demo.ts"),
-      'import { x } from "./_helpers.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
+      'import { x } from "./_helpers.ts";\nDume.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
     );
     const twice = `
       import * as NodeFS from "node:fs";
@@ -513,7 +513,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(
       at("demo.ts"),
-      'import { value } from "./helpers/value.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
+      'import { value } from "./helpers/value.ts";\nDume.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
     );
     const twice = `
       import * as NodeFS from "node:fs";
@@ -567,13 +567,13 @@ it.live("a load that cannot find a helper counts it among the files it imports",
 );
 
 const other = (triggers: string) =>
-  `T3.workflow("other", { version: 1, payload: T3.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
-const monthly = `T3.workflow("monthly", { version: 1, payload: T3.Tick, triggers: [T3.every("30 days")] }, () =>
+  `Dume.workflow("other", { version: 1, payload: Dume.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
+const monthly = `Dume.workflow("monthly", { version: 1, payload: Dume.Tick, triggers: [Dume.every("30 days")] }, () =>
   Effect.void,
 );
 `;
 it.effect.each([
-  ["does not load", "T3.workflow(("],
+  ["does not load", "Dume.workflow(("],
   ["defines what another file does", hold + monthly],
 ] as const)("a schedule keeps its next time while its file %s at start", ([, unusable]) =>
   Effect.gen(function* () {
@@ -604,7 +604,7 @@ it.effect.each([
         Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
     yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
-    yield* fileSystem.writeFileString(at("other.ts"), other('T3.every("60 days")'));
+    yield* fileSystem.writeFileString(at("other.ts"), other('Dume.every("60 days")'));
     const first = yield* boot(
       Effect.andThen(
         Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep),
@@ -771,8 +771,8 @@ it.effect(
       });
       yield* fileSystem.writeFileString(
         at("helper.ts"),
-        `T3.workflow("helper", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
-  Effect.map(T3.agent("work", { brief: "Do it.", project: "p" }), (done) => done.value),
+        `Dume.workflow("helper", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(Dume.agent("work", { brief: "Do it.", project: "p" }), (done) => done.value),
 );
 `,
       );
@@ -860,8 +860,8 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
       });
       yield* fileSystem.writeFileString(
         at("helper.ts"),
-        `T3.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
-  Effect.asVoid(T3.agent("work", { brief: "Do it.", project: "p", environment: "env-b", returns: Schema.Struct({ head: Schema.String }) })),
+        `Dume.workflow("helper", { version: 1, payload: Schema.Struct({}) }, () =>
+  Effect.asVoid(Dume.agent("work", { brief: "Do it.", project: "p", environment: "env-b", returns: Schema.Struct({ head: Schema.String }) })),
 );
 `,
       );
@@ -893,9 +893,9 @@ it.effect(
       // Its top level counts the times it was loaded.
       yield* fileSystem.writeFileString(
         at("counted.ts"),
-        "globalThis.t3GatedLoads = (globalThis.t3GatedLoads ?? 0) + 1;\nexport default [];\n",
+        "globalThis.dumeGatedLoads = (globalThis.dumeGatedLoads ?? 0) + 1;\nexport default [];\n",
       );
-      const loads = () => (globalThis as { t3GatedLoads?: number }).t3GatedLoads ?? 0;
+      const loads = () => (globalThis as { dumeGatedLoads?: number }).dumeGatedLoads ?? 0;
       yield* Effect.gen(function* () {
         const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
         const workflows = Context.get(context, Workflows.Workflows);
@@ -929,8 +929,8 @@ it.effect("an answer reaches its run after the client that sent it disconnects",
     const { fileSystem, at, directory, made } = yield* setup();
     yield* fileSystem.writeFileString(
       at("asks.ts"),
-      `T3.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
-  Effect.map(T3.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
+      `Dume.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(Dume.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
     Option.isSome(said) ? said.value.choice : "nobody"),
 );
 `,

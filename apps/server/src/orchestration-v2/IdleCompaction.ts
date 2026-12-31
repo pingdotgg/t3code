@@ -1,15 +1,15 @@
-import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderThreadId } from "@dume/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
-} from "@t3tools/shared/claudeCompaction";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@dume/shared/claudeCompaction";
+import { derivePendingBackgroundWork } from "@dume/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@dume/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
 import { isActiveRun } from "./CommandPolicy.ts";

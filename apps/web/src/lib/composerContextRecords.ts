@@ -1,9 +1,6 @@
-import {
-  capitalizeTerm,
-  sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { capitalizeTerm, sourceControlClients } from "@dume/client-runtime/source-control-clients";
+import type { EnvironmentId, MessageId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ChatFileAttachment, ChatImageAttachment } from "@dume/contracts/chatAttachment";
 import {
   COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
@@ -25,28 +22,28 @@ import {
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
   type ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+} from "@dume/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
-import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { upgradeLegacyContextMessage } from "@dume/shared/composerContextLegacy";
+import { graphemeCutIndex, trimCutPrefix } from "@dume/shared/String";
+import { encodeComposerContextFragment } from "@dume/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
+} from "@dume/shared/composerContextReferences";
 import {
   clampReviewCommentFenceLanguage,
   clampReviewCommentSectionId,
   clampReviewCommentShortString,
   clampReviewCommentText,
-} from "@t3tools/shared/reviewCommentFormat";
+} from "@dume/shared/reviewCommentFormat";
 
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+} from "@dume/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {

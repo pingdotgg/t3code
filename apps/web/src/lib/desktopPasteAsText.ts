@@ -1,8 +1,8 @@
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { DesktopBridge } from "@dume/contracts/ipc";
 
 import { focusedThreadPopout } from "../threadPopoutStore";
 
-export const DESKTOP_PASTE_AS_TEXT_EVENT = "t3:paste-as-text";
+export const DESKTOP_PASTE_AS_TEXT_EVENT = "dume:paste-as-text";
 
 /**
  * Arm composer paste handling before Electron delivers the native clipboard event. The event

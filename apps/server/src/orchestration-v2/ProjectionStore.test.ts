@@ -22,8 +22,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+} from "@dume/contracts/baseSchemas";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
@@ -32,8 +32,8 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   isLiveSubagentShell,
   isListedThreadLineage,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -48,9 +48,9 @@ import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
-import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { historicalMessage, limitCommandOutput } from "@dume/provider-core/server/handoffBudget";
+import { projectThreadAwarenessV2 } from "@dume/shared/agentAwareness";
+import { MCP_APP_OUTPUT_KEY } from "@dume/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -2503,7 +2503,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       parentCheckpointId: null,
       ordinalWithinScope: 1,
       appRunOrdinal: 1,
-      ref: CheckpointRef.make("refs/t3/settled-leaf-nodes/1"),
+      ref: CheckpointRef.make("refs/dume/settled-leaf-nodes/1"),
       status: "ready",
       files: [],
       capturedAt: now,
@@ -3514,7 +3514,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const projectId = ProjectId.make("project:family");
-    const worktreePath = "/repo/.t3/worktrees/family";
+    const worktreePath = "/repo/.dume/worktrees/family";
     const id = (name: string) => ThreadId.make(`thread:family:${name}`);
     const payloadOf = (input: {
       readonly name: string;
@@ -5368,7 +5368,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parentCheckpointId: null,
           ordinalWithinScope: 0,
           appRunOrdinal: null,
-          ref: CheckpointRef.make("refs/t3/bounded-sql-history/0"),
+          ref: CheckpointRef.make("refs/dume/bounded-sql-history/0"),
           status: "ready",
           files: [],
           capturedAt: now,
@@ -5414,7 +5414,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           parentCheckpointId: null,
           ordinalWithinScope: 1_000,
           appRunOrdinal: null,
-          ref: CheckpointRef.make("refs/t3/bounded-sql-history/repository/1000"),
+          ref: CheckpointRef.make("refs/dume/bounded-sql-history/repository/1000"),
           status: "ready",
           files: [{ path: "src/main.ts", kind: "modified", additions: 1, deletions: 0 }],
           capturedAt: now,
@@ -6089,12 +6089,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           turnItemUpdatedEvent(`event:bounded-sql-history:item-2:${item.type}`, item, now),
         );
       for (const inline of [
-        { toolName: "t3-code.delegate_task" },
-        { toolName: "mcp__t3_code__delegate_task" },
+        { toolName: "dume.delegate_task" },
+        { toolName: "mcp__dume__delegate_task" },
         { toolName: "mcp__docs__search", output: { next: "Delegate-Task" } },
         { toolName: "view_image", viewedImagePath: "/repo/screenshot.png" },
         { toolName: "mcp__docs__chart", output: { [MCP_APP_OUTPUT_KEY]: { uri: "ui://chart" } } },
-        { toolName: "mcp__t3-code__send_to_user" },
+        { toolName: "mcp__dume__send_to_user" },
         // OpenCode Code Mode reports a nested send_to_user call as one `execute` item.
         { toolName: "execute", output: JSON.stringify({ sentMessage: "Draft" }) },
       ]) {
@@ -6145,7 +6145,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       // A cursor on inline output must resolve to its own row, even inside a work group.
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'dynamic_tool',
-        payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 't3-code.delegate_task'),
+        payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 'dume.delegate_task'),
         inline_work_output = 1 WHERE thread_id = ${threadId} AND ordinal = 4`;
       const sharedRunId = "run:bounded-sql-history:1";
       // A work page of rows that have no run leaves their inline output out too.
@@ -6207,7 +6207,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             '$.runId', CASE WHEN ordinal <= 700 THEN 'run:bounded-sql-history:300' ELSE ${sharedRunId} END)
         WHERE thread_id = ${threadId} AND ordinal >= 100`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'dynamic_tool',
-        payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 't3-code.delegate_task'),
+        payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 'dume.delegate_task'),
         inline_work_output = 1 WHERE thread_id = ${threadId} AND ordinal = 720`;
       const beforeMissingCursor = yield* historyPage(
         threadId,
@@ -9007,7 +9007,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 
   it.effect.each([
-    ["T3 Code's idle compaction", "agent", "server", undefined, true, "/compact"],
+    ["Dum-E's idle compaction", "agent", "server", undefined, true, "/compact"],
     ["compacting on return", "user", "web", "onReturn", true, "/compact"],
     ["a typed /compact", "user", "mobile", undefined, false, "/compact"],
   ] as const)(
@@ -11665,7 +11665,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ordinalWithinScope: 2,
             appRunOrdinal: 2,
             status: "ready",
-            ref: CheckpointRef.make("refs/t3/test/busy"),
+            ref: CheckpointRef.make("refs/dume/test/busy"),
             files: [],
             capturedAt: at,
           },
@@ -11686,7 +11686,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ordinalWithinScope: 1,
             appRunOrdinal: 1,
             status: "ready",
-            ref: CheckpointRef.make("refs/t3/test/idle"),
+            ref: CheckpointRef.make("refs/dume/test/idle"),
             files: [],
             capturedAt: at,
           },
@@ -12758,7 +12758,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             parentCheckpointId: null,
             ordinalWithinScope: 1,
             appRunOrdinal: 2,
-            ref: CheckpointRef.make("refs/t3/checkpoints/prune-1"),
+            ref: CheckpointRef.make("refs/dume/checkpoints/prune-1"),
             status: "ready",
             files: [],
             capturedAt: ts(2),
@@ -13617,7 +13617,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               parentCheckpointId: null,
               ordinalWithinScope: input.runIndex,
               appRunOrdinal: input.runIndex,
-              ref: CheckpointRef.make(`refs/t3/defer-v2/${input.runIndex}`),
+              ref: CheckpointRef.make(`refs/dume/defer-v2/${input.runIndex}`),
               status: "ready",
               files: [{ path: "src/app.ts", kind: "modified", additions: 5, deletions: 2 }],
               capturedAt: now,
@@ -14512,13 +14512,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           "Closed #25391, #24213, and #16016 as fixed, verified all contract schemas and client caches, updated the retry loop, and pushed the rebased branch cleanly after running every targeted test suite.",
         );
         const watchOrd = ord;
-        yield* addWork(
-          anchorThread,
-          runAnchor,
-          nodeAnchor,
-          ord++,
-          "mcp__t3-code__watch_pull_request",
-        );
+        yield* addWork(anchorThread, runAnchor, nodeAnchor, ord++, "mcp__dume__watch_pull_request");
         const thinSignoff = yield* addAssistant(
           anchorThread,
           runAnchor,
@@ -14929,7 +14923,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const housekeepingIds = [];
         for (const name of ["link_issue", "link_pull_request", "watch_pull_request"]) {
           housekeepingIds.push(`item:${indexThread}:tool:${ord}`);
-          yield* addWork(indexThread, runSel, nodeSel, ord++, `mcp__t3-code__${name}`);
+          yield* addWork(indexThread, runSel, nodeSel, ord++, `mcp__dume__${name}`);
         }
         const selSignoff = yield* addAssistant(indexThread, runSel, nodeSel, ord++, "Watching PR.");
 
@@ -15212,7 +15206,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             "thread:pr-incidental",
             payload("thread:pr-incidental", [link(1, { repository: "acme/watchtower" })], {
               title: "watch the build",
-              worktreePath: "C:\\Users\\user\\.t3\\worktrees\\ui",
+              worktreePath: "C:\\Users\\user\\.dume\\worktrees\\ui",
             }),
             false,
           ],

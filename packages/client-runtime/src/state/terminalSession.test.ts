@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   retainTerminalSnapshotHistory,
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
-} from "@t3tools/contracts/terminal";
+} from "@dume/contracts/terminal";
 
 import {
   applyTerminalAttachStreamEvent,

@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -36,7 +36,7 @@ it.effect("list and close require the preview capability before closing a tab", 
     const manager = yield* Preview.make.pipe(
       Effect.provide(
         Layer.merge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-controls-" }).pipe(
+          ServerConfig.layerTest(process.cwd(), { prefix: "dume-preview-controls-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),
           NodeCrypto.layer,
@@ -72,8 +72,8 @@ it.effect("list and close require the preview capability before closing a tab", 
       );
 
     for (const result of [
-      yield* call("t3_preview_list", {}, []),
-      yield* call("t3_preview_close", { tabId: tab.tabId }, []),
+      yield* call("dume_preview_list", {}, []),
+      yield* call("dume_preview_close", { tabId: tab.tabId }, []),
     ]) {
       expect(result).toMatchObject({
         _tag: "PreviewAutomationUnavailableError",
@@ -83,11 +83,11 @@ it.effect("list and close require the preview capability before closing a tab", 
     }
     expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
 
-    expect(yield* call("t3_preview_list", {}, ["preview"])).toMatchObject({
+    expect(yield* call("dume_preview_list", {}, ["preview"])).toMatchObject({
       sessions: [tab],
       nextCursor: null,
     });
-    expect(yield* call("t3_preview_close", { tabId: tab.tabId }, ["preview"])).toEqual({});
+    expect(yield* call("dume_preview_close", { tabId: tab.tabId }, ["preview"])).toEqual({});
     expect((yield* manager.list({ threadId })).sessions).toEqual([]);
   }),
 );

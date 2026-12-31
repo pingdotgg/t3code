@@ -1,12 +1,9 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  isManagedDriverAllowed,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import { isManagedDriverAllowed, type ManagedPolicySummary } from "@dume/contracts/managedPolicy";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import { isProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@dume/contracts/settings";
 import { readCustomModelEntries } from "./model.ts";
 
 export type ModelListSource = {

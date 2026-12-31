@@ -1,17 +1,17 @@
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2ProviderThread,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
+} from "@dume/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@dume/contracts/providerRuntime";
+import type { ServerProvider } from "@dume/contracts/server";
+import { resolveIdleCompaction, type ServerSettings } from "@dume/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   isClaudeResumeCompactionQuestion,
   resumeCompactionAvailableAtMs,
-} from "@t3tools/shared/claudeCompaction";
+} from "@dume/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";

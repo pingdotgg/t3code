@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   importOpenVsxThemeExtension,
   type OpenVsxThemeExtension,
-} from "@t3tools/shared/openVsxThemes";
+} from "@dume/shared/openVsxThemes";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {

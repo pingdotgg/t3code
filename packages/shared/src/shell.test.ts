@@ -2,8 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { DesktopHostTelemetryMessage } from "@dume/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -87,12 +87,12 @@ describe("readEnvironmentFromLoginShell", () => {
       const probe = vi.fn<PosixProbe>(() =>
         Effect.succeed(
           [
-            "__T3CODE_ENV_PATH_START__",
+            "__DUME_ENV_PATH_START__",
             "/a:/b",
-            "__T3CODE_ENV_PATH_END__",
-            "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
+            "__DUME_ENV_PATH_END__",
+            "__DUME_ENV_SSH_AUTH_SOCK_START__",
             "/tmp/secretive.sock",
-            "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
+            "__DUME_ENV_SSH_AUTH_SOCK_END__",
           ].join("\n"),
         ),
       );
@@ -141,7 +141,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__T3CODE_ENV_PATH_END__\n",
+          "__DUME_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__DUME_ENV_PATH_END__\n",
       );
 
       expect(
@@ -172,7 +172,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__T3CODE_ENV_FNM_DIR_END__\r\n",
+          "__DUME_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__DUME_ENV_FNM_DIR_END__\r\n",
       );
 
       expect(
@@ -189,7 +189,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     "reads a non-ASCII value from the real shell",
     () =>
       Effect.gen(function* () {
-        const name = "T3CODE_TEST_NON_ASCII_PATH";
+        const name = "DUME_TEST_NON_ASCII_PATH";
         const value = "C:\\Users\\Jürgen\\Grüße";
         vi.stubEnv(name, value);
         try {
@@ -212,7 +212,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         if (file === "pwsh.exe") {
           throw new Error("spawn pwsh.exe ENOENT");
         }
-        return "__T3CODE_ENV_PATH_START__\nC:\\Tools\n__T3CODE_ENV_PATH_END__\n";
+        return "__DUME_ENV_PATH_START__\nC:\\Tools\n__DUME_ENV_PATH_END__\n";
       });
 
       expect(
@@ -233,7 +233,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     }),
   );
 
-  const powerShellPath = "__T3CODE_ENV_PATH_START__\nC:\\PowerShell\n__T3CODE_ENV_PATH_END__\n";
+  const powerShellPath = "__DUME_ENV_PATH_START__\nC:\\PowerShell\n__DUME_ENV_PATH_END__\n";
 
   effectIt.effect(
     "expands only expandable registry entries against the inherited Windows environment",
@@ -324,7 +324,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-listed-casing-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "dume-listed-casing-" });
       const executable = path.join(cwd, "audit-command.cmd");
       yield* fs.writeFileString(executable, "@echo off\n");
 
@@ -582,7 +582,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-spawn-" });
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "dume-spawn-" });
         const fixture = NodePath.join(directory, "tool.EXE");
         yield* fs.writeFileString(fixture, "");
         const stat = yield* Effect.promise(() => NodeFS.promises.stat(fixture));
@@ -977,10 +977,10 @@ describe("pathSetupCommand", () => {
       `mkdir -p ~/.config/fish && printf '\\n%s\\n' 'fish_add_path --append --path $HOME/.local/bin' >> ~/.config/fish/config.fish`,
     ],
     [
-      "/opt/t3/bin",
+      "/opt/dume/bin",
       "/bin/zsh",
       "linux",
-      `printf '\\n%s\\n' 'export PATH="$PATH:/opt/t3/bin"' >> ~/.zshrc`,
+      `printf '\\n%s\\n' 'export PATH="$PATH:/opt/dume/bin"' >> ~/.zshrc`,
     ],
     ["C:\\Users\\theo\\.local\\bin", "pwsh", "win32", undefined],
     ["/Users/theo/it's here", "/bin/zsh", "darwin", undefined],

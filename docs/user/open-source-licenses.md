@@ -1,6 +1,6 @@
 # Open source licenses
 
-View third-party license and attribution notices (including optional on-demand device tools) inside T3 Code:
+View third-party license and attribution notices (including optional on-demand device tools) inside Dum-E:
 
 - **Web and desktop**: **Settings → About → Legal → Open source licenses → View licenses**.
 

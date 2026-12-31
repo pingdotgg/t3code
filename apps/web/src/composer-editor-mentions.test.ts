@@ -1,14 +1,14 @@
-import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { pastedSecretReference } from "@dume/client-runtime/secret-request";
+import type { AssistantCitation } from "@dume/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@dume/contracts/baseSchemas";
+import { serializeAssistantCitation } from "@dume/shared/assistantCitations";
+import { composerMathRanges } from "@dume/shared/composerInlineTokens";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   selectionTouchesMentionBoundary,
   splitPromptIntoComposerSegments,
-} from "@t3tools/client-runtime/composer-editor/mentions";
+} from "@dume/client-runtime/composer-editor/mentions";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 import { markdownMathRanges } from "./markdown/wordsHast";
 
@@ -58,7 +58,7 @@ describe("splitPromptIntoComposerSegments", () => {
   });
 
   it("collapses the entire saved key reference without turning the file into a link", () => {
-    const file = "/home/me/.t3/userdata/secrets/files/0439a05833b753350439a05833b75335";
+    const file = "/home/me/.dume/userdata/secrets/files/0439a05833b753350439a05833b75335";
     const prompt = `Use ${pastedSecretReference("OPENROUTER_API_KEY", file)} and ${pastedSecretReference("EXAMPLE", "/etc/hosts")}`;
     const segments = splitPromptIntoComposerSegments(prompt);
     expect(segments.filter((segment) => segment.type !== "text")).toEqual([

@@ -1,4 +1,4 @@
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import { canonicalJsonDigest } from "@dume/contracts/canonicalDigest";
 import {
   type KeybindingRule,
   type KeybindingShortcut,
@@ -9,7 +9,7 @@ import {
   MAX_WHEN_EXPRESSION_DEPTH,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 
 export {
   createKeybindingShortcutMatcher,

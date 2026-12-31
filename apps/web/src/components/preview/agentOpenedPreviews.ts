@@ -1,7 +1,7 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
+import { runAtomCommand } from "@dume/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { PreviewSessionSnapshot } from "@dume/contracts/preview";
 
 import { rendersServerTabNatively } from "../../browser/previewRuntime";
 import { getClientSettings } from "../../hooks/useSettings";

@@ -1,9 +1,9 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts/assistantCitations";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@dume/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+} from "@dume/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

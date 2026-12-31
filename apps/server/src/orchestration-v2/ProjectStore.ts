@@ -1,16 +1,12 @@
-import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
-import { IsoDateTime, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ThreadEnvMode } from "@t3tools/contracts/environment";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import {
-  StoredProjectIcon,
-  ProjectScript,
-  ProjectTrackedFolders,
-} from "@t3tools/contracts/project";
+import type { ApplicationProjectEvent } from "@dume/contracts/applicationEvent";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "@dume/contracts/baseSchemas";
+import { ThreadEnvMode } from "@dume/contracts/environment";
+import { ModelSelection } from "@dume/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import { StoredProjectIcon, ProjectScript, ProjectTrackedFolders } from "@dume/contracts/project";
 import * as Context from "effect/Context";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@dume/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -110,7 +106,7 @@ export class ProjectStoreV2 extends Context.Service<
       readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
->()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
+>()("dume/orchestration-v2/ProjectStore/ProjectStoreV2") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

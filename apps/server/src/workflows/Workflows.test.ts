@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
+import { ProjectId } from "@dume/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1107,7 +1107,7 @@ const harness = Effect.fnUntraced(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflows-" });
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-workflows-" });
   // The server's journal and sync settings; SQLite's defaults sync the disk on every write.
   const database = Layer.effectDiscard(
     Effect.gen(function* () {
@@ -3397,13 +3397,13 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         );
         // Already gone, so nothing to withdraw; a question that is still open is withdrawn once.
         assert.equal((yield* withdrawer("x2", "wanted"))[0], "not_open");
-        assert.equal(yield* workflows.withdraw(runId, "again", { by: "t3 CLI" }), "withdrawn");
-        assert.equal(yield* workflows.withdraw(runId, "again", { by: "t3 CLI" }), "not_open");
+        assert.equal(yield* workflows.withdraw(runId, "again", { by: "dume CLI" }), "withdrawn");
+        assert.equal(yield* workflows.withdraw(runId, "again", { by: "dume CLI" }), "not_open");
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "never");
         const again = (yield* workflows.get(runId)).steps.find((step) => step.name === "again");
-        assert.equal(again?.detail, "withdrawn by t3 CLI");
-        assert.deepStrictEqual(again?.result, { withdrawn: { by: "t3 CLI", reason: null } });
+        assert.equal(again?.detail, "withdrawn by dume CLI");
+        assert.deepStrictEqual(again?.result, { withdrawn: { by: "dume CLI", reason: null } });
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3574,7 +3574,7 @@ it.effect(
               answeredBySession: "someone-elses-session",
               answeredAt: "never",
             },
-            { id: "d0", answeredBy: "t3 workflow signal" },
+            { id: "d0", answeredBy: "dume workflow signal" },
           );
           // Sampled before the wait for the run: the clock runs on while that waits.
           const after = yield* DateTime.now;
@@ -3583,7 +3583,7 @@ it.effect(
           assert.deepStrictEqual(answer, {
             choice: "No",
             reason: "Out of scope",
-            answeredBy: "t3 workflow signal",
+            answeredBy: "dume workflow signal",
           });
           // The clock runs beside the test, so the stamp is some instant of the signal's call.
           assert.isTrue(stampedBetween(answeredAt, before, after), answeredAt);
@@ -3622,7 +3622,7 @@ it.effect(
               yield* workflows.signal(
                 { runId: named.runId, wait: "merge" },
                 { choice: "Merge", ...claimed },
-                { id: "early-named", answeredBy: "t3 workflow signal" },
+                { id: "early-named", answeredBy: "dume workflow signal" },
               ),
               // A sender the server has no name for stays nameless, whatever it calls itself.
               yield* workflows.signal(
@@ -3646,7 +3646,7 @@ it.effect(
             answers.push(answer);
           }
           assert.deepStrictEqual(answers, [
-            { choice: "Merge", answeredBy: "t3 workflow signal" },
+            { choice: "Merge", answeredBy: "dume workflow signal" },
             { choice: "Merge" },
           ]);
         }),

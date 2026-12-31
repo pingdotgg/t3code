@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import { publicProxy } from "./publicProxy.ts";
 
 const OWN_PUBLIC_IPV4 = "198.51.100.7";
@@ -89,7 +89,7 @@ describe("publicProxy", () => {
     Effect.gen(function* () {
       const interfaces: ReturnType<typeof NodeOS.networkInterfaces> = {
         ...NodeOS.networkInterfaces(),
-        "t3-test": [
+        "dume-test": [
           {
             address: OWN_PUBLIC_IPV4,
             netmask: "255.255.255.0",

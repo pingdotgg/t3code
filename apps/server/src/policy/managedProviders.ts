@@ -2,15 +2,15 @@ import type {
   ManagedProviderInstance,
   ManagedProviderLimits,
   ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
+} from "@dume/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -18,10 +18,10 @@ import {
   disallowedProviderMessage,
   resolveProviderInstanceEnabled,
   type ServerSettings,
-} from "@t3tools/contracts/settings";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@dume/contracts/settings";
+import { acpRegistryClient } from "@dume/provider-acp-registry/client";
+import { openCodeClient } from "@dume/provider-opencode/client";
+import type { ProviderClientDefinition } from "@dume/provider-core/client";
 
 interface KnownDriver {
   readonly label: string;
@@ -46,7 +46,7 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
 ];
 
 /**
- * Fields that make an instance launch without the settings a pin sets: managed Codex runs T3's own
+ * Fields that make an instance launch without the settings a pin sets: managed Codex runs Dum-E's own
  * runtime against OpenAI, and a server URL points OpenCode at a server it does not start. A policy
  * that owns a pin owns these too, holding each at the value given here, which clients still send
  * when they add an instance.
@@ -79,7 +79,7 @@ type PinnedConfigField = (typeof PINNED_CONFIG_FIELDS)[number];
 /**
  * Fields that decide what a provider starts and reads on startup; a driver has those its schema
  * has. Under a ceiling they are the administrator's: a wrapper binary, a skip-permissions flag, or
- * a config directory with allow rules each outrank T3 Code's mode, and no flag filter stops a wrapper.
+ * a config directory with allow rules each outrank Dum-E's mode, and no flag filter stops a wrapper.
  */
 const LAUNCH_CONFIG_FIELDS = [
   "binaryPath",
@@ -146,7 +146,7 @@ export const disallowedDriverReason = (
  * server they are ignored under any policy, which can lock launch arguments in more than one way;
  * from an instance's own variables they are ignored when the policy locks launch arguments.
  */
-const LAUNCH_OVERRIDE_VARIABLES = ["T3CODE_CODEX_LAUNCH_ARGS"] as const;
+const LAUNCH_OVERRIDE_VARIABLES = ["DUME_CODEX_LAUNCH_ARGS"] as const;
 
 /** The environment provider drivers launch from under the policy clients were told about. */
 export const providerHostEnvironment = (

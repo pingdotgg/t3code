@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 
 import { issueListTargets } from "./issuesSearch.logic";
 

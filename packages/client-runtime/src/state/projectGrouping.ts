@@ -1,16 +1,16 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
   type ScopedProjectRef,
-} from "@t3tools/contracts/environment";
-import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
+} from "@dume/contracts/environment";
+import type { SidebarProjectGroupingMode, ClientSettings } from "@dume/contracts/settings";
 import {
   isUncPath,
   isWindowsAbsolutePath,
   normalizeProjectPathForDispatch,
-} from "@t3tools/shared/path";
+} from "@dume/shared/path";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";

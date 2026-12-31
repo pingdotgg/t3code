@@ -1,5 +1,5 @@
 import * as Path from "effect/Path";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@dume/contracts/chatAttachment";
 import { Event, OpenCode } from "@opencode/client/effect";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Effect from "effect/Effect";
@@ -208,7 +208,7 @@ const fillCompactionBody = (text: string, list: boolean): string | undefined => 
 /**
  * OpenCode 2.1 dropped a compaction's `recent`, which the bundled 2.0.28 schema requires.
  * Migrated pre-2.1 compactions keep it under `metadata.recent`; native 2.1 ones have none.
- * T3 never reads it, so fill the gap; every other field still validates downstream.
+ * Dum-E never reads it, so fill the gap; every other field still validates downstream.
  */
 const fillCompactionRecents = HttpClient.transformResponse(
   Effect.fnUntraced(function* (

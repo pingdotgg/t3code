@@ -228,7 +228,7 @@ export function useCodeViewFileReveal(scopeKey?: string | null) {
   // started there. A frame asked for after a scroll also runs after the draw of that scroll.
   const [reveal] = useState(() => createCodeViewFileReveal(commit, requestAnimationFrame));
   reveal.setScope(scopeKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested range, or a file that loads off screen, is positioned here
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- the viewer calls `flush` only after drawing a file on screen, so a requested range, or a file that loads off screen, is positioned here
   useEffect(() => reveal.committed(commits));
   return reveal;
 }

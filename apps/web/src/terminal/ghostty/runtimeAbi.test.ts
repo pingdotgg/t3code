@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import wasmDataUrl from "@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline";
+import wasmDataUrl from "@dume/terminal-ghostty/vendor/ghostty-vt.wasm?inline";
 import pinnedVersion from "../../../../../native/libghostty-vt/VERSION?raw";
 
 type WasmFunction = (...args: number[]) => number;

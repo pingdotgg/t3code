@@ -1,14 +1,14 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@dume/contracts/filesystem";
+import type { OrchestrationV2ThreadShell } from "@dume/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { expandHomePath } from "@t3tools/shared/fileLinks";
+import { expandHomePath } from "@dume/shared/fileLinks";
 import {
   gitBashPathToWindows,
   isAbsolutePath,
   isNetworkPath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
-} from "@t3tools/shared/path";
+} from "@dume/shared/path";
 
 export const WORKSPACE_BASENAME_LOOKUP_LIMIT = 25;
 

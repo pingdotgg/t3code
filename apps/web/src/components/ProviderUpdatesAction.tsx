@@ -1,13 +1,13 @@
 import { useAtomSet } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { AuthProvidersManageScope } from "@dume/contracts/auth";
+import { PROVIDER_DISPLAY_NAMES } from "@dume/contracts/model";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 import { useRef, useState } from "react";
 import { useMessages, T, useGT } from "gt-react";
 
@@ -25,7 +25,7 @@ import {
   uncheckedProviderNames,
   uncheckedProvidersNote,
   updateProvidersOn,
-} from "@t3tools/client-runtime/provider-update-all";
+} from "@dume/client-runtime/provider-update-all";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";

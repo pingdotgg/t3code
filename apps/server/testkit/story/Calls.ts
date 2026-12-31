@@ -1,5 +1,5 @@
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { QuiescenceTracker } from "@t3tools/shared/Quiescence";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
+import type { QuiescenceTracker } from "@dume/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";

@@ -19,7 +19,7 @@ export function SecretInput({
   ...props
 }: SecretInputProps) {
   const gt = useGT();
-  // Masked with CSS instead of type="password", as t3chat does, so browsers and password managers
+  // Masked with CSS instead of type="password", so browsers and password managers
   // do not offer to save an API key as a site password. The placeholder stays readable.
   const shared = {
     ...props,

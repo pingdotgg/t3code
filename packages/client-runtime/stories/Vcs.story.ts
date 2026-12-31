@@ -1,5 +1,5 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import { describe, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";

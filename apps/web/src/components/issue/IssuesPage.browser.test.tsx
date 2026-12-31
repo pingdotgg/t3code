@@ -1,16 +1,16 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   type IssueDetail,
   type IssueListInput,
   type IssueListResult,
-} from "@t3tools/contracts/issue";
-import type { WorkspaceEnvironment } from "@t3tools/client-runtime/state/workspace";
+} from "@dume/contracts/issue";
+import type { WorkspaceEnvironment } from "@dume/client-runtime/state/workspace";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@dume/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

@@ -1,15 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { expect } from "e2e";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { DUME_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./dume.ts";
 
 const decodeThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
@@ -18,11 +18,11 @@ const decodeThread = Schema.decodeUnknownSync(
 test(
   "Deleting a thread keeps a worktree another thread joined during confirmation",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
-    await t3.thread({ project, title: "Other work", messages: ["Start"] });
+  async ({ dume, app, screen }) => {
+    const project = await dume.project("demo");
+    await dume.thread({ project, title: "Other work", messages: ["Start"] });
     const started = await runPromise(
-      makeState(T3_HOME).cli([
+      makeState(DUME_HOME).cli([
         "thread",
         "start",
         project,
@@ -48,7 +48,7 @@ test(
       ?.slice("worktree ".length);
     if (!worktree) throw new Error("The thread has no linked worktree");
 
-    await t3.open({ threadId });
+    await dume.open({ threadId });
     await screen.getByRole("button", "Thread actions for Work to delete").tap();
     await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog");
@@ -58,7 +58,7 @@ test(
 
     const newOwner = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(DUME_HOME, app.baseUrl ?? "");
         const projection = yield* client["orchestration.getThreadProjection"]({
           threadId: ThreadId.make(threadId),
         });
@@ -82,7 +82,7 @@ test(
       .getByRole("button", "Thread actions for Work to delete")
       .waitFor({ state: "hidden" });
 
-    await t3.open({ threadId: newOwner.threadId });
+    await dume.open({ threadId: newOwner.threadId });
     await screen.getByRole("button", "Thread actions for Continuing work").waitFor();
     await app.screenshot("continuing-thread-after-other-thread-deleted");
     expect(await runPromise(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(notes)))).toBe(

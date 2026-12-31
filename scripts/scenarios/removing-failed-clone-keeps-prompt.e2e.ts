@@ -2,13 +2,13 @@
 import * as NodeHttp from "node:http";
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Removing a project whose clone failed keeps the unsent prompt",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo");
+  async ({ dume, app, screen, browser }) => {
+    const project = await dume.project("demo");
     const remote = NodeHttp.createServer((_request, response) => {
       response.writeHead(404).end();
     });
@@ -17,7 +17,7 @@ test(
       const address = remote.address();
       if (!address || typeof address === "string") throw new Error("No Git fixture port");
 
-      await t3.open();
+      await dume.open();
       const composer = screen.getByTestId("composer-editor");
       await composer.waitFor();
       const palette = screen.getByRole("dialog", "Command palette");

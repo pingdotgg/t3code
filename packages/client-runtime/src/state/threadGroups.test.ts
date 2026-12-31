@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createThreadGroupDestinationsCache, threadGroupDestinations } from "./threadGroups.ts";

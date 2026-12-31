@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@dume/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -71,7 +71,7 @@
     "./projectSettings": "./src/projectSettings.ts",
     "./repositoryProjects": "./src/repositoryProjects.ts",
     "./listedModels": "./src/listedModels.ts",
-    "./t3ProjectFile": "./src/t3ProjectFile.ts",
+    "./dumeProjectFile": "./src/dumeProjectFile.ts",
     "./orchestrationTiming": "./src/orchestrationTiming.ts",
     "./remote": "./src/remote.ts",
     "./hostedApp": "./src/hostedApp.ts",
@@ -139,8 +139,8 @@
     "./orchestrationV2BoundedSnapshot": "./src/orchestrationV2BoundedSnapshot.ts",
     "./orchestrationV2DedupedBodies": "./src/orchestrationV2DedupedBodies.ts",
     "./orchestrationV2Timeline": "./src/orchestrationV2Timeline.ts",
-    "./t3McpToolPresentation": "./src/t3McpToolPresentation.ts",
-    "./t3McpToolPresentationCopy": "./src/t3McpToolPresentationCopy.ts",
+    "./dumeMcpToolPresentation": "./src/dumeMcpToolPresentation.ts",
+    "./dumeMcpToolPresentationCopy": "./src/dumeMcpToolPresentationCopy.ts",
     "./Array": "./src/Array.ts",
     "./orchestrationV2PendingBackgroundWork": "./src/orchestrationV2PendingBackgroundWork.ts",
     "./orchestrationV2ManualContinuation": "./src/orchestrationV2ManualContinuation.ts",
@@ -197,10 +197,10 @@
     "./turnFoldReplies": "./src/turnFoldReplies.ts"
   },
   "dependencies": {
+    "@dume/contracts": "workspace:*",
     "@lezer/markdown": "1.8.3",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",
     "ffi-rs": "1.3.7",

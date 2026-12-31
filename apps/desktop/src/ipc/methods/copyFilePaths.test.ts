@@ -31,9 +31,9 @@ it("turns any remote name into one safe path segment", () => {
   ).toEqual([".._.._x.exe", "a.txt_stream", "_nul.txt", "_nul", "_COM¹.txt", "report", "file"]);
 });
 
-it("vouches only for regular files outside T3's own state", async () => {
+it("vouches only for regular files outside Dum-E's own state", async () => {
   await using directory = await NodeFSP.mkdtempDisposable(
-    NodePath.join(NodeOS.tmpdir(), "t3-copy-file-"),
+    NodePath.join(NodeOS.tmpdir(), "dume-copy-file-"),
   );
   const root = await NodeFSP.realpath(directory.path);
   const stateDir = NodePath.join(root, "userdata");

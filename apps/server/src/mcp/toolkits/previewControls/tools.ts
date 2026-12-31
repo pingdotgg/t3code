@@ -1,7 +1,7 @@
-import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
-import { clampedPositiveInt, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { PreviewListResult, PreviewTabId } from "@t3tools/contracts/preview";
-import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { NonNegativeInt } from "@dume/contracts/baseSchemas";
+import { clampedPositiveInt, OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
+import { PreviewListResult, PreviewTabId } from "@dume/contracts/preview";
+import { PreviewAutomationError } from "@dume/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -21,7 +21,7 @@ const shared = {
     PreviewAutomationBroker.PreviewAutomationBroker,
   ],
 };
-const PreviewListTool = Tool.make("t3_preview_list", {
+const PreviewListTool = Tool.make("dume_preview_list", {
   ...shared,
   description:
     "List this thread's preview tabs. Only `runtime:'server'` entries can be automated here. Others are in the user's local desktop app. Never pass a non-server `tabId` to a `preview_*` tool. Tell the user that tab is on their local desktop and this environment cannot reach it.",
@@ -37,7 +37,7 @@ const PreviewListTool = Tool.make("t3_preview_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-const PreviewCloseTool = Tool.make("t3_preview_close", {
+const PreviewCloseTool = Tool.make("dume_preview_close", {
   ...shared,
   description:
     "Close one preview tab this thread owns. Use it on a tab you opened for your own check when you finish.",

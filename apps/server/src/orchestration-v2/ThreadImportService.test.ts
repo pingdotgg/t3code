@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ComposerContextId } from "@dume/contracts/composerContext";
+import { OrchestratorMcpFailure, threadMoveMessageId } from "@dume/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -88,7 +88,7 @@ const request = {
   modelSelection,
   runtimeMode: "full-access" as const,
   interactionMode: "default" as const,
-  linkOrigin: { sessionId: "session-laptop", label: "T3 Code · Laptop" },
+  linkOrigin: { sessionId: "session-laptop", label: "Dum-E · Laptop" },
   messages: history,
   continuationPrompt: "Carry on from where you stopped on the laptop.",
 };
@@ -204,7 +204,7 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const foreign = yield* imports
         .importThread({
           ...request,
-          linkOrigin: { sessionId: "session-other", label: "T3 Code · Other" },
+          linkOrigin: { sessionId: "session-other", label: "Dum-E · Other" },
         })
         .pipe(Effect.flip);
       assert.equal(foreign._tag, "ThreadImportOtherLinkError");

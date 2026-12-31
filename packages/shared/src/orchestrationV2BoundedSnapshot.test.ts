@@ -1,9 +1,9 @@
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId, TurnItemId } from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

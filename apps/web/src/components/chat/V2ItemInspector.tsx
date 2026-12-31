@@ -1,13 +1,13 @@
 import { T, Var, useGT, useMessages } from "gt-react";
-import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
-import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
+import { systemNoticeLabel } from "@dume/client-runtime/contract-labels";
+import { providerErrorPresentation } from "@dume/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   fileReadExcerpt,
   fileSearchFailureText,
@@ -18,7 +18,7 @@ import {
   turnItemNeedsDetailFetch,
   turnItemOutputImages,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+} from "@dume/client-runtime/work-log/item-detail";
 import { getFormattingLocale } from "~/i18n/runtime";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";

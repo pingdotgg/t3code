@@ -1,7 +1,7 @@
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
-} from "@t3tools/shared/composerContextClipboard";
+} from "@dume/shared/composerContextClipboard";
 import { getMessages, msg } from "gt-react";
 
 import { readMediaPng } from "../media/mediaContent";

@@ -127,7 +127,7 @@ function useMobileSidebarSheetMounted() {
 /** Closes the mobile sidebar sheet when `open` turns true, so it cannot hide what just opened. */
 function useCloseMobileSidebarOnOpen(open: boolean) {
   const setOpenMobile = React.use(SidebarMobileContext)?.setOpenMobile;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shortcuts, menus and agents all open panels through stores, so no single handler sees every open
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- shortcuts, menus and agents all open panels through stores, so no single handler sees every open
   React.useEffect(() => {
     if (open) setOpenMobile?.(false);
   }, [open, setOpenMobile]);

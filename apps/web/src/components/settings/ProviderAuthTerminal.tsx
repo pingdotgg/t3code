@@ -1,7 +1,7 @@
-import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthResponse } from "@dume/contracts/providerSetup";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
+import { GhosttyTerminalSurface } from "@dume/terminal-ghostty/surface";
 import { webGhosttyHost } from "../../terminal/ghostty/host";
 import { ensureLocalApi } from "../../localApi";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -23,7 +23,7 @@ export default function ProviderAuthTerminal({
   // The surface captures its callbacks once at creation.
   const respond = useStableCallback(onResponse);
   const offset = outputOffset ?? output.length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes new auth output into the imperative Ghostty terminal surface
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- writes new auth output into the imperative Ghostty terminal surface
   useEffect(() => {
     if (!surface) return;
     const delta = offset - written.current;

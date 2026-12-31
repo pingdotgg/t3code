@@ -1,12 +1,12 @@
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerSettings } from "@dume/contracts/settings";
 import {
   SourceControlProviderKind,
   SourceControlSignInError,
   type SourceControlSignInFailure,
   type SourceControlSignInPrompt,
-} from "@t3tools/contracts/sourceControl";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
+} from "@dume/contracts/sourceControl";
+import * as SourceControlHost from "@dume/source-control-core/server/SourceControlHost";
+import { readSourceControlHostSettings } from "@dume/source-control-core/shared/definition";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -22,7 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as FeatureFlags from "@dume/shared/FeatureFlags";
 
 import * as GitHubClient from "../shared/definition.ts";
 
@@ -90,7 +90,7 @@ export class GitHubAppSignIn extends Context.Service<
     readonly wait: (host: string) => Effect.Effect<void, SourceControlSignInError>;
     readonly cancel: (host: string) => Effect.Effect<void>;
   }
->()("@t3tools/source-control-github/server/GitHubAppSignIn") {}
+>()("@dume/source-control-github/server/GitHubAppSignIn") {}
 
 interface PendingSignIn {
   readonly deferred: Deferred.Deferred<void, SourceControlSignInError>;
@@ -160,7 +160,7 @@ export const make = Effect.gen(function* () {
     httpClient
       .execute(
         HttpClientRequest.post(`https://${host}${path}`).pipe(
-          HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "t3code" }),
+          HttpClientRequest.setHeaders({ accept: "application/json", "user-agent": "dume" }),
           HttpClientRequest.bodyUrlParams(body),
         ),
       )

@@ -1,12 +1,12 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
   type FilesystemEntryMetadata,
-} from "@t3tools/contracts/filesystem";
-import type { ProjectEntry } from "@t3tools/contracts/project";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+} from "@dume/contracts/filesystem";
+import type { ProjectEntry } from "@dume/contracts/project";
+import { WS_METHODS } from "@dume/contracts/rpc";
+import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@dume/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

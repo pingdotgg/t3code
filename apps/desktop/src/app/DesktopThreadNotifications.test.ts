@@ -1,7 +1,7 @@
 import * as NodeEvents from "node:events";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { DesktopThreadNotification } from "@dume/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -191,7 +191,7 @@ it.effect(
     const cold = {
       type: "click",
       arguments:
-        "t3-thread-v1:" +
+        "dume-thread-v1:" +
         new URLSearchParams({
           id: input.id,
           environment: input.environmentId,
@@ -208,7 +208,7 @@ it.effect(
         assert.strictEqual(sent.length, 1);
         for (const arguments_ of [
           "https://example.com",
-          "t3-thread-v1:id=bad&environment=e&thread=t",
+          "dume-thread-v1:id=bad&environment=e&thread=t",
           "x".repeat(17_000),
         ]) {
           native.activate!({ type: "click", arguments: arguments_ });

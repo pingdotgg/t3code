@@ -1,8 +1,8 @@
-<h1 align="center">navcode</h1>
+<h1 align="center">Dum-E</h1>
 
 <p align="center">A personal control plane for coding agents.</p>
 
-navcode is an unofficial, slimmed-down personal fork of [T3 Code](https://github.com/pingdotgg/t3code). It is not affiliated with or endorsed by T3 Tools, Inc.
+Dum-E is an unofficial, slimmed-down personal fork of [T3 Code](https://github.com/pingdotgg/t3code). It is not affiliated with or endorsed by T3 Tools, Inc.
 
 It runs the coding agents on your machine, or on a Linux server you own, and gives them one interface in the browser and on the desktop.
 
@@ -19,7 +19,7 @@ It has no mobile apps, no hosted relay, no accounts of its own and no telemetry.
 
 - [Install](./docs/user/install.md)
 - [Run agents on a Linux server](./docs/user/remote-access.md)
-- [Develop](./docs/operations/00_development.md) · [Release](./docs/operations/03_release.md) · [All docs](./docs/README.md)
+- [Develop](./docs/operations/00_development.md) · [Release](./docs/operations/03_release.md) · [All docs](./docs/README.md) · [Roadmap](./PLAN.md)
 
 ## License
 

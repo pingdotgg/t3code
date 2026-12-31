@@ -1,24 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import type { EnvironmentProject } from "@dume/client-runtime/state/shell";
+import { PrimaryConnectionTarget } from "@dume/client-runtime/connection";
+import { chooseLoadBalancedEnvironment } from "@dume/client-runtime/load-balancing";
 import * as Option from "effect/Option";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { VcsListRefsInput, VcsRef } from "@dume/contracts/git";
+import type { ProjectReadFileResult } from "@dume/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../../state/environments";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
+import { createModelSelection } from "@dume/shared/model";
+import { DEFAULT_UNIFIED_SETTINGS } from "@dume/contracts/settings";
+import { threadContextRecord } from "@dume/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -144,7 +140,7 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 
 function projectFileResult(contents: string) {
   return AsyncResult.success<ProjectReadFileResult>({
-    relativePath: "t3.json",
+    relativePath: "dume.json",
     byteLength: new TextEncoder().encode(contents).byteLength,
     contents,
     truncated: false,

@@ -3,14 +3,14 @@ import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
   mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
+} from "@dume/shared/keybindings";
 
 import type {
   KeybindingCommand,
   KeybindingShortcut,
   KeybindingWhenNode,
   ResolvedKeybindingsConfig,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 import {
   findStepFromShortcut,
   formatShortcutLabel,

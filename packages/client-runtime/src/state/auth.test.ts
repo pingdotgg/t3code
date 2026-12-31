@@ -1,5 +1,5 @@
-import type { AuthAccessSnapshot, AuthAccessStreamSnapshotEvent } from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import type { AuthAccessSnapshot, AuthAccessStreamSnapshotEvent } from "@dume/contracts/auth";
+import { AuthSessionId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Queue from "effect/Queue";

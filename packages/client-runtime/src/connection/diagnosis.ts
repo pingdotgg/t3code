@@ -19,7 +19,7 @@ export interface ConnectionDiagnosisHop {
 }
 
 export interface ConnectionDiagnosis {
-  /** Names the part that failed, e.g. "T3 Code on Mac mini did not answer". */
+  /** Names the part that failed, e.g. "Dum-E on Mac mini did not answer". */
   readonly headline: string;
   readonly retryAttempt: number | null;
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
@@ -66,7 +66,7 @@ function headline(
     case "offline":
       return resolve(msg("This device is offline"));
     case "outdated":
-      return resolve(msg`${{ host }} runs an older T3 Code`);
+      return resolve(msg`${{ host }} runs an older Dum-E`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "session_expired":
@@ -74,11 +74,11 @@ function headline(
     case "session_revoked":
       return resolve(msg`This device's access to ${{ host }} was revoked`);
     case "missing_credential":
-      return resolve(msg`T3 Code on ${{ host }} did not receive this device's sign-in`);
+      return resolve(msg`Dum-E on ${{ host }} did not receive this device's sign-in`);
     case "dpop_proof_rejected":
-      return resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
+      return resolve(msg`Dum-E on ${{ host }} rejected this device's sign-in proof`);
     case "server_error":
-      return resolve(msg`T3 Code on ${{ host }} returned an error`);
+      return resolve(msg`Dum-E on ${{ host }} returned an error`);
     case null:
       break;
   }
@@ -90,8 +90,8 @@ function headline(
         return resolve(msg`This device does not have permission to access ${{ host }}`);
       }
       return failure?.reason === "authentication"
-        ? resolve(msg`T3 Code on ${{ host }} did not accept this device`)
-        : resolve(msg`T3 Code on ${{ host }} did not answer`);
+        ? resolve(msg`Dum-E on ${{ host }} did not accept this device`)
+        : resolve(msg`Dum-E on ${{ host }} did not answer`);
   }
 }
 
@@ -103,9 +103,9 @@ function steps(
 ): string[] {
   switch (located.cause) {
     case "offline":
-      return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+      return [resolve(msg("Connect this device to the internet. Dum-E reconnects on its own."))];
     case "outdated":
-      return [resolve(msg`Update T3 Code on ${{ host }}.`)];
+      return [resolve(msg`Update Dum-E on ${{ host }}.`)];
     case "clock_skew":
       return [
         resolve(
@@ -138,9 +138,9 @@ function steps(
       ];
     case "server_error":
       return [
-        resolve(msg`Retry. If it keeps failing, restart T3 Code on ${{ host }}.`),
+        resolve(msg`Retry. If it keeps failing, restart Dum-E on ${{ host }}.`),
         resolve(
-          msg`If that doesn't help, copy the diagnostics and check T3 Code's log on ${{ host }} for the trace ID.`,
+          msg`If that doesn't help, copy the diagnostics and check Dum-E's log on ${{ host }} for the trace ID.`,
         ),
       ];
     case null:
@@ -149,7 +149,7 @@ function steps(
   switch (located.hop) {
     case "device":
       return [
-        resolve(msg("Restart T3 Code on this device.")),
+        resolve(msg("Restart Dum-E on this device.")),
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "server":
@@ -167,7 +167,7 @@ function steps(
             ),
           ]
         : [
-            resolve(msg`Make sure T3 Code is running on ${{ host }}.`),
+            resolve(msg`Make sure Dum-E is running on ${{ host }}.`),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }
@@ -180,7 +180,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "device":
       return resolve(msg("This device"));
     case "server":
-      return resolve(msg`T3 Code on ${{ host }}`);
+      return resolve(msg`Dum-E on ${{ host }}`);
   }
 }
 
@@ -247,7 +247,7 @@ const HOP_MARK = { ok: "ok", failed: "FAILED", unchecked: "not checked" } as con
 /** One plain-text block for bug reports. */
 export function connectionDiagnosisText(hostLabel: string, diagnosis: ConnectionDiagnosis): string {
   return [
-    `T3 Code connection to ${hostLabel}: ${diagnosis.headline}`,
+    `Dum-E connection to ${hostLabel}: ${diagnosis.headline}`,
     "",
     ...diagnosis.hops.map((hop) => `${hop.label}: ${HOP_MARK[hop.result]}`),
     "",

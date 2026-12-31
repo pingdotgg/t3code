@@ -1,4 +1,4 @@
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import { resolveCommandPath } from "@dume/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -17,20 +17,20 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 // Only names no user variable has: a shell keeps exporting a variable it inherited and reassigned.
 const shimScript = (directory: string, shell: string) => `#!/bin/sh
-t3_shim_dir=${quote(directory)}
-t3_shim_path=":$PATH:"
-case "$t3_shim_path" in
-  *":$t3_shim_dir/bin:"*)
-    t3_shim_path="\${t3_shim_path%%":$t3_shim_dir/bin:"*}:\${t3_shim_path#*":$t3_shim_dir/bin:"}"
-    t3_shim_path="\${t3_shim_path#:}"
-    PATH="\${t3_shim_path%:}"
+dume_shim_dir=${quote(directory)}
+dume_shim_path=":$PATH:"
+case "$dume_shim_path" in
+  *":$dume_shim_dir/bin:"*)
+    dume_shim_path="\${dume_shim_path%%":$dume_shim_dir/bin:"*}:\${dume_shim_path#*":$dume_shim_dir/bin:"}"
+    dume_shim_path="\${dume_shim_path#:}"
+    PATH="\${dume_shim_path%:}"
     ;;
 esac
 if [ -n "$ANTIGRAVITY_ROOT_CONVERSATION_ID" ] &&
-  [ -r "$t3_shim_dir/sessions/$ANTIGRAVITY_ROOT_CONVERSATION_ID" ]; then
-  . "$t3_shim_dir/sessions/$ANTIGRAVITY_ROOT_CONVERSATION_ID"
+  [ -r "$dume_shim_dir/sessions/$ANTIGRAVITY_ROOT_CONVERSATION_ID" ]; then
+  . "$dume_shim_dir/sessions/$ANTIGRAVITY_ROOT_CONVERSATION_ID"
 fi
-unset t3_shim_dir t3_shim_path
+unset dume_shim_dir dume_shim_path
 exec ${quote(shell)} "$@"
 `;
 

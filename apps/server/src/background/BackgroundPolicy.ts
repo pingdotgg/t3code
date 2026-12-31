@@ -4,13 +4,13 @@ import type {
   ClientActivityLease,
   ClientActivityReportInput,
   HostPowerSnapshot,
-} from "@t3tools/contracts/background";
-import type { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/background";
+import type { AuthSessionId, RpcClientId } from "@dume/contracts/baseSchemas";
 import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
   type ResolvedBackgroundActivitySettings,
-} from "@t3tools/shared/backgroundActivitySettings";
+} from "@dume/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -38,7 +38,7 @@ export class BackgroundPolicy extends Context.Service<
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
   }
->()("t3/background/BackgroundPolicy") {}
+>()("dume/background/BackgroundPolicy") {}
 
 const DEFAULT_LEASE_TTL_MS = 45_000;
 const MAX_LEASE_TTL_MS = 120_000;

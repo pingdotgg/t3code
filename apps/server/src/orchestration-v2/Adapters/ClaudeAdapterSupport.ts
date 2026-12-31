@@ -8,19 +8,16 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderSession,
-} from "@t3tools/contracts/orchestrationV2";
-import {
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
-} from "@t3tools/contracts/providerInstance";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+} from "@dume/contracts/orchestrationV2";
+import { defaultInstanceIdForDriver, ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type * as IdAllocator from "@dume/provider-core/server/IdAllocator";
+import type * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@dume/provider-core/server/mcpSession";
+import * as ProviderEventLoggers from "@dume/provider-core/server/ProviderEventLoggers";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -314,7 +311,7 @@ export interface ClaudeAgentSdkQueryRunnerShape {
 export class ClaudeAgentSdkQueryRunner extends Context.Service<
   ClaudeAgentSdkQueryRunner,
   ClaudeAgentSdkQueryRunnerShape
->()("t3/orchestration-v2/Adapters/ClaudeAdapterSupport/ClaudeAgentSdkQueryRunner") {}
+>()("dume/orchestration-v2/Adapters/ClaudeAdapterSupport/ClaudeAgentSdkQueryRunner") {}
 
 export type ClaudeQueryRunnerLayerEnv =
   | ChildProcessSpawner.ChildProcessSpawner

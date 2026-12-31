@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { LSOF_LOCAL_HOST_TOKENS } from "@dume/shared/preview";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import type * as ProcessRunner from "../processRunner.ts";
 const NETSTAT_TIMEOUT = Duration.seconds(5);
 /** `netstat -ano` lists every connection, not just listeners; ~80 bytes per row, sized for ~200k rows. */
 const NETSTAT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-const IPHLPAPI = "t3-tcp-iphlpapi";
+const IPHLPAPI = "dume-tcp-iphlpapi";
 const AF_INET = 2;
 const AF_INET6 = 23;
 const TCP_TABLE_OWNER_PID_LISTENER = 3;
@@ -29,7 +29,7 @@ export interface WindowsTcpListener {
 
 /** Lazily loads `ffi-rs` and opens iphlpapi.dll on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/process/windowsTcpListeners/NativeBinding",
+  "dume/process/windowsTcpListeners/NativeBinding",
   {
     defaultValue: () => {
       try {

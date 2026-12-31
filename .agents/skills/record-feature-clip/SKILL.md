@@ -1,6 +1,6 @@
 ---
 name: record-feature-clip
-description: Record a short, small clip of a T3 Code feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording.
+description: Record a short, small clip of a Dum-E feature in the real app for a PR or a "what's new" highlight. Use when asked for a feature clip, PR video or GIF, or a quick demo recording.
 ---
 
 # Record a feature clip
@@ -9,7 +9,7 @@ A clip is one feature in under 12 seconds and 1.5 MB: real app, fictional data,
 the agent cursor gliding to each target and ringing each click.
 
 1. Stage isolated dev state with fictional projects and threads, as in
-   [test-t3-app](../test-t3-app/SKILL.md). Never record `~/.navcode/userdata`, real
+   [test-dume-app](../test-dume-app/SKILL.md). Never record `~/.dume/userdata`, real
    repositories, names, tokens, or anything from the user's own account.
 2. Open a background tab with `preview_open` (`open: false`,
    `reuseExistingTab: false`) and pass its `tabId` on every call. Size it with

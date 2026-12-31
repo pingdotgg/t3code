@@ -1,5 +1,5 @@
-import type { McpStdioTransport } from "@t3tools/contracts/agentTools";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import type { McpStdioTransport } from "@dume/contracts/agentTools";
+import { signalProcessGroup } from "@dume/provider-core/server/processGroup";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

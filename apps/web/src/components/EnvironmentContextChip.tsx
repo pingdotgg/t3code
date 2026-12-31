@@ -1,4 +1,4 @@
-import type { EnvironmentContextRecord } from "@t3tools/contracts/composerContext";
+import type { EnvironmentContextRecord } from "@dume/contracts/composerContext";
 
 import { useGT } from "gt-react";
 
@@ -32,7 +32,7 @@ export function EnvironmentContextChip(props: {
           <ContextChipLabel>{label}</ContextChipLabel>
         </ContextChip>
       }
-      label={knownLabel !== null ? gt`T3 Code environment` : gt`Machine not in this app`}
+      label={knownLabel !== null ? gt`Dum-E environment` : gt`Machine not in this app`}
     />
   );
 }

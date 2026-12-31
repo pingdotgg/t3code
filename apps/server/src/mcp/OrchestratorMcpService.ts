@@ -1,4 +1,4 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@dume/shared/graphemes";
 
 import {
   CommandId,
@@ -8,9 +8,9 @@ import {
   ThreadId,
   type RunId,
   type ProjectId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+} from "@dume/contracts/baseSchemas";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@dume/contracts/model";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import {
   isMovedThreadId,
   sideChatContextThreadId,
@@ -25,7 +25,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   OrchestratorMcpFailure,
@@ -71,46 +71,46 @@ import {
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
   orchestratorMcpQueueSendNext,
-} from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestratorMcp";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
 import {
   type ProviderInteractionMode,
   type RuntimeMode,
   ProviderRequestKind,
-} from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/providerPolicy";
 import {
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts/scheduledTask";
-import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+} from "@dume/contracts/scheduledTask";
+import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@dume/contracts/secretRequest";
 import {
   isProviderAvailable,
   type ServerProvider,
   type ServerProviderModel,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import {
   resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValues,
-} from "@t3tools/contracts/settings";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+} from "@dume/contracts/settings";
+import { expandAssistantCitationsForProvider } from "@dume/shared/assistantCitations";
 import {
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
   serviceTierSpeed,
   withLegacyUltracodeEffort,
-} from "@t3tools/shared/model";
-import { foldSearchText } from "@t3tools/shared/path";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
-import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
-import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
-import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+} from "@dume/shared/model";
+import { foldSearchText } from "@dume/shared/path";
+import { backgroundWorkHoldsCompletion } from "@dume/shared/orchestrationV2PendingBackgroundWork";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
+import { runRanAfter } from "@dume/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@dume/shared/listedModels";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
+import { resolveModelFavoriteSlug } from "@dume/shared/serverSettings";
+import { bareThreadLinkHref, formatThreadLink } from "@dume/shared/threadLinks";
+import { threadPullRequestUpdatedAtMs } from "@dume/shared/threadPullRequests";
+import { fileChangeOperation } from "@dume/shared/toolActivity";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -140,7 +140,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@dume/provider-core/server/subagentProjection";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -316,7 +316,7 @@ export interface OrchestratorMcpServiceShape {
 export class OrchestratorMcpService extends Context.Service<
   OrchestratorMcpService,
   OrchestratorMcpServiceShape
->()("t3/mcp/OrchestratorMcpService") {}
+>()("dume/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
 
@@ -1670,7 +1670,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
     case "feedback_request":
-      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the T3 team: ${item.feedbackStatus}.`;
+      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the Dum-E team: ${item.feedbackStatus}.`;
     case "handoff_request":
       return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
         item.failure === undefined
@@ -2532,7 +2532,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  type TaskRead = "task_status" | "delegate_task" | "t3_thread_read";
+  type TaskRead = "task_status" | "delegate_task" | "dume_thread_read";
 
   const acknowledgeTask = Effect.fn("OrchestratorMcpService.acknowledgeTask")(function* (
     scope: McpThreadInvocationScope,
@@ -2551,7 +2551,7 @@ const make = Effect.gen(function* () {
         scope,
         requestKey: yield* requestKey(undefined),
         operation:
-          source === "t3_thread_read" ? "thread-read-acknowledge" : "task-status-acknowledge",
+          source === "dume_thread_read" ? "thread-read-acknowledge" : "task-status-acknowledge",
       }),
       parentThreadId: scope.thread.threadId,
       taskId,
@@ -3132,7 +3132,7 @@ const make = Effect.gen(function* () {
         return yield* failure(
           "invalid_request",
           parent === undefined
-            ? "bindToCurrentThread needs an agent running inside a T3 thread."
+            ? "bindToCurrentThread needs an agent running inside a Dum-E thread."
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
@@ -3245,7 +3245,7 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             parent === undefined
-              ? "bindToCurrentThread needs an agent running inside a T3 thread."
+              ? "bindToCurrentThread needs an agent running inside a Dum-E thread."
               : "bindToCurrentThread binds to this thread, which belongs to a different project.",
           );
         }
@@ -4427,7 +4427,7 @@ const make = Effect.gen(function* () {
               "target_required",
               scope.client?.linked === true
                 ? "Pass projectId, or allProjects: true for every project, explicitly for calls to a linked environment."
-                : "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
+                : "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a Dum-E thread.",
             ),
           );
       if (!input.allProjects && input.projectId !== undefined) {
@@ -4755,7 +4755,7 @@ const make = Effect.gen(function* () {
               target: { ...target, ...resultRecords },
             })
           ) {
-            yield* readTask(scope as McpThreadInvocationScope, task.id, "t3_thread_read").pipe(
+            yield* readTask(scope as McpThreadInvocationScope, task.id, "dume_thread_read").pipe(
               Effect.mapError((error) => ToolFailures.atStage(error, "acknowledge")),
             );
           }

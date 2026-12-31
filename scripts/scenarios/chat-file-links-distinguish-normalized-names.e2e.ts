@@ -1,25 +1,25 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Chat file links distinguish filenames with the same displayed spelling",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo", {
+  async ({ dume, app, screen }) => {
+    const project = await dume.project("demo", {
       "draft/Café.md": "Draft coffee notes",
       "published/Cafe\u0301.md": "Published coffee notes",
     });
-    await t3.open();
+    await dume.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).first().waitFor();
-    const thread = await t3.thread({
+    const thread = await dume.thread({
       project,
       title: "Coffee notes",
       messages: [
         "Compare [Café.md](./draft/Caf%C3%A9.md) with [Cafe\u0301.md](./published/Cafe%CC%81.md).",
       ],
     });
-    await t3.open(thread);
+    await dume.open(thread);
     await screen.getByRole("button", /^Agent Compare/).tap();
 
     const files = screen.getByRole("link", /^Café\.md/);

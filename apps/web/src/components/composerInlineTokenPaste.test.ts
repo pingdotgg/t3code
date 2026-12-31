@@ -1,11 +1,11 @@
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { threadChipCopyTarget } from "@dume/client-runtime/thread-reference";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ComposerContextClipboardFragment } from "@dume/contracts/composerContextClipboard";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+} from "@dume/shared/composerContextClipboard";
+import { threadContextRecord } from "@dume/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
@@ -17,7 +17,7 @@ const thread = {
 const clipboard = (data: Record<string, string>) =>
   readPastedComposerClipboard({ getData: (type) => data[type] ?? "" });
 const chip = (title: string) =>
-  `[${title}](t3-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
+  `[${title}](dume-context://v1/thread/${threadContextRecord(thread, title).contextId})`;
 
 /** Imports every record it is offered, as the composer does for a thread its agent can read. */
 const importAll =
@@ -43,7 +43,7 @@ describe("importPastedComposerText", () => {
 
   it("only keeps the paste inline when it references the copied thread on its machine", () => {
     const target = threadChipCopyTarget(thread, "Fix the login flow");
-    const other = "https://app.t3.codes/threads/env-2/thread-1";
+    const other = "https://app.dume.invalid/threads/env-2/thread-1";
     const paste = (text: string) =>
       clipboard({
         "text/plain": text,
@@ -54,14 +54,14 @@ describe("importPastedComposerText", () => {
     expect(paste(`${other} ${target.value}`).hasCopiedContext).toBe(true);
   });
 
-  it("makes a chip of a v2 link pasted without T3's clipboard format", () => {
+  it("makes a chip of a v2 link pasted without Dum-E's clipboard format", () => {
     const text = importPastedComposerText(
-      clipboard({ "text/plain": "[Login](t3-thread://v2/env-1/thread-1)" }),
+      clipboard({ "text/plain": "[Login](dume-thread://v2/env-1/thread-1)" }),
       importAll([]),
     );
     expect(text).toBe(chip("Login"));
     const withBrackets = clipboard({
-      "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
+      "text/plain": String.raw`[Fix \[login\]](https://app.dume.invalid/threads/env-1/thread-1)`,
     });
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
   });

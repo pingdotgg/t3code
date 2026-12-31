@@ -1,13 +1,10 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   DesktopAppActivationFailure,
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
-} from "@t3tools/contracts/desktopAppActivation";
-import type {
-  ExecutionEnvironmentPlatformOs,
-  ScopedProjectRef,
-} from "@t3tools/contracts/environment";
+} from "@dume/contracts/desktopAppActivation";
+import type { ExecutionEnvironmentPlatformOs, ScopedProjectRef } from "@dume/contracts/environment";
 
 export interface DesktopAppActivationProject {
   readonly id: ProjectId;
@@ -85,7 +82,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "project-create-failed",
-        errorMessage(error, "T3 Code could not add the project."),
+        errorMessage(error, "Dum-E could not add the project."),
       );
     }
   }
@@ -99,7 +96,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "thread-open-failed",
-        "T3 Code could not open a new thread for the project.",
+        "Dum-E could not open a new thread for the project.",
       );
     }
     return {
@@ -113,7 +110,7 @@ export async function handleDesktopAppActivationRequest(
     return failure(
       request.requestId,
       "thread-open-failed",
-      errorMessage(error, "T3 Code could not open a new thread for the project."),
+      errorMessage(error, "Dum-E could not open a new thread for the project."),
     );
   }
 }

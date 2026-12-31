@@ -1,23 +1,17 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  secretRequestPageUrl,
-  type SecretRequestAnswerInput,
-} from "@t3tools/contracts/secretRequest";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
-import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import type { OrchestrationV2TurnItem } from "@dume/contracts/orchestrationV2";
+import { SecretReference, type SecretProviderId } from "@dume/contracts/secretReference";
+import { secretRequestPageUrl, type SecretRequestAnswerInput } from "@dume/contracts/secretRequest";
+import type { ServerConfig } from "@dume/contracts/server";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { isSecretReference, type SettingsSecretValue } from "@dume/contracts/settingsSecretValue";
+import { builtInSecretProviderDefinitions } from "@dume/secret-provider-definitions/registry";
 import {
   formatComposerContextHref,
   markdownLinkExclusionRanges,
   toComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
-import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
+} from "@dume/shared/composerContextReferences";
+import { textDirection, type TextDirection } from "@dume/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -503,12 +497,12 @@ const PASTED_KEY_SHAPES: ReadonlyArray<PastedKeyShape> = [
   {
     name: "OPENAI_API_KEY",
     pattern:
-      /^(sk-(?:proj|svcacct|admin)-)(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})$/,
+      /^(sk-(?:proj|svcacct|admin)-)(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})DumeBlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})$/,
     body: "alnum",
   },
   {
     name: "OPENAI_API_KEY",
-    pattern: /^(sk-)[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/,
+    pattern: /^(sk-)[A-Za-z0-9]{20}DumeBlbkFJ[A-Za-z0-9]{20}$/,
     body: "alnum",
   },
   { name: "GITHUB_TOKEN", pattern: /^(gh[pousr]_)[A-Za-z0-9]{36}$/, body: "alnum" },

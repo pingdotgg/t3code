@@ -49,7 +49,7 @@ it("excludes structured context chips without joining text across them", () => {
     searchableMessageSegments({
       role: "user",
       streaming: false,
-      text: "before[hidden label](t3-context://v1/terminal/terminal_1)after",
+      text: "before[hidden label](dume-context://v1/terminal/terminal_1)after",
       context: { version: 1, records: [] },
     }),
   ).toEqual(["before", "after"]);
@@ -398,11 +398,11 @@ it("skips the hidden delimiter row of a one-column table without pipes", () => {
 it("keeps inline and prose drive paths as written on a host that cannot open them", () => {
   const message = {
     role: "assistant",
-    text: "Open `C:\\work\\app.ts:42`, C:\\work\\.t3\\a.md and `src/app.ts`.",
+    text: "Open `C:\\work\\app.ts:42`, C:\\work\\.dume\\a.md and `src/app.ts`.",
     streaming: false,
   } as const;
   expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
-    "Open C:\\work\\app.ts:42, C:\\work\\.t3\\a.md and app.ts.",
+    "Open C:\\work\\app.ts:42, C:\\work\\.dume\\a.md and app.ts.",
   ]);
   expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",

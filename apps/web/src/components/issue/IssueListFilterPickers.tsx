@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { IssueCandidatesTarget } from "@dume/client-runtime/state/issues";
+import { selectProjectGroupingSettings } from "@dume/client-runtime/state/project-grouping";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import {
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   type IssueInvolvement,
   type IssueListState,
-} from "@t3tools/contracts/issue";
+} from "@dume/contracts/issue";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { useState, type ReactNode } from "react";

@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProjectEntry } from "@dume/contracts/project";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

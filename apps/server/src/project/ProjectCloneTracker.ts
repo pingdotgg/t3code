@@ -1,5 +1,5 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@dume/contracts/orchestrationDispatch";
 import {
   type ProjectCloneSnapshot,
   type ProjectCloneStage,
@@ -7,13 +7,13 @@ import {
   type ProjectCloneStartResult,
   PROJECT_CLONE_DETAIL_MAX_LENGTH,
   PROJECT_CLONE_ERROR_MAX_LENGTH,
-} from "@t3tools/contracts/projectClone";
+} from "@dume/contracts/projectClone";
 import {
   SourceControlProviderKind,
   SourceControlRepositoryError,
   type SourceControlCloneProtocol,
   type SourceControlRepositoryInfo,
-} from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +32,7 @@ import * as Stream from "effect/Stream";
 
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import type { ProjectConflictError } from "./ProjectService.ts";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { graphemePrefix } from "@dume/shared/graphemes";
 
 export class ProjectCloneTracker extends Context.Service<
   ProjectCloneTracker,
@@ -52,7 +52,7 @@ export class ProjectCloneTracker extends Context.Service<
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
   }
->()("t3/project/ProjectCloneTracker") {}
+>()("dume/project/ProjectCloneTracker") {}
 
 export interface ProjectCloneHooks {
   /** Fails with `ProjectConflictError` when another project already owns the destination. */

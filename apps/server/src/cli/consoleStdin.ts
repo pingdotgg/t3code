@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeTty from "node:tty";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 /**
  * Electron's Windows launcher has no stdin; Node substitutes a non-console NUL device.
@@ -18,7 +18,7 @@ function needsConsoleStdin(input: {
   return (
     input.platform === "win32" &&
     // Set only by the launcher (DesktopCliShim), never for the desktop backend.
-    input.env.T3CODE_DESKTOP_CLI_LAUNCHER === "1" &&
+    input.env.DUME_DESKTOP_CLI_LAUNCHER === "1" &&
     input.stdinMissing &&
     input.stdoutIsConsole
   );
@@ -75,8 +75,8 @@ export function attachConsoleStdin(overrides?: Partial<ConsoleStdinIo>): number 
     stdinMissing: isMissingInput(0, io),
     stdoutIsConsole: io.isatty(1),
   });
-  // The launcher marker must not propagate to child shells or t3 processes.
-  delete io.env.T3CODE_DESKTOP_CLI_LAUNCHER;
+  // The launcher marker must not propagate to child shells or dume processes.
+  delete io.env.DUME_DESKTOP_CLI_LAUNCHER;
   if (!needed) return undefined;
   let fd: number;
   try {

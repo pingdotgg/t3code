@@ -1,5 +1,5 @@
-import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { EnvironmentMachineKind } from "@dume/contracts/environment";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -151,7 +151,7 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
 // Overrides detection, e.g. for staged demos on a VM that should read as a laptop.
 const machineKindOverride = Config.schema(
   EnvironmentMachineKind,
-  "T3CODE_ENVIRONMENT_MACHINE_KIND",
+  "DUME_ENVIRONMENT_MACHINE_KIND",
 ).pipe(Config.option);
 
 export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnvironmentMachineKind")(

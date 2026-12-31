@@ -1,9 +1,9 @@
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@dume/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   ServerSettingsError,
-} from "@t3tools/contracts/settings";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+} from "@dume/contracts/settings";
+import { resolveServerBackgroundActivitySettings } from "@dume/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -73,9 +73,12 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
-  defaultValue: () => false,
-});
+export const DeferringFailedCheck = Context.Reference<boolean>(
+  "dume/provider/DeferringFailedCheck",
+  {
+    defaultValue: () => false,
+  },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]

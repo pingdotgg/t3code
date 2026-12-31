@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { PullRequestRef } from "@dume/contracts/pullRequest";
+import type { PullRequestReviewGuideStop } from "@dume/contracts/pullRequestReviewGuide";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
@@ -89,7 +89,7 @@ export function PullRequestGuideTab({
   if (guide !== lastGuide) setLastGuide(guide);
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause
   useEffect(() => {
     if (tourShown) reportTourShown();
   }, [tourShown]);

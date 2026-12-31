@@ -1,4 +1,4 @@
-import type { ServerEventLoopStall } from "@t3tools/contracts/server";
+import type { ServerEventLoopStall } from "@dume/contracts/server";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -33,6 +33,6 @@ export function hostFreezeNotice(
               },
             )}).`,
           )
-        : resolve(msg`T3 Code on ${{ host: hostLabel }} was too busy to answer.`),
+        : resolve(msg`Dum-E on ${{ host: hostLabel }} was too busy to answer.`),
   };
 }

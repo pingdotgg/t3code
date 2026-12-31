@@ -1,4 +1,4 @@
-import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } from "@dume/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";

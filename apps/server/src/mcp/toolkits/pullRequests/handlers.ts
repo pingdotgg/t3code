@@ -4,11 +4,11 @@ import {
   PositiveInt,
   TrimmedNonEmptyString,
   type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { GitCommandError, GitManagerError } from "@t3tools/contracts/git";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/baseSchemas";
+import { GitCommandError, GitManagerError } from "@dume/contracts/git";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@dume/contracts/orchestrationV2";
+import type { ProviderApprovalPushHooks } from "@dume/contracts/providerPolicy";
 import {
   type PullRequestActivity,
   type PullRequestDetail,
@@ -19,16 +19,16 @@ import {
   type PullRequestReviewThread,
   type PullRequestState,
   PullRequestListCursors,
-} from "@t3tools/contracts/pullRequest";
+} from "@dume/contracts/pullRequest";
 import {
   type SourceControlFailureReason,
   SourceControlProviderError,
-} from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/sourceControl";
 import type {
   PullRequestWatchUntil,
   ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@dume/contracts/threadPullRequest";
+import { PullRequestProviderError } from "@dume/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -133,7 +133,7 @@ const decodeListCursorsJson = Schema.decodeUnknownEffect(ListCursorsJson);
 
 const decodeCursorText = (cursor: string) =>
   Effect.fromResult(Base64Url.decodeString(cursor)).pipe(
-    // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
+    // oxlint-disable-next-line dume/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
     Effect.mapError(() => new PullRequestCursorInvalidError({})),
   );
 
@@ -142,7 +142,7 @@ const readCursors = {
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeReadCursorJson),
-      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
+      // oxlint-disable-next-line dume/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
       Effect.mapError(() => new PullRequestCursorInvalidError({})),
     ),
 };
@@ -152,7 +152,7 @@ const listCursors = {
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeListCursorsJson),
-      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
+      // oxlint-disable-next-line dume/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
       Effect.mapError(() => new PullRequestCursorInvalidError({})),
     ),
 };
@@ -398,7 +398,7 @@ const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined
   const reason = git?.reason ?? chain.find(isGitManagerError)?.reason;
   if (reason !== undefined) return reason;
   if (chain.some(isPushHooksUnapproved)) return "push-hooks-unapproved";
-  // No provider has this kind: the remote is no forge T3 Code knows, so no host was asked.
+  // No provider has this kind: the remote is no forge Dum-E knows, so no host was asked.
   if (chain.some((cause) => isSourceControlProviderError(cause) && cause.provider === "unknown")) {
     return "unknown-host";
   }
@@ -426,7 +426,7 @@ const createFailure = (error: { readonly message: string }, detail = error.messa
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
 const PUSH_HOOKS_UNCONFIRMED =
-  "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+  "Dum-E has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const PUSH_HOOKS_KEPT_CHANGING =
   "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
 const LABELS_NOT_ADDED =
@@ -1862,7 +1862,7 @@ const make = Effect.gen(function* () {
                 next:
                   "The host accepted the merge request but the thread preference was not saved. Do not merge again. " +
                   (settleThread === false
-                    ? "Use t3_thread_organize unsettle to keep the thread open."
+                    ? "Use dume_thread_organize unsettle to keep the thread open."
                     : "This thread may stay open."),
               }
             : {}),

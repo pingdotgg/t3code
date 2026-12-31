@@ -1,8 +1,8 @@
-import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentScopeRequiredError } from "@dume/contracts/environmentHttp";
 import {
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,
-} from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/environmentHttp";
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
@@ -36,7 +36,7 @@ describe("presentConnectionDiagnosis", () => {
       }),
     );
     const diagnosis = diagnose(backoff(failure));
-    expect(diagnosis?.headline).toBe("T3 Code on Mac mini returned an error");
+    expect(diagnosis?.headline).toBe("Dum-E on Mac mini returned an error");
     expect(diagnosis?.facts).toContainEqual(["HTTP status", "500"]);
   });
 
@@ -89,7 +89,7 @@ describe("presentConnectionDiagnosis", () => {
         ),
       ),
     );
-    expect(missing?.headline).toBe("T3 Code on Mac mini did not receive this device's sign-in");
+    expect(missing?.headline).toBe("Dum-E on Mac mini did not receive this device's sign-in");
     expect(missing?.steps.join(" ")).toContain("Authorization header");
     expect(missing?.steps.join(" ")).toContain("pair this device again");
 
@@ -105,9 +105,7 @@ describe("presentConnectionDiagnosis", () => {
         ),
       ),
     );
-    expect(proofRejected?.headline).toBe(
-      "T3 Code on Mac mini rejected this device's sign-in proof",
-    );
+    expect(proofRejected?.headline).toBe("Dum-E on Mac mini rejected this device's sign-in proof");
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
 
@@ -123,7 +121,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
     );
     expect(forbidden?.headline).toBe("This device does not have permission to access Mac mini");
-    expect(forbidden?.steps.join(" ")).not.toContain("Make sure T3 Code is running");
+    expect(forbidden?.steps.join(" ")).not.toContain("Make sure Dum-E is running");
     expect(forbidden?.steps.join(" ")).toContain("permissions");
 
     const legacy = diagnose(
@@ -137,7 +135,7 @@ describe("presentConnectionDiagnosis", () => {
         ),
       ),
     );
-    expect(legacy?.headline).toBe("T3 Code on Mac mini did not accept this device");
+    expect(legacy?.headline).toBe("Dum-E on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
   });
 });

@@ -2,16 +2,16 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { KeybindingRule } from "@t3tools/contracts/keybindings";
-import type { ServerConfig } from "@t3tools/contracts/server";
+} from "@dume/client-runtime/connection";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { KeybindingRule } from "@dume/contracts/keybindings";
+import type { ServerConfig } from "@dume/contracts/server";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
-} from "@t3tools/shared/keybindings";
+} from "@dume/shared/keybindings";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";

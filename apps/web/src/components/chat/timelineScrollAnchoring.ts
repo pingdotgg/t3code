@@ -1,5 +1,5 @@
-import type { RunFolds } from "@t3tools/client-runtime/work-log/run-folds";
-import type { MessageId, RunId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
+import type { RunFolds } from "@dume/client-runtime/work-log/run-folds";
+import type { MessageId, RunId, RunAttemptId } from "@dume/contracts/baseSchemas";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;

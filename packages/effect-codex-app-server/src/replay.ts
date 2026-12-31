@@ -251,7 +251,7 @@ function recorderThreadConfigKeys(transcript: CodexAppServerReplayTranscript): R
 
 /**
  * `cwd`, `model`, host-supplied MCP servers (machine-local URLs, short-lived
- * authorization headers) and the T3 thread id vary per machine or run, and
+ * authorization headers) and the Dum-E thread id vary per machine or run, and
  * recorder-only keys are not the client's. The config read before a thread
  * request carries the same `cwd`.
  */
@@ -286,8 +286,8 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
       ([key]) =>
         key !== "mcp_servers" &&
         !key.startsWith("mcp_servers.") &&
-        key !== "shell_environment_policy.set.T3CODE_THREAD_ID" &&
-        key !== "shell_environment_policy.set.T3CODE_LISTENER_OWNER",
+        key !== "shell_environment_policy.set.DUME_THREAD_ID" &&
+        key !== "shell_environment_policy.set.DUME_LISTENER_OWNER",
     ),
   );
   for (const key of ignoredConfigKeys) delete owned[key];

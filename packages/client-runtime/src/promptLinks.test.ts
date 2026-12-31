@@ -1,6 +1,6 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -54,11 +54,11 @@ describe("parseNewThreadLink", () => {
   });
 
   it("reads a pull request by GitHub short form or by any known host's URL", () => {
-    const t3code = { repository: github("pingdotgg/t3code"), number: 42 };
+    const dume = { repository: github("pingdotgg/t3code"), number: 42 };
     for (const [pr, pullRequest] of [
-      ["pingdotgg/t3code/42", t3code],
-      ["pingdotgg/t3code#42", t3code],
-      ["https://github.com/pingdotgg/t3code/pull/42/files", t3code],
+      ["pingdotgg/t3code/42", dume],
+      ["pingdotgg/t3code#42", dume],
+      ["https://github.com/pingdotgg/t3code/pull/42/files", dume],
     ] as const) {
       const expected = {
         ...pullRequest,
@@ -109,7 +109,7 @@ describe("findPromptLinkProjects", () => {
     const projects = [
       {
         id: "fork",
-        repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/t3code"),
+        repositoryIdentity: identity("github.com/pingdotgg/t3code", "github.com/me/dume"),
       },
       { id: "none", repositoryIdentity: null },
       {
@@ -123,7 +123,7 @@ describe("findPromptLinkProjects", () => {
     const ids = (path: string) =>
       findPromptLinkProjects(projects, github(path)).map((project) => project.id);
     expect(ids("pingdotgg/t3code")).toEqual(["recent", "older"]);
-    expect(ids("me/t3code")).toEqual(["fork"]);
+    expect(ids("me/dume")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
 
     expect(

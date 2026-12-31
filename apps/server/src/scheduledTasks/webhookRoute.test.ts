@@ -11,11 +11,8 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
-import {
-  ScheduledTaskWebhookDeliveryId,
-  ScheduledTaskError,
-} from "@t3tools/contracts/scheduledTask";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
+import { ScheduledTaskWebhookDeliveryId, ScheduledTaskError } from "@dume/contracts/scheduledTask";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -47,7 +44,7 @@ const makeWebhookRouteHarness = (
       PlatformNodeCrypto.layerSignature,
     );
     const layerConfig = ServerConfig.layerTest("/repo", {
-      prefix: "t3-webhook-route-",
+      prefix: "dume-webhook-route-",
     }).pipe(Layer.provide(layerNode));
     const layerSecretStore = ServerSecretStore.layer.pipe(
       Layer.provide(layerConfig),
@@ -168,7 +165,7 @@ describe("webhook route", () => {
         const response = yield* Effect.promise(() =>
           handler(
             new Request("http://env.local/api/hooks/id/tok", {
-              headers: { Cookie: "t3_session=session-secret", "x-github-event": "push" },
+              headers: { Cookie: "dume_session=session-secret", "x-github-event": "push" },
             }),
           ),
         );

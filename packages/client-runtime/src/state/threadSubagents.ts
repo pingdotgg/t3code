@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, NodeId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
@@ -7,8 +7,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts/orchestrationV2";
-import { copySorted } from "@t3tools/shared/Array";
+} from "@dume/contracts/orchestrationV2";
+import { copySorted } from "@dume/shared/Array";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
   deriveWorkflowGroups,

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { msg, type Msg } from "gt-i18n";
 
 import { type EnvironmentWriteOutcome, type MatrixEnvironment } from "./environmentMatrix.ts";
