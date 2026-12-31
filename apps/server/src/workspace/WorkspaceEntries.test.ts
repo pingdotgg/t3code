@@ -356,8 +356,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "ignored.txt", "ignore me");
         yield* writeTextFile(cwd, ".convex/local-storage/data.json", "{}");
         yield* writeTextFile(cwd, "convex/UOoS-l/convex_local_storage/modules/data.json", "{}");
-        yield* writeTextFile(cwd, ".git/info/exclude", "info-excluded.txt\n");
+        yield* writeTextFile(cwd, ".git/info/exclude", "info-excluded.txt\n.vscode/\n");
         yield* writeTextFile(cwd, "info-excluded.txt", "ignore me");
+        yield* writeTextFile(cwd, ".vscode/settings.json", "{}");
+        yield* git(cwd, ["add", "--force", ".vscode/settings.json"]);
         yield* writeTextFile(cwd, ".git/configured-excludes", "configured-excluded.txt\n");
         yield* git(cwd, ["config", "core.excludesFile", ".git/configured-excludes"]);
         yield* writeTextFile(cwd, "configured-excluded.txt", "ignore me");
@@ -367,6 +369,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         expect(paths).toContain("src");
         expect(paths).toContain("src/keep.ts");
+        // Exclude files only apply to untracked files.
+        expect(paths).toContain(".vscode/settings.json");
         expect(paths).not.toContain("ignored.txt");
         expect(paths).not.toContain("info-excluded.txt");
         expect(paths).not.toContain("configured-excluded.txt");
@@ -383,6 +387,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
         yield* writeTextFile(cwd, ".gitmodules", "");
         yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");
+        yield* writeTextFile(cwd, "vendor/sub/.gitignore", "git-hidden.txt\n");
+        yield* writeTextFile(cwd, "vendor/sub/git-hidden.txt", "");
+        yield* writeTextFile(cwd, "vendor/sub/git-visible.txt", "");
 
         const result = yield* searchWorkspaceEntries({ cwd, query: "git", limit: 100 });
         const paths = result.entries.map((entry) => entry.path);
@@ -390,6 +397,47 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(paths).toContain(".gitmodules");
         expect(paths).not.toContain(".git");
         expect(paths).not.toContain("vendor/sub/.git");
+        expect(paths).toContain("vendor/sub/git-visible.txt");
+        expect(paths).not.toContain("vendor/sub/git-hidden.txt");
+      }),
+    );
+
+    it.effect("lets `*` in a path glob cross folders for files and symlinks alike", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-path-globs-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "src/foo.ts", "needle\n");
+        yield* writeTextFile(cwd, "src/nested/foo.ts", "needle\n");
+        yield* writeTextFile(cwd, "lib/foo.ts", "needle\n");
+        yield* fileSystem.symlink("foo.ts", path.join(cwd, "src/nested/link.ts"));
+        const search = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
+            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
+          );
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const searchContents = (query: string) =>
+          workspaceEntries
+            .searchContents({
+              cwd,
+              query,
+              limit: 100,
+              caseSensitive: false,
+              wholeWord: false,
+              useRegex: false,
+            })
+            .pipe(Effect.map((result) => result.matches.map((match) => match.path).toSorted()));
+
+        const inSrc = ["src/foo.ts", "src/nested/foo.ts", "src/nested/link.ts"];
+        expect(yield* search("src/*.ts")).toEqual(inSrc);
+        expect(yield* search("src/*")).toEqual(inSrc);
+        expect(yield* search("{src,lib}/*.ts")).toEqual(["lib/foo.ts", ...inSrc]);
+        expect(yield* searchContents("src/*.ts needle")).toEqual([
+          "src/foo.ts",
+          "src/nested/foo.ts",
+        ]);
+        expect(yield* searchContents("needle !src/*.ts")).toEqual(["lib/foo.ts"]);
       }),
     );
 

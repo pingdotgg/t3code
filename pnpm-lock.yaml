@@ -357,7 +357,7 @@ overrides:
   '@cursor/sdk': 1.7.0
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
-  '@ff-labs/fff-node': 0.11.0
+  '@ff-labs/fff-node': 0.11.1-nightly.51649e1
   '@legendapp/list': 3.9.0
   '@pierre/diffs': 1.7.0-beta.4
   '@pierre/trees': 1.0.0
@@ -461,7 +461,7 @@ patchedDependencies:
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
-  '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
+  '@ff-labs/fff-node@0.11.1-nightly.51649e1': e90e0a573b849c2d9943b9dd1820e489ec69a75fb3d12c0601adf4368b00d9b9
   '@legendapp/list@3.9.0': 00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
@@ -1183,8 +1183,8 @@ importers:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       '@ff-labs/fff-node':
-        specifier: 0.11.0
-        version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
+        specifier: 0.11.1-nightly.51649e1
+        version: 0.11.1-nightly.51649e1(patch_hash=e90e0a573b849c2d9943b9dd1820e489ec69a75fb3d12c0601adf4368b00d9b9)
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
@@ -5346,60 +5346,60 @@ packages:
     resolution: {integrity: sha512-EbxYllZ7/ozONVZd425cm4XnolfW+AmSFT5aP7Jdno6oc3WrYQcHz2CO20z/2rwWwYgztmV2PXvYH+BQ8YFjqg==}
     hasBin: true
 
-  '@ff-labs/fff-bin-android-arm64@0.11.0':
-    resolution: {integrity: sha512-7CmURAtJg1xCETKE8d46CUpeql9tpdsdbyoNCrNRkH+t608jMy+mLQxmyw7cBDOI0ljg5BaffxGZfOS2E6kasA==}
+  '@ff-labs/fff-bin-android-arm64@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-Nlxr4MHwC1iWOYoH9BE8nqMRjVX4321D+dZic6eXhqp2Ew+zSbFZMraPnY0vOoVnU9p+84sqowmoUZIJkVPU1Q==}
     cpu: [arm64]
     os: [android]
 
-  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
-    resolution: {integrity: sha512-C2VLBldxqNhTMtp1/NXULdEWpqfUKugP9E8BOMUDPw5qZH/YGC0tZQmeOlQUYOSScFQOiXZLJGXJMp3Uk+FGxg==}
+  '@ff-labs/fff-bin-darwin-arm64@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-I3T0fiyVFLFS/rc/F4JYQJc/XcVIty8QVPow1P4+cAmhwzdb8iBsHUbg1KvlHsAMgcQT5W3K4o804PoNrG4Fgg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-darwin-x64@0.11.0':
-    resolution: {integrity: sha512-DOnG46YoSOR8SxNVMMe+xhPS2JjFUigMS2r0M4oCGfHDaWVY2mnYK/g1YxrAeJS3cRGO5N8Aj4RP1zq5Z2f6jQ==}
+  '@ff-labs/fff-bin-darwin-x64@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-d15rQg1ZynBfDoo9Cb8JEvREdhIaHIWNOcOQel525Q3zzSXi1obyZIr07ViVUW3EXm7epMOx4EoREzzUU3fRdQ==}
     cpu: [x64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
-    resolution: {integrity: sha512-wOTyNzovqN1+Kg3kPqfKqZ2+A262Um4bHrEIeAwKU9R7YoyMXI9oo6DTbEl2ullF3G01FaBt/PPHOZYi1q8ubw==}
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-RDPhwn6ZDdD30SVR/j6XVNP5BwamGVFTZDW48zcHF0w2WosKuQllQnomuJu/R7OcKhg6sc382z29qIioJIqTGQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
-    resolution: {integrity: sha512-dtVOgT/mKN4VTqOh4i3AWjc3Kd9uDX9xz9YsiPs33lNXpEi/x68qynuaqb7JM7x/eD/nYrsJRsb5ivtH1D6nrQ==}
+  '@ff-labs/fff-bin-linux-arm64-musl@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-0DToB5I9TVrCEd3ej9uriBO7BvUZAQuHeiR5IClF1CS9CwpABhKognd74bRlu7zZqtrV/tIG4QNkDNHDlgSpdg==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
-    resolution: {integrity: sha512-MJ1AJz9c5kxdTiIhmlEwA+hw57vBDoa+VQSr4F+1inaEiFDtem7EnXE1P8Bdhf4okGM557mCXgRrvCt4kM5pSg==}
+  '@ff-labs/fff-bin-linux-x64-gnu@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-I/grE/GvAy2vqKn6RIJTZVgYDLyVLPtmztkO2yuNTPT13eZ0pcp8oZt049iMAHCBL+T5m6gzgXVtLg0ihJcfxw==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
-    resolution: {integrity: sha512-UjqEBtZphjH6MTK18kTlA+5ccUAu3PBATerAKh9otEWbLCwqpFV0ke8LON2+UavaO5+VhBUCk7Zi97AOQhn/9Q==}
+  '@ff-labs/fff-bin-linux-x64-musl@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-EeQ2yNE5l/kVJhlZQDbsmJDCltHbBa89Cm9HhNrI7sb7pdOKAjYg28SD8vWpzN9vNOgnnjd0uBdgE7CD/0MC1A==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-win32-arm64@0.11.0':
-    resolution: {integrity: sha512-IF54PgYYi+AsCGseNG5kYpMqkwTmp/9bB8zvndp6tXZp4xLQ4G6x/NgHgM4vyK85Sv3FWr6Sf4OZQhP4mSSipA==}
+  '@ff-labs/fff-bin-win32-arm64@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-sVMBwegDyineVxe5z8NOlk3Ao7ap7+AzfKoVkD0OmXNYOhbGZBUAkn0tsWU6uhK6diGwkGQg6Ui9KrXOEaNacA==}
     cpu: [arm64]
     os: [win32]
 
-  '@ff-labs/fff-bin-win32-x64@0.11.0':
-    resolution: {integrity: sha512-NFnFcueeRZ+QHvBg/k3KhduH20zFRCGqPHqjslk/3H0CHOMyP5AMTbscNwn5TZUhMutIRCfFzVI7mm+oU8jvCQ==}
+  '@ff-labs/fff-bin-win32-x64@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-9diboTm7zqpb7egjpLwv7TA3jKxWYkcP0OI2L564+9xo43XLDvkv0lwgQss+HIMot1Xdbm3dLitiF1eMkUP2kw==}
     cpu: [x64]
     os: [win32]
 
-  '@ff-labs/fff-node@0.11.0':
-    resolution: {integrity: sha512-/7fX4kgy28pFZghxuXCAcIPQKb2+VqVirpFcDqMKgrFLTz56tVzHjOkFSdKGq7fa6wRb6eS5Dg9SaX1qyCcKxQ==}
+  '@ff-labs/fff-node@0.11.1-nightly.51649e1':
+    resolution: {integrity: sha512-9hIad19M6DZ5czbWCOkcbTWjFEUyknXEDbBupoQemiHKUrb14lvLJNn/ukzsxaoMi3vBCEeJ6fjp6vZbQIrjjw==}
     engines: {node: '>=18.0.0'}
     cpu: [x64, arm64]
-    os: [darwin, linux, win32, android]
+    os: [darwin, linux, win32, android, freebsd]
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -18750,46 +18750,46 @@ snapshots:
       chalk: 4.1.2
       js-yaml: 4.3.2
 
-  '@ff-labs/fff-bin-android-arm64@0.11.0':
+  '@ff-labs/fff-bin-android-arm64@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
+  '@ff-labs/fff-bin-darwin-arm64@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-x64@0.11.0':
+  '@ff-labs/fff-bin-darwin-x64@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
+  '@ff-labs/fff-bin-linux-arm64-musl@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
+  '@ff-labs/fff-bin-linux-x64-gnu@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
+  '@ff-labs/fff-bin-linux-x64-musl@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-win32-arm64@0.11.0':
+  '@ff-labs/fff-bin-win32-arm64@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-bin-win32-x64@0.11.0':
+  '@ff-labs/fff-bin-win32-x64@0.11.1-nightly.51649e1':
     optional: true
 
-  '@ff-labs/fff-node@0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)':
+  '@ff-labs/fff-node@0.11.1-nightly.51649e1(patch_hash=e90e0a573b849c2d9943b9dd1820e489ec69a75fb3d12c0601adf4368b00d9b9)':
     dependencies:
       ffi-rs: 1.3.7
     optionalDependencies:
-      '@ff-labs/fff-bin-android-arm64': 0.11.0
-      '@ff-labs/fff-bin-darwin-arm64': 0.11.0
-      '@ff-labs/fff-bin-darwin-x64': 0.11.0
-      '@ff-labs/fff-bin-linux-arm64-gnu': 0.11.0
-      '@ff-labs/fff-bin-linux-arm64-musl': 0.11.0
-      '@ff-labs/fff-bin-linux-x64-gnu': 0.11.0
-      '@ff-labs/fff-bin-linux-x64-musl': 0.11.0
-      '@ff-labs/fff-bin-win32-arm64': 0.11.0
-      '@ff-labs/fff-bin-win32-x64': 0.11.0
+      '@ff-labs/fff-bin-android-arm64': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-darwin-arm64': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-darwin-x64': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-linux-arm64-gnu': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-linux-arm64-musl': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-linux-x64-gnu': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-linux-x64-musl': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-win32-arm64': 0.11.1-nightly.51649e1
+      '@ff-labs/fff-bin-win32-x64': 0.11.1-nightly.51649e1
 
   '@floating-ui/core@1.8.0':
     dependencies:
