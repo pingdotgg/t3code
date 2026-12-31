@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -251,6 +252,9 @@ function harness(input: {
   );
   const layer = Layer.mergeAll(
     host,
+    Layer.succeed(SpawnExecutableResolution, (command) =>
+      command === "gh.exe" ? "C:\\Program Files\\GitHub CLI\\gh.exe" : undefined,
+    ),
     appSignedOut,
     Layer.mock(GitHubRest.GitHubRest)({
       withRepositoryAccount: (_input, effect) => effect,
@@ -916,7 +920,7 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
     },
   );
 
-  it.effect("uses the configured host login for Git while the app handles API requests", () => {
+  it.effect("pins gh.exe and the Git login while the app handles API requests", () => {
     const { layer } = harness({
       remotes: "",
       appToken: "app-token",
@@ -939,8 +943,26 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
       const gh = yield* GitHubSourceControlProvider.make.pipe(
         Effect.provide(Layer.mock(GitHubRest.GitHubRest)({ credential: policy.credential })),
       );
-      assert.include(yield* gh.gitCredentialHelper!("https://github.com/acme/web.git"), "'work'");
-    }).pipe(Effect.provide(layer));
+      const helper = gh.gitCredentialHelper!("https://github.com/acme/web.git");
+      assert.include(
+        yield* helper,
+        "'__github-git-credential' 'work' 'C:\\Program Files\\GitHub CLI\\gh.exe'",
+      );
+      for (const unsafe of [
+        undefined,
+        "gh.exe",
+        ".\\gh.exe",
+        "C:gh.exe",
+        "\\gh.exe",
+        "C:\\bin\\gh.cmd",
+      ]) {
+        const error = yield* helper.pipe(
+          Effect.provideService(SpawnExecutableResolution, () => unsafe),
+          Effect.flip,
+        );
+        assert.strictEqual(error.account, "work");
+      }
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Platform, "win32"));
   });
 
   it.effect("stops a push, but not a fetch, when gh passed over the chosen login", () => {

@@ -26,7 +26,8 @@ import * as Schema from "effect/Schema";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
-import { LOGIN } from "./gitCredential.ts";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { isWindowsGhExecutable, LOGIN } from "./gitCredential.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
@@ -1194,11 +1195,19 @@ export const make = Effect.gen(function* () {
     const account = held.account;
     if (!account || !LOGIN.test(account))
       return yield* new SourceControlProvider.GitCredentialLookupError();
+    const args = ["__github-git-credential", account];
+    // Git runs the helper in the worktree, where Windows searches before PATH for a bare name.
+    if ((yield* HostProcess.Platform) === "win32") {
+      const resolve = yield* SpawnExecutableResolution;
+      const executable = yield* Effect.promise(async () =>
+        resolve("gh.exe", "win32", { ...environment, PATHEXT: ".EXE" }),
+      );
+      if (!isWindowsGhExecutable(executable))
+        return yield* new SourceControlProvider.GitCredentialLookupError({ account });
+      args.push(executable);
+    }
     const bus = (yield* shouldDisableBus()) ? "DBUS_SESSION_BUS_ADDRESS=disabled: " : "";
-    const command = [
-      invocation.command,
-      ...selfInvocationArgs(invocation, ["__github-git-credential", account]),
-    ]
+    const command = [invocation.command, ...selfInvocationArgs(invocation, args)]
       .map((value) => `'${value.replaceAll("'", `'"'"'`)}'`)
       .join(" ");
     return `!f() { test "$1" = get || return 0; ${bus}ELECTRON_RUN_AS_NODE=1 ${command}; }; f`;

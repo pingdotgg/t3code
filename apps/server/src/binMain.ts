@@ -8,7 +8,7 @@ export async function runCliCommand() {
   if (command === "__github-git-credential") {
     const { readGitCredential } =
       await import("@t3tools/source-control-github/server/gitCredential");
-    const credential = readGitCredential(process.argv[3] ?? "");
+    const credential = readGitCredential(process.argv[3] ?? "", process.argv[4]);
     if (credential === null) process.exitCode = 1;
     else process.stdout.write(credential);
     return;
