@@ -523,7 +523,12 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
     let paste: String = ('一'..).take(40).collect();
     let characters = paste.chars().count();
     let text = format!(r#"{{"type":"text","text":"{paste}"}}"#);
-    helper.send(&[&text, &key("up", "Control", "ControlLeft", 0)]);
+    helper.send(&[
+        &text,
+        // The viewer's keyboard repeats the key it holds, which is no press to wait behind.
+        &key("down", "Control", "ControlLeft", 2),
+        &key("up", "Control", "ControlLeft", 0),
+    ]);
     let mut typed = heard.until(
         "a key let go of mid-text comes up",
         |event| matches!(event, Event::KeyRelease(key) if key.detail == control),

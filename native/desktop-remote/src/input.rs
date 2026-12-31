@@ -443,6 +443,15 @@ impl<Key: Copy + PartialEq> Input<Key> {
         }
     }
 
+    /// Whether a key-down is the viewer's keyboard repeating a key that is held.
+    pub fn repeats(&self, command: &Command) -> bool {
+        matches!(
+            command,
+            Command::Key { action: KeyAction::Down, key, code, .. }
+                if self.keys.iter().any(|held| held.id == key_id(key, code) && held.name == *key)
+        )
+    }
+
     /// Lets go of every key and button this helper holds on the host.
     pub fn release_all(&mut self, backend: &mut impl Backend<Key = Key>) {
         self.release_where(|_| true, backend);
@@ -669,6 +678,12 @@ mod tests {
                 Sent::Key(1, false),
             ],
         );
+
+        let (input, _) = run(&[&key("down", "a", "KeyA", 0)]);
+        let repeats = |line: String| input.repeats(&parse(line.as_bytes()).unwrap());
+        assert!(repeats(key("down", "a", "KeyA", 0)));
+        assert!(!repeats(key("down", "b", "KeyB", 0)));
+        assert!(!repeats(key("up", "a", "KeyA", 0)));
     }
 
     #[test]
