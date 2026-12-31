@@ -18,11 +18,17 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
+import {
+  keepUnsavedDescriptionEdit,
+  unsavedDescriptionEdit,
+} from "@t3tools/client-runtime/pull-request-editing";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
   isRejectedSecondaryBootstrap,
+  layerEnvironmentOwnedDataCleanup,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
@@ -559,5 +565,24 @@ describe("desktop primary bearer refresh", () => {
 
       expect(signal.aborted).toBe(true);
     }),
+  );
+});
+
+describe("environment removal", () => {
+  it.effect("drops the removed environment's unsaved pull request descriptions", () =>
+    Effect.gen(function* () {
+      const removed = EnvironmentId.make("environment-removed");
+      const kept = EnvironmentId.make("environment-kept");
+      const url = "https://github.com/acme/app/pull/1";
+      const edit = { body: "Original", text: "Unsaved" };
+      keepUnsavedDescriptionEdit(removed, url, edit);
+      keepUnsavedDescriptionEdit(kept, url, edit);
+
+      const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+      yield* cleanup.clear(removed);
+
+      expect(unsavedDescriptionEdit(removed, url)).toBeNull();
+      expect(unsavedDescriptionEdit(kept, url)).toEqual(edit);
+    }).pipe(Effect.provide(layerEnvironmentOwnedDataCleanup)),
   );
 });

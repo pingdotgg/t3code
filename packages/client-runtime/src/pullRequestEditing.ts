@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestComment,
   PullRequestDetail,
@@ -107,9 +108,32 @@ export interface UnsavedDescriptionEdit {
   readonly text: string;
 }
 
-/** Only typed changes are kept, so an untouched editor reopens from the host's current copy. */
-export function unsavedDescriptionEdit(body: string, text: string): UnsavedDescriptionEdit | null {
-  return text === body ? null : { body, text };
+// Session-only, written on each change and read when an editor mounts; nothing subscribes.
+// Grouped by environment so removing one drops its edits without a walk.
+const unsavedDescriptionEdits = new Map<EnvironmentId, Map<string, UnsavedDescriptionEdit>>();
+
+export function keepUnsavedDescriptionEdit(
+  environmentId: EnvironmentId,
+  url: string,
+  edit: UnsavedDescriptionEdit | null,
+): void {
+  const edits = unsavedDescriptionEdits.get(environmentId);
+  if (edit === null) edits?.delete(url);
+  else if (edits) edits.set(url, edit);
+  else unsavedDescriptionEdits.set(environmentId, new Map([[url, edit]]));
+}
+
+/** Only typed changes come back, so an untouched editor reopens from the host's current copy. */
+export function unsavedDescriptionEdit(
+  environmentId: EnvironmentId,
+  url: string,
+): UnsavedDescriptionEdit | null {
+  const edit = unsavedDescriptionEdits.get(environmentId)?.get(url);
+  return edit === undefined || edit.text === edit.body ? null : edit;
+}
+
+export function clearUnsavedDescriptionEdits(environmentId: EnvironmentId): void {
+  unsavedDescriptionEdits.delete(environmentId);
 }
 
 /** Hosts do not support rewriting review summaries through comment mutations. */
