@@ -519,10 +519,17 @@ const makeReconcile = <R>(input: {
   rebuild?: ReadonlySet<ProviderInstanceId>,
   deferSecrets?: boolean,
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
+  drain?: boolean,
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
-  return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
+  return (
+    configMap,
+    rebuild = new Set(),
+    deferSecrets = false,
+    carried = new Map(),
+    drain = false,
+  ) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
       const previousUnavailable = yield* Ref.get(state.unavailable);
@@ -536,15 +543,15 @@ const makeReconcile = <R>(input: {
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
-        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+        if (next && (!rebuild.has(id) || drain) && catalogOnly(live.entry, next)) continue;
         draining.delete(live);
         yield* Scope.close(live.scope, Exit.void);
       }
 
-      // New sessions see the replacement while open sessions finish on the old catalog.
+      // New sessions see the replacement while open sessions finish on the old instance.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
-      const catalogChanges = new Map<ProviderInstanceId, LiveEntry>();
+      const drainingReplacements = new Map<ProviderInstanceId, LiveEntry>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
@@ -556,13 +563,19 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
-          if (nextEntry && !rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)) {
-            catalogChanges.set(instanceId, live);
+          if (
+            nextEntry &&
+            ((drain && rebuild.has(instanceId)) ||
+              (!rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)))
+          ) {
+            drainingReplacements.set(instanceId, live);
           }
         }
       }
-      // Keep the published catalog available until its replacement is ready.
-      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
+      // Keep draining instances available until their replacement is ready.
+      const retiredIds = [...removedIds, ...replacedIds].filter(
+        (id) => !drainingReplacements.has(id),
+      );
       if (retiredIds.length > 0) {
         const remaining = new Map(previousEntries);
         for (const id of retiredIds) remaining.delete(id);
@@ -686,7 +699,7 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
-        for (const live of catalogChanges.values()) {
+        for (const live of drainingReplacements.values()) {
           if (yield* live.drain(() => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }
@@ -837,12 +850,23 @@ export const makeProviderInstanceRegistry = Effect.fn(
       ).pipe(Effect.asVoid);
   const rebuild: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["rebuild"] = (
     instanceIds,
+    options,
   ) =>
     semaphore.withPermits(1)(
-      Ref.get(configMapRef).pipe(
-        Effect.flatMap((configMap) => reconcileWithR(configMap, new Set(instanceIds))),
-        Effect.provideContext(driverContext),
-      ),
+      Effect.gen(function* () {
+        const configMap = yield* Ref.get(configMapRef);
+        const ids = new Set(instanceIds);
+        const drain = options?.drain === true;
+        const carried = new Map<ProviderInstanceId, InstanceSecrets>();
+        if (drain) {
+          const live = yield* Ref.get(entries);
+          for (const id of ids) {
+            const current = live.get(id);
+            if (current !== undefined) carried.set(id, current.secrets);
+          }
+        }
+        yield* reconcileWithR(configMap, ids, false, carried, drain);
+      }).pipe(Effect.provideContext(driverContext)),
     );
   const applySecret: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["applySecret"] =
     (reference, value) =>

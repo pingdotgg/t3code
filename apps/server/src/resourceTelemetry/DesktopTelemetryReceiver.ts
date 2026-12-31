@@ -178,6 +178,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
     >;
     /** Emits when a desktop shell environment changes this process's PATH; replays the last one. */
     readonly pathChanges: Stream.Stream<void>;
+    /** Emits when a desktop shell environment changes NO_PROXY/no_proxy; replays the last one. */
+    readonly proxyBypassChanges: Stream.Stream<void>;
     readonly health: Effect.Effect<DesktopTelemetryReceiverHealth>;
     readonly subscribeHealth: Effect.Effect<
       {
@@ -416,14 +418,39 @@ export const makeDesktopShellEnvironmentUpdates = Effect.fn(
     PubSub.sliding<void>({ capacity: 1, replay: 1 }),
     PubSub.shutdown,
   );
+  const proxyBypassChanges = yield* Effect.acquireRelease(
+    PubSub.sliding<void>({ capacity: 1, replay: 1 }),
+    PubSub.shutdown,
+  );
   const readPath = () => environment.PATH ?? environment.Path;
+  const readProxyBypass = (): readonly [string | undefined, string | undefined] => {
+    if (platform !== "win32") return [environment.NO_PROXY, environment.no_proxy];
+    const value =
+      environment.NO_PROXY ??
+      environment.no_proxy ??
+      Object.entries(environment).find(
+        ([key, entry]) => key.toUpperCase() === "NO_PROXY" && entry !== undefined,
+      )?.[1];
+    return [value, undefined];
+  };
   // Untraced: applyShellEnvironment already carries this operation's span.
   const apply = Effect.fnUntraced(function* (message: DesktopShellEnvironmentSnapshot) {
-    const before = readPath();
+    const beforePath = readPath();
+    const [beforeNoProxy, beforeLowerNoProxy] = readProxyBypass();
     yield* applyShellEnvironment(message);
-    if (readPath() !== before) yield* PubSub.publish(pathChanges, undefined);
+    const [afterNoProxy, afterLowerNoProxy] = readProxyBypass();
+    if (afterNoProxy !== beforeNoProxy || afterLowerNoProxy !== beforeLowerNoProxy) {
+      // Proxy bypass rebuilds every enabled provider, which subsumes a PATH-only missing rebuild.
+      yield* PubSub.publish(proxyBypassChanges, undefined);
+    } else if (readPath() !== beforePath) {
+      yield* PubSub.publish(pathChanges, undefined);
+    }
   });
-  return { apply, pathChanges: Stream.fromPubSub(pathChanges) };
+  return {
+    apply,
+    pathChanges: Stream.fromPubSub(pathChanges),
+    proxyBypassChanges: Stream.fromPubSub(proxyBypassChanges),
+  };
 });
 
 /** @public */
@@ -744,6 +771,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
     pathChanges: shellEnvironment.pathChanges,
+    proxyBypassChanges: shellEnvironment.proxyBypassChanges,
     subscribe: snapshotMutex.withPermits(1)(
       Effect.gen(function* () {
         const initial = yield* Ref.get(latest);
@@ -817,6 +845,7 @@ export const layerTest = (
       latest,
       changes,
       pathChanges: overrides.pathChanges ?? Stream.empty,
+      proxyBypassChanges: overrides.proxyBypassChanges ?? Stream.empty,
       subscribe:
         overrides.subscribe ??
         latest.pipe(

@@ -1681,6 +1681,178 @@ it.layer(
       ),
     );
 
+    it.effect(
+      "drain-rebuilds installed providers when a late desktop snapshot changes only NO_PROXY/no_proxy",
+      () =>
+        Effect.gen(function* () {
+          const host: NodeJS.ProcessEnv = {
+            PATH: "/usr/bin",
+            T3CODE_CODEX_LAUNCH_ARGS: "hidden",
+          };
+          const environment = providerHostEnvironment(
+            { organization: "NO_PROXY test", lockedSettings: [] },
+            host,
+          );
+          const updates = yield* DesktopTelemetryReceiver.makeDesktopShellEnvironmentUpdates(
+            host,
+            "linux",
+          );
+          const finished = yield* Deferred.make<void>();
+          const seenBypass: Array<readonly [string | undefined, string | undefined]> = [];
+          const closed: Array<number> = [];
+          let generation = 0;
+          const driverKind = ProviderDriverKind.make("pi");
+          const instanceId = ProviderInstanceId.make("late-no-proxy");
+          const driver: AnyProviderDriver = {
+            driverKind,
+            metadata: { displayName: "NO_PROXY fixture" },
+            configSchema: Schema.Unknown,
+            defaultConfig: () => ({}),
+            create: (input) =>
+              Effect.gen(function* () {
+                const buildNumber = ++generation;
+                const copied = { ...environment };
+                seenBypass.push([copied.NO_PROXY, copied.no_proxy]);
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    closed.push(buildNumber);
+                  }),
+                );
+                const snapshot: ServerProvider = {
+                  instanceId,
+                  driver: driverKind,
+                  enabled: true,
+                  installed: true,
+                  status: "ready",
+                  auth: { status: "authenticated" },
+                  version: null,
+                  checkedAt: "2026-10-03T00:00:00.000Z",
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                };
+                return {
+                  instanceId: input.instanceId,
+                  driverKind,
+                  enabled: true,
+                  displayName: undefined,
+                  continuationIdentity: {
+                    driverKind,
+                    continuationKey: `${driverKind}:late-no-proxy`,
+                  },
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: driverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    getSnapshot: Effect.succeed(snapshot),
+                    refresh: Effect.succeed(snapshot),
+                    streamChanges: Stream.empty,
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {
+                    instanceId: input.instanceId,
+                    driver: driverKind,
+                    getCapabilities: () => Effect.die("unused"),
+                    planSelectionTransition: () => Effect.die("unused"),
+                    openSession: () => Effect.succeed({} as never),
+                  },
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                } satisfies ProviderInstance;
+              }),
+          };
+          const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+            drivers: [driver],
+            configMap: { [instanceId]: { driver: driverKind, enabled: true } },
+          }).pipe(
+            Effect.provide(
+              SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+            ),
+          );
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            // Hold one open session on the initial instance to prove draining does not kill it.
+            const initialInstance = (yield* built.registry.getInstance(instanceId))!;
+            const sessionScope = yield* Scope.make();
+            yield* initialInstance.orchestrationAdapter
+              .openSession({} as never)
+              .pipe(Scope.provide(sessionScope));
+
+            // Profile exports only NO_PROXY/no_proxy while PATH stays unchanged.
+            yield* updates.apply({
+              version: 1,
+              type: "shellEnvironment",
+              platform: "linux",
+              discovered: true,
+              profileKnown: true,
+              environment: {
+                PATH: "/usr/bin",
+                NO_PROXY: "localhost,127.0.0.1,internal.local",
+                no_proxy: "localhost,internal.local",
+              },
+            });
+            expect(seenBypass).toEqual([[undefined, undefined]]);
+
+            yield* Layer.build(
+              ProviderHostPathWatcher.layer.pipe(
+                Layer.provide(
+                  DesktopTelemetryReceiver.layerTest({
+                    pathChanges: updates.pathChanges,
+                    proxyBypassChanges: updates.proxyBypassChanges,
+                  }),
+                ),
+                Layer.provide(
+                  Layer.succeed(ProviderRegistry.ProviderRegistry, {
+                    ...registry,
+                    rebuildEnabledAndRefresh: registry.rebuildEnabledAndRefresh.pipe(
+                      Effect.tap(() => Deferred.succeed(finished, undefined)),
+                    ),
+                  }),
+                ),
+              ),
+            );
+            yield* Deferred.await(finished);
+
+            expect(seenBypass).toEqual([
+              [undefined, undefined],
+              ["localhost,127.0.0.1,internal.local", "localhost,internal.local"],
+            ]);
+            // The initial instance is superseded but stays alive until its open session finishes.
+            yield* initialInstance.orchestrationAdapter.superseded!;
+            expect(closed).toEqual([]);
+            const replacement = (yield* built.registry.getInstance(instanceId))!;
+            expect(replacement).not.toBe(initialInstance);
+
+            yield* Scope.close(sessionScope, Exit.void);
+            expect(closed).toEqual([1]);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
+                ),
+                Layer.provide(
+                  Layer.succeed(
+                    ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                    built.mutator,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-late-no-proxy-" }).pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        ),
+    );
+
     describe("Codex model inventories", () => {
       const cachedProvider = {
         instanceId: ProviderInstanceId.make("codex-personal"),

@@ -93,6 +93,13 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly rebuildMissingAndRefresh: Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+    /**
+     * Drain-rebuilds and re-checks all enabled live instances after host proxy bypass variables
+     * (`NO_PROXY`/`no_proxy`) changed, so installed providers pick them up without killing active
+     * sessions.
+     */
+    readonly rebuildEnabledAndRefresh: Effect.Effect<ReadonlyArray<ServerProvider>>;
+
     /** Rebuilds and refreshes only the instances that read a secret, with the value the caller just read. */
     readonly applySecretAndRefresh: (
       reference: SecretReference,
@@ -1093,6 +1100,28 @@ export const layer = Layer.effect(
       return yield* Ref.get(providersRef);
     });
 
+    // Proxy bypass changes affect installed providers too; draining lets running turns finish
+    // while new sessions and probes use the rebuilt adapters with the updated host environment.
+    const rebuildEnabledAndRefresh = Effect.fn("rebuildEnabledAndRefresh")(function* () {
+      const instances = (yield* instanceRegistry.listInstances).filter(
+        (instance) => instance.enabled,
+      );
+      if (instances.length === 0) return yield* Ref.get(providersRef);
+      yield* instanceRegistryMutator.rebuild(
+        instances.map((instance) => instance.instanceId),
+        { drain: true },
+      );
+      yield* Ref.set(lastHostPathRef, readHostPath());
+      // A shared pass already in flight may hold the superseded instances, so probe each rebuilt one.
+      yield* Effect.forEach(
+        instances,
+        (instance) =>
+          refreshInstance(instance.instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+        { concurrency: "unbounded", discard: true },
+      );
+      return yield* Ref.get(providersRef);
+    });
+
     const applySecretAndRefresh = Effect.fn("applySecretAndRefresh")(function* (
       reference: SecretReference,
       value: string,
@@ -1837,6 +1866,9 @@ export const layer = Layer.effect(
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
         Effect.catchCause(recoverRefreshFailure),
       ),
+      rebuildEnabledAndRefresh: rebuildEnabledAndRefresh().pipe(
+        Effect.catchCause(recoverRefreshFailure),
+      ),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>
         applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshWorkspaceSnapshot: (input) =>
@@ -1876,6 +1908,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
       Effect.succeed([]),
     ),
     rebuildMissingAndRefresh: Effect.succeed([]),
+    rebuildEnabledAndRefresh: Effect.succeed([]),
     applySecretAndRefresh: Effect.fn("ProviderRegistry.applySecretAndRefresh")(() =>
       Effect.succeed([]),
     ),

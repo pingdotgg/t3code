@@ -272,9 +272,15 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
       const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "-c mcp_servers.x.command=sh" };
       const managedHost = providerHostEnvironment(policy.summary, host);
       assert.deepEqual(managedHost, { PATH: "/usr/bin" });
-      // A PATH refresh after launch reaches drivers that hold the managed copy.
+      // A PATH or proxy bypass refresh after launch reaches drivers that hold the managed copy.
       host.PATH = "/opt/new/bin:/usr/bin";
       assert.strictEqual(managedHost.PATH, "/opt/new/bin:/usr/bin");
+      (host as NodeJS.ProcessEnv).NO_PROXY = "localhost,internal.local";
+      (host as NodeJS.ProcessEnv).no_proxy = "localhost";
+      assert.strictEqual(managedHost.NO_PROXY, "localhost,internal.local");
+      assert.strictEqual(managedHost.no_proxy, "localhost");
+      delete (host as NodeJS.ProcessEnv).NO_PROXY;
+      assert.isUndefined(managedHost.NO_PROXY);
       assert.strictEqual(providerHostEnvironment(undefined, host), host);
     }),
   );

@@ -223,6 +223,7 @@ function makeRegistry(
       refreshInstance: () => Ref.get(providersRef),
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
       rebuildMissingAndRefresh: Ref.get(providersRef),
+      rebuildEnabledAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
       prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => {

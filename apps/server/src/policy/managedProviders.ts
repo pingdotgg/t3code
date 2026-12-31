@@ -160,37 +160,35 @@ export const disallowedDriverReason = (
  */
 const LAUNCH_OVERRIDE_VARIABLES = ["T3CODE_CODEX_LAUNCH_ARGS"] as const;
 
+const isLaunchOverrideVariable = (name: string | symbol): boolean =>
+  typeof name === "string" &&
+  LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase());
+
 /** The environment provider drivers launch from under the policy clients were told about. */
 export const providerHostEnvironment = (
   summary: ManagedPolicySummary | undefined,
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv => {
   if (summary === undefined) return environment;
-  const next = { ...environment };
-  for (const name of Object.keys(next)) {
-    if (LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase())) {
-      delete next[name];
-    }
-  }
-  // Drivers keep this object, so PATH reads through to the host for a refresh after launch to reach them.
-  const pathKeys = Object.keys(next).filter((name) => name.toUpperCase() === "PATH");
-  if (pathKeys.length > 0) {
-    for (const name of pathKeys) delete next[name];
-    Object.defineProperty(next, "PATH", {
-      enumerable: true,
-      configurable: true,
-      get: () => environment.PATH ?? environment.Path ?? environment.path,
-      set: (value) =>
-        // oxlint-disable-next-line eslint/no-setter-return -- the concise arrow body replaces the accessor with a data property on first write; the value it evaluates to is discarded by the setter
-        Object.defineProperty(next, "PATH", {
-          value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        }),
-    });
-  }
-  return next;
+  // Drivers keep this reference across rebuilds, so live reads let late desktop shell updates
+  // (PATH, NO_PROXY/no_proxy, etc.) reach them while still hiding launch overrides.
+  return new Proxy(environment, {
+    get(target, prop, receiver) {
+      if (isLaunchOverrideVariable(prop)) return undefined;
+      return Reflect.get(target, prop, receiver);
+    },
+    has(target, prop) {
+      if (isLaunchOverrideVariable(prop)) return false;
+      return Reflect.has(target, prop);
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target).filter((key) => !isLaunchOverrideVariable(key));
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (isLaunchOverrideVariable(prop)) return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
 };
 
 /** Each driver's home variable, and the settings that rewrite it at launch. */

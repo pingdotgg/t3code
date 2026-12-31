@@ -6,16 +6,23 @@ import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Undici from "undici";
 import { describe, expect } from "vite-plus/test";
 
-import { makeApplyDesktopShellEnvironmentSnapshot } from "./DesktopTelemetryReceiver.ts";
+import {
+  makeApplyDesktopShellEnvironmentSnapshot,
+  makeDesktopShellEnvironmentUpdates,
+} from "./DesktopTelemetryReceiver.ts";
 
 describe("DesktopTelemetryReceiver", () => {
   it.effect("updates live TLS trust when shell certificates arrive after startup", () =>
@@ -189,8 +196,9 @@ describe("DesktopTelemetryReceiver", () => {
 
         expect(yield* fetchTarget()).toBe("proxied");
 
-        const applySnapshot = makeApplyDesktopShellEnvironmentSnapshot(environment, "linux");
-        yield* applySnapshot({
+        const decodeMessage = Schema.decodeUnknownEffect(DesktopHostTelemetryMessage);
+        const updates = yield* makeDesktopShellEnvironmentUpdates(environment, "linux");
+        const setSnapshot = yield* decodeMessage({
           version: 1,
           type: "shellEnvironment",
           platform: "linux",
@@ -198,11 +206,15 @@ describe("DesktopTelemetryReceiver", () => {
           profileKnown: true,
           environment: { NO_PROXY: "localhost,127.0.0.1", no_proxy: "localhost,127.0.0.1" },
         });
+        expect(setSnapshot.type).toBe("shellEnvironment");
+        if (setSnapshot.type !== "shellEnvironment") return;
+        yield* updates.apply(setSnapshot);
         expect(environment.NO_PROXY).toBe("localhost,127.0.0.1");
         expect(environment.no_proxy).toBe("localhost,127.0.0.1");
         expect(yield* fetchTarget()).toBe("direct");
+        expect(Option.isSome(yield* Stream.runHead(updates.proxyBypassChanges))).toBe(true);
 
-        yield* applySnapshot({
+        const clearSnapshot = yield* decodeMessage({
           version: 1,
           type: "shellEnvironment",
           platform: "linux",
@@ -210,6 +222,9 @@ describe("DesktopTelemetryReceiver", () => {
           profileKnown: true,
           environment: { NO_PROXY: null, no_proxy: null },
         });
+        expect(clearSnapshot.type).toBe("shellEnvironment");
+        if (clearSnapshot.type !== "shellEnvironment") return;
+        yield* updates.apply(clearSnapshot);
         expect(environment.NO_PROXY).toBeUndefined();
         expect(environment.no_proxy).toBeUndefined();
         expect(yield* fetchTarget()).toBe("proxied");
