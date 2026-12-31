@@ -3562,6 +3562,36 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("knows whether Claude stored the prompt of a turn that a restart cut off", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({ environment });
+      yield* h.startTurn("Look at this.");
+      const running = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "running",
+      );
+      const kept = h.runtime.nativeTurnKept!({
+        providerThread: h.lastProviderThread(),
+        nativeTurnId: running.providerTurn.nativeTurnRef?.nativeId ?? "",
+      });
+      assert.isFalse(yield* kept);
+      yield* fileSystem.writeFileString(
+        path.join(
+          environment.CLAUDE_CONFIG_DIR,
+          "projects",
+          "-workspace",
+          `${NATIVE_SESSION}.jsonl`,
+        ),
+        `${encodeJsonString({ type: "user", uuid: h.claude.promptUuid(0) })}\n`,
+        { flag: "a" },
+      );
+      assert.isTrue(yield* kept);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("leaves no transcript copy behind when a fork is stopped after writing it", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
