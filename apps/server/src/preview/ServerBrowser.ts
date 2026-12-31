@@ -568,6 +568,10 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "snapshot",
   "waitFor",
 ]);
+const PICKER_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
+  "click",
+  "press",
+]);
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
@@ -655,7 +659,8 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
-  const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
+  const agentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
+  const agentTurns = yield* agentActivity.changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
@@ -1873,6 +1878,7 @@ const make = Effect.gen(function* () {
       offeredTo: null,
     };
     pushFileChooser(tab);
+    void releaseFileChooser(tab);
   };
 
   const pushFileChooser = (tab: ServerTab) => {
@@ -1893,6 +1899,12 @@ const make = Effect.gen(function* () {
     if (!open) return;
     tab.fileChooser = null;
     for (const viewer of tab.viewers) viewer.push({ _tag: "fileChooserClosed", id: open.id });
+  };
+
+  /** An agent may think for a while before it uploads, so its desktop picker stays until its turn ends. */
+  const releaseFileChooser = async (tab: ServerTab) => {
+    if (await runPromise(agentActivity.active(tab.threadId))) return;
+    if (!tab.fileChooserIntercepted) closeFileChooser(tab);
   };
 
   const setChooserFiles = async (
@@ -3412,17 +3424,20 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
-        const mayOpenPicker = !READ_OPERATIONS.has(request.operation);
-        if (mayOpenPicker) tab.agentOperations += 1;
+        const operating = !READ_OPERATIONS.has(request.operation);
+        if (operating) tab.agentOperations += 1;
         updateFileChooserInterception(tab);
         try {
           return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
-          if (mayOpenPicker)
-            void sleepUntil(Date.now() + FILE_CHOOSER_GRACE_MS).then(() => {
-              tab.agentOperations -= 1;
-              updateFileChooserInterception(tab);
-            });
+          const stopListening = () => {
+            tab.agentOperations -= 1;
+            updateFileChooserInterception(tab);
+            void releaseFileChooser(tab);
+          };
+          if (PICKER_OPERATIONS.has(request.operation))
+            void sleepUntil(Date.now() + FILE_CHOOSER_GRACE_MS).then(stopListening);
+          else if (operating) stopListening();
           if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
         }
       },
@@ -4558,7 +4573,12 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
+    Stream.runForEach((change) => {
+      if (!change.active)
+        for (const tab of tabs.values())
+          if (tab.threadId === change.threadId) void releaseFileChooser(tab);
+      return desktopChannel.turn(change.threadId, change.active);
+    }),
     Effect.forkScoped,
   );
   // Reconnect returned pages immediately so all clients keep receiving URL and title changes.
