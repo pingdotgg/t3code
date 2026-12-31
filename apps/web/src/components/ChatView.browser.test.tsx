@@ -2105,6 +2105,7 @@ it("keeps an unused side chat with an unsent draft when closing its tab", async 
   await expect.element(pane).not.toBeInTheDocument();
   expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
   await userEvent.keyboard("{ControlOrMeta>}{Shift>}t{/Shift}{/ControlOrMeta}");
+  // regression: #69750
   await expect.element(pane.getByTestId("composer-editor")).toHaveTextContent("unfinished notes");
 
   await userEvent.click(pane.getByTestId("composer-editor"));

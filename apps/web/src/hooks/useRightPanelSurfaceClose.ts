@@ -7,13 +7,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
-import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
+import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
 import { useMessages } from "gt-react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { draftHasUnsentWork } from "../lib/draftHasUnsentWork";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
@@ -83,9 +84,14 @@ export function useRightPanelSurfaceClose(input: {
       readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
     ) {
       const sideChatRef = scopeThreadRef(ref.environmentId, surface.threadId);
-      // The server cannot see an unsent draft. Keep its tab reopenable.
-      const draft = useComposerDraftStore.getState().getComposerDraft(sideChatRef);
-      if (composerDraftHasUserContent(draft)) return;
+      // The server cannot see a draft, or a message still on its way out. Keep the tab reopenable.
+      const { sendingDraftsByThreadKey } = useComposerDraftStore.getState();
+      if (
+        draftHasUnsentWork(sideChatRef) ||
+        sendingDraftsByThreadKey[composerTargetKey(sideChatRef)] !== undefined
+      ) {
+        return;
+      }
       // The server keeps a side chat with a run or message. Reopen cannot tell one it deleted from
       // an idle subagent the shell leaves out, so forget the tab once the server has removed it.
       void deleteThread({
