@@ -125,23 +125,22 @@ export function droppedSettingKeys(
         ? [key]
         : [];
     }
-    if (Object.hasOwn(write.previous, key)) {
-      return writeWasDropped(
-        value,
-        write.previous[key as keyof ServerSettings],
-        saved[key as keyof ServerSettings],
+    const expected = applyServerSettingsPatch(write.previous, { [key]: value });
+    if (!Object.hasOwn(expected, key)) {
+      // An action such as a revoke is never stored under its own key, so compare what it changes.
+      const before = applyServerSettingsPatch(write.previous, {});
+      return (Object.keys(expected) as Array<keyof ServerSettings>).some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(saved[field], before[field]),
       )
         ? [key]
         : [];
     }
-    const before = applyServerSettingsPatch(write.previous, {});
-    const expected = applyServerSettingsPatch(write.previous, { [key]: value });
-    return Object.entries(expected).some(([field, next]) =>
-      writeWasDropped(
-        next,
-        before[field as keyof ServerSettings],
-        saved[field as keyof ServerSettings],
-      ),
+    return writeWasDropped(
+      value,
+      write.previous[key as keyof ServerSettings],
+      saved[key as keyof ServerSettings],
     )
       ? [key]
       : [];
