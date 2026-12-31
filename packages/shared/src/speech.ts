@@ -121,8 +121,11 @@ export const cloudSpeechLanguages = {
     ),
 };
 
-/** Models list bare codes, while Apple Speech saves regional ones such as pl-PL. */
-const bareLanguage = (language: string) => language.split(/[-_]/, 1)[0]!.toLowerCase();
+/** Models list bare codes, Apple Speech saves pl-PL. Hong Kong and Macau speak Cantonese, not zh. */
+export const bareSpeechLanguage = (language: string) =>
+  /^zh\b.*-(hk|mo)$/i.test(language.replaceAll("_", "-"))
+    ? "yue"
+    : language.split(/[-_]/, 1)[0]!.toLowerCase();
 
 /** Resolve the language the model can produce from the requested language. */
 export function effectiveSpeechLanguage(
@@ -131,8 +134,10 @@ export function effectiveSpeechLanguage(
 ): string {
   if (model.languages.length === 1) return model.languages[0]!;
   if (intent !== "auto") {
-    const language = [intent, bareLanguage(intent)].find((code) => model.languages.includes(code));
-    if (language) return language;
+    if (model.languages.includes(intent)) return intent;
+    // Providers read a bare pt as Brazilian.
+    const language = /^pt[-_]pt$/i.test(intent) ? undefined : bareSpeechLanguage(intent);
+    if (language && model.languages.includes(language)) return language;
   }
   if (model.supportsLanguageDetection) return "auto";
   return model.languages.find((language) => language === "en") ?? model.languages[0] ?? "auto";
@@ -165,7 +170,9 @@ export function chooseSetupSpeechModel<
     const model = models.find(({ id }) => id === input.selectedModelId);
     return model && { model, language: null, recommended: false };
   }
-  for (const language of input.intent === "auto" ? input.preferred : [bareLanguage(input.intent)]) {
+  for (const language of input.intent === "auto"
+    ? input.preferred
+    : [input.intent, bareSpeechLanguage(input.intent)]) {
     const capable = models.filter((model) => {
       const effective = effectiveSpeechLanguage(model, input.intent);
       return effective === language || (effective === "auto" && model.languages.includes(language));
