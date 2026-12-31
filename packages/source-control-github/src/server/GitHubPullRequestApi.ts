@@ -1601,7 +1601,6 @@ export const make = Effect.gen(function* () {
     timeToLive: "1 hour",
     lookup: (_key: string) => Effect.void,
   });
-  // Null for an unpinned app request: GitHub can answer it to the user's own login instead.
   const remarksKey = Effect.fnUntraced(function* (input: PullRequestTarget) {
     const { source } = yield* api.credential(normalizeHost(input.host));
     return source === "app" && (yield* GitHubRequestPolicy.PinnedGitHubCredential) === null
