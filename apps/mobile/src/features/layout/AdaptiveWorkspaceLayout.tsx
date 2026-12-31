@@ -105,7 +105,8 @@ import {
   newTaskListEnvironmentId,
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
-import { PaneContext, PaneVisibilityContext } from "../../components/ui/Pane";
+import { PaneContext } from "../../components/ui/Pane";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
@@ -1028,7 +1029,7 @@ function AdaptiveWorkspaceLayoutContent(
       </HomeListOptionsProvider>
     );
   }
-  const renderColumns = (children: ReactNode, sidebar?: ReactNode, coveredByOverlay = false) => (
+  const renderColumns = (children: ReactNode, sidebar?: ReactNode) => (
     <View
       testID="adaptive-workspace-layout"
       className={Platform.OS === "android" ? "flex-1 flex-row bg-header" : "flex-1 flex-row"}
@@ -1060,9 +1061,7 @@ function AdaptiveWorkspaceLayoutContent(
         >
           <Animated.View className="flex-1" style={listPaneAnimatedStyle}>
             <PaneContext value="sidebar">
-              <PaneVisibilityContext
-                value={!workspacePage && panes.primarySidebarVisible && !coveredByOverlay}
-              >
+              <SurfaceVisibility visible={!workspacePage && panes.primarySidebarVisible}>
                 <RenderErrorBoundary
                   renderFallback={(fallback) => (
                     <RenderFailureView
@@ -1075,7 +1074,7 @@ function AdaptiveWorkspaceLayoutContent(
                   {/* Without a sidebar route (iPadOS before 26) the columns draw the thread list. */}
                   {sidebar ?? <WorkspaceThreadSidebar />}
                 </RenderErrorBoundary>
-              </PaneVisibilityContext>
+              </SurfaceVisibility>
             </PaneContext>
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
             {floatingTabsEnabled && !workspacePage ? (
@@ -1176,7 +1175,6 @@ function AdaptiveWorkspaceLayoutContent(
         <WorkspaceInspectorPane
           renderedInspectorWidth={renderedInspectorWidth}
           active={workspaceInspector?.active ?? false}
-          coveredByOverlay={coveredByOverlay}
           panes={panes}
           content={workspaceInspector?.content}
           setAuxiliaryPaneWidth={setInspectorWidth}

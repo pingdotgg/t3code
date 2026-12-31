@@ -2,7 +2,8 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
-import { PaneContext, PaneVisibilityContext } from "../../components/ui/Pane";
+import { PaneContext } from "../../components/ui/Pane";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { WorkspaceSlotOptionsContext } from "../../native/v5-workspace-context";
 import { InspectorCloseContext, useInspectorBarSlot } from "./inspector-bar-store";
 import {
@@ -35,7 +36,6 @@ function PaneContent(props: {
 /** The inspector's panes, stacked in place: Android draws no native chrome a hidden pane could leave. */
 export function InspectorPanes(props: {
   readonly content: InspectorContent | undefined;
-  readonly visible?: boolean;
   readonly onClose: () => void;
 }) {
   const panes = useMountedInspectorPanes(props.content);
@@ -60,9 +60,9 @@ export function InspectorPanes(props: {
                   zIndex: visible ? 0 : 1,
                 }}
               >
-                <PaneVisibilityContext value={visible && (props.visible ?? true)}>
+                <SurfaceVisibility visible={visible}>
                   <PaneContent pane={pane} resetKeys={props.content?.resetKeys} />
-                </PaneVisibilityContext>
+                </SurfaceVisibility>
               </View>
             );
           })}

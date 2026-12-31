@@ -1,5 +1,5 @@
-import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
+import { ComposeLoadingIndicator } from "./ComposeLoadingIndicator.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   Box,
@@ -85,25 +85,25 @@ export function Button(props: ButtonProps) {
             }}
           >
             <Row verticalAlignment="center">
-              {props.loading || props.icon ? (
+              {props.loading ? (
+                <>
+                  <ComposeLoadingIndicator
+                    diameter={mediumIconSize}
+                    color={colors["--color-foreground-muted"]}
+                  />
+                  <Box modifiers={[size(8 * scale, 1)]} />
+                </>
+              ) : props.icon ? (
                 <>
                   <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
                     <View style={{ width: mediumIconSize, height: mediumIconSize }}>
-                      {props.loading ? (
-                        <AppActivityIndicator
-                          accessible={false}
-                          size={mediumIconSize}
-                          color={colors["--color-foreground-muted"]}
-                        />
-                      ) : props.icon ? (
-                        <SymbolView
-                          name={props.icon}
-                          size={mediumIconSize}
-                          tintColor={
-                            props.disabled ? colors["--color-foreground-muted"] : contentColor
-                          }
-                        />
-                      ) : null}
+                      <SymbolView
+                        name={props.icon}
+                        size={mediumIconSize}
+                        tintColor={
+                          props.disabled ? colors["--color-foreground-muted"] : contentColor
+                        }
+                      />
                     </View>
                   </RNHostView>
                   <Box modifiers={[size(8 * scale, 1)]} />

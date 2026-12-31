@@ -20,9 +20,9 @@ import { useState } from "react";
 import { Pressable } from "react-native";
 
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
-import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
+import { ComposeLoadingIndicator } from "./ComposeLoadingIndicator.android";
 import { MenuPopupItems } from "./MenuPopup.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import type { SplitButtonProps } from "./SplitButton.types";
@@ -55,24 +55,16 @@ export function SplitButton(props: SplitButtonProps) {
     <Row verticalAlignment="center">
       {props.loading ? (
         <>
-          <RNHostView
-            key="loading"
-            matchContents
-            modifiers={[size(mediumIconSize, mediumIconSize)]}
-          >
-            <AppActivityIndicator
-              accessible={false}
-              importantForAccessibility="no-hide-descendants"
-              size={mediumIconSize}
-              color={colors["--color-foreground-muted"]}
-            />
-          </RNHostView>
+          <ComposeLoadingIndicator
+            diameter={mediumIconSize}
+            color={colors["--color-foreground-muted"]}
+          />
           <Box modifiers={[size(8 * scale, 1)]} />
         </>
       ) : props.icon ? (
         <>
           {/* The glyph host consumes touches, so it runs the action itself. */}
-          <RNHostView key="icon" matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
+          <RNHostView matchContents modifiers={[size(mediumIconSize, mediumIconSize)]}>
             <Pressable
               accessible={false}
               disabled={!enabled}

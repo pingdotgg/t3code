@@ -54,15 +54,13 @@ const state = vi.hoisted(() => ({
 
 vi.mock("../../diffs/useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => {
+    state.loading = true;
+    return null;
+  },
   View: ({ children }: { children: ReactNode }) => children,
   Pressable: (props: PressProps & { children: ReactNode }) => {
     state.pressables.push(props);
-    return null;
-  },
-}));
-vi.mock("../../../components/ui/AppActivityIndicator", () => ({
-  AppActivityIndicator: () => {
-    state.loading = true;
     return null;
   },
 }));

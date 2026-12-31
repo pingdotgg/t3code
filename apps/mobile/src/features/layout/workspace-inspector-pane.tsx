@@ -13,6 +13,7 @@ import Animated, {
 import type { WorkspacePaneLayout } from "../../lib/layout";
 import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
 
@@ -23,7 +24,6 @@ const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
 export function WorkspaceInspectorPane(props: {
   readonly renderedInspectorWidth: SharedValue<number>;
   readonly active?: boolean;
-  readonly coveredByOverlay?: boolean;
   readonly onClose: () => void;
   readonly onClosed?: () => void;
   readonly panes: WorkspacePaneLayout;
@@ -115,11 +115,9 @@ export function WorkspaceInspectorPane(props: {
           style={inspectorStyle}
         >
           <Animated.View className="flex-1" style={inspectorContentStyle}>
-            <InspectorPanes
-              content={props.content}
-              visible={inspectorVisible && !props.coveredByOverlay}
-              onClose={props.onClose}
-            />
+            <SurfaceVisibility visible={inspectorVisible}>
+              <InspectorPanes content={props.content} onClose={props.onClose} />
+            </SurfaceVisibility>
           </Animated.View>
         </Animated.View>
       ) : null}

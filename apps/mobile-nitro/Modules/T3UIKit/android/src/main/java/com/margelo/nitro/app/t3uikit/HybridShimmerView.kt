@@ -123,9 +123,15 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
     super.onDetachedFromWindow()
   }
 
-  // Goes invisible when the app is backgrounded or the screen is covered.
+  // Goes invisible when the app is backgrounded.
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
+    updateRunning()
+  }
+
+  // A covered screen or an unselected tab stays attached to the visible window under a GONE parent.
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
     updateRunning()
   }
 
@@ -135,7 +141,7 @@ private class ShimmerHostView(context: Context) : NitroViewGroup(context) {
 
   private fun updateRunning() {
     val next =
-      active && attached && windowVisibility == View.VISIBLE && !reducedMotion()
+      active && attached && windowVisibility == View.VISIBLE && isShown && !reducedMotion()
     if (next == running) return
     running = next
     handler.removeCallbacks(advance)

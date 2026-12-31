@@ -21,6 +21,7 @@ import { use, type ComponentProps } from "react";
 
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { SurfaceVisibility } from "../../components/ui/SurfaceVisibility";
 
 import {
   isPresentedRoute,
@@ -40,25 +41,19 @@ function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
   if (!renderColumns) return <NativeStackView {...props} />;
 
-  const isOverlay = (route: Route) => {
-    const descriptor = props.descriptors[route.key] ?? props.describe(route, true);
-    return isPresentedRoute(descriptor.options);
-  };
+  const optionsOf = (route: Route) =>
+    (props.descriptors[route.key] ?? props.describe(route, true)).options;
+  const isOverlay = (route: Route) => isPresentedRoute(optionsOf(route));
   const projection = projectStackPresentation(props.state, isOverlay);
   const workspaceRoutes = projection.workspace;
   const visibleRoute = workspaceRoutes.at(-1);
   if (!visibleRoute) return <NativeStackView {...props} />;
 
   const visibleDescriptor = props.descriptors[visibleRoute.key]!;
-  const coveredByFullScreenOverlay = projection.overlays.some((route) => {
-    const descriptor = props.descriptors[route.key] ?? props.describe(route, true);
-    const presentation = descriptor.options.presentation;
-    return (
-      presentation === "fullScreenModal" ||
-      presentation === "modal" ||
-      presentation === "containedModal"
-    );
-  });
+  // Only a sheet leaves the workspace showing around it.
+  const covered = projection.overlays.some(
+    (route) => optionsOf(route).presentation !== "formSheet",
+  );
   // Home is the sidebar beside the pages, and under them the page shown when none is selected.
   const home = workspaceRoutes.find((route) => route.name === "Home");
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
@@ -67,19 +62,20 @@ function WorkspaceStackView(props: ViewProps) {
     options: { headerShown: false, freezeOnBlur: false },
     render: () => (
       <WorkspaceVisibleRouteContext value={visibleRoute.key}>
-        {renderColumns(
-          <NativeStackView
-            {...props}
-            state={{
-              ...props.state,
-              routes: workspaceRoutes,
-              index: workspaceRoutes.length - 1,
-              preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
-            }}
-          />,
-          home ? props.descriptors[home.key]?.render() : null,
-          coveredByFullScreenOverlay,
-        )}
+        <SurfaceVisibility visible={!covered}>
+          {renderColumns(
+            <NativeStackView
+              {...props}
+              state={{
+                ...props.state,
+                routes: workspaceRoutes,
+                index: workspaceRoutes.length - 1,
+                preloadedRoutes: props.state.preloadedRoutes.filter((route) => !isOverlay(route)),
+              }}
+            />,
+            home ? props.descriptors[home.key]?.render() : null,
+          )}
+        </SurfaceVisibility>
       </WorkspaceVisibleRouteContext>
     ),
   };
