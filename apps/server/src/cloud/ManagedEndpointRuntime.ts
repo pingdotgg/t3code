@@ -633,10 +633,12 @@ export const make = Effect.gen(function* () {
             tunnelId: connector.config.tunnelId,
             tunnelName: connector.config.tunnelName,
           });
-          if (registered || !(yield* waitingForRootCa(connector))) {
+          const deferRecovery = !registered && (yield* waitingForRootCa(connector));
+          if (!deferRecovery) yield* offerRecovery(connector.config);
+          const replacement = yield* reconcileConfig(desiredConfig);
+          if (deferRecovery && replacement.status === "failed") {
             yield* offerRecovery(connector.config);
           }
-          yield* reconcileConfig(desiredConfig);
         }),
       );
     },
