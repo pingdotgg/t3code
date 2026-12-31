@@ -2,10 +2,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type {
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
+import {
+  type FilesystemEntryMetadata,
+  type FilesystemGetMetadataInput,
+  type FilesystemGetMetadataResult,
+  FilesystemMetadataUnavailableError,
 } from "@t3tools/contracts/filesystem";
 import type {
   ProjectReadFileInput,
@@ -44,6 +45,10 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
+// A stat on a stalled mount holds a thread the same way. Three lanes leave one thread for file reads
+// and compression, and a request takes at most two, so others still get answers while it is stuck.
+const METADATA_LANES = 3;
+const METADATA_LANES_PER_REQUEST = 2;
 const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
@@ -160,7 +165,7 @@ export class WorkspaceFileSystem extends Context.Service<
   {
     readonly getMetadata: (
       input: FilesystemGetMetadataInput,
-    ) => Effect.Effect<FilesystemGetMetadataResult>;
+    ) => Effect.Effect<FilesystemGetMetadataResult, FilesystemMetadataUnavailableError>;
 
     readonly readFile: (
       input: ProjectReadFileInput,
@@ -284,41 +289,44 @@ export const make = Effect.gen(function* () {
     );
 
   const readLanes = yield* Semaphore.make(FILE_READ_LANES);
+  const metadataLanes = yield* Semaphore.make(METADATA_LANES);
 
   // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
-  const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
+  const inLane = <A, E>(lanes: Semaphore.Semaphore, read: Effect.Effect<A, E>) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(readLanes.take(1)).pipe(
-        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
+      restore(lanes.take(1)).pipe(
+        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, lanes.release(1)))),
         Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
-  // Not a read lane: a stalled mount must not hold up file reads. It holds one thread at most, so the
-  // pool keeps one free even while both read lanes are stuck.
-  const metadataProbe = WorkspacePaths.makeFileProbe("metadataProbe");
-
-  const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
-    const expandedPath = expandHomePath(
-      yield* toHostPath(requestedPath),
-      yield* HostProcess.HomeDirectory,
-    );
+  const metadataForPath = Effect.fnUntraced(function* (hostPath: string) {
+    const expandedPath = expandHomePath(hostPath, yield* HostProcess.HomeDirectory);
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const stat = yield* metadataProbe(
+    const stat = yield* inLane(
+      metadataLanes,
       Effect.gen(function* () {
-        const info = yield* fileSystem.stat(expandedPath);
+        const info = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
         // Server state files answer like missing paths, as readFile refuses them.
-        return (yield* isServerInternalPath(expandedPath)) ? null : info;
+        if (Option.isSome(info) && (yield* isServerInternalPath(expandedPath)))
+          return Option.none();
+        return info;
       }),
-    ).pipe(Effect.orElseSucceed(() => null));
-    if (stat === null) return null;
-    if (stat.type === "Directory") return { kind: "directory" } as const;
-    if (stat.type !== "File") return { kind: "other" } as const;
+    ).pipe(
+      Effect.catchTags({
+        TimeoutError: (cause) =>
+          Effect.fail(new FilesystemMetadataUnavailableError({ path: hostPath, cause })),
+      }),
+    );
+    if (Option.isNone(stat)) return null;
+    if (stat.value.type === "Directory") return { kind: "directory" } as const;
+    if (stat.value.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.size > 0) {
-      mimeType = yield* inReadLane(
+    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
+      mimeType = yield* inLane(
+        readLanes,
         Effect.tryPromise({
           try: async () => {
             const handle = await NodeFSP.open(
@@ -340,7 +348,7 @@ export const make = Effect.gen(function* () {
     }
     return {
       kind: "file",
-      byteLength: Number(stat.size),
+      byteLength: Number(stat.value.size),
       ...(mimeType === undefined ? {} : { mimeType }),
     } satisfies FilesystemEntryMetadata;
   });
@@ -349,7 +357,10 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.getMetadata",
   )(function* (input) {
     const paths = [...new Set(input.paths)];
-    const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
+    const hostPaths = yield* Effect.forEach(paths, toHostPath, { concurrency: 8 });
+    const entries = yield* Effect.forEach(hostPaths, metadataForPath, {
+      concurrency: METADATA_LANES_PER_REQUEST,
+    });
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
@@ -650,7 +661,7 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
-    return yield* inReadLane(read).pipe(
+    return yield* inLane(readLanes, read).pipe(
       Effect.catchTags({
         TimeoutError: (cause) =>
           Effect.fail(

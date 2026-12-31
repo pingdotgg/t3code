@@ -1,6 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- parks real libuv workers in open() on FIFOs
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,10 +8,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -110,56 +108,56 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-      "leaves libuv workers free while metadata lookups stall",
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir;
-          const fifos = Array.from({ length: 8 }, (_, index) => path.join(cwd, `${index}.txt`));
-          NodeChildProcess.execFileSync("mkfifo", fifos);
-          const stalled = yield* Deferred.make<void>();
-          const service = yield* WorkspaceFileSystem.make.pipe(
-            Effect.provide(layerKnownWorkspacesTest),
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              stat: (target) =>
-                fifos.includes(target)
-                  ? Deferred.succeed(stalled, undefined).pipe(
-                      Effect.andThen(
-                        // Like a stat on a dead mount, this holds a worker that interruption cannot free.
-                        Effect.promise(
-                          () =>
-                            new Promise<void>((resolve) =>
-                              NodeFS.open(target, "r", (_, fd) => {
-                                if (fd !== undefined) NodeFS.closeSync(fd);
-                                resolve();
-                              }),
-                            ),
-                        ),
-                      ),
-                      Effect.andThen(fs.stat(target)),
-                    )
-                  : fs.stat(target),
-            }),
-          );
-          const lookups = yield* Effect.forEach(
-            [fifos.slice(0, 4), fifos.slice(4)],
-            (paths) => service.getMetadata({ paths }),
-            { concurrency: "unbounded" },
-          ).pipe(Effect.forkChild);
-          yield* Deferred.await(stalled);
-          // Lookups that are ready to start reach the pool before the probe queues behind them.
-          yield* Effect.yieldNow;
-          const unrelated = yield* fs.stat(cwd).pipe(Effect.timeoutOption("2 seconds"));
+    it.effect("bounds stalled lookups and keeps answering other requests", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const healthy = yield* makeTempDir;
+        const stalled = Array.from({ length: 16 }, (_, index) =>
+          path.join(healthy, "stalled", `${index}.txt`),
+        );
+        const starts = yield* Queue.unbounded<string>();
+        const mountAnswers = yield* Deferred.make<void>();
+        let running = 0;
+        const service = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(layerKnownWorkspacesTest),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) =>
+              stalled.includes(target)
+                ? Effect.gen(function* () {
+                    running++;
+                    yield* Queue.offer(starts, target);
+                    yield* Deferred.await(mountAnswers);
+                    running--;
+                    return yield* fs.stat(target);
+                  })
+                : fs.stat(target),
+          }),
+        );
+        const lookup = (paths: ReadonlyArray<string>) =>
+          service.getMetadata({ paths }).pipe(Effect.flip, Effect.forkChild);
+        const directory = { entries: [{ kind: "directory" }] };
 
-          // Opening read-write never blocks on Linux and releases the parked readers.
-          const writers = fifos.map((fifo) => NodeFS.openSync(fifo, "r+"));
-          yield* Fiber.join(lookups);
-          for (const writer of writers) NodeFS.closeSync(writer);
-          expect(Option.isSome(unrelated)).toBe(true);
-        }),
+        const first = yield* lookup(stalled.slice(0, 8));
+        yield* Queue.takeN(starts, 2);
+        expect(yield* service.getMetadata({ paths: [healthy] })).toEqual(directory);
+        const second = yield* lookup(stalled.slice(8));
+        yield* Queue.take(starts);
+        expect(running).toBe(3);
+
+        // Abandoned lookups keep their lanes, and an unchecked path is not reported as missing.
+        yield* TestClock.adjust("10 seconds");
+        const unchecked = yield* lookup([healthy]);
+        yield* TestClock.adjust("10 seconds");
+        for (const fiber of [first, second, unchecked]) {
+          expect((yield* Fiber.join(fiber))._tag).toBe("FilesystemMetadataUnavailableError");
+        }
+        expect(running).toBe(3);
+
+        yield* Deferred.succeed(mountAnswers, undefined);
+        expect(yield* service.getMetadata({ paths: [healthy] })).toEqual(directory);
+      }).pipe(Effect.provide(TestClock.layer())),
     );
 
     it.effect("classifies extensionless shell scripts with CRLF shebangs", () =>
