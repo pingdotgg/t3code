@@ -31,6 +31,37 @@ export const unlistedModelName = (
     ? undefined
     : savedModelName(targets, selection);
 
+/**
+ * What a picker shows for a model saved the same on every selected environment: that model, named
+ * by an environment that lists it, where the shown one would run `resolved` in its place.
+ */
+export function savedModelShown(input: {
+  /** The providers `resolved` was chosen from. */
+  readonly shown: ReadonlyArray<ServerProvider>;
+  readonly targets: ReadonlyArray<Pick<ModelSettingTarget, "providers">>;
+  /** Null when nothing is saved or the targets differ. */
+  readonly saved: ModelSelection | null;
+  readonly resolved: ModelSelection;
+}): {
+  readonly selection: ModelSelection;
+  readonly unlistedName: string | undefined;
+  /** The shown environment cannot run the saved model, so its options are not offered. */
+  readonly substituted: boolean;
+} {
+  const { saved, resolved, targets } = input;
+  const kept = { selection: resolved, unlistedName: undefined, substituted: false };
+  if (saved === null || targets.length < 2) return kept;
+  if (
+    resolved.instanceId === saved.instanceId &&
+    (resolved.model === saved.model ||
+      savedModelName([{ providers: input.shown }], saved) !== undefined)
+  ) {
+    return kept;
+  }
+  const unlistedName = savedModelName(targets, saved);
+  return unlistedName === undefined ? kept : { selection: saved, unlistedName, substituted: true };
+}
+
 export interface DefaultModelSettingsPresentation {
   readonly selection: ModelSelection | null;
   /** Set when the saved model's provider cannot run; effort stays hidden until it can. */

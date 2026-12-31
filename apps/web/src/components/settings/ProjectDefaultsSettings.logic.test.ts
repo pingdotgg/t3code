@@ -18,6 +18,7 @@ import {
 } from "../chat/ProviderModelPicker.logic";
 import {
   resolveDefaultModelSettingsPresentation,
+  savedModelShown,
   unlistedModelName,
 } from "./ProjectDefaultsSettings.logic";
 
@@ -230,5 +231,63 @@ describe("unlistedModelName", () => {
     expect(nameUnlistedModel(undefined, slug, name, first)).toEqual({ slug, name: "Team V2" });
     // With no name known anywhere, the provider's first model stands in as before.
     expect(nameUnlistedModel(undefined, slug, undefined, first)).toBe(first);
+  });
+});
+
+describe("savedModelShown", () => {
+  const slug = "gateway/team-v2";
+  const saved = createModelSelection(claudeId, slug, high);
+  const codex = provider({ instanceId: "codex", driver: "codex", models: ["gpt-5.6"] });
+  const claude = (models: ReadonlyArray<string>) =>
+    provider({ instanceId: "claudeAgent", driver: "claudeAgent", models });
+  const listed = claude([slug]);
+  const elsewhere = [
+    { ...listed, models: listed.models.map((model) => ({ ...model, name: "Team V2" })) },
+  ];
+  const codexSubstitute = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", []);
+  const opusSubstitute = createModelSelection(claudeId, "claude-opus-4-8", []);
+
+  it("shows the saved model where the shown environment would run another one", () => {
+    const named = { selection: saved, unlistedName: "Team V2", substituted: true };
+    // The shown environment has lost the provider.
+    expect(
+      savedModelShown({
+        shown: [codex],
+        targets: [{ providers: [codex] }, { providers: elsewhere }],
+        saved,
+        resolved: codexSubstitute,
+      }),
+    ).toEqual(named);
+    // Its provider is on but does not list the model.
+    const shown = [claude(["claude-opus-4-8"])];
+    expect(
+      savedModelShown({
+        shown,
+        targets: [{ providers: shown }, { providers: elsewhere }],
+        saved,
+        resolved: opusSubstitute,
+      }),
+    ).toEqual(named);
+  });
+
+  it("keeps what the shown environment resolved in every other case", () => {
+    const kept = (input: Partial<Parameters<typeof savedModelShown>[0]>) =>
+      savedModelShown({
+        shown: [codex],
+        targets: [{ providers: [codex] }, { providers: elsewhere }],
+        saved,
+        resolved: codexSubstitute,
+        ...input,
+      }).selection;
+
+    // Nothing saved or mixed, one environment only, and a model no environment can name.
+    expect(kept({ saved: null })).toBe(codexSubstitute);
+    expect(kept({ targets: [{ providers: [codex] }] })).toBe(codexSubstitute);
+    expect(kept({ targets: [{ providers: [codex] }, { providers: [codex] }] })).toBe(
+      codexSubstitute,
+    );
+    // The shown environment lists the saved model.
+    const resolved = { ...saved, options: [] };
+    expect(kept({ shown: elsewhere, resolved })).toBe(resolved);
   });
 });

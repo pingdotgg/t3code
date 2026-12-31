@@ -24,6 +24,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { savedModelShown } from "./ProjectDefaultsSettings.logic";
 import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -132,6 +133,15 @@ export function SourceControlWritingSettingsSection() {
     },
     projectEffectiveTextGenerationProviders,
   );
+  const modelTargets = targets.map((candidate) => ({
+    providers: providersByEnvironment.get(candidate.environmentId) ?? null,
+  }));
+  const shownWriterModel = savedModelShown({
+    shown: projectEffectiveTextGenerationProviders,
+    targets: modelTargets,
+    saved: mixedWriterModel ? null : settings.sourceControlWriterModelSelection,
+    resolved: activeSelection,
+  });
   const canEnableDedicatedModel = writerEntries.some(
     (entry) =>
       entry.instanceId === defaultModelSelection.instanceId && entry.enabled && entry.isAvailable,
@@ -168,6 +178,12 @@ export function SourceControlWritingSettingsSection() {
     },
     projectAgentProviders,
   );
+  const shownReviewGuideModel = savedModelShown({
+    shown: projectAgentProviders,
+    targets: modelTargets,
+    saved: mixedReviewGuideModel ? null : settings.reviewGuideModelSelection,
+    resolved: reviewGuideSelection,
+  });
   const reviewGuideModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
     settings,
     projectAgentProviders,
@@ -342,8 +358,9 @@ export function SourceControlWritingSettingsSection() {
                   {(usesReviewGuideModel || mixedReviewGuideModel) && canEnableReviewGuideModel ? (
                     <ProviderModelPicker
                       environmentId={environmentId}
-                      activeInstanceId={reviewGuideSelection.instanceId}
-                      model={reviewGuideSelection.model}
+                      activeInstanceId={shownReviewGuideModel.selection.instanceId}
+                      model={shownReviewGuideModel.selection.model}
+                      unlistedModelName={shownReviewGuideModel.unlistedName}
                       lockedProvider={null}
                       instanceEntries={instanceEntries}
                       modelOptionsByInstance={reviewGuideModelOptionsByInstance}
@@ -374,6 +391,7 @@ export function SourceControlWritingSettingsSection() {
                   {usesReviewGuideModel &&
                   canEnableReviewGuideModel &&
                   !mixedReviewGuideModel &&
+                  !shownReviewGuideModel.substituted &&
                   reviewGuideInstanceEntry ? (
                     <TraitsPicker
                       provider={reviewGuideInstanceEntry.driverKind}
@@ -543,8 +561,9 @@ export function SourceControlWritingSettingsSection() {
                 {(usesDedicatedModel || mixedWriterModel) && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
-                    activeInstanceId={activeSelection.instanceId}
-                    model={activeSelection.model}
+                    activeInstanceId={shownWriterModel.selection.instanceId}
+                    model={shownWriterModel.selection.model}
+                    unlistedModelName={shownWriterModel.unlistedName}
                     lockedProvider={null}
                     instanceEntries={writerEntries}
                     modelOptionsByInstance={modelOptionsByInstance}
@@ -585,6 +604,7 @@ export function SourceControlWritingSettingsSection() {
                 {usesDedicatedModel &&
                 canEnableDedicatedModel &&
                 !mixedWriterModel &&
+                !shownWriterModel.substituted &&
                 writerInstanceEntry ? (
                   <TraitsPicker
                     provider={writerInstanceEntry.driverKind}

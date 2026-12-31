@@ -1,4 +1,5 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { describeModelSetting } from "@t3tools/client-runtime/settings-models";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -297,6 +298,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       mixed={mixedFallback}
       {...searchableSetting("fallback-model")}
       description={gt`Used for new threads when the default model's provider is out of usage.`}
+      status={
+        mixedFallback ? null : describeModelSetting(modelTargets, "fallbackModelSelection", m).note
+      }
       resetAction={
         mixedFallback || settings.fallbackModelSelection !== null ? (
           <SettingResetButton

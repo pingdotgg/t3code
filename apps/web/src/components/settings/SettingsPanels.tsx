@@ -70,7 +70,9 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { savedModelShown } from "./ProjectDefaultsSettings.logic";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { describeModelSetting } from "@t3tools/client-runtime/settings-models";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
@@ -2153,7 +2155,8 @@ export function ThreadsSettingsPanel() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, target, scope, configPending } = useSettingsScope();
+  const { environment, connectedEnvironments, target, targets, scope, configPending } =
+    useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -2182,6 +2185,21 @@ export function ThreadsSettingsPanel() {
   );
   const textGenInstanceId = textGenerationModelSelection.instanceId;
   const textGenModel = textGenerationModelSelection.model;
+  const textGenerationModelTargets = targets.map((candidate) => ({
+    ...candidate,
+    providers: providersByEnvironment.get(candidate.environmentId) ?? null,
+  }));
+  const savedTextGenerationModel = describeModelSetting(
+    textGenerationModelTargets,
+    "textGenerationModelSelection",
+    messages,
+  );
+  const shownTextGenerationModel = savedModelShown({
+    shown: textGenerationProviders,
+    targets: textGenerationModelTargets,
+    saved: savedTextGenerationModel.selection,
+    resolved: textGenerationModelSelection,
+  });
   const textGenModelOptions = textGenerationModelSelection.options;
   const textGenerationModelInstanceEntries = textGenerationTargets.entries;
   const hasTextGenerationProvider = textGenerationModelInstanceEntries.some(
@@ -2421,6 +2439,7 @@ export function ThreadsSettingsPanel() {
           settingKeys={["textGenerationModelSelection"]}
           {...setting("text-generation-model")}
           description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
+          status={savedTextGenerationModel.note}
           resetAction={
             hasServerTargets && isTextGenerationModelDirty ? (
               <SettingResetButton
@@ -2451,8 +2470,9 @@ export function ThreadsSettingsPanel() {
               <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <ProviderModelPicker
                   environmentId={environmentId}
-                  activeInstanceId={textGenInstanceId}
-                  model={textGenModel}
+                  activeInstanceId={shownTextGenerationModel.selection.instanceId}
+                  model={shownTextGenerationModel.selection.model}
+                  unlistedModelName={shownTextGenerationModel.unlistedName}
                   lockedProvider={null}
                   instanceEntries={textGenerationModelInstanceEntries}
                   modelOptionsByInstance={textGenerationModelOptionsByInstance}
@@ -2496,7 +2516,7 @@ export function ThreadsSettingsPanel() {
                     });
                   }}
                 />
-                {textGenInstanceEntry ? (
+                {textGenInstanceEntry && !shownTextGenerationModel.substituted ? (
                   <TraitsPicker
                     provider={textGenProvider}
                     models={textGenInstanceEntry?.models ?? []}
