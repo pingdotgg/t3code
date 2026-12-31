@@ -1543,7 +1543,10 @@ export default function ChatView(props: ChatViewProps) {
       console.warn("Failed to link the checked-out pull request to its thread.", error);
     });
   });
-  const linkDraftIssue = (threadRef: ScopedThreadRef, issue: DraftLinkedIssue) => {
+  const linkDraftIssue = useStableCallback(function link(
+    threadRef: ScopedThreadRef,
+    issue: DraftLinkedIssue,
+  ) {
     void linkThreadIssueCommand({
       environmentId: threadRef.environmentId,
       input: draftLinkedIssueLinkInput(issue, threadRef.threadId),
@@ -1559,11 +1562,12 @@ export default function ChatView(props: ChatViewProps) {
             ),
             // The sent draft is gone, so only this toast still knows the issue.
             timeout: 0,
+            data: { threadRef },
             actionProps: {
               children: gt`Try again`,
               onClick: () => {
                 toastManager.close(toastId);
-                linkDraftIssue(threadRef, issue);
+                link(threadRef, issue);
               },
             },
           }),
@@ -1582,8 +1586,7 @@ export default function ChatView(props: ChatViewProps) {
         }),
       );
     });
-  };
-  const linkDraftIssueStable = useStableCallback(linkDraftIssue);
+  });
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
     usePullRequestDraftThread({
       routeKind,
@@ -3818,7 +3821,7 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
-    linkDraftIssue: linkDraftIssueStable,
+    linkDraftIssue,
   });
 
   const onWorktreeSetupWorkLocally = () => {
