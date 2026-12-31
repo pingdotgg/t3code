@@ -5052,6 +5052,98 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["read-fresh-reset", "late-backfill"] as const)(
+    "ignores an already-expired rate-limit snapshot on usage-limit failure (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        // CodexFakeClient.completeTurn reports completedAt = 1_782_622_442 (2026-06-28T03:34:02Z).
+        const expiredResetAt = "2026-06-28T03:00:00.000Z";
+        const freshResetAt = "2026-06-28T08:30:00.000Z";
+        const expiredAllowance = {
+          limitId: "codex",
+          primary: {
+            usedPercent: 100,
+            resetsAt: Date.parse(expiredResetAt) / 1000,
+            windowDurationMins: 300,
+          },
+        };
+        const freshAllowance = {
+          limitId: "codex",
+          primary: {
+            usedPercent: 100,
+            resetsAt: Date.parse(freshResetAt) / 1000,
+            windowDurationMins: 300,
+          },
+        };
+        yield* TestClock.setTime(Date.parse("2026-06-28T02:30:00.000Z"));
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `expired-rate-limit-${mode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({
+                threadId,
+                turnId,
+                status: "failed",
+                error: { message: "Usage limit reached", codexErrorInfo: "usageLimitExceeded" },
+              }),
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method !== "account/rateLimits/read") return fallback();
+              if (mode === "late-backfill") {
+                return Effect.fail(codexRpcError(method, -32600, "Not signed in."));
+              }
+              return Effect.succeed({
+                rateLimits: freshAllowance,
+                rateLimitsByLimitId: { codex: freshAllowance },
+              });
+            },
+          },
+        });
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: expiredAllowance,
+        });
+        yield* TestClock.setTime(Date.parse("2026-06-28T03:34:02.000Z"));
+
+        const { terminal } = yield* thread.turn("Continue.");
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.isTrue(controller.requests().some((r) => r.method === "account/rateLimits/read"));
+
+        if (mode === "read-fresh-reset") {
+          assert.equal(terminal.failure.resetAt, freshResetAt);
+          return;
+        }
+
+        assert.isNull(terminal.failure.resetAt);
+        // A partial notification preserves the expired primary window and must not backfill it.
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: {
+            limitId: "codex",
+            secondary: { usedPercent: 20, windowDurationMins: 10080 },
+          },
+        });
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: freshAllowance,
+        });
+        const backfilled = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "error" && event.turnItem.failure.resetAt === freshResetAt,
+        );
+        assert.equal(backfilled.turnItem.type, "error");
+        assert.isFalse(
+          harness
+            .events()
+            .some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "error" &&
+                event.turnItem.failure.resetAt === expiredResetAt,
+            ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
   it.effect("decodes and fails a turn when Codex reports an unlisted codexErrorInfo", () =>
     Effect.gen(function* () {

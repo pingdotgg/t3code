@@ -219,6 +219,12 @@ describe("codexUsageLimitResetAt", () => {
     expect(
       codexUsageLimitResetAt({ primary: { usedPercent: 50, resetsAt: 2000000000 } }),
     ).toBeNull();
+    expect(
+      codexUsageLimitResetAt(
+        { primary: { usedPercent: 100, resetsAt: 2000000000 } },
+        DateTime.makeUnsafe("2033-05-18T03:33:20.000Z"),
+      ),
+    ).toBeNull();
   });
 });
 
