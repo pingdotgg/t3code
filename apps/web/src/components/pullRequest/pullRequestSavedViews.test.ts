@@ -54,6 +54,15 @@ describe("saved PR views", () => {
     ).toBe(true);
   });
 
+  it("keeps accent changes in the query modified", () => {
+    const saved = {
+      id: "view",
+      name: "Spanish",
+      preferences: pullRequestListPreferences({ ...preferences, q: "espanol" }),
+    };
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, q: "español" })).toBe(false);
+  });
+
   it("replaces all filters while preserving the selected PR", () => {
     const current = {
       ...preferences,

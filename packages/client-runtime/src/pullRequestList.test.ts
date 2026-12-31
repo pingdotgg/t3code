@@ -106,4 +106,8 @@ describe("pullRequestViewMatches", () => {
       ),
     ).toBe(true);
   });
+
+  it("keeps accent changes in the query modified", () => {
+    expect(pullRequestViewMatches(scope("espanol"), scope("español"))).toBe(false);
+  });
 });

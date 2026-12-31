@@ -383,6 +383,8 @@ export type PullRequestSavedViewScope = Pick<
   "environmentId" | "controls" | "query"
 >;
 
+const normalizeCaseOnly = (value: string) => value.normalize("NFC").toLowerCase();
+
 /** A stable key for the query and menu filters that define a pull-request list. */
 export function pullRequestViewFilterKey(
   query: string,
@@ -393,7 +395,7 @@ export function pullRequestViewFilterKey(
   const filters = combinePullRequestFilters(menuFilters, parsed.filters);
   const author = filters.author?.trim();
   return JSON.stringify([
-    foldPullRequestCompletionSearch(parsed.text),
+    normalizeCaseOnly(parsed.text),
     filters.draft,
     filters.review,
     filters.checks,
