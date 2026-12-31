@@ -720,13 +720,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
           attempts.push(cwd);
           if (cwd === "/big") {
             return TestClock.adjust(bigScan).pipe(
-              Effect.as(
-                remoteStatusDetails({
-                  isDefaultBranch: false,
-                  branch: "feature",
-                  upstreamRef: "origin/feature",
-                }),
-              ),
+              Effect.as(remoteStatusDetails({ behindCount: 1 })),
             );
           }
           return cwd === "/slow" && slowFails
@@ -738,8 +732,11 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
                   detail: "Git command timed out.",
                 }),
               )
-            : Effect.succeed(remoteStatusDetails());
+            : Effect.succeed(remoteStatusDetails({ behindCount: 1 }));
         }),
+      statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount: 1 })),
+      pullCurrentBranch: () =>
+        Effect.succeed({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
     });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
@@ -770,7 +767,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
 
     yield* pass;
-    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; roots that pull keep every pass.
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
@@ -801,6 +798,82 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.strictEqual(yield* bigPassAfter(30), 1);
     // Once the scan is fast again, it runs on every pass.
     assert.strictEqual(yield* bigPassAfter(30), 1);
+  }),
+);
+
+it.effect("automatic pull checks unchanged checkouts less often and skips archived projects", () =>
+  Effect.gen(function* () {
+    let behindCount = 0;
+    let checks = 0;
+    const git = layerGitVcsDriver({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.gen(function* () {
+          assert.strictEqual(cwd, "/repo");
+          assert.isTrue(yield* GitVcsDriver.BackgroundGitWork);
+          checks++;
+          return remoteStatusDetails({ behindCount });
+        }),
+      statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount })),
+      pullCurrentBranch: () =>
+        Effect.gen(function* () {
+          // The pull holds the checkout lock, so it must not wait for a background permit.
+          assert.isFalse(yield* GitVcsDriver.BackgroundGitWork);
+          behindCount = 0;
+          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
+        }),
+    });
+    const workflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide([
+        git,
+        layerStubVcsDriverRegistry,
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = (defaultAutoPull = true) =>
+      ServerRuntimeStartup.autoPullProjects(
+        [
+          { id: ProjectId.make("/repo"), workspaceRoot: "/repo" },
+          {
+            id: ProjectId.make("/archived"),
+            workspaceRoot: "/archived",
+            archivedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull },
+        pacing,
+      ).pipe(Effect.provide([git, workflow]));
+    // Runs a pass every 30 s and returns the seconds at which the checkout was checked.
+    const checkedWithin = Effect.fnUntraced(function* (seconds: number) {
+      const at: number[] = [];
+      for (let elapsed = 30; elapsed <= seconds; elapsed += 30) {
+        yield* TestClock.adjust(Duration.seconds(30));
+        const before = checks;
+        yield* pass();
+        if (checks > before) at.push(elapsed);
+      }
+      return at;
+    });
+
+    yield* pass();
+    assert.strictEqual(checks, 1);
+    // Waits 30, 60, 120 and 240 s, then stays at 5 minutes.
+    assert.deepStrictEqual(yield* checkedWithin(1050), [30, 90, 210, 450, 750, 1050]);
+
+    behindCount = 1;
+    assert.deepStrictEqual(yield* checkedWithin(300), [300]);
+    assert.strictEqual(behindCount, 0);
+    // A pull starts the waits over.
+    assert.deepStrictEqual(yield* checkedWithin(120), [30, 60, 120]);
+
+    // Turning automatic pull off and on again checks at once.
+    yield* pass(false);
+    const before = checks;
+    yield* pass();
+    assert.strictEqual(checks, before + 1);
   }),
 );
 

@@ -238,14 +238,23 @@ interface AutoBootstrapWelcomeTargets {
 // duration, so a huge checkout cannot keep Git busy around the clock.
 const AUTO_PULL_DURATION_PACING_FACTOR = 4;
 const AUTO_PULL_MAX_PACING_DELAY = Duration.minutes(15);
+// Like VcsStatusBroadcaster's idle polls: each check that pulls nothing doubles the wait, up to this.
+const AUTO_PULL_IDLE_MAX_DELAY = Duration.minutes(5);
 
 export interface AutoPullPacing {
   readonly interval: Duration.Duration;
-  readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
+  readonly roots: Map<
+    string,
+    {
+      readonly consecutiveFailures: number;
+      readonly consecutiveIdle: number;
+      readonly retryAtMs: number;
+    }
+  >;
 }
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
-  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
+  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "archivedAt">>,
   settings = DEFAULT_SERVER_SETTINGS,
   pacing?: AutoPullPacing,
 ) {
@@ -254,10 +263,18 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const workspaceRoots = [
     ...new Set(
       projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
+        .filter(
+          (project) =>
+            !project.archivedAt &&
+            resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+        )
         .map((project) => project.workspaceRoot),
     ),
   ];
+  // A project turned back on is checked on the next pass, not after its old wait.
+  for (const root of pacing?.roots.keys() ?? []) {
+    if (!workspaceRoots.includes(root)) pacing?.roots.delete(root);
+  }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
   const dueRoots = pacing
     ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
@@ -271,12 +288,15 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         // The driver reports a missing or non-Git folder as a successful non-repository status,
         // so it backs off like a failure without being logged as one.
         let notARepository = false;
+        let pulled = false;
         const failure = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
-          const remote = yield* git
-            .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
-            .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+          const remote = yield* git.statusDetailsRemote(cwd, { includeAheadOfDefault: false }).pipe(
+            Effect.provideService(GitVcsDriver.AwaitStatusFetch, true),
+            // The pull below holds the checkout lock, so only this check waits in the background lane.
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+          );
           const skip = (reason: string) =>
             Effect.logDebug("Skipped automatic project pull", { cwd, reason });
           if (!remote.isRepo) {
@@ -291,6 +311,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 
           const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
           if (typeof result === "string") return yield* skip(result);
+          pulled = true;
           yield* Effect.logDebug("Automatic project pull completed", {
             cwd,
             status: result.status,
@@ -307,9 +328,9 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         }
         const finishedAtMs = yield* Clock.currentTimeMillis;
         const backOff = failure !== undefined || notARepository;
-        const consecutiveFailures = backOff
-          ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
-          : 0;
+        const previous = pacing.roots.get(cwd);
+        const consecutiveFailures = backOff ? (previous?.consecutiveFailures ?? 0) + 1 : 0;
+        const consecutiveIdle = backOff || pulled ? 0 : (previous?.consecutiveIdle ?? 0) + 1;
         const nextDelayMs = Math.max(
           Math.min(
             (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
@@ -318,8 +339,18 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           backOff
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
             : 0,
+          consecutiveIdle > 0
+            ? Math.min(
+                Duration.toMillis(pacing.interval) * 2 ** (consecutiveIdle - 1),
+                Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY),
+              )
+            : 0,
         );
-        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        pacing.roots.set(cwd, {
+          consecutiveFailures,
+          consecutiveIdle,
+          retryAtMs: finishedAtMs + nextDelayMs,
+        });
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,
