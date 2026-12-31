@@ -4648,9 +4648,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    window.addEventListener("dragend", onWindowDragEnd);
-    return () => window.removeEventListener("dragend", onWindowDragEnd);
-  }, [isDragOverComposer]);
+    const dragEndTargets = view === window ? [view] : [view, window];
+    dragEndTargets.forEach((target) => target.addEventListener("dragend", onWindowDragEnd));
+    return () =>
+      dragEndTargets.forEach((target) => target.removeEventListener("dragend", onWindowDragEnd));
+  }, [isDragOverComposer, view]);
   const handleInterruptPrimaryAction = () => {
     void onInterrupt();
   };
