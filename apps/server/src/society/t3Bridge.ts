@@ -28,16 +28,19 @@ import type {
   BridgeThread,
   T3Bridge,
 } from "@t3tools/society/bridge";
-import type {
-  BridgeProviderModels,
-  PrState,
-  ProviderModelInfo,
-  RoleModelSelection,
-  SocietyProcess,
+import {
+  pickFallbackModel,
+  REASONING_OPTION_IDS,
+  type BridgeProviderModels,
+  type PrState,
+  type ProviderModelInfo,
+  type RoleModelSelection,
+  type SocietyProcess,
 } from "@t3tools/society/protocol";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -48,8 +51,9 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -62,6 +66,7 @@ const PROCESS_DELIMITER = "\u001f";
 export interface T3BridgeServices {
   readonly context: Context.Context<never>;
   readonly config: ServerConfig.ServerConfig["Service"];
+  readonly managedProjectFolders: ManagedProjectFolders.ManagedProjectFolders["Service"];
   readonly projectService: ProjectService.ProjectService["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly threadLaunch: ThreadLaunch.ThreadLaunchService["Service"];
@@ -69,10 +74,11 @@ export interface T3BridgeServices {
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly eventStore: OrchestrationEventStore.OrchestrationEventStore["Service"];
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
-  readonly providerInstances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
+  readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
   readonly terminalManager: TerminalManager.TerminalManager["Service"];
   readonly textGeneration: TextGeneration.TextGeneration["Service"];
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
+  readonly fileSystem?: FileSystem.FileSystem | undefined;
   readonly port: { current: number };
 }
 
@@ -102,12 +108,35 @@ function roleModelSelectionOf(
   };
 }
 
-function toModelSelection(selection: RoleModelSelection): ModelSelection {
+const REASONING_OPTION_ID_SET = new Set<string>(REASONING_OPTION_IDS);
+
+function toModelSelection(
+  selection: RoleModelSelection,
+  reasoningOptionId?: string,
+): ModelSelection {
+  const rawOptions = selection.options ?? {};
+  const hasCanonicalReasoning =
+    reasoningOptionId !== undefined &&
+    typeof rawOptions[reasoningOptionId] === "string" &&
+    rawOptions[reasoningOptionId].trim().length > 0;
   const options: Array<{ readonly id: string; readonly value: string | boolean }> = [];
-  for (const [id, value] of Object.entries(selection.options ?? {})) {
+  const seenIds = new Set<string>();
+  for (const [rawId, value] of Object.entries(rawOptions)) {
+    let id = rawId;
+    if (
+      reasoningOptionId !== undefined &&
+      rawId !== reasoningOptionId &&
+      REASONING_OPTION_ID_SET.has(rawId)
+    ) {
+      if (hasCanonicalReasoning) continue;
+      id = reasoningOptionId;
+    }
+    if (seenIds.has(id)) continue;
     if (typeof value === "boolean") {
+      seenIds.add(id);
       options.push({ id, value });
     } else if (typeof value === "string" && value.trim().length > 0) {
+      seenIds.add(id);
       options.push({ id, value: value.trim() });
     }
   }
@@ -126,14 +155,25 @@ function prStateOf(link: ThreadPullRequestLink): PrState | null {
   return snapshot.isDraft ? "draft" : "open";
 }
 
-function pullRequestOfThread(thread: {
+function pullRequestsOfThread(thread: {
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
-}): { readonly url: string; readonly state: PrState } | null {
+}): ReadonlyArray<{ readonly url: string; readonly state: PrState }> {
+  const byUrl = new Map<string, PrState>();
   for (const link of thread.pullRequests ?? []) {
     const state = prStateOf(link);
-    if (state !== null) return { url: link.url, state };
+    if (state !== null) byUrl.set(link.url, state);
   }
-  return null;
+  return [...byUrl.entries()].map(([url, state]) => ({ url, state }));
+}
+
+function primaryPullRequestOf(
+  pullRequests: ReadonlyArray<{ readonly url: string; readonly state: PrState }>,
+): { readonly url: string; readonly state: PrState } | null {
+  return (
+    pullRequests.find((pr) => pr.state === "open" || pr.state === "draft") ??
+    pullRequests[0] ??
+    null
+  );
 }
 
 function settledOf(
@@ -142,18 +182,22 @@ function settledOf(
   return thread.settledOverride === "settled" || thread.settledAt !== null;
 }
 
-function bridgeProjectOf(shell: {
-  readonly id: ProjectId;
-  readonly title: string;
-  readonly workspaceRoot: string;
-  readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-  readonly createdAt?: string | undefined;
-}): BridgeProject {
+function bridgeProjectOf(
+  shell: {
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot: string;
+    readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+    readonly createdAt?: string | undefined;
+  },
+  isGitOverride?: boolean,
+): BridgeProject {
+  const isGit = isGitOverride ?? shell.repositoryIdentity != null;
   return {
     id: shell.id,
     title: shell.title,
     workspaceRoot: shell.workspaceRoot,
-    ...(shell.repositoryIdentity != null ? { isGit: true } : {}),
+    ...(isGit ? { isGit: true } : {}),
     ...(shell.createdAt === undefined ? {} : { createdAt: shell.createdAt }),
   };
 }
@@ -162,7 +206,8 @@ function bridgeThreadOfShell(
   shell: OrchestrationV2ThreadShell,
   workspaceRoot: string | null,
 ): BridgeThread {
-  const pr = pullRequestOfThread(shell);
+  const pullRequests = pullRequestsOfThread(shell);
+  const pr = primaryPullRequestOf(pullRequests);
   return {
     id: shell.id,
     projectId: shell.projectId,
@@ -174,6 +219,7 @@ function bridgeThreadOfShell(
     modelSelection: roleModelSelectionOf(shell.modelSelection),
     prUrl: pr?.url ?? null,
     prState: pr?.state ?? null,
+    ...(pullRequests.length > 0 ? { pullRequests } : {}),
     updatedAt: isoOf(shell.updatedAt),
   };
 }
@@ -182,7 +228,8 @@ function bridgeThreadOfAppThread(
   thread: OrchestrationV2AppThread,
   workspaceRoot: string | null,
 ): BridgeThread {
-  const pr = pullRequestOfThread(thread);
+  const pullRequests = pullRequestsOfThread(thread);
+  const pr = primaryPullRequestOf(pullRequests);
   return {
     id: thread.id,
     projectId: thread.projectId,
@@ -194,8 +241,22 @@ function bridgeThreadOfAppThread(
     modelSelection: roleModelSelectionOf(thread.modelSelection),
     prUrl: pr?.url ?? null,
     prState: pr?.state ?? null,
+    ...(pullRequests.length > 0 ? { pullRequests } : {}),
     updatedAt: isoOf(thread.updatedAt),
   };
+}
+
+function reasoningDescriptorOf(model: ServerProviderModel) {
+  const descriptors = model.capabilities?.optionDescriptors ?? [];
+  return (
+    descriptors.find(
+      (descriptor) => descriptor.type === "select" && descriptor.role === "reasoning",
+    ) ??
+    descriptors.find(
+      (descriptor) =>
+        descriptor.type === "select" && /effort|reasoning|thought|thinking/i.test(descriptor.id),
+    )
+  );
 }
 
 function providerModelsOf(
@@ -206,21 +267,21 @@ function providerModelsOf(
   models: ReadonlyArray<ServerProviderModel>,
 ): BridgeProviderModels {
   const modelInfos: ProviderModelInfo[] = models.map((model) => {
-    const descriptors = model.capabilities?.optionDescriptors ?? [];
-    const reasoning = descriptors.find(
-      (descriptor) =>
-        descriptor.type === "select" &&
-        (descriptor.role === "reasoning" || /effort|reasoning/i.test(descriptor.id)),
-    );
+    const base: ProviderModelInfo = {
+      slug: model.slug,
+      label: model.name,
+      ...(model.isDefault === true ? { isDefault: true } : {}),
+    };
+    const reasoning = reasoningDescriptorOf(model);
     if (reasoning === undefined || reasoning.type !== "select") {
-      return { slug: model.slug, label: model.name };
+      return base;
     }
     const efforts = reasoning.options.map((option) => option.id);
     const defaultEffort =
       reasoning.currentValue ?? reasoning.options.find((option) => option.isDefault === true)?.id;
     return {
-      slug: model.slug,
-      label: model.name,
+      ...base,
+      ...(efforts.length === 0 ? {} : { effortOptionId: reasoning.id }),
       ...(defaultEffort === undefined ? {} : { defaultEffort }),
       ...(efforts.length === 0 ? {} : { efforts }),
     };
@@ -370,6 +431,8 @@ function translateTurnItem(
         threadId: item.threadId,
         messageId: item.messageId,
         text: item.text ?? "",
+        ...(item.createdBy !== undefined ? { createdBy: item.createdBy } : {}),
+        ...(item.senderThreadId !== undefined ? { senderThreadId: item.senderThreadId } : {}),
         ts,
       },
     ];
@@ -459,6 +522,20 @@ export function translateT3DomainEvent(
           ts: isoOf(event.occurredAt),
         },
       ];
+    case "thread.pinned": {
+      const thread = event.payload;
+      const settled = thread.settledOverride === "settled" || thread.settledAt !== null;
+      return settled
+        ? []
+        : [
+            {
+              type: "thread.settled",
+              threadId: event.threadId,
+              settled: false,
+              ts: isoOf(event.occurredAt),
+            },
+          ];
+    }
     case "thread.deleted":
       return [{ type: "thread.deleted", threadId: event.threadId, ts: isoOf(event.occurredAt) }];
     case "thread.pull-request-link-updated":
@@ -466,27 +543,21 @@ export function translateT3DomainEvent(
     case "thread.pull-request-synced": {
       const thread = event.payload;
       const ts = isoOf(event.occurredAt);
-      return (thread.pullRequests ?? []).flatMap((link) => {
-        const prState = prStateOf(link);
-        return prState === null
-          ? []
-          : [
-              {
-                type: "pr.updated" as const,
-                threadId: event.threadId,
-                prUrl: link.url,
-                prState,
-                ts,
-              },
-            ];
-      });
+      return [
+        {
+          type: "pr.synced",
+          threadId: event.threadId,
+          pullRequests: pullRequestsOfThread(thread),
+          ts,
+        },
+      ];
     }
     default:
       return [];
   }
 }
 
-/** Converts a project application event into a bridge event; metadata updates have no bridge shape. */
+/** Converts a project application event into a bridge event. */
 export function translateT3ProjectEvent(event: ApplicationProjectEvent): BridgeEvent | null {
   if (event.type === "project.created") {
     const project = event.payload;
@@ -502,6 +573,21 @@ export function translateT3ProjectEvent(event: ApplicationProjectEvent): BridgeE
       ts: event.occurredAt,
     };
   }
+  if (event.type === "project.meta-updated") {
+    const payload = event.payload;
+    const hasTitle = payload.title !== undefined;
+    const hasWorkspaceRoot = payload.workspaceRoot !== undefined;
+    const hasRepo = payload.repositoryIdentity !== undefined;
+    if (!hasTitle && !hasWorkspaceRoot && !hasRepo) return null;
+    return {
+      type: "project.updated",
+      projectId: payload.projectId,
+      ...(hasTitle ? { title: payload.title } : {}),
+      ...(hasWorkspaceRoot ? { workspaceRoot: payload.workspaceRoot } : {}),
+      ...(payload.repositoryIdentity != null ? { isGit: true } : hasRepo ? { isGit: false } : {}),
+      ts: event.occurredAt,
+    };
+  }
   if (event.type === "project.deleted") {
     return { type: "project.deleted", projectId: event.payload.projectId, ts: event.occurredAt };
   }
@@ -511,21 +597,79 @@ export function translateT3ProjectEvent(event: ApplicationProjectEvent): BridgeE
 function dispatchProjectStoredEvent(
   stored: ApplicationStoredEvent,
   emit: (event: BridgeEvent) => void,
-  isScratchProject: (project: { readonly workspaceRoot: string }) => boolean,
-): void {
+  isScratchProject: (project: {
+    readonly id?: ProjectId | undefined;
+    readonly workspaceRoot?: string | undefined;
+  }) => Effect.Effect<boolean>,
+  resolveIsGit?: (projectId: ProjectId, workspaceRoot?: string) => Effect.Effect<boolean>,
+): Effect.Effect<void> {
   // Thread domain events arrive through `eventSink.stream()`; only project events come from here.
-  if ("event" in stored) return;
-  if (stored.aggregateKind !== "project") return;
+  if ("event" in stored) return Effect.void;
+  if (stored.aggregateKind !== "project") return Effect.void;
   const translated = translateT3ProjectEvent(stored);
-  if (translated === null) return;
-  if (translated.type === "project.created" && isScratchProject(translated.project)) return;
-  emit(translated);
+  if (translated === null) return Effect.void;
+  if (translated.type === "project.created") {
+    const projectId = ProjectId.make(translated.project.id);
+    return isScratchProject({
+      id: projectId,
+      workspaceRoot: translated.project.workspaceRoot,
+    }).pipe(
+      Effect.flatMap((scratch) => {
+        if (scratch) return Effect.void;
+        if (translated.project.isGit !== true && resolveIsGit !== undefined) {
+          return resolveIsGit(projectId, translated.project.workspaceRoot).pipe(
+            Effect.map((isGit) => {
+              emit(
+                isGit
+                  ? { ...translated, project: { ...translated.project, isGit: true } }
+                  : translated,
+              );
+            }),
+          );
+        }
+        return Effect.sync(() => {
+          emit(translated);
+        });
+      }),
+    );
+  }
+  if (translated.type === "project.updated") {
+    const projectId = ProjectId.make(translated.projectId);
+    const repoChanged =
+      stored.type === "project.meta-updated" && stored.payload.repositoryIdentity !== undefined;
+    return isScratchProject({
+      id: projectId,
+      workspaceRoot: translated.workspaceRoot,
+    }).pipe(
+      Effect.flatMap((scratch) => {
+        if (scratch) return Effect.void;
+        if (
+          translated.isGit !== true &&
+          (translated.workspaceRoot !== undefined || repoChanged) &&
+          resolveIsGit !== undefined
+        ) {
+          return resolveIsGit(projectId, translated.workspaceRoot).pipe(
+            Effect.map((isGit) => {
+              emit({ ...translated, isGit });
+            }),
+          );
+        }
+        return Effect.sync(() => {
+          emit(translated);
+        });
+      }),
+    );
+  }
+  return Effect.sync(() => {
+    emit(translated);
+  });
 }
 
 export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
   const {
     context,
     config,
+    managedProjectFolders,
     projectService,
     projectionStore,
     threadLaunch,
@@ -533,10 +677,11 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
     eventSink,
     eventStore,
     serverSettings,
-    providerInstances,
+    providerRegistry,
     terminalManager,
     textGeneration,
     idAllocator,
+    fileSystem,
     port,
   } = services;
   const listeners = new Set<(event: BridgeEvent) => void>();
@@ -582,27 +727,40 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
   };
 
   const listAvailableModels = async (): Promise<BridgeProviderModels[]> => {
-    const instances = await runOr(providerInstances.listInstances, []);
-    const out: BridgeProviderModels[] = [];
-    for (const instance of instances) {
-      const snapshot = await runOr(instance.snapshot.getSnapshot, null);
-      if (snapshot === null) continue;
+    const providers = await runOr(providerRegistry.getProviders, []);
+    return providers.map((provider) => {
+      const healthyOrRetained =
+        provider.status === "ready" ||
+        provider.modelsRetained === true ||
+        (provider.status === "warning" &&
+          provider.auth.status === "authenticated" &&
+          provider.models.length > 0);
       const available =
-        snapshot.enabled &&
-        snapshot.installed &&
-        snapshot.status === "ready" &&
-        snapshot.auth.status !== "unauthenticated";
-      out.push(
-        providerModelsOf(
-          instance.instanceId,
-          instance.driverKind,
-          snapshot.displayName ?? instance.displayName ?? instance.instanceId,
-          available,
-          snapshot.models,
-        ),
+        provider.enabled &&
+        provider.installed &&
+        provider.availability !== "unavailable" &&
+        provider.auth.status !== "unauthenticated" &&
+        healthyOrRetained;
+      return providerModelsOf(
+        provider.instanceId,
+        provider.driver,
+        provider.displayName ?? provider.instanceId,
+        available,
+        provider.models,
       );
-    }
-    return out;
+    });
+  };
+
+  const toT3ModelSelection = async (selection: RoleModelSelection): Promise<ModelSelection> => {
+    const hasOptions = selection.options !== undefined && Object.keys(selection.options).length > 0;
+    if (!hasOptions) return toModelSelection(selection);
+    const providers = await runOr(providerRegistry.getProviders, []);
+    const provider = providers.find(
+      (candidate) => candidate.instanceId === selection.providerInstanceId,
+    );
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    const reasoningOptionId = model !== undefined ? reasoningDescriptorOf(model)?.id : undefined;
+    return toModelSelection(selection, reasoningOptionId);
   };
 
   const resolveLaunchModel = async (
@@ -612,35 +770,63 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
     const fallback = await getDefaultModel();
     if (fallback !== null) return fallback;
     const available = await listAvailableModels();
-    for (const provider of available) {
-      if (!provider.available) continue;
-      const model = provider.models[0];
-      if (model !== undefined) {
-        return { providerInstanceId: provider.providerInstanceId, model: model.slug };
-      }
-    }
+    const picked = pickFallbackModel(available);
+    if (picked !== null) return picked;
     throw new Error("No model is available to launch a society thread.");
+  };
+
+  const isReadableDirectory = (dirPath: string): Effect.Effect<boolean> => {
+    if (fileSystem === undefined) return Effect.succeed(true);
+    return fileSystem.stat(dirPath).pipe(
+      Effect.flatMap((info) =>
+        info.type === "Directory"
+          ? fileSystem.access(dirPath, { readable: true }).pipe(Effect.as(true))
+          : Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  };
+
+  const resolveIsGitProjectEffect = (
+    projectId: ProjectId,
+    workspaceRoot?: string,
+  ): Effect.Effect<boolean> => {
+    if (typeof threadLaunch.isNonGitProject !== "function") return Effect.succeed(false);
+    const checkWithRoot = (root: string | null): Effect.Effect<boolean> => {
+      if (root === null) return Effect.succeed(false);
+      return isReadableDirectory(root).pipe(
+        Effect.flatMap((readable) =>
+          readable
+            ? threadLaunch.isNonGitProject(projectId).pipe(
+                Effect.map((isNonGit) => !isNonGit),
+                Effect.orElseSucceed(() => false),
+              )
+            : Effect.succeed(false),
+        ),
+      );
+    };
+    if (workspaceRoot !== undefined) return checkWithRoot(workspaceRoot);
+    return projectService.getShell(projectId).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+      Effect.flatMap((shell) =>
+        Option.isNone(shell) ? Effect.succeed(false) : checkWithRoot(shell.value.workspaceRoot),
+      ),
+    );
+  };
+
+  const isGitForShell = async (shell: {
+    readonly id: ProjectId;
+    readonly workspaceRoot: string;
+    readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+  }): Promise<boolean> => {
+    if (shell.repositoryIdentity != null) return true;
+    return runOr(resolveIsGitProjectEffect(shell.id, shell.workspaceRoot), false);
   };
 
   const resolveProjectId = async (projectId: string | null): Promise<ProjectId> => {
     if (projectId !== null) return ProjectId.make(projectId);
-    const shells = await runOr(projectService.listShells(), []);
-    const first = shells[0];
-    if (first !== undefined) return first.id;
-    const commandId = await run(
-      idAllocator.allocate.command({ fixtureName: "society", commandName: "bootstrap-project" }),
-    );
-    const newProjectId = await run(idAllocator.allocate.project({ fixtureName: "society" }));
-    const segment = config.cwd.split(/[/\\]/).filter(Boolean).at(-1) ?? "society";
-    const bootstrapped = await run(
-      projectService.bootstrap({
-        commandId,
-        projectId: newProjectId,
-        title: segment,
-        workspaceRoot: config.cwd,
-      }),
-    );
-    return bootstrapped.project.id;
+    const { projectId: scratchId } = await run(managedProjectFolders.ensureScratchProject);
+    return scratchId;
   };
 
   const readProcesses = async (): Promise<SocietyProcess[]> => {
@@ -753,20 +939,27 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
         idAllocator.allocate.command({ fixtureName: "society", commandName: "subagent-stop" }),
       );
       if (subagent.runId !== null) {
-        await runOr(
-          threadManagement.dispatch({
-            type: "subagent.stop",
-            commandId,
-            threadId,
-            runId: subagent.runId,
-            subagentId: subagent.id,
-          }),
-          null,
+        return run(
+          threadManagement
+            .dispatch({
+              type: "subagent.stop",
+              commandId,
+              threadId,
+              runId: subagent.runId,
+              subagentId: subagent.id,
+            })
+            .pipe(
+              Effect.as(true),
+              Effect.catchCause(() => Effect.succeed(false)),
+            ),
         );
-      } else {
-        await runOr(threadManagement.dispatch({ type: "thread.stop", commandId, threadId }), null);
       }
-      return true;
+      return run(
+        threadManagement.dispatch({ type: "thread.stop", commandId, threadId }).pipe(
+          Effect.as(true),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
+      );
     }
     if (kind === "command") {
       const item = await runOr(
@@ -778,20 +971,27 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
         idAllocator.allocate.command({ fixtureName: "society", commandName: "run-interrupt" }),
       );
       if (item.runId !== null) {
-        await runOr(
-          threadManagement.dispatch({
-            type: "run.interrupt",
-            commandId,
-            threadId,
-            runId: item.runId,
-            reason: "Stopped from the society Processes view",
-          }),
-          null,
+        return run(
+          threadManagement
+            .dispatch({
+              type: "run.interrupt",
+              commandId,
+              threadId,
+              runId: item.runId,
+              reason: "Stopped from the society Processes view",
+            })
+            .pipe(
+              Effect.as(true),
+              Effect.catchCause(() => Effect.succeed(false)),
+            ),
         );
-      } else {
-        await runOr(threadManagement.dispatch({ type: "thread.stop", commandId, threadId }), null);
       }
-      return true;
+      return run(
+        threadManagement.dispatch({ type: "thread.stop", commandId, threadId }).pipe(
+          Effect.as(true),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
+      );
     }
     return false;
   };
@@ -800,23 +1000,52 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
     typeof config.baseDir === "string" && config.baseDir.length > 0
       ? normalizeProjectPathForComparison(`${config.baseDir.replace(/[/\\]+$/, "")}/scratch`)
       : null;
-  const isScratchProject = (project: { readonly workspaceRoot: string }): boolean =>
-    scratchRoot !== null &&
-    normalizeProjectPathForComparison(project.workspaceRoot) === scratchRoot;
+  const isScratchProjectPath = (workspaceRoot: string): boolean =>
+    scratchRoot !== null && normalizeProjectPathForComparison(workspaceRoot) === scratchRoot;
+  const isScratchProjectEffect = (project: {
+    readonly id?: ProjectId | undefined;
+    readonly workspaceRoot?: string | undefined;
+  }): Effect.Effect<boolean> => {
+    if (project.id !== undefined && typeof managedProjectFolders.isScratchProject === "function") {
+      return managedProjectFolders.isScratchProject(project.id).pipe(
+        Effect.map(
+          (isScratch) =>
+            isScratch ||
+            (project.workspaceRoot !== undefined && isScratchProjectPath(project.workspaceRoot)),
+        ),
+        Effect.orElseSucceed(
+          () => project.workspaceRoot !== undefined && isScratchProjectPath(project.workspaceRoot),
+        ),
+      );
+    }
+    return Effect.succeed(
+      project.workspaceRoot !== undefined && isScratchProjectPath(project.workspaceRoot),
+    );
+  };
+  const isScratchProject = (project: {
+    readonly id?: ProjectId | undefined;
+    readonly workspaceRoot?: string | undefined;
+  }): Promise<boolean> => runOr(isScratchProjectEffect(project), false);
 
   const bridge: T3Bridge = {
     dataDir: config.stateDir,
     mcpBaseUrl,
     listProjects: async () => {
-      const shells = await runOr(projectService.listShells(), []);
-      return shells
-        .filter((shell) => !isScratchProject(shell))
-        .map((shell) => bridgeProjectOf(shell));
+      const shells = await run(projectService.listShells());
+      const checks = await Promise.all(
+        shells.map(async (shell) => ({ shell, scratch: await isScratchProject(shell) })),
+      );
+      const visible = checks.filter((entry) => !entry.scratch).map((entry) => entry.shell);
+      return Promise.all(
+        visible.map(async (shell) => bridgeProjectOf(shell, await isGitForShell(shell))),
+      );
     },
     getProject: async (projectId) => {
       const shell = await runOr(projectService.getShell(ProjectId.make(projectId)), null);
-      if (shell === null || Option.isNone(shell) || isScratchProject(shell.value)) return null;
-      return bridgeProjectOf(shell.value);
+      if (shell === null || Option.isNone(shell) || (await isScratchProject(shell.value))) {
+        return null;
+      }
+      return bridgeProjectOf(shell.value, await isGitForShell(shell.value));
     },
     listThreads: async () => {
       const decode = await runOr(projectionStore.readShellSnapshot({ location: "active" }), null);
@@ -868,6 +1097,7 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
               type: "root",
               ...(strategy?.branch === undefined ? {} : { branch: strategy.branch }),
             };
+      const modelSelection = await toT3ModelSelection(model);
       const commandId = await run(
         idAllocator.allocate.command({ fixtureName: "society", commandName: "launch-thread" }),
       );
@@ -877,7 +1107,7 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
           projectId,
           title: input.title,
           titleRenamed: true,
-          modelSelection: toModelSelection(model),
+          modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
           workspaceStrategy,
@@ -911,7 +1141,7 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
           ...(input.senderThreadId === undefined
             ? {}
             : { senderThreadId: ThreadId.make(input.senderThreadId) }),
-          createdBy: input.senderThreadId === undefined ? "user" : "agent",
+          createdBy: input.senderThreadId === undefined ? "system" : "agent",
           creationSource: "server",
         }),
       );
@@ -930,35 +1160,50 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
         null,
       );
     },
-    settleThread: async (threadId, settled) => {
+    settleThread: async (threadId, settled, options) => {
       const commandId = await run(
         idAllocator.allocate.command({ fixtureName: "society", commandName: "settle-thread" }),
       );
       const id = ThreadId.make(threadId);
-      await runOr(
-        settled
-          ? threadManagement.dispatch({ type: "thread.settle", commandId, threadId: id })
-          : threadManagement.dispatch({
-              type: "thread.unsettle",
-              commandId,
+      if (settled) {
+        if (typeof threadManagement.closeThread === "function") {
+          const result = await run(
+            threadManagement.closeThread({
+              action: "settle",
               threadId: id,
-              reason: "user",
+              commandId,
+              byOwnAgent: options?.byOwnAgent === true,
             }),
-        null,
+          );
+          if ("settlesWhenTurnEnds" in result && result.settlesWhenTurnEnds) {
+            return { deferred: true };
+          }
+          return;
+        }
+        await run(threadManagement.dispatch({ type: "thread.settle", commandId, threadId: id }));
+        return;
+      }
+      await run(
+        threadManagement.dispatch({
+          type: "thread.unsettle",
+          commandId,
+          threadId: id,
+          reason: "user",
+        }),
       );
     },
     updateThreadModel: async (threadId, model) => {
+      const modelSelection = await toT3ModelSelection(model);
       const commandId = await run(
         idAllocator.allocate.command({ fixtureName: "society", commandName: "update-model" }),
       );
-      await runOr(
+      await run(
         threadManagement.dispatch({
           type: "thread.model-selection.set",
           commandId,
           threadId: ThreadId.make(threadId),
-          modelSelection: toModelSelection(model),
+          modelSelection,
         }),
-        null,
       );
     },
     getDefaultModel,
@@ -966,10 +1211,17 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
     listProcesses: readProcesses,
     stopProcess: stopProcessById,
     completeFast: async (input: BridgeCompleteFastInput) => {
-      const model = input.model ?? (await getDefaultModel()) ?? (await resolveLaunchModel(null));
-      const selection = toModelSelection(model);
+      const model = await resolveLaunchModel(input.model);
+      const selection = await toT3ModelSelection(model);
       const shells = await runOr(projectService.listShells(), []);
-      const cwd = shells[0]?.workspaceRoot ?? config.cwd;
+      let scratchCwd: string | undefined;
+      for (const shell of shells) {
+        if (await isScratchProject(shell)) {
+          scratchCwd = shell.workspaceRoot;
+          break;
+        }
+      }
+      const cwd = scratchCwd ?? config.cwd;
       const prompt = [input.system.trim(), input.prompt.trim()]
         .filter((part) => part.length > 0)
         .join("\n\n");
@@ -1000,12 +1252,17 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
 
   const start: Effect.Effect<void, never, Scope.Scope> = Effect.all(
     [
-      eventSink.stream().pipe(
-        Stream.runForEach((stored: OrchestrationV2StoredEvent) =>
-          Effect.sync(() => {
-            for (const event of translateT3DomainEvent(stored.event, state)) emit(event);
-          }),
-        ),
+      Effect.flatMap(
+        (eventSink.latestSequence?.() ?? Effect.succeed(0)).pipe(Effect.orElseSucceed(() => 0)),
+        (latestSequence) =>
+          eventSink.stream({ afterSequence: latestSequence }).pipe(
+            Stream.runForEach((stored: OrchestrationV2StoredEvent) =>
+              Effect.sync(() => {
+                for (const event of translateT3DomainEvent(stored.event, state)) emit(event);
+              }),
+            ),
+          ),
+      ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Society bridge stopped reading T3 thread events", { cause }),
         ),
@@ -1015,13 +1272,18 @@ export function createT3Bridge(services: T3BridgeServices): T3BridgeRuntime {
           Effect.orElseSucceed(() => 0),
         ),
         (latestSequence) =>
-          eventStore.streamApplicationEvents({ afterSequence: latestSequence }).pipe(
-            Stream.runForEach((stored: ApplicationStoredEvent) =>
-              Effect.sync(() => {
-                dispatchProjectStoredEvent(stored, emit, isScratchProject);
-              }),
+          eventStore
+            .streamApplicationEvents({ afterSequence: latestSequence })
+            .pipe(
+              Stream.runForEach((stored: ApplicationStoredEvent) =>
+                dispatchProjectStoredEvent(
+                  stored,
+                  emit,
+                  isScratchProjectEffect,
+                  resolveIsGitProjectEffect,
+                ),
+              ),
             ),
-          ),
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Society bridge stopped reading T3 project events", { cause }),

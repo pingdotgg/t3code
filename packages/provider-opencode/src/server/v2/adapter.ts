@@ -6123,7 +6123,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       variant: string | undefined,
     ) {
-      const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+      let mcpSession = yield* mcpSessions.read(turnInput.threadId);
+      if (mcpSession?.refreshSocietyInstructions) {
+        mcpSession = yield* mcpSession.refreshSocietyInstructions();
+      }
       // OpenCode offers a session only the MCP servers of the directory it is in.
       const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
@@ -6205,13 +6208,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (forSubagents !== state.subagentInstructions?.value) {
         state.subagentInstructions = { value: forSubagents, sessions: new Set() };
       }
-      const instructions = withGuidance(
-        buildRuntimeInstructions({
-          ...runtime,
-          model: turnInput.modelSelection.model,
-          reasoningEffort: variant,
-        }),
-      );
+      const societyInstructions = mcpSession?.societyInstructions?.trim();
+      const instructions = [
+        withGuidance(
+          buildRuntimeInstructions({
+            ...runtime,
+            model: turnInput.modelSelection.model,
+            reasoningEffort: variant,
+          }),
+        ),
+        ...(societyInstructions && societyInstructions.length > 0 ? [societyInstructions] : []),
+      ].join("\n\n");
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),

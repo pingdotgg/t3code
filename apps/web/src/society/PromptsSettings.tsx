@@ -18,7 +18,7 @@ import {
 import { SettingsSection } from "../components/settings/settingsLayout";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { fetchPromptHistory } from "./api";
-import { societyActions, useSocietyStore } from "./store";
+import { societyActions, useSocietyRefreshOnMount, useSocietyStore } from "./store";
 import {
   Badge,
   Button,
@@ -91,6 +91,7 @@ function orderPrompts(prompts: readonly PromptInfo[]): PromptInfo[] {
 export function PromptsSettings() {
   const gt = useGT();
   const store = useSocietyStore();
+  useSocietyRefreshOnMount();
   const prompts = orderPrompts(store.snapshot?.prompts ?? []);
   const [selectedName, setSelectedName] = useState<string>(PROMPT_NAMES[0]);
   const selected = prompts.find((prompt) => prompt.name === selectedName) ?? prompts[0] ?? null;

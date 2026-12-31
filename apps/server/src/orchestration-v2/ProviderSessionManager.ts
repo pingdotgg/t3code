@@ -936,8 +936,9 @@ export const layerWithOptions = (
       );
       /**
        * Appends the society's `/mcp/base` server after OAuth routing so it reaches the provider
-       * directly, and folds the instructions and server URL into the tools fingerprint so a live
-       * session refreshes when either changes.
+       * directly, and folds the server URL and authorization header into the tools fingerprint so
+       * a live session refreshes when the endpoint or token changes (instructions refresh per turn
+       * via `refreshSocietyInstructions` without recycling MCP tools).
        */
       const withSocietySession = (
         session: McpProviderSessionConfig,
@@ -969,7 +970,7 @@ export const layerWithOptions = (
         ].toSorted((left, right) => left.name.localeCompare(right.name));
         const fingerprint = NodeCrypto.createHash("sha256")
           .update(
-            `${tools.fingerprint}\u0000${instructions ?? ""}\u0000${mcpServer.url}\u0000${mcpServer.authorizationHeader}`,
+            `${tools.fingerprint}\u0000${mcpServer.url}\u0000${mcpServer.authorizationHeader}`,
           )
           .digest("hex");
         return {
@@ -979,6 +980,27 @@ export const layerWithOptions = (
         };
       };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
+      const societyHooks = (threadId: ThreadId) => ({
+        refreshSocietyInstructions: Effect.fn(
+          "ProviderSessionManagerV2.refreshSocietyInstructions",
+        )(
+          function* (): Effect.fn.Return<McpProviderSessionConfig | undefined> {
+            const session = yield* mcpSessions.read(threadId);
+            if (!session) return session;
+            const injection = yield* readSocietyInjection(threadId);
+            const nextInstructions = injection?.instructions;
+            if (session.societyInstructions === nextInstructions) return session;
+            const { societyInstructions: _previous, ...rest } = session;
+            const updated: McpProviderSessionConfig = {
+              ...rest,
+              ...(nextInstructions === undefined ? {} : { societyInstructions: nextInstructions }),
+            };
+            yield* mcpSessions.set(updated);
+            return updated;
+          },
+          (effect) => mcpPrepareLock.withLock(threadId, effect),
+        ),
+      });
       const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
         if (Option.isNone(mcpGateway)) return {};
         const refreshGatewayTools = Effect.fn("ProviderSessionManagerV2.refreshGatewayTools")(
@@ -1019,6 +1041,7 @@ export const layerWithOptions = (
               ...withSocietySession(session, routed, injection),
               mcpProject: mcpProjectFor(settings, thread),
               ...gatewayHooks(threadId, configured.fingerprint),
+              ...societyHooks(threadId),
             };
             yield* mcpSessions.set(updated);
             return updated;
@@ -1109,6 +1132,7 @@ export const layerWithOptions = (
                     ...withSocietySession(existing, routed, societyInjection),
                     mcpProject,
                     ...gatewayHooks(threadId, routedFingerprint),
+                    ...societyHooks(threadId),
                   });
                 }).pipe(
                   Effect.onInterrupt(() =>
@@ -1144,6 +1168,7 @@ export const layerWithOptions = (
               subagent,
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
+              ...societyHooks(threadId),
               hasPendingWake: Effect.gen(function* () {
                 // Before the watches: a command gone from here has already ended its watch.
                 const agentEnds = [

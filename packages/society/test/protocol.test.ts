@@ -20,6 +20,7 @@ import {
   feedEntryOf,
   feedText,
   formatModelSelection,
+  getReasoningEffort,
   idKind,
   isAgentRecipient,
   isAgentRef,
@@ -33,6 +34,7 @@ import {
   isValidSlug,
   makeId,
   normalizeHeadline,
+  pickFallbackModel,
   parseAddress,
   parseMessages,
   projectAddress,
@@ -734,7 +736,7 @@ describe("project hues", () => {
 });
 
 describe("formatModelSelection", () => {
-  it("formats selections and defaults", () => {
+  it("formats selections and defaults across provider reasoning option IDs", () => {
     expect(formatModelSelection(null)).toBe("Default");
     expect(formatModelSelection(undefined)).toBe("Default");
     expect(formatModelSelection({ providerInstanceId: "codex", model: "gpt-5" })).toBe(
@@ -747,7 +749,71 @@ describe("formatModelSelection", () => {
         options: { effort: "high" },
       }),
     ).toBe("codex/gpt-5 (high)");
+    expect(
+      formatModelSelection({
+        providerInstanceId: "codex",
+        model: "gpt-5",
+        options: { reasoningEffort: "xhigh" },
+      }),
+    ).toBe("codex/gpt-5 (xhigh)");
+    expect(
+      formatModelSelection({
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "high" },
+      }),
+    ).toBe("antigravity/gemini-4-neon (high)");
+    expect(
+      formatModelSelection({
+        providerInstanceId: "claudeAgent",
+        model: "claude-sonnet-4-6",
+        options: { fastMode: true },
+      }),
+    ).toBe("claudeAgent/claude-sonnet-4-6");
     expect(formatModelSelection({ providerInstanceId: "", model: "gpt-5" })).toBe("gpt-5");
+  });
+
+  it("extracts preferred reasoning option IDs and picks fallback models preferring isDefault", () => {
+    expect(getReasoningEffort({ effort: "low", thought_level: "high" }, "thought_level")).toBe(
+      "high",
+    );
+    expect(getReasoningEffort({ fastMode: true })).toBeNull();
+
+    expect(
+      pickFallbackModel([
+        {
+          providerInstanceId: "claudeAgent",
+          driver: "claudeAgent",
+          displayName: "Claude",
+          available: false,
+          models: [{ slug: "claude-opus-4-6", isDefault: true }],
+        },
+        {
+          providerInstanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          available: true,
+          models: [
+            { slug: "gemini-4-carbon" },
+            { slug: "gemini-4-neon", isDefault: true, effortOptionId: "thought_level" },
+          ],
+        },
+      ]),
+    ).toEqual({ providerInstanceId: "antigravity", model: "gemini-4-neon" });
+
+    expect(
+      pickFallbackModel([
+        {
+          providerInstanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          available: true,
+          models: [{ slug: "gpt-5" }],
+        },
+      ]),
+    ).toEqual({ providerInstanceId: "codex", model: "gpt-5" });
+
+    expect(pickFallbackModel([])).toBeNull();
   });
 });
 

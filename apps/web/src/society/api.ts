@@ -147,9 +147,16 @@ function isSocietyEventType(value: string): value is SocietyEventType {
   return (SOCIETY_EVENT_TYPES as readonly string[]).includes(value);
 }
 
-function parseEventFrame(frame: string): SocietyEvent | null {
+interface ParsedSseFrame {
+  readonly id: string | null;
+  readonly eventName: string | null;
+  readonly event: SocietyEvent | null;
+}
+
+function parseEventFrame(frame: string): ParsedSseFrame | null {
   const data: string[] = [];
   let namedType: string | null = null;
+  let frameId: string | null = null;
   for (const line of frame.split(/\r?\n/)) {
     if (line.startsWith(":")) continue;
     const colon = line.indexOf(":");
@@ -158,22 +165,29 @@ function parseEventFrame(frame: string): SocietyEvent | null {
     const value = rawValue.startsWith(" ") ? rawValue.slice(1) : rawValue;
     if (field === "data") data.push(value);
     else if (field === "event") namedType = value;
+    else if (field === "id") frameId = value.trim() || null;
   }
-  if (data.length === 0) return null;
+  if (data.length === 0 && frameId === null) return null;
+  if (namedType === "hello") {
+    return { id: frameId, eventName: namedType, event: null };
+  }
+  if (data.length === 0) return { id: frameId, eventName: namedType, event: null };
   const parsed = parseJson(data.join("\n"));
-  if (!isRecord(parsed)) return null;
+  if (!isRecord(parsed)) return { id: frameId, eventName: namedType, event: null };
   const seq = typeof parsed["seq"] === "number" ? parsed["seq"] : 0;
   const ts = typeof parsed["ts"] === "string" ? parsed["ts"] : "";
   const declared = typeof parsed["type"] === "string" ? parsed["type"] : namedType;
   const type: SocietyEventType =
     declared !== null && isSocietyEventType(declared) ? declared : "snapshot";
   const payload = parsed["payload"];
-  return payload === undefined ? { seq, type, ts, payload: parsed } : { seq, type, ts, payload };
+  const event =
+    payload === undefined ? { seq, type, ts, payload: parsed } : { seq, type, ts, payload };
+  return { id: frameId, eventName: namedType, event };
 }
 
 async function readEventStream(
   body: ReadableStream<Uint8Array>,
-  onEvent: (event: SocietyEvent) => void,
+  onFrame: (frame: ParsedSseFrame) => void,
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -187,13 +201,13 @@ async function readEventStream(
       while (match !== null) {
         const frame = buffer.slice(0, match.index);
         buffer = buffer.slice(match.index + match[0].length);
-        const event = parseEventFrame(frame);
-        if (event !== null) onEvent(event);
+        const parsed = parseEventFrame(frame);
+        if (parsed !== null) onFrame(parsed);
         match = /\r?\n\r?\n/.exec(buffer);
       }
     }
     const tail = parseEventFrame(buffer);
-    if (tail !== null) onEvent(tail);
+    if (tail !== null) onFrame(tail);
   } finally {
     reader.releaseLock();
   }
@@ -201,7 +215,8 @@ async function readEventStream(
 
 /**
  * Opens the society event stream with `fetch` and reconnects with exponential backoff, passing
- * the last seen sequence so a reconnect replays what it missed.
+ * the last seen cursor (`<instanceId>:<seq>`) so a reconnect replays what it missed and resets
+ * cleanly across server restarts.
  */
 export function subscribeSocietyEvents(
   onEvent: (event: SocietyEvent) => void,
@@ -211,6 +226,7 @@ export function subscribeSocietyEvents(
   let controller: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
+  let lastEventId: string | null = null;
   let lastSeq = 0;
 
   function scheduleReconnect(): void {
@@ -227,15 +243,16 @@ export function subscribeSocietyEvents(
     if (stopped) return;
     controller = new AbortController();
     try {
+      const cursor = lastEventId ?? (lastSeq > 0 ? String(lastSeq) : null);
       const url = buildSocietyUrl(
         SOCIETY_EVENTS_PATH,
-        lastSeq > 0 ? { after: lastSeq } : undefined,
+        cursor !== null ? { after: cursor } : undefined,
       );
       const response = await fetch(url, {
         method: "GET",
         headers: await authHeaders({
           Accept: "text/event-stream",
-          ...(lastSeq > 0 ? { "Last-Event-ID": String(lastSeq) } : {}),
+          ...(cursor !== null ? { "Last-Event-ID": cursor } : {}),
         }),
         credentials: societyCredentials(),
         cache: "no-store",
@@ -244,11 +261,15 @@ export function subscribeSocietyEvents(
       if (!response.ok || response.body === null) {
         throw new Error(errorText(response, ""));
       }
+      attempt = 0;
       onStatus?.(true);
-      await readEventStream(response.body, (event) => {
+      await readEventStream(response.body, (frame) => {
         attempt = 0;
-        if (event.seq > lastSeq) lastSeq = event.seq;
-        onEvent(event);
+        if (frame.id !== null) lastEventId = frame.id;
+        if (frame.event !== null) {
+          if (frame.event.seq > lastSeq) lastSeq = frame.event.seq;
+          onEvent(frame.event);
+        }
       });
       onStatus?.(false);
     } catch {
@@ -394,10 +415,18 @@ export async function restorePrompt(input: {
   return promptAfterMutation(input.name, response);
 }
 
-export async function updateRoleModels(
-  patch: RoleModelsConfig,
-): Promise<{ roleModels: RoleModelsConfig }> {
-  return societyPost<{ roleModels: RoleModelsConfig }>("/api/society/models/update", patch);
+export async function updateRoleModels(patch: RoleModelsConfig): Promise<{
+  roleModels: RoleModelsConfig;
+  updatedAgents?: string[];
+  busyAgents?: string[];
+  failedAgents?: Array<{ agent: string; error: string }>;
+}> {
+  return societyPost<{
+    roleModels: RoleModelsConfig;
+    updatedAgents?: string[];
+    busyAgents?: string[];
+    failedAgents?: Array<{ agent: string; error: string }>;
+  }>("/api/society/models/update", patch);
 }
 
 export async function fetchMemoryTree(

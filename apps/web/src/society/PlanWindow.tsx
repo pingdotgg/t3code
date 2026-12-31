@@ -38,21 +38,20 @@ export function PlanWindow(props: PlanWindowProps) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
-  const needsPlan = todo.plan_agent_id === null && todo.state !== "done";
-  const [ensuring, setEnsuring] = useState(needsPlan);
+  const needsPlan = planAgent === null && todo.state !== "done";
   const [ensureError, setEnsureError] = useState<string | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the to-do's plan chat on the daemon when the panel opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates or recreates the to-do's plan chat on the daemon when missing
   useEffect(() => {
-    if (!ensuring || !needsPlan) return;
-    societyActions
-      .ensureTodoPlan(todo.id)
-      .then(() => setEnsuring(false))
-      .catch((error: unknown) => {
-        setEnsuring(false);
-        setEnsureError(reason(error));
-      });
-  }, [ensuring, needsPlan, todo.id]);
+    if (!needsPlan || ensureError !== null) return;
+    let cancelled = false;
+    societyActions.ensureTodoPlan(todo.id).catch((error: unknown) => {
+      if (!cancelled) setEnsureError(reason(error));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsPlan, ensureError, todo.id]);
 
   const projectName = todo.t3_project_id
     ? (projects.find((project) => project.t3_project_id === todo.t3_project_id)?.name ?? null)
@@ -61,7 +60,6 @@ export function PlanWindow(props: PlanWindowProps) {
 
   const retryEnsure = () => {
     setEnsureError(null);
-    setEnsuring(true);
   };
 
   const saveNotes = () => {

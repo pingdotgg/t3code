@@ -294,6 +294,17 @@ export class MemoryEngine {
     }
     const createdAt = input.createdAt ?? new Date().toISOString();
     const sourceRef = input.sourceRef ?? null;
+    if (sourceRef !== null) {
+      const existing = this.#store.db
+        .prepare(
+          `SELECT id, scope, source_type, source_ref, author, content, created_at
+           FROM memory_leaves
+           WHERE scope = ? AND source_type = ? AND source_ref = ?
+           LIMIT 1`,
+        )
+        .get(input.scope, input.sourceType, sourceRef) as unknown as MemoryLeaf | undefined;
+      if (existing !== undefined) return existing;
+    }
     const result = this.#store.db
       .prepare(
         `INSERT INTO memory_leaves (scope, source_type, source_ref, author, content, created_at)

@@ -9675,6 +9675,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
+            if (mcpSession?.refreshSocietyInstructions) {
+              mcpSession = yield* mcpSession.refreshSocietyInstructions();
+            }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,

@@ -210,7 +210,8 @@ export class ProcessesService {
             pid: candidate.pid,
             status: "running",
             started_at: startedAt,
-            can_stop: true,
+            // Heuristic detached candidates are informational only: never kill unowned PIDs.
+            can_stop: false,
           });
           added += 1;
         }
@@ -226,16 +227,8 @@ export class ProcessesService {
       return { stopped: true };
     }
     if (processId.startsWith(DETACHED_PROCESS_PREFIX)) {
-      const pid = Number(processId.slice(DETACHED_PROCESS_PREFIX.length));
-      if (!Number.isInteger(pid) || pid <= 1 || pid === NodeProcess.pid) {
-        return { stopped: false };
-      }
-      try {
-        NodeProcess.kill(pid, "SIGTERM");
-        return { stopped: true };
-      } catch {
-        return { stopped: false };
-      }
+      // Unverified heuristic orphan PIDs must never be signaled via SIGTERM.
+      return { stopped: false };
     }
     const stopped = await this.#bridge.stopProcess(processId);
     return { stopped };

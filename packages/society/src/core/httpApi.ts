@@ -265,11 +265,12 @@ async function handlePost(engine: SocietyEngine, req: ApiHttpRequest): Promise<A
       let selection: RoleModelSelection | undefined;
       if (isRoleModelSelection(model)) {
         selection = model;
-      } else if (typeof model === "string") {
-        const resolved = await engine.resolveModelSelection(model, effort);
-        if (resolved !== undefined && resolved !== null) selection = resolved;
-      } else if (effort !== undefined) {
-        const resolved = await engine.resolveModelSelection(undefined, effort);
+      } else if (typeof model === "string" || effort !== undefined) {
+        const resolved = await engine.resolveAgentModelSelection(
+          agentRef,
+          typeof model === "string" ? model : undefined,
+          effort,
+        );
         if (resolved !== undefined && resolved !== null) selection = resolved;
       }
       const patch: UpdateAgentPatch = {
@@ -386,8 +387,8 @@ async function handlePost(engine: SocietyEngine, req: ApiHttpRequest): Promise<A
 
     case "/api/society/models/update": {
       const body = bodyRecord(req.body);
-      const roleModels = engine.models.updateConfig(body as RoleModelsConfig);
-      return jsonResponse(200, { roleModels });
+      const result = await engine.updateRoleModels(body as RoleModelsConfig);
+      return jsonResponse(200, result);
     }
 
     case "/api/society/memory/zoom": {

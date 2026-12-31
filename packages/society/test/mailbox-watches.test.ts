@@ -697,7 +697,7 @@ describe("WatchManager", () => {
     }
   });
 
-  it("spends watches before sending, so a throwing notice cannot double-fire", async () => {
+  it("keeps watches and notify_owner unspent when delivery fails, and fires once a retry succeeds", async () => {
     const h = await setup();
     try {
       const { master } = await seedAgents(h);
@@ -712,16 +712,26 @@ describe("WatchManager", () => {
         title: "Target",
         brief: "Work.",
         project: null,
-        notify: false,
+        notify: true,
         sendBrief: false,
       });
       h.watches.watch(watcher.id, [target.id]);
-      h.mailbox.sendSystem = async () => {
+
+      const originalSendTurn = h.bridge.sendTurn.bind(h.bridge);
+      h.bridge.sendTurn = async () => {
         throw new Error("mailbox down");
       };
 
-      await expect(h.watches.onAgentIdle(target.id, "Done")).rejects.toThrow("mailbox down");
+      const failed = await h.watches.onAgentIdle(target.id, "Done");
+      expect(failed).toEqual({ notifiedWatcherIds: [], notifiedOwnerId: null });
+      expect(h.watches.listActive()).toHaveLength(1);
+      expect(h.registry.requireAgent(target.id).notify_owner).toBe(true);
+
+      h.bridge.sendTurn = originalSendTurn;
+      const retried = await h.watches.onAgentIdle(target.id, "Done");
+      expect(retried).toEqual({ notifiedWatcherIds: [watcher.id], notifiedOwnerId: master.id });
       expect(h.watches.listActive()).toHaveLength(0);
+      expect(h.registry.requireAgent(target.id).notify_owner).toBe(false);
     } finally {
       h.close();
     }

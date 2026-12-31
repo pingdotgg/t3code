@@ -3,7 +3,7 @@
  * running, with a live uptime, the thread an agent runs in, and a stop button where it can stop it.
  */
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "@tanstack/react-router";
 import { RefreshCwIcon, SquareIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
@@ -16,7 +16,7 @@ import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { societyActions, useSocietyStore } from "./store";
+import { societyActions, useSocietyRefreshOnMount, useSocietyStore } from "./store";
 import {
   Badge,
   Button,
@@ -112,10 +112,13 @@ function matchesQuery(process: SocietyProcess, needle: string): boolean {
   return haystack.some((value) => value.toLowerCase().includes(needle));
 }
 
+const PROCESSES_POLL_MS = 5_000;
+
 export function ProcessesView() {
   const gt = useGT();
   const m = useMessages();
   const store = useSocietyStore();
+  useSocietyRefreshOnMount();
   const environmentId = usePrimaryEnvironmentId();
   const nowMs = useNowMs();
   const [filter, setFilter] = useState<ProcessFilter>("all");
@@ -123,6 +126,14 @@ export function ProcessesView() {
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls live terminal/command/subagent state while ProcessesView is open
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void societyActions.refresh();
+    }, PROCESSES_POLL_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   const processes = store.snapshot?.processes ?? [];
   const runningCount = processes.filter((process) => process.status === "running").length;
@@ -142,6 +153,14 @@ export function ProcessesView() {
     setActionError(null);
     void societyActions
       .stopProcess(id)
+      .then((result) => {
+        if (!result.stopped) {
+          setActionError(
+            gt`Could not stop that process; it may have already exited or cannot be stopped here.`,
+          );
+          void societyActions.refresh();
+        }
+      })
       .catch((cause: unknown) => setActionError(errorMessage(cause)))
       .finally(() =>
         setStoppingIds((previous) => {

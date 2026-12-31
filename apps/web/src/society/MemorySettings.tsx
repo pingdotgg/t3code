@@ -3,12 +3,13 @@
  * stats, direct notes, FTS5 search, a collapsible tree inspector and the rendered prompt view.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import {
   formatModelSelection,
   isMemoryScope,
+  pickFallbackModel,
   type MemoryLeaf,
   type MemoryNode,
   type MemoryScope,
@@ -24,7 +25,12 @@ import { SettingsSection } from "../components/settings/settingsLayout";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { fetchMemoryTree, searchMemory, zoomMemoryNode } from "./api";
 import { RoleModelControl, SOCIETY_SELECT_CLASS } from "./RoleModelsSettings";
-import { societyActions, useSocietyStore } from "./store";
+import {
+  societyActions,
+  subscribeSocietyBusEvent,
+  useSocietyRefreshOnMount,
+  useSocietyStore,
+} from "./store";
 import {
   Badge,
   Button,
@@ -81,16 +87,30 @@ function formatSpan(startIso: string, endIso: string): string {
 export function MemorySettings() {
   const gt = useGT();
   const store = useSocietyStore();
+  useSocietyRefreshOnMount();
   const snapshot = store.snapshot;
   const projects = snapshot?.projects ?? [];
   const availableModels = snapshot?.availableModels ?? [];
   const roleModels = snapshot?.roleModels ?? {};
   const defaultModel = snapshot?.defaultModel ?? null;
   const compactorSelection = roleModels.compactor ?? null;
+  const autoFallbackModel =
+    compactorSelection === null && defaultModel === null
+      ? pickFallbackModel(availableModels)
+      : null;
+  const effectiveCompactorLabel =
+    compactorSelection !== null
+      ? formatModelSelection(compactorSelection)
+      : defaultModel !== null
+        ? formatModelSelection(defaultModel)
+        : autoFallbackModel !== null
+          ? gt`auto: ${{ model: formatModelSelection(autoFallbackModel) }}`
+          : formatModelSelection(null);
 
   const [scope, setScope] = useState<MemoryScope>("global");
   const [reloadKey, setReloadKey] = useState(0);
   const [treeResult, setTreeResult] = useState<{
+    readonly scope: MemoryScope;
     readonly key: string;
     readonly tree: MemoryTreeView;
     readonly scopes: MemoryScope[];
@@ -116,11 +136,59 @@ export function MemorySettings() {
     readonly message: string;
   } | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const expandedRef = useRef<ReadonlySet<number>>(expanded);
   const [zoomCache, setZoomCache] = useState<Readonly<Record<number, MemoryZoomResult>>>({});
   const [zoomPending, setZoomPending] = useState<ReadonlySet<number>>(new Set());
   const [zoomErrors, setZoomErrors] = useState<Readonly<Record<number, string>>>({});
 
   const requestKey = `${scope}:${reloadKey}`;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a live snapshot of expanded node ids for background memory.updated refreshes
+  useEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads the selected scope tree when live memory.updated events arrive
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeSocietyBusEvent((event) => {
+      if (event.type !== "memory.updated") return;
+      const payload = event.payload as { readonly scope?: unknown } | null | undefined;
+      if (payload?.scope === undefined || payload.scope === scope) {
+        const openIds = Array.from(expandedRef.current);
+        setZoomCache((previous) => {
+          const retained: Record<number, MemoryZoomResult> = {};
+          for (const id of openIds) {
+            const existing = previous[id];
+            if (existing !== undefined) retained[id] = existing;
+          }
+          return retained;
+        });
+        setReloadKey((current) => current + 1);
+        for (const id of openIds) {
+          void zoomMemoryNode(id, 1)
+            .then((result) => {
+              if (cancelled) return;
+              setZoomCache((previous) => ({ ...previous, [id]: result }));
+              setZoomErrors((previous) => {
+                if (!(id in previous)) return previous;
+                const next = { ...previous };
+                delete next[id];
+                return next;
+              });
+            })
+            .catch((cause: unknown) => {
+              if (cancelled) return;
+              setZoomErrors((previous) => ({ ...previous, [id]: errorMessage(cause) }));
+            });
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [scope]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the memory tree for the selected scope from the society API
   useEffect(() => {
@@ -128,7 +196,7 @@ export function MemorySettings() {
     fetchMemoryTree(scope)
       .then((response) => {
         if (cancelled) return;
-        setTreeResult({ key: requestKey, tree: response.tree, scopes: response.scopes });
+        setTreeResult({ scope, key: requestKey, tree: response.tree, scopes: response.scopes });
         setTreeError(null);
       })
       .catch((cause: unknown) => {
@@ -140,7 +208,7 @@ export function MemorySettings() {
     };
   }, [scope, requestKey]);
 
-  const tree = treeResult?.key === requestKey ? treeResult.tree : null;
+  const tree = treeResult?.scope === scope ? treeResult.tree : null;
   const knownScopes = treeResult?.scopes ?? [];
   const loadError = treeError?.key === requestKey ? treeError.message : null;
 
@@ -259,7 +327,7 @@ export function MemorySettings() {
           description={gt`Shared memory every agent reads: verbatim notes at the leaves and compacted summaries above them, injected into the master and project agents.`}
           headerAction={
             <Badge variant={compactorSelection === null ? "outline" : "secondary"} size="sm">
-              {formatModelSelection(compactorSelection ?? defaultModel)}
+              {effectiveCompactorLabel}
             </Badge>
           }
         >
@@ -277,7 +345,12 @@ export function MemorySettings() {
                   className={cn(SOCIETY_SELECT_CLASS, "sm:w-56")}
                   value={scope}
                   onChange={(event) => {
-                    if (isMemoryScope(event.target.value)) setScope(event.target.value);
+                    if (isMemoryScope(event.target.value)) {
+                      setExpanded(new Set());
+                      setZoomCache({});
+                      setZoomErrors({});
+                      setScope(event.target.value);
+                    }
                   }}
                 >
                   <option value="global">{gt`Global`}</option>
@@ -311,7 +384,7 @@ export function MemorySettings() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              {gt`Compaction runs on ${{ model: formatModelSelection(compactorSelection ?? defaultModel) }}.`}
+              {gt`Compaction runs on ${{ model: effectiveCompactorLabel }}.`}
             </p>
             {compactorError !== null ? (
               <p role="alert" className="text-xs text-destructive">

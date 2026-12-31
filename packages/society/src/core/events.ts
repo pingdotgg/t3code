@@ -5,6 +5,8 @@
  * reconnecting stream can replay what it missed with `since(afterSeq)`.
  */
 
+import * as NodeCrypto from "node:crypto";
+
 export interface SocietyBusEvent {
   readonly seq: number;
   readonly type: string;
@@ -17,6 +19,7 @@ export type SocietyBusListener = (event: SocietyBusEvent) => void;
 const DEFAULT_MAX_EVENTS = 500;
 
 export class SocietyEventBus {
+  readonly instanceId: string = NodeCrypto.randomUUID();
   readonly #listeners = new Set<SocietyBusListener>();
   readonly #events: SocietyBusEvent[] = [];
   readonly #maxEvents: number;

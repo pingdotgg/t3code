@@ -1396,12 +1396,21 @@ interface AcpDeliveredInstructions {
 const instructionDigest = (text: string) =>
   NodeCrypto.createHash("sha256").update(text).digest("base64url");
 
-// Few states exist, so each block is built and hashed once per process instead of on every send.
+// Few static states exist, so hash them once per process with a bounded cache; dynamic society
+// instructions (which embed live memory trees) are hashed directly to avoid unbounded growth.
+const MAX_INSTRUCTION_STATE_DIGESTS = 256;
 const instructionStateDigests = new Map<string, string>();
 const instructionStateDigest = (state: T3AcpInstructionState) => {
+  if (state.societyInstructions !== undefined) {
+    return instructionDigest(t3AcpInstructions(state));
+  }
   const key = JSON.stringify(state);
   let digest = instructionStateDigests.get(key);
   if (digest === undefined) {
+    if (instructionStateDigests.size >= MAX_INSTRUCTION_STATE_DIGESTS) {
+      const oldest = instructionStateDigests.keys().next().value;
+      if (oldest !== undefined) instructionStateDigests.delete(oldest);
+    }
     digest = instructionDigest(t3AcpInstructions(state));
     instructionStateDigests.set(key, digest);
   }
@@ -12291,7 +12300,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          let mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          if (mcpSession?.refreshSocietyInstructions) {
+            mcpSession = yield* mcpSession.refreshSocietyInstructions();
+          }
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,

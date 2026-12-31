@@ -2301,14 +2301,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         state.policy = policy;
         const threadCwd = policy.cwd ?? cwd;
-        const mcp = yield* McpProviderSession.withCommandsOnFirstUse(
-          yield* mcpSessions.read(state.appThreadId),
-          { agent: "copilot", cwd: threadCwd, environment },
-        );
+        const rawMcp = yield* mcpSessions.read(state.appThreadId);
+        const refreshedMcp = rawMcp?.refreshSocietyInstructions
+          ? yield* rawMcp.refreshSocietyInstructions()
+          : rawMcp;
+        const mcp = yield* McpProviderSession.withCommandsOnFirstUse(refreshedMcp, {
+          agent: "copilot",
+          cwd: threadCwd,
+          environment,
+        });
         const agentFeedback = yield* host.settings.get.pipe(
           Effect.map((settings) => settings.agentFeedback.mode),
           Effect.orElseSucceed(() => "off" as const),
         );
+        const societyInstructions = mcp?.societyInstructions?.trim();
         const config: SessionConfig = {
           cwd: threadCwd,
           trusted: policy.runtimeMode === "full-access",
@@ -2329,6 +2335,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               agentFeedback: mcp === undefined ? "off" : agentFeedback,
               runtimePolicy: policy,
             }),
+            societyInstructions && societyInstructions.length > 0 ? societyInstructions : undefined,
           ]
             .filter((part) => part !== undefined)
             .join("\n\n"),

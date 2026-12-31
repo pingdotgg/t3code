@@ -6,8 +6,11 @@
 import { useState } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  REASONING_OPTION_IDS,
   SOCIETY_ROLES,
   formatModelSelection,
+  getReasoningEffort,
+  pickFallbackModel,
   type BridgeProviderModels,
   type ProviderModelInfo,
   type RoleModelSelection,
@@ -17,7 +20,7 @@ import {
 
 import { SettingsSection } from "../components/settings/settingsLayout";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
-import { societyActions, useSocietyStore } from "./store";
+import { societyActions, useSocietyRefreshOnMount, useSocietyStore } from "./store";
 import { Badge, Spinner, cn } from "./ui";
 
 export const SOCIETY_SELECT_CLASS = cn(
@@ -81,16 +84,20 @@ function modelLabel(info: ProviderModelInfo): string {
     : info.slug;
 }
 
-function currentEffort(selection: RoleModelSelection): string {
-  const effort = selection.options?.["effort"];
-  return typeof effort === "string" ? effort : "";
+function currentEffort(selection: RoleModelSelection, effortOptionId: string): string {
+  return getReasoningEffort(selection.options, effortOptionId) ?? "";
 }
 
-function withEffort(selection: RoleModelSelection, effort: string): RoleModelSelection {
+function withEffort(
+  selection: RoleModelSelection,
+  effort: string,
+  effortOptionId: string,
+): RoleModelSelection {
   const { options: existingOptions, ...rest } = selection;
   const options: Record<string, unknown> = { ...existingOptions };
-  if (effort.length > 0) options["effort"] = effort;
-  else delete options["effort"];
+  for (const key of REASONING_OPTION_IDS) delete options[key];
+  delete options[effortOptionId];
+  if (effort.length > 0) options[effortOptionId] = effort;
   return Object.keys(options).length > 0 ? { ...rest, options } : rest;
 }
 
@@ -116,7 +123,8 @@ export function RoleModelControl({
   const encodedValue = value === null ? "" : encodeModel(value.providerInstanceId, value.model);
   const efforts = selected?.info.efforts ?? [];
   const defaultEffort = selected?.info.defaultEffort ?? null;
-  const effort = value === null ? "" : currentEffort(value);
+  const effortOptionId = selected?.info.effortOptionId ?? "effort";
+  const effort = value === null ? "" : currentEffort(value, effortOptionId);
 
   const selectModel = (encoded: string) => {
     if (encoded.length === 0) {
@@ -144,7 +152,14 @@ export function RoleModelControl({
           </option>
         ) : null}
         {providers.map((provider) => (
-          <optgroup key={provider.providerInstanceId} label={provider.displayName}>
+          <optgroup
+            key={provider.providerInstanceId}
+            label={
+              provider.available
+                ? provider.displayName
+                : gt`${{ provider: provider.displayName }} (unavailable)`
+            }
+          >
             {provider.models.map((model) => (
               <option key={model.slug} value={encodeModel(provider.providerInstanceId, model.slug)}>
                 {modelLabel(model)}
@@ -159,7 +174,7 @@ export function RoleModelControl({
           className={cn(SOCIETY_SELECT_CLASS, "sm:w-40 sm:shrink-0")}
           disabled={disabled}
           value={efforts.includes(effort) ? effort : ""}
-          onChange={(event) => onChange(withEffort(value, event.target.value))}
+          onChange={(event) => onChange(withEffort(value, event.target.value, effortOptionId))}
         >
           <option value="">
             {defaultEffort !== null
@@ -181,6 +196,7 @@ export function RoleModelsSettings() {
   const gt = useGT();
   const m = useMessages();
   const store = useSocietyStore();
+  useSocietyRefreshOnMount();
   const snapshot = store.snapshot;
   const [savingRole, setSavingRole] = useState<SocietyRole | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -195,7 +211,20 @@ export function RoleModelsSettings() {
     patch[role] = selection;
     void societyActions
       .updateRoleModels(patch)
-      .then(() => setNotice(gt`${{ role: m(ROLE_LABEL[role]) }} saved.`))
+      .then((result) => {
+        const failed = result.failedAgents ?? [];
+        if (failed.length > 0) {
+          setError(failed.map((entry) => `${entry.agent}: ${entry.error}`).join("; "));
+        }
+        const busy = result.busyAgents ?? [];
+        if (busy.length > 0) {
+          setNotice(
+            gt`${{ role: m(ROLE_LABEL[role]) }} saved. Busy agents (${{ agents: busy.join(", ") }}) were left untouched until idle.`,
+          );
+        } else {
+          setNotice(gt`${{ role: m(ROLE_LABEL[role]) }} saved.`);
+        }
+      })
       .catch((cause: unknown) => setError(errorMessage(cause)))
       .finally(() => setSavingRole(null));
   };
@@ -203,6 +232,13 @@ export function RoleModelsSettings() {
   const availableModels = snapshot?.availableModels ?? [];
   const roleModels = snapshot?.roleModels ?? {};
   const defaultModel = snapshot?.defaultModel ?? null;
+  const autoFallbackModel = defaultModel === null ? pickFallbackModel(availableModels) : null;
+  const defaultModelLabel =
+    defaultModel !== null
+      ? formatModelSelection(defaultModel)
+      : autoFallbackModel !== null
+        ? gt`Not explicitly set (auto: ${{ model: formatModelSelection(autoFallbackModel) }})`
+        : gt`Not explicitly set`;
 
   return (
     <div
@@ -218,7 +254,7 @@ export function RoleModelsSettings() {
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="text-sm font-medium text-foreground">{gt`T3 default model`}</span>
               <code className="rounded-md bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground">
-                {formatModelSelection(defaultModel)}
+                {defaultModelLabel}
               </code>
             </div>
             <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
@@ -263,7 +299,11 @@ export function RoleModelsSettings() {
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {selection === null
-                        ? gt`Using the T3 default (${{ model: formatModelSelection(defaultModel) }})`
+                        ? defaultModel !== null
+                          ? gt`Using the T3 default (${{ model: formatModelSelection(defaultModel) }})`
+                          : autoFallbackModel !== null
+                            ? gt`Using the T3 default (auto: ${{ model: formatModelSelection(autoFallbackModel) }})`
+                            : gt`Using the T3 default`
                         : gt`Running on ${{ model: formatModelSelection(selection) }}`}
                     </p>
                   </div>

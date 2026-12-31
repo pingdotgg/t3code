@@ -129,6 +129,9 @@ const SCHEMA_SQL = `
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS memory_leaves_scope ON memory_leaves (scope, id);
+  CREATE INDEX IF NOT EXISTS memory_leaves_source_ref
+    ON memory_leaves (scope, source_type, source_ref)
+    WHERE source_ref IS NOT NULL;
 
   -- FTS5 index over the leaves (external content, kept in sync by the triggers below).
   CREATE VIRTUAL TABLE IF NOT EXISTS memory_leaves_fts USING fts5(

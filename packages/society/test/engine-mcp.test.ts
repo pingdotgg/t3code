@@ -850,4 +850,436 @@ describe("ProcessesService and the society API", () => {
       await engine.stop();
     }
   });
+
+  it("11. resolveModelSelection uses each provider's reasoning option ID and resolves bare models without an explicit default", async () => {
+    const { bridge, engine } = await setup({ defaultModel: null });
+    try {
+      bridge.setAvailableModels([
+        {
+          providerInstanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          available: true,
+          models: [
+            {
+              slug: "gemini-4-neon",
+              label: "Gemini Neon",
+              isDefault: true,
+              effortOptionId: "thought_level",
+              defaultEffort: "high",
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+          ],
+        },
+        {
+          providerInstanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          available: true,
+          models: [
+            {
+              slug: "gpt-5.4",
+              label: "GPT-5.4",
+              isDefault: true,
+              effortOptionId: "reasoningEffort",
+              defaultEffort: "high",
+              efforts: ["low", "high", "xhigh"],
+            },
+          ],
+        },
+      ]);
+
+      expect(await engine.resolveModelSelection("antigravity/gemini-4-neon", "xhigh")).toEqual({
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "xhigh" },
+      });
+      expect(await engine.resolveModelSelection("codex/gpt-5.4", "high")).toEqual({
+        providerInstanceId: "codex",
+        model: "gpt-5.4",
+        options: { reasoningEffort: "high" },
+      });
+      expect(await engine.resolveModelSelection("gpt-5.4", "low")).toEqual({
+        providerInstanceId: "codex",
+        model: "gpt-5.4",
+        options: { reasoningEffort: "low" },
+      });
+      expect(await engine.resolveModelSelection(undefined, "medium")).toEqual({
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "medium" },
+      });
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it("12. covers Astra audit regressions: role model reconciliation, effort-only update_agent, PR transitions, human attribution, todo handoff/finish, memory idempotency, plan deletion, project rename, and detached stop", async () => {
+    const { bridge, engine } = await setup({ defaultModel: null });
+    try {
+      bridge.setAvailableModels([
+        {
+          providerInstanceId: "antigravity",
+          driver: "antigravity",
+          displayName: "Antigravity",
+          available: true,
+          models: [
+            {
+              slug: "gemini-4-neon",
+              label: "Gemini Neon",
+              isDefault: true,
+              effortOptionId: "thought_level",
+              defaultEffort: "high",
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+          ],
+        },
+        {
+          providerInstanceId: "codex",
+          driver: "codex",
+          displayName: "Codex",
+          available: true,
+          models: [
+            {
+              slug: "gpt-5.4",
+              label: "GPT-5.4",
+              isDefault: true,
+              effortOptionId: "reasoningEffort",
+              defaultEffort: "high",
+              efforts: ["low", "high", "xhigh"],
+            },
+          ],
+        },
+      ]);
+
+      bridge.addProject({
+        id: "proj_alpha",
+        title: "Alpha",
+        workspaceRoot: "/tmp/alpha",
+        isGit: true,
+      });
+      await engine.flush();
+      const master = engine.registry.requireAgent("master");
+      const alpha = engine.registry.requireAgent("alpha");
+      const masterToken = engine.registry.ensureToken(master.id);
+
+      // #1 Memory idempotency on (scope, source_type, source_ref).
+      const leaf1 = engine.memory.appendLeaf({
+        scope: "global",
+        sourceType: "turn",
+        sourceRef: "turn_dedupe_1",
+        author: "master",
+        content: "First turn output",
+      });
+      const leaf2 = engine.memory.appendLeaf({
+        scope: "global",
+        sourceType: "turn",
+        sourceRef: "turn_dedupe_1",
+        author: "master",
+        content: "First turn output",
+      });
+      expect(leaf2.id).toBe(leaf1.id);
+
+      // #5 Role model update reconciles idle persistent agents and reports busy ones.
+      engine.registry.setActivity(alpha.id, "working");
+      const updatedRoles = parseJson<{
+        roleModels: Record<string, unknown>;
+        updatedAgents: string[];
+        busyAgents: string[];
+      }>(
+        (
+          await api(engine, "POST", "/api/society/models/update", {
+            master: {
+              providerInstanceId: "antigravity",
+              model: "gemini-4-neon",
+              options: { thought_level: "high" },
+            },
+            project: {
+              providerInstanceId: "codex",
+              model: "gpt-5.4",
+              options: { reasoningEffort: "high" },
+            },
+          })
+        ).body,
+      );
+      expect(updatedRoles.updatedAgents).toEqual(["master"]);
+      expect(updatedRoles.busyAgents).toEqual(["alpha"]);
+      expect(bridge.threads.get(master.t3_thread_id)?.modelSelection).toEqual({
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "high" },
+      });
+      // An errored persistent agent is NOT busy and MUST be updated when its role model changes.
+      engine.registry.setActivity(alpha.id, "error");
+      const erroredReconcile = await engine.updateRoleModels({
+        project: {
+          providerInstanceId: "codex",
+          model: "gpt-5.4",
+          options: { reasoningEffort: "medium" },
+        },
+      });
+      expect(erroredReconcile.updatedAgents).toEqual(["alpha"]);
+      expect(erroredReconcile.busyAgents).toEqual([]);
+      expect(bridge.threads.get(alpha.t3_thread_id)?.modelSelection).toEqual({
+        providerInstanceId: "codex",
+        model: "gpt-5.4",
+        options: { reasoningEffort: "medium" },
+      });
+      engine.registry.setActivity(alpha.id, "idle");
+
+      // #6 Effort-only update_agent preserves the target's current provider/model instead of switching to specialist default.
+      await callTool(engine, masterToken, "update_agent", {
+        agent: "master",
+        effort: "xhigh",
+      });
+      expect(bridge.threads.get(master.t3_thread_id)?.modelSelection).toEqual({
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "xhigh" },
+      });
+
+      // #15 Agent/system user.message does not dismiss human notifications; genuine human message does.
+      const card = engine.notifications.notifyHuman(master.id, {
+        kind: "decision",
+        headline: "Need human confirmation",
+      });
+      bridge.emitUserMessage(master.t3_thread_id, "Automated system message", {
+        createdBy: "system",
+      });
+      bridge.emitUserMessage(master.t3_thread_id, "Peer agent message", {
+        createdBy: "agent",
+        senderThreadId: alpha.t3_thread_id,
+      });
+      await engine.flush();
+      expect(engine.notifications.listActive().map((n) => n.id)).toContain(card.id);
+      bridge.emitUserMessage(master.t3_thread_id, "Proceed please", { createdBy: "user" });
+      await engine.flush();
+      expect(engine.notifications.listActive().map((n) => n.id)).not.toContain(card.id);
+
+      // #16 Invalid todo ID fails before spawning any specialist thread.
+      const threadCountBefore = bridge.threads.size;
+      await expect(
+        engine.spawnSpecialist(master.id, {
+          brief: "Do work",
+          todo: "td_nonexistent",
+        }),
+      ).rejects.toThrow(/No to-do/);
+      expect(bridge.threads.size).toBe(threadCountBefore);
+
+      // #16 Concurrent todo start serializes so only one specialist is spawned.
+      const raceTodo = engine.todos.add({ title: "Race check", project: "alpha" }, "human");
+      const [firstStart, secondStart] = await Promise.allSettled([
+        engine.todos.start(raceTodo.id, { via: "direct" }, "human"),
+        engine.todos.start(raceTodo.id, { via: "direct" }, "human"),
+      ]);
+      expect([firstStart.status, secondStart.status].sort()).toEqual(["fulfilled", "rejected"]);
+
+      // #17 Master unassigned-todo handoff after assigning a project.
+      const unassigned = engine.todos.add({ title: "Place me" }, "human");
+      await engine.todos.start(unassigned.id, undefined, "human");
+      expect(engine.todos.require(unassigned.id).handed_to).toBe(master.id);
+      engine.todos.update(unassigned.id, { project: "alpha" }, master.address);
+      const handedOff = await engine.todos.start(unassigned.id, undefined, master.address);
+      expect(handedOff.todo.handed_to).toBe(alpha.id);
+
+      // #18 Marking an active todo done sends a finishing notice unless no_finish: true.
+      const turnsBeforeDone = bridge.sentTurns.length;
+      engine.todos.update(handedOff.todo.id, { state: "done", outcome: "Landed" }, "human");
+      await engine.flush();
+      expect(bridge.sentTurns.length).toBe(turnsBeforeDone + 1);
+      expect(bridge.sentTurns.at(-1)?.text).toContain("marked done");
+
+      const silentTodo = engine.todos.add({ title: "Silent done", project: "alpha" }, "human");
+      await engine.todos.start(silentTodo.id, undefined, "human");
+      const turnsBeforeSilent = bridge.sentTurns.length;
+      engine.todos.update(silentTodo.id, { state: "done", no_finish: true }, "human");
+      await engine.flush();
+      expect(bridge.sentTurns.length).toBe(turnsBeforeSilent);
+
+      // #10 Failed mailbox delivery does not advance todo state or assign_asked_at.
+      const failTodo = engine.todos.add({ title: "Delivery failure" }, "human");
+      const realSendTurn = bridge.sendTurn.bind(bridge);
+      bridge.sendTurn = async () => {
+        throw new Error("T3 unavailable");
+      };
+      await expect(engine.todos.start(failTodo.id, undefined, "human")).rejects.toThrow(
+        /Could not deliver/,
+      );
+      expect(engine.todos.require(failTodo.id).state).toBe("open");
+      expect(await engine.todos.sweepUnassignedToMaster()).toBe(0);
+      expect(engine.todos.require(failTodo.id).assign_asked_at).toBeNull();
+      bridge.sendTurn = realSendTurn;
+
+      // #11 Re-syncing an already-merged PR does not re-complete a new todo; pr.cleared wipes state.
+      const prWorker = await engine.registry.spawn(alpha.id, {
+        title: "PR worker",
+        brief: "Ship PR",
+        project: "alpha",
+        sendBrief: false,
+      });
+      const prUrl = "https://github.com/acme/alpha/pull/42";
+      bridge.updatePr(prWorker.t3_thread_id, prUrl, "open");
+      bridge.mergePr(prWorker.t3_thread_id, prUrl);
+      await engine.flush();
+      // Unsettle and assign a new todo, then replay a sync of the already-merged historical PR.
+      await engine.registry.settle(prWorker.id, false);
+      const nextTodo = engine.todos.add({ title: "Next task", project: "alpha" }, "human");
+      await engine.todos.start(nextTodo.id, { agent: prWorker.id }, "human");
+      bridge.mergePr(prWorker.t3_thread_id, prUrl);
+      await engine.flush();
+      expect(engine.todos.require(nextTodo.id).state).toBe("active");
+      bridge.emitEvent({
+        type: "pr.cleared",
+        threadId: prWorker.t3_thread_id,
+        ts: "2026-01-01T12:00:00.000Z",
+      });
+      await engine.flush();
+      expect(engine.prStates.has(prWorker.t3_thread_id)).toBe(false);
+
+      // #12 Detached heuristic process IDs cannot be killed.
+      expect(await engine.processes.stop("detached:99999")).toEqual({ stopped: false });
+
+      // #19 Deleting a plan chat thread clears plan_agent_id.
+      const plannedTodo = engine.todos.add({ title: "Plan me", project: "alpha" }, "human");
+      const planned = await engine.todos.ensurePlanChat(plannedTodo.id);
+      expect(engine.todos.require(plannedTodo.id).plan_agent_id).toBe(planned.agent.id);
+      bridge.emitEvent({
+        type: "thread.deleted",
+        threadId: planned.agent.t3_thread_id,
+        ts: "2026-01-01T12:00:00.000Z",
+      });
+      await engine.flush();
+      expect(engine.todos.require(plannedTodo.id).plan_agent_id).toBeNull();
+
+      // #21 Project rename & workspace root update preserves slug.
+      bridge.emitEvent({
+        type: "project.updated",
+        projectId: "proj_alpha",
+        title: "Alpha Renamed",
+        workspaceRoot: "/tmp/alpha-moved",
+        ts: "2026-01-01T12:00:00.000Z",
+      });
+      await engine.flush();
+      const renamedProject = engine.registry.requireProject("proj_alpha");
+      expect(renamedProject.slug).toBe("alpha");
+      expect(renamedProject.name).toBe("Alpha Renamed");
+      expect(renamedProject.root_path).toBe("/tmp/alpha-moved");
+
+      // Master can hand off a projectless active to-do via direct or explicit agent.
+      const projectlessTodo = engine.todos.add({ title: "No project handoff" }, "human");
+      await engine.todos.start(projectlessTodo.id, undefined, "human");
+      expect(engine.todos.require(projectlessTodo.id).handed_to).toBe(master.id);
+      const handedDirect = await engine.todos.start(
+        projectlessTodo.id,
+        { via: "direct" },
+        master.address,
+      );
+      expect(handedDirect.agent).toBeDefined();
+      expect(handedDirect.todo.agent_id).toBe(handedDirect.agent?.id);
+
+      // Multi-PR pr.synced unlinking 1 of 2 open PRs removes the unlinked PR without resurrecting it.
+      const multiPrWorker = await engine.registry.spawn(alpha.id, {
+        title: "Multi PR worker",
+        brief: "Ship two PRs",
+        project: "alpha",
+        sendBrief: false,
+      });
+      const prA = "https://github.com/acme/alpha/pull/101";
+      const prB = "https://github.com/acme/alpha/pull/102";
+      bridge.emitEvent({
+        type: "pr.synced",
+        threadId: multiPrWorker.t3_thread_id,
+        pullRequests: [
+          { url: prA, state: "open" },
+          { url: prB, state: "open" },
+        ],
+        ts: "2026-01-01T12:01:00.000Z",
+      });
+      await engine.flush();
+      expect(engine.prStates.get(multiPrWorker.t3_thread_id)).toEqual({ url: prA, state: "open" });
+      // Unlink prB so only prA remains, then merge prA: prB must not resurrect.
+      bridge.emitEvent({
+        type: "pr.synced",
+        threadId: multiPrWorker.t3_thread_id,
+        pullRequests: [{ url: prA, state: "open" }],
+        ts: "2026-01-01T12:02:00.000Z",
+      });
+      await engine.flush();
+      bridge.emitEvent({
+        type: "pr.synced",
+        threadId: multiPrWorker.t3_thread_id,
+        pullRequests: [{ url: prA, state: "merged" }],
+        ts: "2026-01-01T12:03:00.000Z",
+      });
+      await engine.flush();
+      expect(engine.prStates.get(multiPrWorker.t3_thread_id)).toEqual({
+        url: prA,
+        state: "merged",
+      });
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  it("hydrates all multi-PR entries on start so already-merged historical PRs do not re-fire completion", async () => {
+    const bridge = new FakeT3Bridge({ dataDir: "", mcpBaseUrl: "http://127.0.0.1:4100/mcp/base" });
+    bridge.addProject({
+      id: "proj_alpha",
+      title: "Alpha",
+      workspaceRoot: "/tmp/alpha",
+      isGit: true,
+    });
+    const openUrl = "https://github.com/acme/alpha/pull/201";
+    const mergedUrl = "https://github.com/acme/alpha/pull/200";
+    const engine = createSocietyEngine({ bridge, dbPath: ":memory:" });
+    try {
+      await engine.start();
+      const alpha = engine.registry.findProjectAgent("proj_alpha");
+      if (!alpha) throw new Error("Expected alpha project agent");
+      const worker = await engine.registry.spawn(alpha.id, {
+        title: "Multi-PR restart",
+        brief: "Work",
+        project: "alpha",
+        sendBrief: false,
+      });
+      const thread = bridge.threads.get(worker.t3_thread_id);
+      if (!thread) throw new Error("Expected worker thread");
+      thread.prUrl = openUrl;
+      thread.prState = "open";
+      thread.pullRequests = [
+        { url: openUrl, state: "open" },
+        { url: mergedUrl, state: "merged" },
+      ];
+      await engine.stop();
+
+      const engine2 = createSocietyEngine({ bridge, dbPath: ":memory:" });
+      try {
+        await engine2.start();
+        expect(engine2.prStates.get(worker.t3_thread_id)).toEqual({ url: openUrl, state: "open" });
+        let onPrMergedCalls = 0;
+        const origOnPrMerged = engine2.todos.onPrMerged.bind(engine2.todos);
+        engine2.todos.onPrMerged = async (threadId, prUrl) => {
+          onPrMergedCalls += 1;
+          return origOnPrMerged(threadId, prUrl);
+        };
+        const leavesBefore = engine2.memory.getTree("global").totalLeaves;
+        bridge.emitEvent({
+          type: "pr.synced",
+          threadId: worker.t3_thread_id,
+          pullRequests: [
+            { url: openUrl, state: "open" },
+            { url: mergedUrl, state: "merged" },
+          ],
+          ts: "2026-01-01T12:10:00.000Z",
+        });
+        await engine2.flush();
+        expect(onPrMergedCalls).toBe(0);
+        expect(engine2.memory.getTree("global").totalLeaves).toBe(leavesBefore);
+      } finally {
+        await engine2.stop();
+      }
+    } finally {
+      await engine.stop();
+    }
+  });
 });

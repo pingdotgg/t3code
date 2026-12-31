@@ -75,7 +75,7 @@ import { DoneDrawer } from "./DoneDrawer";
 import { PlanWindow } from "./PlanWindow";
 import { TodoBox } from "./TodoBox";
 import { TodoForm, type TodoFormValues } from "./TodoForm";
-import { societyActions, useSocietyStore } from "./store";
+import { societyActions, useSocietyRefreshOnMount, useSocietyStore } from "./store";
 import {
   Badge,
   Button,
@@ -156,6 +156,7 @@ export function BoardView() {
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const store = useSocietyStore();
+  useSocietyRefreshOnMount();
   const snapshot = store.snapshot;
   const mobile = useMediaQuery("(width < 48rem)");
   const nowMinute = useNowMinute();
@@ -281,9 +282,11 @@ export function BoardView() {
     return () => clearTimeout(timer);
   }, [undo]);
 
+  const stageReady = !(snapshot === null && store.loading) && view === "canvas";
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the canvas viewport in step with the stage's size
   useEffect(() => {
-    if (view !== "canvas") return;
+    if (!stageReady) return;
     const stage = stageRef.current;
     if (!stage) return;
     return observeResize(stage, (entries) => {
@@ -294,7 +297,7 @@ export function BoardView() {
         prev.w === width && prev.h === height ? prev : { w: width, h: height },
       );
     });
-  }, [view]);
+  }, [stageReady]);
 
   const fitZoom =
     layout.regions.length > 0 && viewport.w > 0 && viewport.h > 0
@@ -357,13 +360,13 @@ export function BoardView() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds a non-passive wheel listener so the canvas can zoom and pan
   useEffect(() => {
-    if (view !== "canvas") return;
+    if (!stageReady) return;
     const stage = stageRef.current;
     if (!stage) return;
     const handler = (event: WheelEvent) => onWheel(event);
     stage.addEventListener("wheel", handler, { passive: false });
     return () => stage.removeEventListener("wheel", handler);
-  }, [view]);
+  }, [stageReady]);
 
   const openThread = (threadId: string) => {
     if (primaryEnvironmentId === null) return;

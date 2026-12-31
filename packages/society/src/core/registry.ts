@@ -122,6 +122,7 @@ export class SocietyRegistry {
   readonly #models: RoleModelsManager;
   readonly #tokens = new Map<string, string>();
   readonly #gitProjects = new Map<string, boolean>();
+  readonly #reservedAddresses = new Set<string>();
   #masterLock: Promise<SocietyAgent> | null = null;
   #projectLock: Promise<void> = Promise.resolve();
 
@@ -229,8 +230,17 @@ export class SocietyRegistry {
   }
 
   #removeAgent(agent: SocietyAgent): void {
+    const now = this.#now();
     this.#store.db.prepare("DELETE FROM society_agents WHERE id = ?").run(agent.id);
     this.#tokens.delete(agent.id);
+    const clearedPlans = this.#store.db
+      .prepare(
+        "UPDATE society_todos SET plan_agent_id = NULL, updated_at = ? WHERE plan_agent_id = ?",
+      )
+      .run(now, agent.id);
+    if (clearedPlans.changes > 0) {
+      this.#events.emit("todo.updated", { plan_agent_id: null, removedAgentId: agent.id });
+    }
     const project = agent.t3_project_id ? this.#projectByT3Id(agent.t3_project_id) : null;
     if (project && project.project_agent_id === agent.id) {
       this.#setProjectAgent(project.t3_project_id, null);
@@ -349,6 +359,24 @@ export class SocietyRegistry {
           row.updated_at,
         );
       this.#events.emit("project.updated", row);
+    } else {
+      const nextName = project.title.trim() || row.name;
+      const nextRoot = project.workspaceRoot || row.root_path;
+      if (nextName !== row.name || nextRoot !== row.root_path) {
+        const now = this.#now();
+        this.#store.db
+          .prepare(
+            "UPDATE society_projects SET name = ?, root_path = ?, updated_at = ? WHERE t3_project_id = ?",
+          )
+          .run(nextName, nextRoot, now, row.t3_project_id);
+        row = this.#projectByT3Id(row.t3_project_id) ?? {
+          ...row,
+          name: nextName,
+          root_path: nextRoot,
+          updated_at: now,
+        };
+        this.#events.emit("project.updated", row);
+      }
     }
 
     let agent =
@@ -424,6 +452,40 @@ export class SocietyRegistry {
       }
     }
     for (const project of projects) await this.ensureProject(project);
+  }
+
+  onProjectUpdated(update: {
+    readonly projectId: string;
+    readonly title?: string | undefined;
+    readonly workspaceRoot?: string | undefined;
+    readonly isGit?: boolean | undefined;
+  }): SocietyProject | null {
+    if (update.isGit !== undefined) this.#gitProjects.set(update.projectId, update.isGit);
+    const existing = this.#projectByT3Id(update.projectId);
+    if (!existing) return null;
+    const nextName =
+      update.title !== undefined && update.title.trim().length > 0
+        ? update.title.trim()
+        : existing.name;
+    const nextRoot =
+      update.workspaceRoot !== undefined && update.workspaceRoot.length > 0
+        ? update.workspaceRoot
+        : existing.root_path;
+    if (nextName === existing.name && nextRoot === existing.root_path) return existing;
+    const now = this.#now();
+    this.#store.db
+      .prepare(
+        "UPDATE society_projects SET name = ?, root_path = ?, updated_at = ? WHERE t3_project_id = ?",
+      )
+      .run(nextName, nextRoot, now, existing.t3_project_id);
+    const updated = this.#projectByT3Id(existing.t3_project_id) ?? {
+      ...existing,
+      name: nextName,
+      root_path: nextRoot,
+      updated_at: now,
+    };
+    this.#events.emit("project.updated", updated);
+    return updated;
   }
 
   onProjectDeleted(t3ProjectId: string): void {
@@ -600,48 +662,61 @@ export class SocietyRegistry {
     const namespace = project ? project.slug : "master";
     const slug = this.#spawnSlug(namespace, input);
     const address = specialistAddress(namespace, slug);
+    this.#reservedAddresses.add(address);
     const title = input.title?.trim() || "Specialist";
-    const workspaceStrategy = await this.#spawnWorkspace(project, input);
-    const model = input.model ?? (await this.#models.resolve("specialist"));
     const brief = input.brief;
     const sendBrief = input.sendBrief !== false && brief.trim().length > 0;
-    // Launch idle first so the agent row and its MCP bearer token exist in society.db before T3
-    // opens the first provider session and asks `getThreadInjection(thread.id)`.
-    const thread = await this.#bridge.launchThread({
-      projectId: project?.t3_project_id ?? null,
-      title,
-      workspaceStrategy,
-      modelSelection: model,
-    });
-    const now = this.#now();
-    const agent: SocietyAgent = {
-      id: makeId("agent"),
-      t3_thread_id: thread.id,
-      address,
-      kind: "specialist",
-      parent_id: caller?.id ?? null,
-      t3_project_id: project?.t3_project_id ?? null,
-      brief,
-      notify_owner: caller ? (input.notify ?? true) : false,
-      plan_todo_id: input.planTodoId ?? null,
-      title,
-      activity: "idle",
-      settled: false,
-      created_at: now,
-      updated_at: now,
-    };
-    this.#insertAgent(agent);
-    this.mintToken(agent.id);
-    this.#events.emit("agent.created", agent);
-    if (sendBrief) {
-      await this.#bridge.sendTurn({
-        threadId: thread.id,
-        text: brief,
-        delivery: "queue",
-        ...(caller ? { senderThreadId: caller.t3_thread_id } : {}),
+    let launchedThreadId: string | null = null;
+    try {
+      const workspaceStrategy = await this.#spawnWorkspace(project, input);
+      const model = input.model ?? (await this.#models.resolve("specialist"));
+      // Launch idle first so the agent row and its MCP bearer token exist in society.db before T3
+      // opens the first provider session and asks `getThreadInjection(thread.id)`.
+      const thread = await this.#bridge.launchThread({
+        projectId: project?.t3_project_id ?? null,
+        title,
+        workspaceStrategy,
+        modelSelection: model,
       });
+      launchedThreadId = thread.id;
+      const now = this.#now();
+      const agent: SocietyAgent = {
+        id: makeId("agent"),
+        t3_thread_id: thread.id,
+        address,
+        kind: "specialist",
+        parent_id: caller?.id ?? null,
+        t3_project_id: project?.t3_project_id ?? null,
+        brief,
+        notify_owner: caller ? (input.notify ?? true) : false,
+        plan_todo_id: input.planTodoId ?? null,
+        title,
+        activity: "idle",
+        settled: false,
+        created_at: now,
+        updated_at: now,
+      };
+      this.#insertAgent(agent);
+      launchedThreadId = null;
+      this.mintToken(agent.id);
+      this.#events.emit("agent.created", agent);
+      if (sendBrief) {
+        await this.#bridge.sendTurn({
+          threadId: thread.id,
+          text: brief,
+          delivery: "queue",
+          ...(caller ? { senderThreadId: caller.t3_thread_id } : {}),
+        });
+      }
+      return agent;
+    } catch (error) {
+      if (launchedThreadId !== null) {
+        void this.#bridge.settleThread(launchedThreadId, true).catch(() => {});
+      }
+      throw error;
+    } finally {
+      this.#reservedAddresses.delete(address);
     }
-    return agent;
   }
 
   #resolveCaller(callerId: string | null): SocietyAgent | null {
@@ -668,7 +743,8 @@ export class SocietyRegistry {
           `Not a valid slug: ${JSON.stringify(input.slug)}`,
         );
       }
-      if (this.#agentByAddress(specialistAddress(namespace, given)) !== null) {
+      const candidate = specialistAddress(namespace, given);
+      if (this.#agentByAddress(candidate) !== null || this.#reservedAddresses.has(candidate)) {
         throw new SocietyError("conflict", `Address ${namespace}/${given} is already taken`);
       }
       return given;
@@ -677,7 +753,10 @@ export class SocietyRegistry {
     for (let n = 1; ; n++) {
       const suffix = n === 1 ? "" : `-${n}`;
       const slug = `${base.slice(0, SLUG_MAX_LENGTH - suffix.length).replace(/-+$/, "")}${suffix}`;
-      if (this.#agentByAddress(specialistAddress(namespace, slug)) === null) return slug;
+      const candidate = specialistAddress(namespace, slug);
+      if (this.#agentByAddress(candidate) === null && !this.#reservedAddresses.has(candidate)) {
+        return slug;
+      }
     }
   }
 
@@ -703,12 +782,19 @@ export class SocietyRegistry {
       : { type: "worktree" };
   }
 
-  async settle(agentRef: string, settled: boolean = true): Promise<SocietyAgent> {
+  async settle(
+    agentRef: string,
+    settled: boolean = true,
+    options?: { readonly byOwnAgent?: boolean | undefined },
+  ): Promise<SocietyAgent> {
     const agent = this.requireAgent(agentRef);
     if (agent.kind === "master") {
       throw new SocietyError("invalid_request", "The master agent cannot be settled");
     }
-    await this.#bridge.settleThread(agent.t3_thread_id, settled);
+    const result = await this.#bridge.settleThread(agent.t3_thread_id, settled, options);
+    if (settled && result?.deferred === true) {
+      return this.#agentById(agent.id) ?? agent;
+    }
     const activity: AgentActivity = settled ? "settled" : "idle";
     const current = this.#agentById(agent.id);
     if (current && current.settled === settled && current.activity === activity) return current;
@@ -768,6 +854,7 @@ export class SocietyRegistry {
   markSettledFromBridge(t3ThreadId: string, settled: boolean): SocietyAgent | null {
     const agent = this.findByThreadId(t3ThreadId);
     if (!agent) return null;
+    if (!settled && !agent.settled && agent.activity !== "settled") return agent;
     const activity: AgentActivity = settled ? "settled" : "idle";
     if (agent.settled === settled && agent.activity === activity) return agent;
     const updated = this.#updateAgentRow(agent.id, { settled, activity });

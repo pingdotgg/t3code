@@ -9,6 +9,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -18,6 +19,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   t3AcpInstructions,
@@ -35,8 +37,11 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -758,17 +763,12 @@ describe("T3 event translation", () => {
     } as unknown as OrchestrationV2AppThread;
     expect(translateT3DomainEvent(makeEvent("thread.pull-request-synced", syncedThread))).toEqual([
       {
-        type: "pr.updated",
+        type: "pr.synced",
         threadId: THREAD_ID,
-        prUrl: mergedLink.url,
-        prState: "merged",
-        ts: EVENT_TIME_ISO,
-      },
-      {
-        type: "pr.updated",
-        threadId: THREAD_ID,
-        prUrl: draftLink.url,
-        prState: "draft",
+        pullRequests: [
+          { url: mergedLink.url, state: "merged" },
+          { url: draftLink.url, state: "draft" },
+        ],
         ts: EVENT_TIME_ISO,
       },
     ]);
@@ -826,9 +826,30 @@ describe("T3 event translation", () => {
       ...created,
       type: "project.meta-updated",
     } as unknown as ApplicationProjectEvent;
-    expect(translateT3ProjectEvent(metaUpdated)).toBeNull();
+    expect(translateT3ProjectEvent(metaUpdated)).toEqual({
+      type: "project.updated",
+      projectId: ProjectId.make("proj_bridge"),
+      title: "Alpha",
+      workspaceRoot: "/tmp/alpha",
+      isGit: true,
+      ts: EVENT_TIME_ISO,
+    });
+
+    const nonMutableMetaUpdated = {
+      ...created,
+      type: "project.meta-updated",
+      payload: {
+        projectId: ProjectId.make("proj_bridge"),
+        updatedAt: EVENT_TIME_ISO,
+      },
+    } as unknown as ApplicationProjectEvent;
+    expect(translateT3ProjectEvent(nonMutableMetaUpdated)).toBeNull();
   });
 });
+
+class TestBridgeFailure extends Schema.TaggedError<TestBridgeFailure>()("TestBridgeFailure", {
+  message: Schema.String,
+}) {}
 
 interface BridgeHarness {
   readonly runtime: T3BridgeRuntime;
@@ -840,13 +861,37 @@ interface BridgeHarness {
     readonly id: ProjectId;
     readonly title: string;
     readonly workspaceRoot: string;
-    readonly repositoryIdentity: { readonly canonicalKey: string };
+    readonly repositoryIdentity: { readonly canonicalKey: string } | null;
     readonly createdAt: string;
   };
   readonly appThread: OrchestrationV2AppThread;
 }
 
-function setupBridge(host = "0.0.0.0"): BridgeHarness {
+function setupBridge(
+  host = "0.0.0.0",
+  options: {
+    readonly providers?: ReadonlyArray<ServerProvider>;
+    readonly defaultModelSelection?: ModelSelection | null;
+    readonly listShellsError?: TestBridgeFailure;
+    readonly isNonGitProject?: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly fileSystem?: Pick<FileSystem.FileSystem, "stat" | "access">;
+    readonly closeThread?: (input: {
+      readonly action: "settle" | "archive";
+      readonly threadId: ThreadId;
+      readonly commandId: CommandId;
+      readonly byOwnAgent: boolean;
+    }) => Effect.Effect<
+      { readonly sequence: number } | { readonly settlesWhenTurnEnds: true },
+      TestBridgeFailure
+    >;
+    readonly latestThreadSequence?: number;
+    readonly onThreadStream?: (input?: { readonly afterSequence?: number }) => void;
+    readonly projectShellOverrides?: Partial<{
+      readonly workspaceRoot: string;
+      readonly repositoryIdentity: { readonly canonicalKey: string } | null;
+    }>;
+  } = {},
+): BridgeHarness {
   const port = { current: 0 };
   const launched: ThreadLaunchInput[] = [];
   const sent: ThreadManagementSendInput[] = [];
@@ -854,8 +899,11 @@ function setupBridge(host = "0.0.0.0"): BridgeHarness {
   const projectShell = {
     id: ProjectId.make("proj_bridge"),
     title: "Alpha",
-    workspaceRoot: "/tmp/alpha",
-    repositoryIdentity: { canonicalKey: "github.com/acme/alpha" },
+    workspaceRoot: options.projectShellOverrides?.workspaceRoot ?? "/tmp/alpha",
+    repositoryIdentity:
+      options.projectShellOverrides?.repositoryIdentity !== undefined
+        ? options.projectShellOverrides.repositoryIdentity
+        : { canonicalKey: "github.com/acme/alpha" },
     createdAt: "2026-01-02T00:00:00.000Z",
   };
   const appThread = {
@@ -878,8 +926,14 @@ function setupBridge(host = "0.0.0.0"): BridgeHarness {
   const services = {
     context: Context.empty(),
     config: { stateDir: "/tmp/society-state", host, cwd: "/tmp/alpha" },
+    managedProjectFolders: {
+      ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("proj_scratch") }),
+    },
     projectService: {
-      listShells: () => Effect.succeed([projectShell]),
+      listShells: () =>
+        options.listShellsError
+          ? Effect.fail(options.listShellsError)
+          : Effect.succeed([projectShell]),
       getShell: (projectId: ProjectId) =>
         Effect.succeed(projectId === projectShell.id ? Option.some(projectShell) : Option.none()),
     },
@@ -892,21 +946,37 @@ function setupBridge(host = "0.0.0.0"): BridgeHarness {
         launched.push(input);
         return Effect.succeed({ projection: { thread: appThread } });
       },
+      ...(options.isNonGitProject ? { isNonGitProject: options.isNonGitProject } : {}),
     },
     threadManagement: {
       dispatch: (command: OrchestrationV2ServerCommand) => {
         dispatched.push(command);
         return Effect.void;
       },
+      ...(options.closeThread ? { closeThread: options.closeThread } : {}),
       sendToThread: (input: ThreadManagementSendInput) => {
         sent.push(input);
         return Effect.void;
       },
     },
-    eventSink: { stream: () => Stream.empty },
+    eventSink: {
+      latestSequence: () => Effect.succeed(options.latestThreadSequence ?? 0),
+      stream: (input?: { readonly afterSequence?: number }) => {
+        options.onThreadStream?.(input);
+        return Stream.empty;
+      },
+    },
     eventStore: {
       latestApplicationSequence: Effect.succeed(0),
       streamApplicationEvents: () => Stream.empty,
+    },
+    serverSettings: {
+      getSettings: Effect.succeed({
+        defaultModelSelection: options.defaultModelSelection ?? null,
+      }),
+    },
+    providerRegistry: {
+      getProviders: Effect.succeed(options.providers ?? []),
     },
     idAllocator: {
       allocate: {
@@ -914,6 +984,9 @@ function setupBridge(host = "0.0.0.0"): BridgeHarness {
         message: () => Effect.succeed(MessageId.make("msg_bridge")),
       },
     },
+    ...(options.fileSystem === undefined
+      ? {}
+      : { fileSystem: options.fileSystem as unknown as FileSystem.FileSystem }),
     port,
   } as unknown as T3BridgeServices;
 
@@ -1040,7 +1113,7 @@ describe("createT3Bridge", () => {
       text: "Hello",
       attachments: [],
       mode: "queue",
-      createdBy: "user",
+      createdBy: "system",
       creationSource: "server",
     });
     const steered = must(sent[1]);
@@ -1081,5 +1154,373 @@ describe("createT3Bridge", () => {
       threadId,
       reason: "user",
     });
+  });
+
+  it("reads enriched models from ProviderRegistry including Antigravity Neon, option IDs, and prefers isDefault on fallback launch", async () => {
+    const providers = [
+      {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        models: [
+          {
+            slug: "claude-sonnet-4-6",
+            name: "Claude Sonnet 4.6",
+            isCustom: false,
+            isDefault: true,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "effort",
+                  label: "Effort",
+                  type: "select",
+                  currentValue: "high",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High", isDefault: true },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: "antigravity",
+        displayName: "Antigravity",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "gemini-4-carbon",
+            name: "Gemini Carbon",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking Level",
+                  type: "select",
+                  role: "reasoning",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High", isDefault: true },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini Neon",
+            isCustom: false,
+            isDefault: true,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking Level",
+                  type: "select",
+                  role: "reasoning",
+                  currentValue: "high",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High", isDefault: true },
+                    { id: "xhigh", label: "Extra High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "warning",
+        modelsRetained: true,
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            isDefault: true,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  currentValue: "high",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High", isDefault: true },
+                    { id: "xhigh", label: "Extra High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as ReadonlyArray<ServerProvider>;
+
+    const { runtime, launched, dispatched, projectShell } = setupBridge("0.0.0.0", { providers });
+    const { bridge } = runtime;
+
+    const available = await bridge.listAvailableModels();
+    expect(available).toEqual([
+      {
+        providerInstanceId: "claudeAgent",
+        driver: "claudeAgent",
+        displayName: "Claude",
+        available: false,
+        models: [
+          {
+            slug: "claude-sonnet-4-6",
+            label: "Claude Sonnet 4.6",
+            isDefault: true,
+            effortOptionId: "effort",
+            defaultEffort: "high",
+            efforts: ["low", "high"],
+          },
+        ],
+      },
+      {
+        providerInstanceId: "antigravity",
+        driver: "antigravity",
+        displayName: "Antigravity",
+        available: true,
+        models: [
+          {
+            slug: "gemini-4-carbon",
+            label: "Gemini Carbon",
+            effortOptionId: "thought_level",
+            defaultEffort: "high",
+            efforts: ["low", "high"],
+          },
+          {
+            slug: "gemini-4-neon",
+            label: "Gemini Neon",
+            isDefault: true,
+            effortOptionId: "thought_level",
+            defaultEffort: "high",
+            efforts: ["low", "medium", "high", "xhigh"],
+          },
+        ],
+      },
+      {
+        providerInstanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        available: true,
+        models: [
+          {
+            slug: "gpt-5.4",
+            label: "GPT-5.4",
+            isDefault: true,
+            effortOptionId: "reasoningEffort",
+            defaultEffort: "high",
+            efforts: ["low", "high", "xhigh"],
+          },
+        ],
+      },
+    ]);
+
+    // Default fallback launch skips unauthenticated Claude and picks Antigravity's isDefault model
+    // (gemini-4-neon) instead of models[0] (gemini-4-carbon).
+    await bridge.launchThread({ projectId: projectShell.id, title: "Auto default" });
+    expect(must(launched[0]).modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+    });
+
+    // Launching with Antigravity thought_level passes through unchanged.
+    await bridge.launchThread({
+      projectId: projectShell.id,
+      title: "Neon xhigh",
+      modelSelection: {
+        providerInstanceId: "antigravity",
+        model: "gemini-4-neon",
+        options: { thought_level: "xhigh" },
+      },
+    });
+    expect(must(launched[1]).modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "xhigh" }],
+    });
+
+    // Generic/legacy `effort` option is mapped to the target model's descriptor ID.
+    await bridge.launchThread({
+      projectId: projectShell.id,
+      title: "Codex generic effort",
+      modelSelection: {
+        providerInstanceId: "codex",
+        model: "gpt-5.4",
+        options: { effort: "high" },
+      },
+    });
+    expect(must(launched[2]).modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
+
+    await bridge.updateThreadModel(ThreadId.make("thr_bridge"), {
+      providerInstanceId: "antigravity",
+      model: "gemini-4-neon",
+      options: { effort: "medium" },
+    });
+    expect(must(dispatched[0])).toEqual({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("cmd_bridge"),
+      threadId: ThreadId.make("thr_bridge"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "medium" }],
+      },
+    });
+  });
+
+  effectIt.effect(
+    "subscribes from eventSink.latestSequence to avoid replaying historical turns",
+    () =>
+      Effect.gen(function* () {
+        const seenAfter: Array<number | undefined> = [];
+        const cursorHarness = setupBridge("0.0.0.0", {
+          latestThreadSequence: 42,
+          onThreadStream: (input) => seenAfter.push(input?.afterSequence),
+        });
+        yield* Effect.scoped(cursorHarness.runtime.start);
+        expect(seenAfter).toEqual([42]);
+      }),
+  );
+
+  it("propagates listProjects/settle failures, uses scratch project for null projectId, detects local Git repos, and translates pinned/cleared/provenance events", async () => {
+    // #2 listProjects propagates failures instead of returning [] and wiping registry.
+    const failingProjects = setupBridge("0.0.0.0", {
+      listShellsError: new TestBridgeFailure({ message: "sqlite busy" }),
+    });
+    await expect(failingProjects.runtime.bridge.listProjects()).rejects.toThrow("sqlite busy");
+
+    // #3 settleThread propagates T3 rejections and supports deferred self-settlement.
+    const closeCalls: Array<{ byOwnAgent: boolean }> = [];
+    const rejectingSettle = setupBridge("0.0.0.0", {
+      closeThread: (input) => {
+        closeCalls.push({ byOwnAgent: input.byOwnAgent });
+        if (input.byOwnAgent) return Effect.succeed({ settlesWhenTurnEnds: true });
+        return Effect.fail(
+          new TestBridgeFailure({ message: "Thread thr_bridge is still running." }),
+        );
+      },
+    });
+    await expect(rejectingSettle.runtime.bridge.settleThread("thr_bridge", true)).rejects.toThrow(
+      "still running",
+    );
+    expect(
+      await rejectingSettle.runtime.bridge.settleThread("thr_bridge", true, { byOwnAgent: true }),
+    ).toEqual({ deferred: true });
+    expect(closeCalls).toEqual([{ byOwnAgent: false }, { byOwnAgent: true }]);
+
+    // #7 Local Git repo without repositoryIdentity still reports isGit: true, while missing dirs do not.
+    const existingDirs = new Set([process.cwd()]);
+    const testFs = {
+      stat: (dirPath: string) =>
+        existingDirs.has(dirPath)
+          ? Effect.succeed({ type: "Directory" } as unknown as FileSystem.File.Info)
+          : Effect.fail(new TestBridgeFailure({ message: `ENOENT: ${dirPath}` })),
+      access: (dirPath: string) =>
+        existingDirs.has(dirPath)
+          ? Effect.void
+          : Effect.fail(new TestBridgeFailure({ message: `EACCES: ${dirPath}` })),
+    } as unknown as Pick<FileSystem.FileSystem, "stat" | "access">;
+    const localGit = setupBridge("0.0.0.0", {
+      projectShellOverrides: { repositoryIdentity: null, workspaceRoot: process.cwd() },
+      isNonGitProject: () => Effect.succeed(false),
+      fileSystem: testFs,
+    });
+    const listedLocal = await localGit.runtime.bridge.listProjects();
+    expect(listedLocal[0]?.isGit).toBe(true);
+
+    const missingLocal = setupBridge("0.0.0.0", {
+      projectShellOverrides: {
+        repositoryIdentity: null,
+        workspaceRoot: "/nonexistent-base-layer-test-dir",
+      },
+      isNonGitProject: () => Effect.succeed(false),
+      fileSystem: testFs,
+    });
+    const listedMissing = await missingLocal.runtime.bridge.listProjects();
+    expect(listedMissing[0]?.isGit).not.toBe(true);
+
+    // #9 projectId === null launches into the dedicated scratch project, not shells[0].
+    const projectless = setupBridge("0.0.0.0");
+    await projectless.runtime.bridge.launchThread({
+      projectId: null,
+      title: "Master",
+      modelSelection: { providerInstanceId: "codex", model: "gpt-5" },
+    });
+    expect(must(projectless.launched[0]).projectId).toBe(ProjectId.make("proj_scratch"));
+
+    // #11 pull-request sync emits pr.synced with full list (including []); #15 user_message preserves provenance; #22 thread.pinned emits unsettled.
+    expect(
+      translateT3DomainEvent(
+        makeEvent("thread.pull-request-synced", {
+          id: THREAD_ID,
+          projectId: ProjectId.make("proj_bridge"),
+          pullRequests: [],
+        }),
+      ),
+    ).toEqual([{ type: "pr.synced", threadId: THREAD_ID, pullRequests: [], ts: EVENT_TIME_ISO }]);
+
+    expect(
+      translateT3DomainEvent(
+        makeEvent(
+          "turn-item.updated",
+          makeTurnItem("user_message", {
+            messageId: MessageId.make("msg_agent"),
+            text: "Inter-agent envelope",
+            createdBy: "agent",
+            senderThreadId: ThreadId.make("thr_sender"),
+          }),
+        ),
+      ),
+    ).toEqual([
+      {
+        type: "user.message",
+        threadId: THREAD_ID,
+        messageId: MessageId.make("msg_agent"),
+        text: "Inter-agent envelope",
+        createdBy: "agent",
+        senderThreadId: ThreadId.make("thr_sender"),
+        ts: EVENT_TIME_ISO,
+      },
+    ]);
+
+    expect(
+      translateT3DomainEvent(
+        makeEvent("thread.pinned", {
+          id: THREAD_ID,
+          settledOverride: "active",
+          settledAt: null,
+        }),
+      ),
+    ).toEqual([
+      { type: "thread.settled", threadId: THREAD_ID, settled: false, ts: EVENT_TIME_ISO },
+    ]);
   });
 });

@@ -7,11 +7,16 @@ import {
   isMemoryScope,
   isNotifyHumanKind,
   normalizeHeadline,
+  pickFallbackModel,
+  REASONING_OPTION_IDS,
+  type BridgeProviderModels,
   type MemoryScope,
   type MemorySourceType,
   type PrState,
   type RoleModelSelection,
+  type RoleModelsConfig,
   type SocietyAgent,
+  type SocietyRole,
   type SocietyStateSnapshot,
   type Todo,
   type TodoInput,
@@ -262,6 +267,8 @@ export class SocietyEngine {
   readonly pendingRequestThreadIds = new Set<string>();
   /** Each agent's pull request while live, by T3 thread id (and by agent id when known). */
   readonly prStates = new Map<string, { url: string; state: PrState }>();
+  /** Per-thread PR state keyed by URL, so only genuine transitions into `merged` fire completion. */
+  readonly #prStatesByThread = new Map<string, Map<string, PrState>>();
   /** How each agent's last finished turn ended, by T3 thread id (and by agent id when known). */
   readonly lastTurnStatuses = new Map<string, TurnStatus>();
   /** Each agent's last finished turn's final text, by T3 thread id (and by agent id when known). */
@@ -347,8 +354,23 @@ export class SocietyEngine {
     try {
       const threads = await this.bridge.listThreads();
       for (const thread of threads) {
-        if (thread.prUrl && thread.prState) {
-          const pr = { url: thread.prUrl, state: thread.prState };
+        const entries =
+          thread.pullRequests !== undefined && thread.pullRequests.length > 0
+            ? thread.pullRequests
+            : thread.prUrl && thread.prState
+              ? [{ url: thread.prUrl, state: thread.prState }]
+              : [];
+        if (entries.length === 0) continue;
+        let byUrl = this.#prStatesByThread.get(thread.id);
+        if (!byUrl) {
+          byUrl = new Map();
+          this.#prStatesByThread.set(thread.id, byUrl);
+        }
+        for (const entry of entries) {
+          byUrl.set(entry.url, entry.state);
+        }
+        const pr = this.#primaryPrOf(byUrl);
+        if (pr !== null) {
           this.prStates.set(thread.id, pr);
           const agent = this.registry.findByThreadId(thread.id);
           if (agent) this.prStates.set(agent.id, pr);
@@ -356,6 +378,53 @@ export class SocietyEngine {
       }
     } catch {
       // Best-effort hydration: live events will still populate PR states.
+    }
+  }
+
+  #primaryPrOf(
+    byUrl: ReadonlyMap<string, PrState>,
+    preferredUrl?: string,
+  ): { url: string; state: PrState } | null {
+    if (preferredUrl !== undefined) {
+      const preferredState = byUrl.get(preferredUrl);
+      if (preferredState === "open" || preferredState === "draft") {
+        return { url: preferredUrl, state: preferredState };
+      }
+    }
+    for (const [url, state] of byUrl.entries()) {
+      if (state === "open" || state === "draft") return { url, state };
+    }
+    if (preferredUrl !== undefined) {
+      const preferredState = byUrl.get(preferredUrl);
+      if (preferredState !== undefined) return { url: preferredUrl, state: preferredState };
+    }
+    const first = byUrl.entries().next();
+    return first.done ? null : { url: first.value[0], state: first.value[1] };
+  }
+
+  async #onPrMerged(threadId: string, agent: SocietyAgent | null, prUrl: string): Promise<void> {
+    await this.todos.onPrMerged(threadId, prUrl);
+    const content = `Pull request merged: ${prUrl}`;
+    const author = agent?.address ?? "system";
+    try {
+      this.memory.appendLeaf({
+        scope: "global",
+        sourceType: "pr_merge",
+        sourceRef: prUrl,
+        author,
+        content,
+      });
+      if (agent?.t3_project_id) {
+        this.memory.appendLeaf({
+          scope: `project:${agent.t3_project_id}`,
+          sourceType: "pr_merge",
+          sourceRef: prUrl,
+          author,
+          content,
+        });
+      }
+    } catch {
+      // Memory is best-effort.
     }
   }
 
@@ -491,6 +560,10 @@ export class SocietyEngine {
         return;
       }
       case "user.message": {
+        const isHuman =
+          (event.createdBy === undefined || event.createdBy === "user") &&
+          (event.senderThreadId === undefined || event.senderThreadId === null);
+        if (!isHuman) return;
         this.notifications.dismissByThread(event.threadId);
         const agent = this.registry.findByThreadId(event.threadId);
         if (agent) {
@@ -514,7 +587,17 @@ export class SocietyEngine {
       }
       case "pr.updated": {
         const agent = this.registry.findByThreadId(event.threadId);
-        const pr = { url: event.prUrl, state: event.prState };
+        let byUrl = this.#prStatesByThread.get(event.threadId);
+        if (!byUrl) {
+          byUrl = new Map();
+          this.#prStatesByThread.set(event.threadId, byUrl);
+        }
+        const previousState = byUrl.get(event.prUrl);
+        byUrl.set(event.prUrl, event.prState);
+        const pr = this.#primaryPrOf(byUrl, event.prUrl) ?? {
+          url: event.prUrl,
+          state: event.prState,
+        };
         this.prStates.set(event.threadId, pr);
         if (agent) this.prStates.set(agent.id, pr);
         this.events.emit("pr.updated", {
@@ -523,35 +606,87 @@ export class SocietyEngine {
           prUrl: event.prUrl,
           prState: event.prState,
         });
-        if (event.prState === "merged") {
-          await this.todos.onPrMerged(event.threadId, event.prUrl);
-          const content = `Pull request merged: ${event.prUrl}`;
-          const author = agent?.address ?? "system";
-          try {
-            this.memory.appendLeaf({
-              scope: "global",
-              sourceType: "pr_merge",
-              sourceRef: event.prUrl,
-              author,
-              content,
+        if (event.prState === "merged" && previousState !== "merged") {
+          await this.#onPrMerged(event.threadId, agent, event.prUrl);
+        }
+        return;
+      }
+      case "pr.synced": {
+        const agent = this.registry.findByThreadId(event.threadId);
+        const previousByUrl =
+          this.#prStatesByThread.get(event.threadId) ?? new Map<string, PrState>();
+        const nextByUrl = new Map<string, PrState>();
+        for (const entry of event.pullRequests) {
+          nextByUrl.set(entry.url, entry.state);
+        }
+        if (nextByUrl.size === 0) {
+          this.#prStatesByThread.delete(event.threadId);
+          this.prStates.delete(event.threadId);
+          if (agent) this.prStates.delete(agent.id);
+          this.events.emit("pr.updated", {
+            threadId: event.threadId,
+            agentId: agent?.id ?? null,
+            prUrl: null,
+            prState: null,
+          });
+          return;
+        }
+        this.#prStatesByThread.set(event.threadId, nextByUrl);
+        const pr = this.#primaryPrOf(nextByUrl);
+        if (pr !== null) {
+          this.prStates.set(event.threadId, pr);
+          if (agent) this.prStates.set(agent.id, pr);
+        }
+        const mergedUrls: string[] = [];
+        let emitted = false;
+        for (const [url, state] of nextByUrl.entries()) {
+          const previousState = previousByUrl.get(url);
+          if (previousState !== state) {
+            this.events.emit("pr.updated", {
+              threadId: event.threadId,
+              agentId: agent?.id ?? null,
+              prUrl: url,
+              prState: state,
             });
-            if (agent?.t3_project_id) {
-              this.memory.appendLeaf({
-                scope: `project:${agent.t3_project_id}`,
-                sourceType: "pr_merge",
-                sourceRef: event.prUrl,
-                author,
-                content,
-              });
-            }
-          } catch {
-            // Memory is best-effort.
+            emitted = true;
+          }
+          if (state === "merged" && previousState !== "merged") {
+            mergedUrls.push(url);
           }
         }
+        const removedAny = [...previousByUrl.keys()].some((url) => !nextByUrl.has(url));
+        if (!emitted && removedAny && pr !== null) {
+          this.events.emit("pr.updated", {
+            threadId: event.threadId,
+            agentId: agent?.id ?? null,
+            prUrl: pr.url,
+            prState: pr.state,
+          });
+        }
+        for (const url of mergedUrls) {
+          await this.#onPrMerged(event.threadId, agent, url);
+        }
+        return;
+      }
+      case "pr.cleared": {
+        const agent = this.registry.findByThreadId(event.threadId);
+        this.#prStatesByThread.delete(event.threadId);
+        this.prStates.delete(event.threadId);
+        if (agent) this.prStates.delete(agent.id);
+        this.events.emit("pr.updated", {
+          threadId: event.threadId,
+          agentId: agent?.id ?? null,
+          prUrl: null,
+          prState: null,
+        });
         return;
       }
       case "project.created": {
         await this.registry.ensureProject(event.project);
+        return;
+      }
+      case "project.updated": {
+        this.registry.onProjectUpdated(event);
         return;
       }
       case "project.deleted": {
@@ -726,27 +861,163 @@ export class SocietyEngine {
 
   /**
    * Turns `model` (`provider/model` or a bare model name) and `effort` into a selection, falling
-   * back to the specialist role's default provider. `undefined` when neither was given.
+   * back to `baseOverride` (when provided) or the specialist role's default provider. `undefined`
+   * when neither was given.
    */
   async resolveModelSelection(
     model?: string,
     effort?: string,
+    baseOverride?: RoleModelSelection | null,
   ): Promise<RoleModelSelection | null | undefined> {
     if (model === undefined && effort === undefined) return undefined;
-    const base = await this.models.resolve("specialist");
-    if (model === undefined && base === null) return undefined;
-    const fallbackProvider = base?.providerInstanceId ?? "";
+    const base =
+      baseOverride !== undefined ? baseOverride : await this.models.resolve("specialist");
+    const needsCatalog =
+      effort !== undefined ||
+      base === null ||
+      (model !== undefined && !model.includes("/") && base.providerInstanceId.length === 0);
+    let availableModels: BridgeProviderModels[] = [];
+    if (needsCatalog) {
+      try {
+        availableModels = await this.bridge.listAvailableModels();
+      } catch {
+        availableModels = [];
+      }
+    }
+    const effectiveBase = base ?? pickFallbackModel(availableModels);
+    if (model === undefined && effectiveBase === null) return undefined;
+
+    let fallbackProvider = effectiveBase?.providerInstanceId ?? "";
+    if (model !== undefined && !model.includes("/") && base === null) {
+      const bare = model.trim();
+      const matchingProvider =
+        availableModels.find(
+          (provider) =>
+            provider.available && provider.models.some((candidate) => candidate.slug === bare),
+        ) ??
+        availableModels.find((provider) =>
+          provider.models.some((candidate) => candidate.slug === bare),
+        );
+      if (matchingProvider !== undefined) {
+        fallbackProvider = matchingProvider.providerInstanceId;
+      }
+    }
+
     const parsed =
       model !== undefined
         ? parseModelString(model, fallbackProvider)
-        : { providerInstanceId: fallbackProvider, model: base?.model ?? "" };
+        : {
+            providerInstanceId: fallbackProvider,
+            model: effectiveBase?.model ?? "",
+          };
     if (parsed.model.length === 0) return null;
-    const options: Record<string, unknown> = base?.options ? { ...base.options } : {};
-    if (effort !== undefined) options["effort"] = effort;
+
+    const sameAsBase =
+      effectiveBase !== null &&
+      parsed.providerInstanceId === effectiveBase.providerInstanceId &&
+      parsed.model === effectiveBase.model;
+    const options: Record<string, unknown> =
+      sameAsBase && effectiveBase.options ? { ...effectiveBase.options } : {};
+    if (effort !== undefined) {
+      const provider = availableModels.find(
+        (candidate) => candidate.providerInstanceId === parsed.providerInstanceId,
+      );
+      const info = provider?.models.find((candidate) => candidate.slug === parsed.model);
+      const effortOptionId = info?.effortOptionId ?? "effort";
+      for (const key of REASONING_OPTION_IDS) delete options[key];
+      options[effortOptionId] = effort;
+    }
     return {
       providerInstanceId: parsed.providerInstanceId,
       model: parsed.model,
       ...(Object.keys(options).length > 0 ? { options } : {}),
+    };
+  }
+
+  /**
+   * Resolves a model/effort update for an existing agent using its thread's current model
+   * selection as the base, so effort-only updates keep the agent's current provider and model.
+   */
+  async resolveAgentModelSelection(
+    agentRef: string,
+    model?: string,
+    effort?: string,
+  ): Promise<RoleModelSelection | null | undefined> {
+    if (model === undefined && effort === undefined) return undefined;
+    const agent = this.registry.requireAgent(agentRef);
+    const thread = await this.bridge.getThread(agent.t3_thread_id);
+    const roleForAgent: SocietyRole =
+      agent.kind === "master"
+        ? "master"
+        : agent.kind === "project"
+          ? "project"
+          : agent.plan_todo_id !== null
+            ? "plan"
+            : "specialist";
+    const base = thread?.modelSelection ?? (await this.models.resolve(roleForAgent));
+    return this.resolveModelSelection(model, effort, base);
+  }
+
+  /**
+   * Saves per-role model overrides and reconciles idle persistent (`master` / `project`) agents
+   * so changes take effect on existing persistent chats immediately.
+   */
+  async updateRoleModels(patch: RoleModelsConfig): Promise<{
+    roleModels: RoleModelsConfig;
+    updatedAgents: string[];
+    busyAgents: string[];
+    failedAgents?: Array<{ agent: string; error: string }>;
+  }> {
+    const roleModels = this.models.updateConfig(patch);
+    const updatedAgents: string[] = [];
+    const busyAgents: string[] = [];
+    const failedAgents: Array<{ agent: string; error: string }> = [];
+
+    const reconcileRole = async (role: "master" | "project", targets: SocietyAgent[]) => {
+      if (targets.length === 0) return;
+      let nextModel = await this.models.resolve(role);
+      if (nextModel === null) {
+        try {
+          nextModel = pickFallbackModel(await this.bridge.listAvailableModels());
+        } catch {
+          nextModel = null;
+        }
+      }
+      if (nextModel === null) return;
+      for (const agent of targets) {
+        if (agent.settled) continue;
+        if (agent.activity === "working" || agent.activity === "waiting") {
+          busyAgents.push(agent.address);
+          continue;
+        }
+        try {
+          await this.registry.updateAgent(agent.id, { model: nextModel });
+          updatedAgents.push(agent.address);
+        } catch (error) {
+          failedAgents.push({
+            agent: agent.address,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    };
+
+    if ("master" in patch) {
+      const master = this.registry.findMaster();
+      await reconcileRole("master", master ? [master] : []);
+    }
+    if ("project" in patch) {
+      const projectAgents = this.registry
+        .listAgents({ includeSettled: false })
+        .filter((agent) => agent.kind === "project");
+      await reconcileRole("project", projectAgents);
+    }
+
+    return {
+      roleModels,
+      updatedAgents,
+      busyAgents,
+      ...(failedAgents.length > 0 ? { failedAgents } : {}),
     };
   }
 
@@ -756,6 +1027,11 @@ export class SocietyEngine {
   ): Promise<SpawnSpecialistResult> {
     if (typeof input.brief !== "string" || input.brief.trim().length === 0) {
       throw new SocietyError("invalid_request", "A specialist needs a brief");
+    }
+    const todoOpt = todoOptOf(input.todo);
+    if (typeof todoOpt === "string" && todoOpt.trim() !== "") {
+      // Validate the referenced to-do before launching a thread so invalid IDs never orphan work.
+      this.todos.require(todoOpt);
     }
     let selection: RoleModelSelection | null | undefined;
     if (typeof input.model === "string") {
@@ -773,7 +1049,7 @@ export class SocietyEngine {
       ...(selection !== undefined ? { model: selection } : {}),
       ...(input.notify !== undefined ? { notify: input.notify } : {}),
     });
-    const todo = this.todos.trackSpawnedAgent(agent, input.brief, todoOptOf(input.todo));
+    const todo = this.todos.trackSpawnedAgent(agent, input.brief, todoOpt);
     return { agent, todo };
   }
 
@@ -887,7 +1163,7 @@ export class SocietyEngine {
         const notify = optionalBooleanArg(args, "notify");
         const selection =
           modelArg !== undefined || effortArg !== undefined
-            ? await this.resolveModelSelection(modelArg, effortArg)
+            ? await this.resolveAgentModelSelection(ref, modelArg, effortArg)
             : undefined;
         const updated = await this.registry.updateAgent(ref, {
           ...(title !== undefined ? { title } : {}),
@@ -906,7 +1182,10 @@ export class SocietyEngine {
       case "settle":
       case "archive": {
         const ref = requireStringArg(args, "agent");
-        const settled = await this.registry.settle(ref, true);
+        const target = this.registry.requireAgent(ref);
+        const settled = await this.registry.settle(ref, true, {
+          byOwnAgent: target.id === caller.id,
+        });
         return { agent: this.registry.summary(settled) };
       }
 

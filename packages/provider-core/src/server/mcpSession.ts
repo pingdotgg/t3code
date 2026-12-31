@@ -86,6 +86,8 @@ export interface McpProviderSessionConfig {
   readonly tools?: McpProviderSessionTools;
   /** Society-of-agents instructions for a thread the society owns; absent for ordinary threads. */
   readonly societyInstructions?: string | undefined;
+  /** Re-reads society instructions for the current turn without rotating MCP credentials or transports. */
+  readonly refreshSocietyInstructions?: () => Effect.Effect<McpProviderSessionConfig | undefined>;
   readonly mcpProject?:
     | {
         readonly id: ProjectId;

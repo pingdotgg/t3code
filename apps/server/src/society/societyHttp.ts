@@ -196,6 +196,14 @@ const mcpBaseRoute = HttpRouter.add(
   }),
 );
 
+function formatSseHelloFrame(instanceId: string, seq: number): string {
+  return `event: hello\nid: ${instanceId}:${seq}\ndata: ${JSON.stringify({ instanceId, seq })}\n\n`;
+}
+
+function formatSseEventFrame(instanceId: string, event: SocietyBusEvent): string {
+  return `event: society\nid: ${instanceId}:${event.seq}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
 const eventsRoute = HttpRouter.add(
   "GET",
   SOCIETY_EVENTS_PATH,
@@ -206,18 +214,30 @@ const eventsRoute = HttpRouter.add(
     const authenticated = yield* authenticate(request, AuthOrchestrationReadScope);
     if (!authenticated.ok) return authenticated.response;
 
-    const rawAfter =
+    const engine = runtime.engine;
+    const instanceId = engine.events.instanceId;
+    const rawAfter = (
       request.headers["last-event-id"] ??
       url.searchParams.get("after") ??
       url.searchParams.get("since") ??
-      "";
-    const parsedAfter = Number(rawAfter);
-    const afterSeq =
-      rawAfter.length > 0 && Number.isFinite(parsedAfter) && parsedAfter >= 0
-        ? Math.trunc(parsedAfter)
-        : 0;
+      ""
+    ).trim();
+    const parseAfterSeq = (): number => {
+      if (rawAfter.length === 0) return 0;
+      const colon = rawAfter.indexOf(":");
+      if (colon > 0) {
+        const clientInstance = rawAfter.slice(0, colon);
+        if (clientInstance !== instanceId) return 0;
+        const parsed = Number(rawAfter.slice(colon + 1));
+        return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0;
+      }
+      const parsed = Number(rawAfter);
+      if (!Number.isFinite(parsed) || parsed < 0) return 0;
+      const seq = Math.trunc(parsed);
+      return seq > engine.events.latestSeq() ? 0 : seq;
+    };
+    const afterSeq = parseAfterSeq();
 
-    const engine = runtime.engine;
     const events = Stream.callback<SocietyBusEvent>((queue) =>
       Effect.gen(function* () {
         let lastSeq = afterSeq;
@@ -234,11 +254,14 @@ const eventsRoute = HttpRouter.add(
       }),
     );
     const heartbeat = Stream.tick(SSE_KEEPALIVE_INTERVAL).pipe(Stream.map(() => ": keepalive\n\n"));
-    const frames = events.pipe(
-      Stream.map((event) => `event: society\nid: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`),
-      Stream.merge(heartbeat, { haltStrategy: "left" }),
-      Stream.encodeText,
-    );
+    const hello = Stream.make(formatSseHelloFrame(instanceId, afterSeq));
+    const frames = Stream.concat(
+      hello,
+      events.pipe(
+        Stream.map((event) => formatSseEventFrame(instanceId, event)),
+        Stream.merge(heartbeat, { haltStrategy: "left" }),
+      ),
+    ).pipe(Stream.encodeText);
     return HttpServerResponse.stream(frames, {
       contentType: "text/event-stream",
       headers: {

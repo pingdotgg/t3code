@@ -4,7 +4,7 @@
  * the last, coalescing refreshes while applying notification and to-do actions optimistically.
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type {
   MemoryLeaf,
   MemoryScope,
@@ -13,6 +13,7 @@ import type {
   RoleModelSelection,
   RoleModelsConfig,
   SocietyAgent,
+  SocietyEvent,
   SocietyMessage,
   SocietyStateSnapshot,
   Todo,
@@ -41,6 +42,7 @@ const REFRESH_DEBOUNCE_MS = 200;
 
 let state: SocietyStoreState = INITIAL_STATE;
 const listeners = new Set<() => void>();
+const busListeners = new Set<(event: SocietyEvent) => void>();
 let subscriberCount = 0;
 let unsubscribeEvents: (() => void) | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -141,8 +143,13 @@ function replacePrompt(prompt: PromptInfo): void {
 }
 
 function handleConnection(connected: boolean): void {
-  if (state.connected === connected) return;
-  update({ connected });
+  const wasConnected = state.connected;
+  if (wasConnected !== connected) {
+    update({ connected });
+  }
+  if (connected && !wasConnected) {
+    void refreshSocietyState();
+  }
 }
 
 function scheduleRefresh(): void {
@@ -155,10 +162,16 @@ function scheduleRefresh(): void {
 
 function start(): void {
   if (unsubscribeEvents === null) {
-    unsubscribeEvents = societyApi.subscribeSocietyEvents(
-      () => scheduleRefresh(),
-      handleConnection,
-    );
+    unsubscribeEvents = societyApi.subscribeSocietyEvents((event) => {
+      for (const listener of busListeners) {
+        try {
+          listener(event);
+        } catch {
+          // One broken listener must not break store refreshes.
+        }
+      }
+      scheduleRefresh();
+    }, handleConnection);
   }
   void refreshSocietyState();
 }
@@ -212,8 +225,27 @@ function refreshSocietyState(): Promise<void> {
   return run;
 }
 
+export function subscribeSocietyBusEvent(listener: (event: SocietyEvent) => void): () => void {
+  busListeners.add(listener);
+  return () => {
+    busListeners.delete(listener);
+  };
+}
+
 export function useSocietyStore(): SocietyStoreState {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Refreshes the shared society snapshot when a view mounts so out-of-band T3 changes (newly
+ * discovered or authenticated provider models, T3 default model edits, live processes, disk
+ * prompt edits) appear immediately even when the sidebar already keeps the store subscribed.
+ */
+export function useSocietyRefreshOnMount(): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches fresh society state when navigating into a society view
+  useEffect(() => {
+    void refreshSocietyState();
+  }, []);
 }
 
 export function useSocietyState(): SocietyStateSnapshot | null {
@@ -395,7 +427,12 @@ export const societyActions = {
     return result;
   },
 
-  async updateRoleModels(patch: RoleModelsConfig): Promise<{ roleModels: RoleModelsConfig }> {
+  async updateRoleModels(patch: RoleModelsConfig): Promise<{
+    roleModels: RoleModelsConfig;
+    updatedAgents?: string[];
+    busyAgents?: string[];
+    failedAgents?: Array<{ agent: string; error: string }>;
+  }> {
     const result = await runAction(() => societyApi.updateRoleModels(patch));
     patchSnapshot((snapshot) => ({ ...snapshot, roleModels: result.roleModels }));
     scheduleRefresh();

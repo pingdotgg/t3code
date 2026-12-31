@@ -37,6 +37,7 @@ export interface BridgeThread {
   modelSelection: RoleModelSelection | null;
   prUrl?: string | null;
   prState?: PrState | null;
+  pullRequests?: ReadonlyArray<{ readonly url: string; readonly state: PrState }>;
   updatedAt: string;
 }
 
@@ -85,9 +86,32 @@ export type BridgeEvent =
     }
   | { type: "request.pending"; threadId: string; requestId: string; summary: string; ts: string }
   | { type: "request.resolved"; threadId: string; requestId: string; ts: string }
-  | { type: "user.message"; threadId: string; messageId: string; text: string; ts: string }
+  | {
+      type: "user.message";
+      threadId: string;
+      messageId: string;
+      text: string;
+      createdBy?: "user" | "agent" | "system";
+      senderThreadId?: string | null;
+      ts: string;
+    }
   | { type: "pr.updated"; threadId: string; prUrl: string; prState: PrState; ts: string }
+  | {
+      type: "pr.synced";
+      threadId: string;
+      pullRequests: ReadonlyArray<{ readonly url: string; readonly state: PrState }>;
+      ts: string;
+    }
+  | { type: "pr.cleared"; threadId: string; ts: string }
   | { type: "project.created"; project: BridgeProject; ts: string }
+  | {
+      type: "project.updated";
+      projectId: string;
+      title?: string;
+      workspaceRoot?: string;
+      isGit?: boolean;
+      ts: string;
+    }
   | { type: "project.deleted"; projectId: string; ts: string }
   | { type: "thread.settled"; threadId: string; settled: boolean; ts: string }
   | { type: "thread.deleted"; threadId: string; ts: string };
@@ -126,7 +150,11 @@ export interface T3Bridge {
   launchThread(input: BridgeLaunchThreadInput): Promise<BridgeThread>;
   sendTurn(input: BridgeSendTurnInput): Promise<void>;
   interruptThread(threadId: string): Promise<void>;
-  settleThread(threadId: string, settled: boolean): Promise<void>;
+  settleThread(
+    threadId: string,
+    settled: boolean,
+    options?: { readonly byOwnAgent?: boolean | undefined },
+  ): Promise<{ readonly deferred?: boolean } | void>;
   updateThreadModel(threadId: string, model: RoleModelSelection): Promise<void>;
 
   getDefaultModel(): Promise<RoleModelSelection | null>;
@@ -258,7 +286,7 @@ export class FakeT3Bridge implements T3Bridge {
     this.threads.set(id, thread);
     this.transcripts.set(id, []);
     if (input.initialMessage !== undefined && input.initialMessage.length > 0) {
-      this.emitUserMessage(id, input.initialMessage);
+      this.emitUserMessage(id, input.initialMessage, { createdBy: "system" });
     }
     return { ...thread };
   }
@@ -270,14 +298,21 @@ export class FakeT3Bridge implements T3Bridge {
       delivery: input.delivery,
       ...(input.senderThreadId !== undefined ? { senderThreadId: input.senderThreadId } : {}),
     });
-    this.emitUserMessage(input.threadId, input.text);
+    this.emitUserMessage(input.threadId, input.text, {
+      createdBy: input.senderThreadId !== undefined ? "agent" : "system",
+      senderThreadId: input.senderThreadId ?? null,
+    });
   }
 
   async interruptThread(threadId: string): Promise<void> {
     this.interruptedThreadIds.push(threadId);
   }
 
-  async settleThread(threadId: string, settled: boolean): Promise<void> {
+  async settleThread(
+    threadId: string,
+    settled: boolean,
+    _options?: { readonly byOwnAgent?: boolean | undefined },
+  ): Promise<{ readonly deferred?: boolean } | void> {
     const ts = this.#now();
     const thread = this.threads.get(threadId);
     if (thread) {
@@ -405,7 +440,14 @@ export class FakeT3Bridge implements T3Bridge {
   }
 
   /** Append a user message to a thread and announce `user.message`; returns its message id. */
-  emitUserMessage(threadId: string, text: string): string {
+  emitUserMessage(
+    threadId: string,
+    text: string,
+    options?: {
+      readonly createdBy?: "user" | "agent" | "system";
+      readonly senderThreadId?: string | null;
+    },
+  ): string {
     const ts = this.#now();
     const messageId = this.#nextId("msg");
     const entries = this.transcripts.get(threadId) ?? [];
@@ -413,7 +455,15 @@ export class FakeT3Bridge implements T3Bridge {
     this.transcripts.set(threadId, entries);
     const thread = this.threads.get(threadId);
     if (thread) thread.updatedAt = ts;
-    this.emitEvent({ type: "user.message", threadId, messageId, text, ts });
+    this.emitEvent({
+      type: "user.message",
+      threadId,
+      messageId,
+      text,
+      ...(options?.createdBy !== undefined ? { createdBy: options.createdBy } : {}),
+      ...(options?.senderThreadId !== undefined ? { senderThreadId: options.senderThreadId } : {}),
+      ts,
+    });
     return messageId;
   }
 

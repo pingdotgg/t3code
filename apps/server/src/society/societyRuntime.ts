@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createSocietyEngine } from "@t3tools/society/core";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpServer from "effect/http/HttpServer";
@@ -12,8 +13,9 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -26,6 +28,7 @@ export const layer = Layer.effect(
   SocietyRuntime,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+    const managedProjectFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const projectService = yield* ProjectService.ProjectService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
@@ -33,10 +36,11 @@ export const layer = Layer.effect(
     const eventSink = yield* EventSink.EventSinkV2;
     const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
     const terminalManager = yield* TerminalManager.TerminalManager;
     const textGeneration = yield* TextGeneration.TextGeneration;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
     const context = yield* Effect.context<never>();
 
     const port = { current: config.port };
@@ -54,6 +58,7 @@ export const layer = Layer.effect(
     const runtime = createT3Bridge({
       context,
       config,
+      managedProjectFolders,
       projectService,
       projectionStore,
       threadLaunch,
@@ -61,10 +66,11 @@ export const layer = Layer.effect(
       eventSink,
       eventStore,
       serverSettings,
-      providerInstances,
+      providerRegistry,
       terminalManager,
       textGeneration,
       idAllocator,
+      fileSystem,
       port,
     });
     // The bridge's event streams run for the life of the layer.

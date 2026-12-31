@@ -128,10 +128,13 @@ export class WatchManager {
     return rows.map((row) => mapWatchRow(row));
   }
 
+  readonly #inFlightWatchIds = new Set<string>();
+  readonly #inFlightOwners = new Set<string>();
+
   /**
    * An agent went idle: fire its unfired watches and, when `notify_owner` is set, tell its owner
-   * once. Watch rows are marked fired before any message is sent, so a repeated idle transition
-   * can never fire the same watch twice. A settled watcher is skipped (but its watch is spent).
+   * once. Watches and `notify_owner` are only consumed after delivery succeeds (or when the
+   * recipient is gone/settled), while in-flight tracking prevents duplicate concurrent sends.
    */
   async onAgentIdle(agentId: string, finalText: string): Promise<AgentIdleResult> {
     const agent = this.#registry.getAgent(agentId);
@@ -142,45 +145,73 @@ export class WatchManager {
          WHERE target_id = ? AND fired_at IS NULL ORDER BY id`,
       )
       .all(agentId)
-      .map((row) => mapWatchRow(row));
+      .map((row) => mapWatchRow(row))
+      .filter((watch) => !this.#inFlightWatchIds.has(watch.id));
 
-    if (watches.length > 0) {
-      this.#store.transaction(() => {
-        const fire = this.#store.db.prepare(
-          "UPDATE society_watches SET fired_at = ? WHERE id = ? AND fired_at IS NULL",
-        );
-        for (const watch of watches) fire.run(nowIso, watch.id);
-      });
-    }
+    const markFired = (watchId: string) => {
+      this.#store.db
+        .prepare("UPDATE society_watches SET fired_at = ? WHERE id = ? AND fired_at IS NULL")
+        .run(nowIso, watchId);
+    };
 
     const notifiedWatcherIds: string[] = [];
-    if (!agent) return { notifiedWatcherIds, notifiedOwnerId: null };
+    if (!agent) {
+      for (const watch of watches) markFired(watch.id);
+      return { notifiedWatcherIds, notifiedOwnerId: null };
+    }
 
+    for (const watch of watches) this.#inFlightWatchIds.add(watch.id);
     const notified = new Set<string>();
     const snippet = idleSnippet(finalText);
     const notice = idleNotice(agent, snippet);
 
-    for (const watch of watches) {
-      if (notified.has(watch.watcher_id)) continue;
-      const watcher = this.#registry.getAgent(watch.watcher_id);
-      if (!watcher || watcher.settled) continue;
-      notified.add(watcher.id);
-      notifiedWatcherIds.push(watcher.id);
-      await this.#mailbox.sendSystem(watcher.id, notice);
+    try {
+      for (const watch of watches) {
+        if (notified.has(watch.watcher_id)) {
+          markFired(watch.id);
+          continue;
+        }
+        const watcher = this.#registry.getAgent(watch.watcher_id);
+        if (!watcher || watcher.settled) {
+          markFired(watch.id);
+          continue;
+        }
+        const sent = await this.#mailbox.sendSystem(watcher.id, notice);
+        if (sent.state !== "failed") {
+          markFired(watch.id);
+          notified.add(watcher.id);
+          notifiedWatcherIds.push(watcher.id);
+        }
+      }
+    } finally {
+      for (const watch of watches) this.#inFlightWatchIds.delete(watch.id);
     }
 
     let notifiedOwnerId: string | null = null;
-    if (agent.notify_owner && agent.parent_id) {
-      const owner = this.#registry.getAgent(agent.parent_id);
-      if (owner && !owner.settled && !notified.has(owner.id)) {
-        notified.add(owner.id);
-        notifiedOwnerId = owner.id;
-        await this.#mailbox.sendSystem(owner.id, notice);
+    if (agent.notify_owner && agent.parent_id && !this.#inFlightOwners.has(agent.id)) {
+      this.#inFlightOwners.add(agent.id);
+      try {
+        const owner = this.#registry.getAgent(agent.parent_id);
+        let clearOwner = false;
+        if (!owner || owner.settled || notified.has(owner.id)) {
+          clearOwner = true;
+        } else {
+          const sent = await this.#mailbox.sendSystem(owner.id, notice);
+          if (sent.state !== "failed") {
+            notified.add(owner.id);
+            notifiedOwnerId = owner.id;
+            clearOwner = true;
+          }
+        }
+        if (clearOwner) {
+          // The owner notice is one-shot per spawn: after the first delivered idle it is cleared.
+          this.#store.db
+            .prepare("UPDATE society_agents SET notify_owner = 0, updated_at = ? WHERE id = ?")
+            .run(nowIso, agent.id);
+        }
+      } finally {
+        this.#inFlightOwners.delete(agent.id);
       }
-      // The owner notice is one-shot per spawn: after the first idle it is never sent again.
-      this.#store.db
-        .prepare("UPDATE society_agents SET notify_owner = 0, updated_at = ? WHERE id = ?")
-        .run(nowIso, agent.id);
     }
 
     return { notifiedWatcherIds, notifiedOwnerId };

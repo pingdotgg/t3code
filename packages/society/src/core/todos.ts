@@ -131,6 +131,7 @@ export class TodoManager {
     string,
     Promise<{ todo: Todo; agent: SocietyAgent; created: boolean }>
   >();
+  readonly #starting = new Map<string, Promise<unknown>>();
   #feedSeq = 0;
 
   constructor(
@@ -429,10 +430,40 @@ export class TodoManager {
     if (touched) changes.touched_at = now;
     if (Object.keys(changes).length === 0) return current;
     changes.updated_at = now;
-    return this.#change(() => this.#updateRow(current.id, changes));
+    const updated = this.#change(() => this.#updateRow(current.id, changes));
+    if (current.state === "active" && updated.state === "done" && patch.no_finish !== true) {
+      const recipientId = current.agent_id ?? current.handed_to;
+      if (recipientId && recipientId !== by) {
+        const recipient = this.#registry.getAgent(recipientId);
+        if (recipient && !recipient.settled && recipient.address !== by) {
+          const outcomeLine = updated.outcome ? ` Outcome: ${updated.outcome}` : "";
+          const notice = `To-do ${updated.id} (${updated.title}) was marked done by ${by}.${outcomeLine} Wrap up any loose ends or stop working on it.`;
+          void this.#mailbox.sendSystem(recipient.id, notice).catch(() => {});
+        }
+      }
+    }
+    return updated;
   }
 
   async start(
+    id: string,
+    input?: TodoStart,
+    by: string = "human",
+  ): Promise<{ todo: Todo; agent?: SocietyAgent; message?: SocietyMessage }> {
+    const todoId = this.require(id).id;
+    const previous: Promise<unknown> = this.#starting.get(todoId) ?? Promise.resolve(null);
+    const run: Promise<{ todo: Todo; agent?: SocietyAgent; message?: SocietyMessage }> = previous
+      .catch(() => null)
+      .then(() => this.#startSerialized(todoId, input, by));
+    this.#starting.set(todoId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.#starting.get(todoId) === run) this.#starting.delete(todoId);
+    }
+  }
+
+  async #startSerialized(
     id: string,
     input?: TodoStart,
     by: string = "human",
@@ -441,7 +472,16 @@ export class TodoManager {
     if (todo.state === "done") {
       throw new SocietyError("conflict", `${todo.id} is done; reopen it before starting it`);
     }
-    if (todo.state === "active") {
+    const master = this.#registry.findMaster();
+    const canHandoffFromMaster =
+      todo.state === "active" &&
+      todo.agent_id === null &&
+      master !== null &&
+      todo.handed_to === master.id &&
+      (input?.via === "direct" ||
+        input?.agent !== undefined ||
+        this.#ownerFor(todo).id !== master.id);
+    if (todo.state === "active" && !canHandoffFromMaster) {
       throw new SocietyError("conflict", this.#whoHas(todo));
     }
     const now = nowIso();
@@ -466,14 +506,13 @@ export class TodoManager {
         project: todo.t3_project_id,
         title: todo.title,
         brief: this.#todoBrief(todo),
-        workspace: "worktree",
       });
       const changes: Partial<Todo> = {
         state: "active",
         agent_id: agent.id,
         handed_to: null,
-        started_at: now,
-        started_by: by,
+        started_at: todo.started_at ?? now,
+        started_by: todo.started_by ?? by,
         touched_at: now,
         updated_at: now,
       };
@@ -483,6 +522,12 @@ export class TodoManager {
 
     const owner = this.#ownerFor(todo);
     const message = await this.#mailbox.sendSystem(owner.id, this.#handoverBody(todo));
+    if (message.state === "failed") {
+      throw new SocietyError(
+        "invalid_request",
+        `Could not deliver to-do ${todo.id} to ${owner.address}`,
+      );
+    }
     const changes: Partial<Todo> = {
       state: "active",
       handed_to: owner.id,
@@ -683,7 +728,8 @@ export class TodoManager {
       "",
       "Assign each to its project with update_todo (id: the to-do, project: the project's slug), or leave it when it belongs to none. list_todos with unassigned: true lists them again.",
     ].join("\n");
-    await this.#mailbox.sendSystem(master.id, body);
+    const message = await this.#mailbox.sendSystem(master.id, body);
+    if (message.state === "failed") return 0;
     const now = nowIso();
     for (const todo of todos) {
       this.#change(() => this.#updateRow(todo.id, { assign_asked_at: now, updated_at: now }));

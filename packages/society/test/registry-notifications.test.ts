@@ -605,14 +605,23 @@ describe("SocietyRegistry tokens and lifecycle", () => {
     }
   });
 
-  it("applies bridge-driven settle changes to the matching agent", async () => {
+  it("applies bridge-driven settle changes to the matching agent without clobbering live activity", async () => {
     const h = setup();
     try {
       const { master } = await withAlpha(h);
       const agent = await h.registry.spawn(master.id, { project: "alpha", brief: "do work" });
+      for (const liveActivity of ["working", "waiting", "error"] as const) {
+        h.registry.setActivity(agent.id, liveActivity);
+        const unchanged = h.registry.markSettledFromBridge(agent.t3_thread_id, false);
+        expect(unchanged?.settled).toBe(false);
+        expect(unchanged?.activity).toBe(liveActivity);
+      }
       const settled = h.registry.markSettledFromBridge(agent.t3_thread_id, true);
       expect(settled?.settled).toBe(true);
       expect(settled?.activity).toBe("settled");
+      const unsettled = h.registry.markSettledFromBridge(agent.t3_thread_id, false);
+      expect(unsettled?.settled).toBe(false);
+      expect(unsettled?.activity).toBe("idle");
       expect(h.registry.markSettledFromBridge("thr_missing", true)).toBeNull();
     } finally {
       h.store.close();
