@@ -412,6 +412,26 @@ interface ThreadState {
   readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
+type McpTarget = { readonly name: string; readonly directory: string };
+type McpOwnershipState = {
+  readonly mcp?: McpTarget | undefined;
+  readonly userMcp: ReadonlyArray<McpTarget>;
+};
+
+const isMcpUsedByAnotherThread = (
+  mcp: McpTarget,
+  state: McpOwnershipState,
+  states: Iterable<McpOwnershipState>,
+) =>
+  [...states].some(
+    (other) =>
+      other !== state &&
+      ((other.mcp?.name === mcp.name && other.mcp.directory === mcp.directory) ||
+        other.userMcp.some(
+          (userMcp) => userMcp.name === mcp.name && userMcp.directory === mcp.directory,
+        )),
+  );
+
 type AskedRequest =
   | { readonly type: "permission"; readonly request: Permission.Request }
   | { readonly type: "form"; readonly form: NativeForm };
@@ -6026,8 +6046,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return images;
     });
 
-    type McpTarget = { readonly name: string; readonly directory: string };
-
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
     const deleteMcp = (mcp: McpTarget, limit: Duration.Input) =>
       client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }).pipe(
@@ -7625,9 +7643,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Together: OpenCode can hold back every removal in a directory, and an unload is cut short.
         const [, stranded] = yield* Effect.all(
           [
-            state.mcp === undefined ? Effect.void : removeMcp(state.mcp),
+            state.mcp === undefined || isMcpUsedByAnotherThread(state.mcp, state, threads.values())
+              ? Effect.void
+              : removeMcp(state.mcp),
             Effect.filter(
-              state.userMcp,
+              state.userMcp.filter(
+                (mcp) => !isMcpUsedByAnotherThread(mcp, state, threads.values()),
+              ),
               (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
               { concurrency: 8 },
             ),
