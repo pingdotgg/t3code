@@ -757,9 +757,13 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
+      let markMessageSent!: () => void;
+      const messageSent = new Promise<void>((resolve) => {
+        markMessageSent = resolve;
+      });
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget);
+        clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
         writeToEditor("");
       }
       const started = await settlePromise(async () => {
@@ -790,6 +794,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           }),
           titleSeed: deriveComposerSendTitle(snapshot, m),
+          onSent: markMessageSent,
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -823,6 +828,7 @@ export function useComposerSend(input: ComposerSendInput) {
               promptAtSend,
           );
         }
+        markMessageSent();
         return;
       }
       // Answering a question, the composer shows the answer, which lives apart from this draft.

@@ -50,6 +50,13 @@ export type SideChatMessage = Pick<
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
 };
 
+type SideChatSettings = {
+  readonly runtimeMode: RuntimeMode;
+  readonly modelSelection: ModelSelection;
+  /** Called when the message leaves. Until then only this client has its text. */
+  readonly onSent?: () => void;
+};
+
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
  * it like any linked thread. Resolves false when the side chat did not start. `settings` are
@@ -79,7 +86,7 @@ export function useStartSideChat() {
   const start = async (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: SideChatSettings,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
@@ -211,6 +218,7 @@ export function useStartSideChat() {
         interactionMode: "default",
         createdAt: new Date().toISOString(),
         resendAfterSocketLoss: false,
+        ...(settings.onSent && { onSent: settings.onSent }),
       },
     });
     if (turn._tag === "Failure") {
@@ -226,9 +234,6 @@ export function useStartSideChat() {
     openLinkedThread(targetRef);
     return true;
   };
-  return (
-    source: ScopedThreadRef,
-    message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
-  ) => start(source, message, settings);
+  return (source: ScopedThreadRef, message: SideChatMessage, settings: SideChatSettings) =>
+    start(source, message, settings);
 }

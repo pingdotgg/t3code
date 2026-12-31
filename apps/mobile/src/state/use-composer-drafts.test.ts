@@ -218,6 +218,7 @@ import {
   flushComposerDrafts,
   getComposerCloudAccountId,
   getComposerDraftSnapshot,
+  keepUnsentSideQuestion,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   moveComposerDraftContent,
@@ -1876,6 +1877,49 @@ describe("mobile composer drafts", () => {
     expect(JSON.parse(composerDraftFileMocks.getDocument())).toMatchObject({
       drafts: { [draftKey]: { text: "typed right before the restart" } },
     });
+  });
+
+  // regression: #69783 a kill while a side chat was being created lost the question
+  it("saves a sent side question until its message leaves, ahead of text typed since", async () => {
+    const draftKey = "environment-1:thread-1";
+    const savedDrafts = () => JSON.parse(composerDraftFileMocks.getDocument()).drafts;
+    setComposerDraftText(draftKey, "/side Why?");
+    const messageSent = keepUnsentSideQuestion(draftKey, getComposerDraftSnapshot(draftKey));
+    clearComposerDraftContent(draftKey);
+    await flushComposerDrafts();
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("");
+    expect(savedDrafts()[draftKey]).toMatchObject({ text: "/side Why?" });
+
+    setComposerDraftText(draftKey, "typed while it starts");
+    await flushComposerDrafts();
+    expect(savedDrafts()[draftKey].text).toBe("/side Why?\n\ntyped while it starts");
+
+    messageSent();
+    await flushComposerDrafts();
+    expect(savedDrafts()[draftKey].text).toBe("typed while it starts");
+  });
+
+  it("drops a side question archived at sign-out once its message leaves", async () => {
+    const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => load.mockRestore());
+    const environmentId = EnvironmentId.make("cloud-environment");
+    const draftKey = `${environmentId}:thread-1`;
+    const savedDocument = () => JSON.parse(composerDraftFileMocks.getDocument());
+    setComposerDraftText(draftKey, "/side Why?");
+    const messageSent = keepUnsentSideQuestion(draftKey, getComposerDraftSnapshot(draftKey));
+    clearComposerDraftContent(draftKey);
+
+    await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
+    expect(savedDocument().drafts).toEqual({});
+    expect(savedDocument().signedOutDrafts["account-a"].drafts).toMatchObject({
+      [draftKey]: { text: "/side Why?" },
+    });
+
+    // The reply is still outstanding: a restart from here must not offer the question again.
+    messageSent();
+    await flushComposerDrafts();
+    expect(savedDocument().signedOutDrafts["account-a"].drafts).toEqual({});
+    expect(savedDocument().drafts).toEqual({});
   });
 
   // regression: #69749 text typed while storage was full was lost without a word

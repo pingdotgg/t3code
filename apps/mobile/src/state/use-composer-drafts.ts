@@ -742,6 +742,11 @@ export const composerCloudDraftsAtom = Atom.make<ComposerCloudDraftState>({
 
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
+// Side questions cleared from their composer whose first message has not left this device.
+const unsentSideQuestions = new Map<
+  string,
+  { readonly draft: ComposerDraft; archivedFor: string | null; saved: boolean }
+>();
 let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
@@ -1004,6 +1009,36 @@ export function decodePersistedComposerState(value: unknown): {
   };
 }
 
+/**
+ * Keeps a side question in the drafts file, though its composer is clear, until the returned call.
+ * It lives outside the draft atoms, so sign-out has no second copy to retire when it leaves.
+ */
+export function keepUnsentSideQuestion(draftKey: string, draft: ComposerDraft): () => void {
+  const kept = { draft, archivedFor: null, saved: false };
+  unsentSideQuestions.set(draftKey, kept);
+  return () => {
+    if (unsentSideQuestions.get(draftKey) !== kept) return;
+    unsentSideQuestions.delete(draftKey);
+    if (kept.saved) schedulePersistComposerState();
+  };
+}
+
+/** `drafts` as saved for `owner` (null: the live drafts), each unsent side question ahead of its key. */
+function withUnsentSideQuestions(
+  drafts: Record<string, ComposerDraft>,
+  owner: string | null,
+): Record<string, ComposerDraft> {
+  let saved: Record<string, ComposerDraft> | null = null;
+  for (const [key, kept] of unsentSideQuestions) {
+    if (kept.archivedFor !== owner) continue;
+    kept.saved = true;
+    const newer = drafts[key];
+    saved ??= { ...drafts };
+    saved[key] = newer ? mergeSavedComposerDraft(kept.draft, newer) : kept.draft;
+  }
+  return saved ?? drafts;
+}
+
 async function getComposerDraftsFile() {
   const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_DRAFTS_DIRECTORY);
@@ -1054,7 +1089,7 @@ async function writePersistedComposerState(
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
-      drafts: nonEmptyDrafts,
+      drafts: withUnsentSideQuestions(nonEmptyDrafts, null),
       ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
       ...(stickyModelSelection ? { stickyModelSelection } : {}),
       ...(Object.keys(appAtomRegistry.get(modelOptionMemoryAtom)).length > 0
@@ -1067,7 +1102,7 @@ async function writePersistedComposerState(
               Object.entries(cloudDrafts.signedOut).map(([id, saved]) => [
                 id,
                 {
-                  drafts: saved.drafts,
+                  drafts: withUnsentSideQuestions(saved.drafts, id),
                   ...(saved.unreadableDrafts?.length
                     ? { unreadableDrafts: saved.unreadableDrafts }
                     : {}),
@@ -1466,6 +1501,10 @@ export async function archiveCloudComposerDrafts(
   for (const message of queued) {
     if (environmentIds.has(message.environmentId)) savedMessages.set(message.messageId, message);
   }
+  for (const [key, kept] of unsentSideQuestions) {
+    const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, kept.draft);
+    if (environmentId !== null && environmentIds.has(environmentId)) kept.archivedFor = owner;
+  }
   unreadableDrafts = unreadableDrafts.filter((entry) => !archivedUnreadable.includes(entry));
   appAtomRegistry.set(composerDraftsAtom, remaining);
   appAtomRegistry.set(composerCloudDraftsAtom, {
@@ -1602,6 +1641,9 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
       }
       return restored;
     });
+  }
+  for (const kept of unsentSideQuestions.values()) {
+    if (kept.archivedFor === accountId) kept.archivedFor = null;
   }
   const signedOut = { ...cloud.signedOut };
   delete signedOut[accountId];

@@ -98,6 +98,7 @@ import {
   insertComposerDraftContext,
   clearComposerDraft,
   clearComposerDraftContent,
+  keepUnsentSideQuestion,
   flushComposerDrafts,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
@@ -282,7 +283,11 @@ export function useThreadComposerState(input: {
   readonly startSideChat: (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: {
+      readonly runtimeMode: RuntimeMode;
+      readonly modelSelection: ModelSelection;
+      readonly onSent: () => void;
+    },
   ) => Promise<boolean>;
 }) {
   const {
@@ -789,6 +794,8 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
+        // Saved until the message leaves, so a kill while the side chat starts keeps the question.
+        const messageSent = keepUnsentSideQuestion(threadKey, draft);
         const starting = settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
@@ -820,6 +827,7 @@ export function useThreadComposerState(input: {
             {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
               modelSelection,
+              onSent: messageSent,
             },
           );
         });
@@ -846,6 +854,7 @@ export function useThreadComposerState(input: {
             );
           }
         }
+        messageSent();
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
       }

@@ -1431,7 +1431,7 @@ export const Composer = memo(function Composer(props: {
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
+    // The outbox keeps a new chat, and a side question is kept once its review comments are taken.
     let messageSent =
       props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
     const release = () => {
@@ -1509,6 +1509,15 @@ export const Composer = memo(function Composer(props: {
         records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      // Saved as the command it was typed as, so a relaunch before it leaves offers a side question.
+      // Files are not saved with a waiting message, and the bare command is nothing to recover.
+      if (reviewComments.text !== "" || sideRecords.length > 0) {
+        messageSent = keepUnsentMessage(
+          draftKey,
+          text.slice(0, text.length - sideChat.prompt.length) + reviewComments.text,
+          sideRecords,
+        );
+      }
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1517,6 +1526,7 @@ export const Composer = memo(function Composer(props: {
         context: sideRecords.length > 0 ? { version: 1, records: sideRecords } : undefined,
         modelSelection: picks.selection,
         runtimeMode: picks.runtimeMode,
+        onSent: messageSent,
       });
       if (started._tag === "Failed") {
         settle(started.message ?? "Could not start a side chat.", reviewComments.restore);

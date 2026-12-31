@@ -41,6 +41,8 @@ export type SideChatMessage = Pick<
 > & {
   readonly titleSeed: string;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
+  /** Called when the message leaves. Until then only this client has its text. */
+  readonly onSent?: () => void;
 };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
@@ -181,7 +183,7 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, draftAttachments: _draftAttachments, ...turnMessage } = message;
+      const { titleSeed, draftAttachments: _draftAttachments, onSent, ...turnMessage } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
 
@@ -198,6 +200,7 @@ export function useSideChat(input: {
           interactionMode: "default",
           createdAt: new Date().toISOString(),
           resendAfterSocketLoss: false,
+          ...(onSent && { onSent }),
         },
       });
       if (turn._tag === "Failure") {

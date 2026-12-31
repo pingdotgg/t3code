@@ -59,6 +59,7 @@ import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
+  partializeComposerDraftStoreState,
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
@@ -918,6 +919,40 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+// regression: #69783 a reload while the side chat was being created lost the question
+it("/side keeps its question saved until the message is dispatched", async () => {
+  const thread = threadWithHistory("side-reload", 1);
+  let held = "thread.fork";
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === held,
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  const draftKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const savedPrompt = () =>
+    partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[draftKey]
+      ?.prompt;
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side Why?{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.fork"),
+  );
+  await expect.element(editor).not.toHaveTextContent("Why?");
+  expect(savedPrompt()).toBe("/side Why?");
+  await rejectPendingCommand("Side chats are paused.");
+  await expect.element(editor).toHaveTextContent("/side Why?");
+
+  // The reply is still outstanding: a reload from here must not offer the question again.
+  held = "message.dispatch";
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  expect(savedPrompt()).toBeUndefined();
 });
 
 it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {

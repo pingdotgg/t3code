@@ -199,6 +199,8 @@ export async function startSideChat(
     readonly context: OrchestrationMessageContext | undefined;
     readonly modelSelection: ModelSelection | null;
     readonly runtimeMode: RuntimeMode;
+    /** Called when the message leaves. Until then only this client has its text. */
+    readonly onSent?: () => void;
   },
   reuseUnconfirmed = true,
 ): Promise<
@@ -354,6 +356,7 @@ export async function startSideChat(
         interactionMode: "default",
         createdAt: new Date().toISOString(),
         resendAfterSocketLoss: false,
+        ...(input.onSent && { onSent: input.onSent }),
       },
     },
     { reportFailure: false },
