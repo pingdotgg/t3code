@@ -703,6 +703,16 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      // A replay of a worker born without a group may have lost its first reply.
+      // Leave that join to the sender, which knows whether it already ran.
+      if (
+        scope.client?.linked &&
+        (result.createdGrouped || (scope.launchGroup && (!scope.threadGroups || thread.group)))
+      ) {
+        const membership = yield* McpInvocationContext.LaunchGroupResult;
+        if (membership)
+          membership.joined = !!scope.launchGroup && thread.group?.id === scope.launchGroup.id;
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)

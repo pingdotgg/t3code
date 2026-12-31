@@ -84,6 +84,15 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
 /** Headers because older peers reject unknown tool arguments. */
 export const LAUNCH_GROUP_HEADER = "t3-launch-group";
+/** A replay of an originally ungrouped launch can still need its first late join. */
+export interface LaunchGroupResult {
+  joined?: boolean;
+  group?: ThreadGroup | undefined;
+}
+export const LaunchGroupResult = Context.Reference<LaunchGroupResult | undefined>(
+  "t3/mcp/LaunchGroupResult",
+  { defaultValue: () => undefined },
+);
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
 /**

@@ -41,6 +41,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as SpawnGroup from "../mcp/spawnGroup.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -628,6 +629,7 @@ const makeLaptop = Effect.gen(function* () {
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
   return {
+    scopeOf,
     threads: Context.get(here, ThreadManagement.ThreadManagementService),
     links: Context.get(linking, PeerLinks.PeerLinks),
     peers: Context.get(linking, PeerMcpClient.PeerMcpClient),
@@ -958,6 +960,27 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(yield* Ref.get(b.bearers)).toHaveLength(1);
       expect((yield* Ref.get(seen)).launches[2]).toBeDefined();
       expect((yield* Ref.get(seen)).launches[2]?.group).toBeUndefined();
+
+      // A slow fallback refuses after a second linked launch has finished.
+      for (const enabled of [false, true]) {
+        yield* b.settings.updateSettings({ threadGroupsEnabled: enabled });
+        yield* setParent(null);
+        yield* Ref.set(b.bearers, []);
+        const args = { clientRequestId: `overlap-${enabled}` };
+        yield* SpawnGroup.groupSpawnedThread(a.scopeOf(parent), a.threads, parent, () =>
+          launch(parent, args).pipe(Effect.andThen(Effect.fail("refused"))),
+        );
+        const worker = (yield* Ref.get(seen)).launches.at(-1);
+        expect(worker?.group != null).toBe(enabled);
+        expect((yield* a.threads.getThreadShell(parent))?.group ?? null).toEqual(
+          worker?.group ?? null,
+        );
+        expect(yield* Ref.get(b.bearers)).toHaveLength(1);
+        if (enabled) {
+          yield* launch(parent, args);
+          expect((yield* a.threads.getThreadShell(parent))?.group).toEqual(worker?.group);
+        }
+      }
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.
       const outside = yield* a.callAsClient(

@@ -47,7 +47,7 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly launchGroup?: ThreadGroup | undefined;
-      readonly onGroupHandled?: (() => void) | undefined;
+      readonly membership?: McpInvocationContext.LaunchGroupResult | undefined;
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -63,6 +63,7 @@ const ToolCallResponse = Schema.Struct({
         Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
+      _meta: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
     }),
   ),
@@ -386,8 +387,6 @@ const make = Effect.gen(function* () {
           `The linked environment answered HTTP ${response.status}.`,
         );
       }
-      if (input.launchGroup && response.headers[McpInvocationContext.LAUNCH_GROUP_HEADER] === "1")
-        input.onGroupHandled?.();
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
@@ -429,6 +428,10 @@ const make = Effect.gen(function* () {
               ),
         );
       }
+      const meta = body.result._meta;
+      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
+      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
+      if (input.membership && typeof joined === "boolean") input.membership.joined = joined;
       const success = Schema.fromJsonString(input.success);
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),

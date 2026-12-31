@@ -177,6 +177,8 @@ export interface ThreadLaunchPreparationInput {
 }
 
 export interface ThreadLaunchResult {
+  /** The original creation event, even when replaying after a manual removal. */
+  readonly createdGrouped?: boolean;
   readonly threadId: ThreadId;
   readonly projection: OrchestrationV2ThreadProjection;
   /** The launch's last write (the initial message, else the thread claim) was accepted before this call. */
@@ -1960,6 +1962,9 @@ const make = Effect.gen(function* () {
       return {
         threadId,
         projection,
+        createdGrouped: claimed.storedEvents.some(
+          ({ event }) => event.type === "thread.created" && event.payload.group != null,
+        ),
         // An attempt that failed after claiming the thread recorded nothing, so
         // only a repeat of the final write counts as resumed.
         resumed:

@@ -27,6 +27,7 @@ type Batch = {
   undoing: Deferred.Deferred<void> | undefined;
 };
 const batches = new Map<ThreadId, Batch>();
+export const launchKey = (once: string) => CommandId.make(`spawn-group:launch:${once}`);
 
 const enterBatch = (parentId: ThreadId) =>
   Effect.sync(() => {
@@ -86,7 +87,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
   });
 
 /**
- * Runs a launch on this machine, whose `thread.create` groups the thread. It counts as in flight,
+ * Runs a launch whose `thread.create` can group the thread. It counts as in flight,
  * so a linked launch that fails meanwhile cannot take the parent out of the group this one joins.
  */
 export const besideLinkedLaunches = <A, E, R>(
@@ -154,7 +155,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
-        commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
+        commandId: launchKey(once ?? NodeCrypto.randomUUID()),
         threadId: parentId,
         group,
         expectedGroup: parent.group ?? null,

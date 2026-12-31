@@ -1,4 +1,4 @@
-import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptInput,
@@ -32,6 +32,7 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import * as SpawnGroup from "../mcp/spawnGroup.ts";
 import { canShareGroup } from "../orchestration-v2/threadGroups.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -215,23 +216,22 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
+    const membership =
+      toolName === "t3_thread_launch" ? yield* McpInvocationContext.LaunchGroupResult : undefined;
     const launchGroup =
-      toolName === "t3_thread_launch" &&
       scope.threadGroups &&
+      membership &&
       caller &&
       canShareGroup(caller) &&
       !args.delegatedFrom &&
       !args.workflowRun
         ? (caller.group ?? undefined)
         : undefined;
-    let handled = false;
     const result = yield* peers.call({
       environmentId,
       tool: toolName,
       launchGroup,
-      onGroupHandled: () => {
-        handled = true;
-      },
+      membership,
       questionCursor,
       arguments: args,
       limits,
@@ -240,14 +240,15 @@ const make = Effect.gen(function* () {
     });
     // Consume the existing post-launch join key. A retry after manual removal must
     // also skip that join, even though there is no longer a group to send.
-    if (handled && caller && launchGroup && isLaunch(result)) {
+    if (membership?.joined !== undefined && caller && isLaunch(result)) {
+      if (membership.joined) membership.group = launchGroup;
       yield* threads
         .dispatch({
           type: "thread.group.set",
           threadId: caller.id,
-          group: launchGroup,
-          expectedGroup: launchGroup,
-          commandId: CommandId.make(`spawn-group:launch:${environmentId}:${result.threadId}`),
+          group: launchGroup ?? null,
+          expectedGroup: launchGroup ?? null,
+          commandId: SpawnGroup.launchKey(`${environmentId}:${result.threadId}`),
         })
         .pipe(Effect.ignore);
     }
@@ -335,6 +336,24 @@ const make = Effect.gen(function* () {
       : newest === undefined
         ? forwardTool(params)
         : readNewestOrRetry(forwardTool, newest, params);
+    // Enter before reading the parent so a pending rollback cannot race the launch.
+    if (tool.name === "t3_thread_launch" && scope.threadGroups && scope.thread) {
+      const membership: McpInvocationContext.LaunchGroupResult = {};
+      const send = Effect.provideService(
+        forwarded,
+        McpInvocationContext.LaunchGroupResult,
+        membership,
+      );
+      return Effect.andThen(
+        requireEnabled,
+        SpawnGroup.besideLinkedLaunches(
+          threads,
+          scope.thread.threadId,
+          send,
+          () => membership.group,
+        ),
+      );
+    }
     return Effect.andThen(requireEnabled, forwarded);
   };
 
