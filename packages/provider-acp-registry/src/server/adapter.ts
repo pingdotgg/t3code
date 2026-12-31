@@ -7,7 +7,7 @@ import {
   rewriteDevinSkillMentions,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
-import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
+import { makeKimiPromptTracker } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
@@ -267,8 +267,8 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
         },
       }
     : options;
-  const watchKimiPromptOutcome = isKimi
-    ? yield* makeKimiPromptOutcomeWatch(options.environment.KIMI_CODE_HOME)
+  const kimiPromptTracker = isKimi
+    ? yield* makeKimiPromptTracker(options.environment.KIMI_CODE_HOME)
     : undefined;
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
@@ -299,12 +299,12 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
-    ...(watchKimiPromptOutcome === undefined
+    ...(kimiPromptTracker === undefined
       ? {}
       : {
           watchPromptOutcome: (sessionId: string) =>
             Effect.map(
-              watchKimiPromptOutcome(sessionId),
+              kimiPromptTracker.watchPromptOutcome(sessionId),
               (check) => (result: EffectAcpSchema.PromptResponse) =>
                 Effect.map(check(result), (failure) =>
                   failure === undefined
@@ -312,6 +312,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                     : { failure, threadDisposition: "reusable" as const },
                 ),
             ),
+          executedModel: kimiPromptTracker.executedModel,
         }),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
     // Both take effect only when the agent negotiates ACP v2.

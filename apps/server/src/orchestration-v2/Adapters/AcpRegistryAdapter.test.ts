@@ -3074,4 +3074,58 @@ describe("AcpRegistryAdapter", () => {
         });
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("records Kimi executedModel from wire.jsonl on the completed provider turn", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const kimiHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-kimi-model-" });
+      const agentDir = path.join(kimiHome, "sessions", "wd_proj_1", ROOT, "agents", "main");
+      yield* fileSystem.makeDirectory(agentDir, { recursive: true });
+      const wire = path.join(agentDir, "wire.jsonl");
+      yield* fileSystem.writeFileString(wire, "");
+
+      const reg = yield* openRegistryHarness({
+        settings: "kimi-code",
+        environment: { KIMI_CODE_HOME: kimiHome },
+        storedModel: "default",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentInfo: { name: "kimi-code", version: "2.12.0" },
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: () =>
+            fileSystem
+              .writeFileString(
+                wire,
+                JSON.stringify({
+                  type: "usage.record",
+                  agentId: "main",
+                  model: "kimi-code/k3.1-pro",
+                  usageScope: "turn",
+                }) +
+                  "\n" +
+                  JSON.stringify({
+                    type: "turn.ended",
+                    agentId: "main",
+                    turnId: 0,
+                    reason: "completed",
+                    replyModel: { provider: "openai", model: "k3.1-pro" },
+                  }) +
+                  "\n",
+                { flag: "a" },
+              )
+              .pipe(Effect.orDie, Effect.as(END_TURN)),
+        },
+      });
+
+      const turn = yield* reg.thread.turn("hello kimi");
+      assert.equal(turn.terminal.status, "completed");
+      const completed = reg.harness
+        .eventsOf("provider_turn.updated")
+        .findLast((event) => event.providerTurn.status === "completed");
+      assert.equal(completed?.providerTurn.model, "kimi-code/k3.1-pro");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

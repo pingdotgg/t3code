@@ -18,6 +18,11 @@ const KimiTurnEnded = Schema.fromJsonString(
     type: Schema.Literal("turn.ended"),
     agentId: Schema.Literal("main"),
     reason: Schema.String,
+    replyModel: Schema.optional(
+      Schema.Struct({
+        model: Schema.optional(Schema.String),
+      }),
+    ),
     error: Schema.optional(
       Schema.Struct({
         code: Schema.optional(Schema.String),
@@ -30,10 +35,37 @@ const KimiTurnEnded = Schema.fromJsonString(
 const decodeTurnEnded = Schema.decodeUnknownOption(KimiTurnEnded);
 type KimiTurnEnded = typeof KimiTurnEnded.Type;
 
+const KimiUsageRecord = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.Literal("usage.record"),
+    agentId: Schema.Literal("main"),
+    model: Schema.optional(Schema.String),
+  }),
+);
+const decodeUsageRecord = Schema.decodeUnknownOption(KimiUsageRecord);
+
 class KimiTurnNotEnded extends Schema.TaggedError<KimiTurnNotEnded>()("KimiTurnNotEnded", {}) {}
 
 const noOutcome = (_result: EffectAcpSchema.PromptResponse) =>
   Effect.succeed<OrchestrationV2ProviderFailure | undefined>(undefined);
+
+function trimNonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
+}
+
+function resolveExecutedModel(
+  replyModel: string | undefined,
+  usageModel: string | undefined,
+): string | undefined {
+  const reply = trimNonEmpty(replyModel);
+  if (reply === undefined) return undefined;
+  const usage = trimNonEmpty(usageModel);
+  if (usage !== undefined && (usage === reply || usage.endsWith(`/${reply}`))) {
+    return usage;
+  }
+  return reply;
+}
 
 function turnFailure(ended: KimiTurnEnded): OrchestrationV2ProviderFailure | undefined {
   if (ended.reason !== "failed") return undefined;
@@ -52,11 +84,12 @@ function turnFailure(ended: KimiTurnEnded): OrchestrationV2ProviderFailure | und
 }
 
 /**
- * Kimi Code (2.5.3, 2.6.1) answers a failed turn with `end_turn` and no error. Its main
- * agent's `wire.jsonl` records the real outcome, so the check reads the `turn.ended`
- * this prompt appended.
+ * Kimi Code (2.5.3, 2.6.1, 2.12.0) answers a failed turn with `end_turn` and no error. Its main
+ * agent's `wire.jsonl` records both the real outcome and the model that replied (`usage.record`
+ * and `turn.ended.replyModel`, sampled on 2.12.0), so the tracker reads both from the lines
+ * appended during the prompt without a second disk read.
  */
-export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(function* (
+export const makeKimiPromptTracker = Effect.fn("KimiTurnOutcome.make")(function* (
   configuredHome: string | undefined,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -65,9 +98,17 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
     configuredHome || path.join(yield* HostProcess.HomeDirectory, ".kimi-code"),
     "sessions",
   );
+  const latestBySession = new Map<
+    string,
+    { readonly token: number; readonly model: string | undefined }
+  >();
+  let nextToken = 0;
 
-  return Effect.fn("KimiTurnOutcome.watch")(function* (sessionId: string) {
+  const watchPromptOutcome = Effect.fn("KimiTurnOutcome.watch")(function* (sessionId: string) {
     if (!NATIVE_SESSION_ID.test(sessionId)) return noOutcome;
+    const token = ++nextToken;
+    latestBySession.set(sessionId, { token, model: undefined });
+
     const wirePath = (workspace: string) =>
       path.join(sessionsDirectory, workspace, sessionId, "agents", "main", "wire.jsonl");
     const findWire = fileSystem.readDirectoryEntries(sessionsDirectory).pipe(
@@ -93,6 +134,8 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
       if (Option.isNone(wire)) return undefined;
       let offset = startOffset;
       let ended: KimiTurnEnded | undefined;
+      let latestUsageModel: string | undefined;
+      let turnUsageModel: string | undefined;
       // Each poll decodes only the complete lines appended since the last one.
       const readAppended = Effect.scoped(
         Effect.gen(function* () {
@@ -109,12 +152,23 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
           const complete = bytes.lastIndexOf(0x0a) + 1;
           offset += BigInt(complete);
           for (const line of bytes.subarray(0, complete).toString("utf8").split("\n")) {
+            if (line.includes('"usage.record"')) {
+              const usage = decodeUsageRecord(line);
+              if (Option.isSome(usage)) {
+                const model = trimNonEmpty(usage.value.model);
+                if (model !== undefined) latestUsageModel = model;
+              }
+              continue;
+            }
             if (!line.includes('"turn.ended"')) continue;
             const record = decodeTurnEnded(line);
-            if (Option.isSome(record)) ended = record.value;
+            if (Option.isSome(record)) {
+              ended = record.value;
+              turnUsageModel = latestUsageModel;
+            }
           }
           if (ended === undefined) return yield* new KimiTurnNotEnded();
-          return ended;
+          return { ended, usageModel: turnUsageModel };
         }),
       );
       // Kimi writes `turn.ended` on a microtask after it answers the prompt.
@@ -124,7 +178,16 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
           schedule: Schedule.spaced("50 millis"),
           while: (error) => error._tag === "KimiTurnNotEnded",
         }),
-        Effect.map(turnFailure),
+        Effect.map(({ ended, usageModel }) => {
+          const failure = turnFailure(ended);
+          if (ended.reason === "completed" && latestBySession.get(sessionId)?.token === token) {
+            latestBySession.set(sessionId, {
+              token,
+              model: resolveExecutedModel(ended.replyModel?.model, usageModel),
+            });
+          }
+          return failure;
+        }),
         Effect.catch(() =>
           Effect.logWarning("Kimi's session log has no outcome for this turn.").pipe(
             Effect.as(undefined),
@@ -133,4 +196,15 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
       );
     });
   });
+
+  // Infallible and zero-I/O: AcpAdapter calls flavor.executedModel without a timeout or catch.
+  const executedModel = (sessionId: string): Effect.Effect<string | undefined> =>
+    Effect.sync(() => {
+      const entry = latestBySession.get(sessionId);
+      if (entry?.model === undefined) return undefined;
+      latestBySession.delete(sessionId);
+      return entry.model;
+    });
+
+  return { watchPromptOutcome, executedModel };
 });
