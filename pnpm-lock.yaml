@@ -502,7 +502,7 @@ patchedDependencies:
   nitro-ui-renderer@0.6.1: fd76b1c32280b9f77eacc41dd1925e1d620640e211047f6c47b40234955c1810
   nitro-ui-runtime@0.6.1: 8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718
   node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
-  playwright-core@1.64.1: caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794
+  playwright-core@1.64.1: 4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46
   prosemirror-view@1.42.3: 44e8c5e64c27d3912e6b85f9781737c7bfebaaaac51a16dd5aee3e394892c6f8
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c
@@ -598,7 +598,7 @@ importers:
         version: 3.3.6
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
+        version: 1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46)
       react-grab:
         specifier: ^0.1.32
         version: 0.1.44(react@19.3.0)
@@ -1289,7 +1289,7 @@ importers:
         version: 1.31.1
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
+        version: 1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46)
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -3184,7 +3184,7 @@ importers:
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
+        version: 1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46)
       plist:
         specifier: 'catalog:'
         version: 3.1.1
@@ -17754,7 +17754,7 @@ snapshots:
   '@e2e-dev/web@0.15.5(e2e@0.24.0(ai@7.0.187(zod@4.6.7)))':
     dependencies:
       e2e: 0.24.0(ai@7.0.187(zod@4.6.7))
-      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
+      playwright-core: 1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46)
 
   '@earendil-works/pi-agent-core@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.22.0(patch_hash=c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f))(zod@4.6.7)':
     dependencies:
@@ -28063,11 +28063,11 @@ snapshots:
       pvutils: 1.1.5
       tslib: 2.8.1
 
-  playwright-core@1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794): {}
+  playwright-core@1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46): {}
 
   playwright@1.64.1:
     dependencies:
-      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
+      playwright-core: 1.64.1(patch_hash=4f8c82cf800cd6aad915bc0d623d202deee273b543f2a1d8ec00b40196b14a46)
 
   plist@3.1.0:
     dependencies:
