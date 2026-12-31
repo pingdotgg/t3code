@@ -27,7 +27,7 @@ import type {
   StyleProp,
   ViewStyle,
 } from "react-native";
-import { Platform, Pressable, View, useWindowDimensions } from "react-native";
+import { Platform, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -525,9 +525,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     },
     [rowHeight, rowWidth],
   );
+  // The row measures outside the container's margin, but clips its actions inside it.
+  const containerMargin = StyleSheet.flatten(containerStyle)?.marginVertical;
+  const actionsHeight =
+    measuredRowHeight - (typeof containerMargin === "number" ? containerMargin * 2 : 0);
   const compactActions =
-    props.compactActions === true ||
-    (measuredRowHeight > 0 && measuredRowHeight < fullActionsHeight);
+    props.compactActions === true || (actionsHeight > 0 && actionsHeight < fullActionsHeight);
   const { secondaryAction, lastAction, threadTitle } = props;
   /* oxlint-disable react/refs -- The refs are read only when a screen reader runs an action. */
   const swipeAccessibility = useMemo<ThreadSwipeAccessibility>(() => {
@@ -585,7 +588,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             <ThreadSwipeActions
               backgroundColor={backgroundColor}
               compact={compactActions}
-              rowHeight={measuredRowHeight}
+              rowHeight={actionsHeight}
               fullSwipeAction={fullSwipeAction}
               fullSwipeThreshold={fullSwipeThreshold}
               onFullSwipeArmedChange={handleFullSwipeArmedChange}
@@ -711,7 +714,12 @@ function SwipeActionButton(props: {
     stretchesOnFullSwipe,
     translation,
   } = props;
-  const circleSize = props.compact ? COMPACT_ACTION_CIRCLE_SIZE : ACTION_CIRCLE_SIZE;
+  // An open row clips to its bounds, so a row too short for both gives the label its room first.
+  const compactCircleSize =
+    props.rowHeight > 0
+      ? Math.min(COMPACT_ACTION_CIRCLE_SIZE, props.rowHeight - ACTION_LABEL_MIN_HEIGHT)
+      : COMPACT_ACTION_CIRCLE_SIZE;
+  const circleSize = props.compact ? compactCircleSize : ACTION_CIRCLE_SIZE;
   const iconSize = props.compact ? COMPACT_ACTION_ICON_SIZE : ACTION_ICON_SIZE;
   const { fontScale } = useWindowDimensions();
   // Even compact actions can outgrow a short row at large app text sizes; shrink the label's
