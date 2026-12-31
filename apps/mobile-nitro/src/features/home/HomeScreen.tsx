@@ -1432,7 +1432,9 @@ function ChatsContent() {
             }
           : projectScope !== null
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                title: olderSettledShelf.hasUnreachable
+                  ? m(msg`No active threads in ${{ project: projectScope.title }}`)
+                  : m(msg`No threads in ${{ name: projectScope.title }}`),
                 detail: m(msg("Choose another project or create a new task.")),
               }
             : environmentFilter !== "all"
@@ -1496,6 +1498,7 @@ function ChatsContent() {
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
+    olderSettledShelf.hasUnreachable ||
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         projectScope !== null ||

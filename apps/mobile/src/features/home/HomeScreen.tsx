@@ -629,6 +629,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListLayout.settledCount > 0 ||
+    olderSettledShelf.hasUnreachable ||
     (boringSidebarEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         scopedProjectGroup !== null ||
@@ -1104,7 +1105,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : scopedProjectGroup !== null ? (
       <EmptyState
-        title={gt`No threads in ${{ name: scopedProjectGroup.title }}`}
+        title={
+          olderSettledShelf.hasUnreachable
+            ? gt`No active threads in ${{ project: scopedProjectGroup.title }}`
+            : gt`No threads in ${{ name: scopedProjectGroup.title }}`
+        }
         detail={gt`Choose another project or create a new task.`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />

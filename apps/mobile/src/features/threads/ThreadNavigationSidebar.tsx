@@ -862,7 +862,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                   ? gt`Couldn't search thread messages`
                   : gt`No matching threads`
               : selectedProjectScope !== null
-                ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+                ? olderSettledShelf.hasUnreachable
+                  ? gt`No active threads in ${{ project: selectedProjectScope.title }}`
+                  : gt`No threads in ${{ project: selectedProjectScope.title }}`
                 : gt`No threads yet`}
       </Text>
       {showAddEnvironment ? (

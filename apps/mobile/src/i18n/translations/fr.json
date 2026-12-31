@@ -398,6 +398,7 @@
   "8ec1488d8a12fa68": ["Impossible de rechercher « ", ["query"], " » dans les messages. Modifiez la recherche pour réessayer."],
   "5b7a10450b9b39b8": "Aucun résultat",
   "18472ab165b6dce3": ["Aucun fil ne correspond à « ", ["query"], " »."],
+  "90ed733a01d81862": ["Aucun fil actif dans ", ["project"]],
   "f398cfc4acb7b80c": ["Aucun fil dans ", ["name"]],
   "474b1f525959ccda": "Choisissez un autre projet ou créez une nouvelle tâche.",
   "988b9a7158aeaf53": "Aucun fil dans cet environnement",

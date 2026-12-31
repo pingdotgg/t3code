@@ -398,6 +398,7 @@
   "8ec1488d8a12fa68": ["Nie udało się przeszukać wiadomości dla „", ["query"], "”. Zmień wyszukiwanie i spróbuj ponownie."],
   "5b7a10450b9b39b8": "Brak wyników",
   "18472ab165b6dce3": ["Brak wątków pasujących do „", ["query"], "”."],
+  "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "f398cfc4acb7b80c": ["Brak wątków w ", ["name"]],
   "474b1f525959ccda": "Wybierz inny projekt albo utwórz nowe zadanie.",
   "988b9a7158aeaf53": "Brak wątków w tym środowisku",

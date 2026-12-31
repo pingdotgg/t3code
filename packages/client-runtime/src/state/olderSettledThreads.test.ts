@@ -24,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -36,6 +37,7 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
+  hasUnreachableOlderSettled,
   isListedSettledThread,
   settledShelfFrontier,
   unloadedOlderSettledCount,
@@ -281,6 +283,9 @@ const makeAtoms = Effect.fn(function* () {
   const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
     AsyncResult.success(EMPTY_SHELL_STATE),
   );
+  const connectionState = Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+    AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+  );
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
@@ -288,10 +293,19 @@ const makeAtoms = Effect.fn(function* () {
     replies,
     requests,
     requestLog,
-    atoms: createOlderSettledThreadAtoms(runtime, () => shellState),
+    atoms: createOlderSettledThreadAtoms(
+      runtime,
+      () => shellState,
+      () => connectionState,
+    ),
     registry,
     setShell: (state: Partial<EnvironmentShellState>) =>
       registry.set(shellState, AsyncResult.success({ ...EMPTY_SHELL_STATE, ...state })),
+    setConnection: (state: Partial<SupervisorConnectionState>) =>
+      registry.set(
+        connectionState,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, ...state }),
+      ),
     // The first value that passes, from a subscription.
     until: <A>(atom: Atom.Atom<A>, done: (value: A) => boolean) =>
       AtomRegistry.toStream(registry, atom).pipe(
@@ -473,20 +487,49 @@ describe("createOlderSettledThreadAtoms", () => {
     }),
   );
 
-  it.effect("the shelf leaves out older counts until the first live snapshot", () =>
+  it.effect("the shelf leaves out older counts only while a cached host is unreachable", () =>
     Effect.gen(function* () {
-      const { atoms, registry, setShell } = yield* makeAtoms();
+      const { atoms, registry, setShell, setConnection } = yield* makeAtoms();
       const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
-      const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 0 }]);
-      registry.mount(shelf);
+      const scope = { environmentId, projectIds: [project] };
+      const shelfAtom = atoms.shelfAtom([{ scope, pages: 0 }]);
+      registry.mount(shelfAtom);
+      const unloaded = () => {
+        const shelf = registry.get(shelfAtom);
+        return {
+          count: unloadedOlderSettledCount({
+            olderSettled: (id) => shelf.get(id)?.older ?? null,
+            scopes: [scope],
+            threads: [],
+          }),
+          unreachable: hasUnreachableOlderSettled(shelf, [scope]),
+        };
+      };
 
+      // A start keeps the cached total while its first connection comes up.
       setShell({ snapshot, status: "cached" });
-      expect(registry.get(shelf).get(environmentId)?.older).toBeNull();
-      // Other readers, such as a project removal confirm, still count them.
-      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
+      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      setConnection({ phase: "connecting", attempt: 1 });
+      setShell({ snapshot, status: "synchronizing" });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false });
 
+      const lastFailure = new ConnectionTransientError({ reason: "network", detail: "offline" });
+      setConnection({ phase: "backoff", attempt: 1, lastFailure });
+      setShell({ snapshot, status: "cached" });
+      expect(unloaded()).toEqual({ count: 0, unreachable: true });
+      // A retry neither brings the count back nor rebuilds the shelf.
+      const failed = registry.get(shelfAtom);
+      setConnection({ phase: "connecting", attempt: 2, lastFailure });
+      setShell({ snapshot, status: "synchronizing" });
+      expect(registry.get(shelfAtom)).toBe(failed);
+
+      setConnection({ phase: "connected", attempt: 2 });
       setShell({ snapshot, status: "live", generation: 1 });
-      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
+      expect(unloaded()).toEqual({ count: 30, unreachable: false });
+      // Losing a live session later is not this case: its generation stays.
+      setConnection({ phase: "backoff", attempt: 1, lastFailure });
+      setShell({ snapshot, status: "cached", generation: 1 });
+      expect(unloaded()).toEqual({ count: 30, unreachable: false });
     }),
   );
 });

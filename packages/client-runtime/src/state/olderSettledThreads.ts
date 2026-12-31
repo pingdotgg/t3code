@@ -16,6 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { SupervisorConnectionState } from "../connection/model.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
@@ -61,6 +62,8 @@ type OlderSettledRow = Pick<
 
 export interface OlderSettledShelfEnvironment {
   readonly older: OlderSettled | null;
+  /** Takes the place of `older` while the environment is unreachable, so nothing can load. */
+  readonly unreachableOlder?: OlderSettled | null;
   readonly pages: OlderSettledPages;
 }
 
@@ -208,6 +211,20 @@ export function unloadedOlderSettledCount(input: {
   return Math.max(0, unloaded);
 }
 
+/** Whether an unreachable environment holds older settled threads in scope. */
+export function hasUnreachableOlderSettled(
+  shelf: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>,
+  scopes: ReadonlyArray<OlderSettledScope>,
+): boolean {
+  return (
+    unloadedOlderSettledCount({
+      olderSettled: (environmentId) => shelf.get(environmentId)?.unreachableOlder ?? null,
+      scopes,
+      threads: [],
+    }) > 0
+  );
+}
+
 /**
  * The pages each environment should read: while the shelf lists fewer than `visibleCount` rows,
  * one more for each environment whose frontier is the shelf's, once its pages have loaded. A
@@ -246,6 +263,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  connectionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>,
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
     AsyncResult.getOrElse(state, () => null);
@@ -432,8 +452,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     ),
   );
 
-  /** The generation older threads can be read for; none before this session's first snapshot. */
-  const readGenerationAtom = Atom.family((environmentId: EnvironmentId) =>
+  const searchGenerationAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): number | "waiting" | "none" => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       if (state !== null && state.generation > 0) return state.generation;
@@ -459,7 +478,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       OrchestrationV2SearchThreadsInput,
     ];
     return Atom.make((get) => {
-      const generation = get(readGenerationAtom(environmentId));
+      const generation = get(searchGenerationAtom(environmentId));
       // Nothing is read before this session's first snapshot, which would drop the rows. It shows
       // as loading only while that snapshot is on its way, so an offline environment never spins.
       return typeof generation === "number"
@@ -467,6 +486,25 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         : AsyncResult.initial(generation === "waiting");
     }).pipe(Atom.withLabel(`environment-older-settled-search:${key}`));
   });
+
+  // True once connecting has failed, or cannot start, before this session's first snapshot. The
+  // failure outlives each retry, so a retrying host does not flip it. A first attempt keeps its
+  // cached counts, as they are about to become loadable.
+  const unreachableAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): boolean => {
+      const connection = AsyncResult.getOrElse(get(connectionStateAtom(environmentId)), () => null);
+      if (connection === null) return false;
+      const { phase, lastFailure } = connection;
+      const failing =
+        phase === "offline" ||
+        phase === "backoff" ||
+        phase === "blocked" ||
+        (phase === "connecting" && lastFailure !== null);
+      if (!failing) return false;
+      const shell = shellStateValue(get(shellStateAtom(environmentId)));
+      return shell === null || shell.generation === 0;
+    }).pipe(Atom.withLabel(`environment-older-settled-unreachable:${environmentId}`)),
+  );
 
   // One read for a shelf that spans environments: each one's cut, counts and pages.
   const shelfAtom = Atom.family((key: string) => {
@@ -476,16 +514,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        // A cached shell cannot load its older threads, so counting them would promise rows that
-        // "Show more" never reaches.
-        const older =
-          typeof get(readGenerationAtom(environmentId as EnvironmentId)) === "number"
-            ? get(olderSettledAtom(environmentId as EnvironmentId))
-            : null;
+        const counted = get(olderSettledAtom(environmentId as EnvironmentId));
+        const unreachable = get(unreachableAtom(environmentId as EnvironmentId));
+        const older = unreachable ? null : counted;
+        const unreachableOlder = unreachable ? counted : null;
         const pages = get(pagesAtom(pagesKey));
         const prior = previous.get(environmentId as EnvironmentId);
-        changed ||= prior?.older !== older || prior.pages !== pages;
-        shelf.set(environmentId as EnvironmentId, { older, pages });
+        changed ||=
+          prior?.older !== older ||
+          prior.unreachableOlder !== unreachableOlder ||
+          prior.pages !== pages;
+        shelf.set(environmentId as EnvironmentId, { older, unreachableOlder, pages });
       }
       if (changed) previous = shelf;
       return previous;
@@ -516,7 +555,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   return {
     /** The environment's cut and current counts, or null when its shell keeps every settled thread. */
     olderSettledAtom,
-    /** Each scope's cut, counts and first `pages` pages; no cut or counts while its shell is cached. */
+    /** Each scope's cut, counts and first `pages` pages. */
     shelfAtom: (
       scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
     ) =>

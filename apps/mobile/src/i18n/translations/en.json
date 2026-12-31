@@ -398,6 +398,7 @@
   "8ec1488d8a12fa68": ["Couldn't search messages for \"", ["query"], "\". Change the search to try again."],
   "5b7a10450b9b39b8": "No results",
   "18472ab165b6dce3": ["No threads matching \"", ["query"], "\"."],
+  "90ed733a01d81862": ["No active threads in ", ["project"]],
   "f398cfc4acb7b80c": ["No threads in ", ["name"]],
   "474b1f525959ccda": "Choose another project or create a new task.",
   "988b9a7158aeaf53": "No threads in this environment",
