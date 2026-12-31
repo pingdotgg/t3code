@@ -491,10 +491,20 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           allowNonZeroExit: true,
         })
         .pipe(
-          Effect.map(({ stdout }) => {
+          Effect.flatMap(({ stdout }) => {
             // Without an upstream Git fails on the last argument, after printing the others.
             const match = /^([^]+)\nrefs\/heads\/(.+)\n(?:refs\/remotes\/(.+))?/.exec(stdout);
-            return match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`;
+            // Git echoes that argument when the upstream is configured but its ref is missing.
+            if (match && stdout.endsWith("\n@{upstream}\n")) {
+              return git
+                .execute({
+                  operation: "GitWorkflowService.trackingRefPath",
+                  cwd,
+                  args: ["for-each-ref", "--format=%(upstream:lstrip=2)", `refs/heads/${match[2]}`],
+                })
+                .pipe(Effect.map((upstream) => `${match[1]}/${upstream.stdout.trim()}`));
+            }
+            return Effect.succeed(match && `${match[1]}/${match[3] ?? `origin/${match[2]}`}`);
           }),
           Effect.orElseSucceed(() => null),
         );
