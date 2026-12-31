@@ -95,6 +95,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
+  useEnvironmentModelPreferences,
   useToggleEnvironmentModelFavorite,
 } from "./useSettings";
 
@@ -126,9 +127,17 @@ function FavoriteEditor({
   onClicked: (pending: Promise<void>) => void;
 }) {
   const toggle = useToggleEnvironmentModelFavorite(environmentId);
+  const { favorites } = useEnvironmentModelPreferences(environmentId);
+  const favorited = favorites.some(
+    (favorite) => favorite.provider === provider && favorite.model === model,
+  );
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
-  return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
+  return (
+    <button aria-pressed={favorited} onClick={() => onClicked(onClick())}>
+      Toggle favorite
+    </button>
+  );
 }
 
 async function setup() {
@@ -197,6 +206,7 @@ async function setup() {
       screen!.container.querySelector("button")!.click();
       return pendingClick!;
     },
+    pressed: () => screen!.container.querySelector("button")!.getAttribute("aria-pressed"),
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
   };
 }
@@ -224,6 +234,24 @@ describe("environment favorite toggles", () => {
       writes[1]!.finish();
       await second;
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
+    },
+  );
+
+  it.each([false, true])(
+    "shows the new choice before the server replies when initially favorited=%s",
+    async (initiallyFavorited) => {
+      await using fixture = await setup();
+      const { registry, writes, mount, click, pressed } = fixture;
+      registry.set(settingsAtom(primaryId), {
+        ...initialSettings,
+        favorites: initiallyFavorited ? [{ provider, model }] : [],
+      });
+      await mount();
+      expect(pressed()).toBe(String(initiallyFavorited));
+      void click();
+      await act(async () => {});
+      expect(writes).toHaveLength(1);
+      expect(pressed()).toBe(String(!initiallyFavorited));
     },
   );
 });
