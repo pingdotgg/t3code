@@ -3313,6 +3313,15 @@ describe("AcpAdapter", () => {
       const denied = {
         content: [{ type: "content", content: { type: "text", text: "make: denied" } }],
       };
+      const failure: Record<string, Record<string, unknown>> = {
+        echo: { content: [{ type: "content", content: { type: "text", text: "building" } }] },
+        image: {
+          content: [
+            { type: "content", content: { type: "image", data: "aGk=", mimeType: "image/png" } },
+          ],
+        },
+        diff: { content: [{ type: "diff", path: "/a.txt", oldText: "a", newText: "b" }] },
+      };
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: (_p, _o, ctrl) =>
@@ -3342,6 +3351,16 @@ describe("AcpAdapter", () => {
               ...ownResult("content only", undefined, denied),
               ...ownResult("code, then content", { exitCode: 1 }),
               u.tcu("code, then content", { status: "failed", ...denied }),
+              ...["echo", "image", "diff"].flatMap((id) => [
+                run(id, terminal(id)),
+                u.termChunk(id, "building\nmake: denied\n"),
+                u.tcu(id, { status: "failed", ...failure[id] }),
+                u.term(id, { exitStatus: { exitCode: 1 } }),
+              ]),
+              run("echo first", terminal("echo first")),
+              u.termChunk("echo first", "building\n"),
+              u.tcu("echo first", { status: "failed", ...failure.echo }),
+              u.termChunk("echo first", "make: denied\n"),
             ).pipe(Effect.as(END_TURN)),
         },
       });
@@ -3356,21 +3375,29 @@ describe("AcpAdapter", () => {
         "content",
         "content only",
         "code, then content",
+        "echo",
+        "image",
+        "diff",
+        "echo first",
       ];
-      const shown = ids.map((id) => {
+      const rows = ids.map((id) => {
         const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
         return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
       });
-      assert.deepEqual(shown, [
-        ["make: denied", 1],
+      assert.deepEqual(rows, [
+        ["building\nlate\nmake: denied", 1],
         ["building\n", 1],
         ["building\nmake: denied", 1],
-        ["make: denied\nsee log", 1],
-        ["make: denied", undefined],
-        ["make: denied", 1],
-        ["make: denied", 1],
-        ["make: denied", undefined],
-        ["make: denied", 1],
+        ["building\nmake: denied\nsee log", 1],
+        ["building\nmake: denied", undefined],
+        ["building\nmake: denied", 1],
+        ["building\nmake: denied", 1],
+        ["building\nmake: denied", undefined],
+        ["building\nmake: denied", 1],
+        ["building\nmake: denied\n", undefined],
+        ["building\nmake: denied\n", undefined],
+        ["building\nmake: denied\n", undefined],
+        ["building\nmake: denied\n", undefined],
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
