@@ -1516,6 +1516,9 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       isRegeneratingTitle: thread.titleRegenerating === true,
       isRunning: isThreadActiveStatus(thread.status),
       hasCompletedRun: canMarkUnread(thread),
+      canToggleUnread:
+        !isUnreadThread(thread) &&
+        !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       canRename: true,
       snoozePresets: presets,
       canShareWithGuest: ctx.model.guestSharingEnvironments.includes(thread.ref.environmentId),
