@@ -77,7 +77,11 @@ const DETAIL_CACHE_CAPACITY = 512;
 const HELD_DETAIL_WINDOW_MS = Duration.toMillis(Duration.minutes(10));
 
 type DetailLookup = Effect.Effect<
-  { readonly issue: TrackerIssueDetail; readonly readerChanged: boolean },
+  {
+    readonly issue: TrackerIssueDetail;
+    readonly readerChanged: boolean;
+    readonly step: number;
+  },
   IssueError
 >;
 
@@ -120,6 +124,7 @@ const changedAt = (issue: { readonly updatedAt: string }) => Date.parse(issue.up
 
 interface HeldIssue {
   readonly notBefore: number;
+  readonly endedAt: number;
   readonly copy: {
     readonly reader: string;
     readonly at: number;
@@ -331,6 +336,7 @@ const make = Effect.gen(function* () {
       Exit.isSuccess(exit) && !exit.value.readerChanged ? DETAIL_CACHE_TTL : Duration.zero,
   });
   const held = new Map<string, HeldIssue>();
+  let steps = 0;
   const hold = (subject: string, entry: HeldIssue) => {
     held.delete(subject);
     held.set(subject, entry);
@@ -342,11 +348,16 @@ const make = Effect.gen(function* () {
     if (entry === undefined || notBefore <= entry.notBefore) return;
     const { copy } = entry;
     const current = copy !== null && changedAt(copy.issue) >= notBefore;
-    held.set(subject, { notBefore, copy: current ? copy : null });
+    held.set(subject, { ...entry, notBefore, copy: current ? copy : null });
+  };
+  const endCopy = (subject: string) => {
+    const entry = held.get(subject);
+    if (entry !== undefined) held.set(subject, { ...entry, endedAt: ++steps, copy: null });
   };
   const endHeld = (subject: string) => {
     const copy = held.get(subject)?.copy;
     if (copy) endHeldBefore(subject, changedAt(copy.issue) + 1);
+    endCopy(subject);
   };
   const endingHeld = <A extends TrackerIssueDetail | TrackerIssueLink>(
     project: ProjectTrackerBinding,
@@ -360,14 +371,7 @@ const make = Effect.gen(function* () {
           if ("updatedAt" in issue) endHeldBefore(subject, changedAt(issue));
         }),
       ),
-      Effect.tapError(({ reason }) =>
-        Effect.sync(() => {
-          const entry = held.get(subject);
-          if (entry === undefined) return;
-          const notBefore = entry.notBefore + (reason === "not-found" ? 1 : 0);
-          held.set(subject, { notBefore, copy: null });
-        }),
-      ),
+      Effect.tapError(() => Effect.sync(() => endCopy(subject))),
     );
   };
   /** After a write, the next read must see it. */
@@ -828,25 +832,29 @@ const make = Effect.gen(function* () {
       new DetailRead(
         subject,
         JSON.stringify([reader, brief]),
-        endingHeld(
-          project,
-          input.key,
-          project.api.getIssue({
-            cwd: project.project.workspaceRoot,
-            host: project.requestHost,
-            scope: project.scope,
-            key: input.key,
-            brief,
-          }),
-        ).pipe(
-          Effect.mapError(toIssueError("detail")),
-          Effect.flatMap((issue) =>
-            Effect.map(readerOf(project), (now) => ({
-              issue,
-              readerChanged: now !== reader,
-            })),
-          ),
-        ),
+        Effect.suspend(() => {
+          const step = ++steps;
+          return endingHeld(
+            project,
+            input.key,
+            project.api.getIssue({
+              cwd: project.project.workspaceRoot,
+              host: project.requestHost,
+              scope: project.scope,
+              key: input.key,
+              brief,
+            }),
+          ).pipe(
+            Effect.mapError(toIssueError("detail")),
+            Effect.flatMap((issue) =>
+              Effect.map(readerOf(project), (now) => ({
+                issue,
+                readerChanged: now !== reader,
+                step,
+              })),
+            ),
+          );
+        }),
       );
     const whole = read(false);
     if (input.refresh === true) {
@@ -860,14 +868,16 @@ const make = Effect.gen(function* () {
     }
     // A whole detail already here serves a brief one too.
     const asked = input.brief === true && !(yield* Cache.has(details, whole)) ? read(true) : whole;
-    if (reader !== null && !held.has(subject)) hold(subject, { notBefore: -Infinity, copy: null });
+    const entry = held.get(subject) ?? { notBefore: -Infinity, endedAt: 0, copy: null };
+    if (reader !== null) hold(subject, entry);
     const answer = yield* Cache.get(details, asked);
-    const { issue } = answer;
+    const { issue, step } = answer;
     const at = yield* Clock.currentTimeMillis;
     const current = Option.getOrNull(yield* Cache.getSuccess(details, whole)) === answer;
-    const { notBefore, copy } = held.get(subject) ?? { notBefore: -Infinity, copy: null };
-    if (reader !== null && current && copy?.issue !== issue && changedAt(issue) >= notBefore)
-      hold(subject, { notBefore, copy: { reader, at, issue } });
+    const { copy, ...limits } = held.get(subject) ?? entry;
+    const allowed = step > limits.endedAt && changedAt(issue) >= limits.notBefore;
+    if (reader !== null && current && copy?.issue !== issue && allowed)
+      hold(subject, { ...limits, copy: { reader, at, issue } });
     return toDetail(project, issue);
   });
 

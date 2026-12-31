@@ -652,23 +652,30 @@ describe("IssueService", () => {
       for (const reason of ["failed", "not-found"] as const) {
         answer = Effect.fail(new IssueTrackerError({ ...refusal, reason }));
         yield* Effect.flip(service.linkMetadata(ref));
+        answer = Effect.void;
+        yield* service.detail(ref);
+        yield* later;
+        expect((yield* opened)[1]).toBe(false);
       }
-      answer = Effect.void;
-      yield* service.detail(ref);
-      yield* later;
-      expect((yield* opened)[1]).toBe(false);
 
-      const first = yield* Deferred.make<void>();
-      answer = Deferred.await(first);
-      const other = { ...ref, key: "2" };
-      const slow = yield* Effect.forkChild(service.detail(other), { startImmediately: true });
-      answer = Effect.void;
-      changed = "2026-07-10T00:00:00Z";
-      yield* service.summaries({ ...ref, keys: ["2"] });
-      yield* Deferred.succeed(first, undefined);
-      yield* Fiber.join(slow);
-      yield* later;
-      expect((yield* service.detail({ ...other, allowHeld: true })).held).toBeUndefined();
+      for (const [key, gone] of [
+        ["2", false],
+        ["3", true],
+      ] as const) {
+        const first = yield* Deferred.make<void>();
+        answer = Deferred.await(first);
+        const other = { ...ref, key };
+        const slow = yield* Effect.forkChild(service.detail(other), { startImmediately: true });
+        answer = Effect.void;
+        if (!gone) changed = "2026-07-10T00:00:00Z";
+        hidden = gone;
+        yield* service.summaries({ ...ref, keys: [key] });
+        hidden = false;
+        yield* Deferred.succeed(first, undefined);
+        yield* Fiber.join(slow);
+        yield* later;
+        expect((yield* service.detail({ ...other, allowHeld: true })).held).toBeUndefined();
+      }
 
       account = null;
       yield* opened;
