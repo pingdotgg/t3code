@@ -2481,6 +2481,19 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
     },
   );
+
+  // A settle script may delete what a thread with an unknown worktree still uses.
+  assert.deepEqual(yield* store.getThreadIdsWithUnknownWorktree(), []);
+  for (const payload of [sql`substr(payload_json, 1, 40)`, sql`'{}'`]) {
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+      WHERE project_id = 'project:worktree-paths'`;
+    assert.deepEqual([...(yield* store.getThreadIdsWithUnknownWorktree())].sort(), [
+      ThreadId.make("thread:active"),
+      ThreadId.make("thread:local"),
+    ]);
+  }
+  // Later tests share this database.
+  yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE project_id = 'project:worktree-paths'`;
 });
 
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
