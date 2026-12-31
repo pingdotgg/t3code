@@ -13392,213 +13392,76 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #69463 depth-2 Claude subagents receive task_progress but no streamed messages
-  it.effect(
-    "projects task_progress steps into a nested subagent chat when no messages stream",
-    () =>
-      Effect.gen(function* () {
-        const OUTER_TASK = "task-depth1-progress";
-        const OUTER_TOOL = "toolu-depth1-progress";
-        const NESTED_TASK = "task-depth2-progress";
-        const NESTED_TOOL = "toolu-depth2-progress";
-        const h = yield* makeClaudeHarness();
-
-        yield* h.startTurn("Inspect the codebase.");
-        yield* h.claude.emitAll([
-          F.assistantToolUse({
-            id: OUTER_TOOL,
-            name: "Agent",
-            input: { description: "Outer review", prompt: "Launch a nested reviewer" },
-          }),
-          subagentStarted({
-            taskId: OUTER_TASK,
-            toolUseId: OUTER_TOOL,
-            description: "Outer review",
-            isBackgrounded: false,
-            prompt: "Launch a nested reviewer",
-          }),
-          F.taskProgress({
-            taskId: OUTER_TASK,
-            toolUseId: OUTER_TOOL,
-            description: "Outer progress should not duplicate depth-1 chat",
-            lastToolName: "Read",
-          }),
-          F.assistantToolUse(
-            {
-              id: NESTED_TOOL,
-              name: "Agent",
-              input: { description: "Nested review", prompt: "Check the consumer handler" },
-            },
-            { parentToolUseId: OUTER_TOOL },
-          ),
-          subagentStarted({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Nested review",
-            isBackgrounded: false,
-            spawnDepth: 2,
-            prompt: "Check the consumer handler",
-          }),
-          F.taskProgress({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Running Read the plan",
-            lastToolName: "Read",
-          }),
-          F.taskProgress({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Running Read the plan",
-            lastToolName: "Read",
-          }),
-          F.taskProgress({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Running Grep for handler",
-            lastToolName: "Grep",
-          }),
-        ]);
-
-        yield* h.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) =>
-            e.turnItem.type === "dynamic_tool" && e.turnItem.title === "Running Grep for handler",
+  // regression: #69463 Claude streams task_progress but no messages for a depth-2 subagent
+  it.effect("shows task_progress as steps in a nested subagent chat until messages stream", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const launch = (id: string, parentToolUseId?: string) => [
+        F.assistantToolUse(
+          { id: `toolu-${id}`, name: "Agent", input: { description: id, prompt: id } },
+          parentToolUseId === undefined ? {} : { parentToolUseId },
+        ),
+        subagentStarted({
+          taskId: id,
+          toolUseId: `toolu-${id}`,
+          isBackgrounded: false,
+          prompt: id,
+          ...(parentToolUseId === undefined ? {} : { spawnDepth: 2 }),
+        }),
+      ];
+      const progress = (id: string, description: string) =>
+        F.taskProgress({ taskId: id, toolUseId: `toolu-${id}`, description });
+      const steps = (id: string) => {
+        const childThreadId = h.harness
+          .eventsOf("subagent.updated")
+          .find((e) => e.subagent.nativeTaskRef?.nativeId === id)?.subagent.childThreadId;
+        const latest = new Map(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .filter(
+              (e) => e.turnItem.threadId === childThreadId && e.turnItem.type === "dynamic_tool",
+            )
+            .map((e) => [e.turnItem.id, `${e.turnItem.title}: ${e.turnItem.status}`]),
         );
+        return [...latest.values()];
+      };
 
-        const finalSubagents = () =>
-          new Map(
-            h.harness
-              .eventsOf("subagent.updated")
-              .map((e) => [e.subagent.nativeTaskRef?.nativeId, e.subagent] as const),
-          );
-        const outerChildId = finalSubagents().get(OUTER_TASK)!.childThreadId;
-        const nestedChildId = finalSubagents().get(NESTED_TASK)!.childThreadId;
+      yield* h.startTurn("Inspect the codebase.");
+      yield* h.claude.emitAll([
+        ...launch("outer"),
+        progress("outer", "Running Read the brief"),
+        ...launch("nested", "toolu-outer"),
+        progress("nested", "Running Read the plan"),
+        progress("nested", "Running Read the plan"),
+      ]);
+      const shown = (title: string) =>
+        h.harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.title === title);
+      yield* h.claude.emit(progress("nested", "Running Grep for handler"));
+      yield* shown("Running Grep for handler");
+      assert.deepEqual(steps("outer"), []);
+      assert.deepEqual(steps("nested"), [
+        "Running Read the plan: completed",
+        "Running Grep for handler: running",
+      ]);
 
-        const latestItemsFor = (threadId: ThreadId | null | undefined) => {
-          const byId = new Map<
-            string,
-            ReturnType<typeof h.harness.eventsOf<"turn_item.updated">>[number]["turnItem"]
-          >();
-          for (const e of h.harness.eventsOf("turn_item.updated")) {
-            if (e.turnItem.threadId === threadId && e.turnItem.type === "dynamic_tool") {
-              byId.set(String(e.turnItem.id), e.turnItem);
-            }
-          }
-          return [...byId.values()].toSorted((a, b) => a.ordinal - b.ordinal);
-        };
-
-        // Depth-1 subagent gets real streamed items, so task_progress does not synthesize steps.
-        assert.deepEqual(latestItemsFor(outerChildId), []);
-
-        // Depth-2 subagent shows deduplicated task_progress steps with non-Read toolName so clients keep title.
-        assert.deepEqual(
-          latestItemsFor(nestedChildId).map((item) => ({
-            title: item.title,
-            toolName: item.type === "dynamic_tool" ? item.toolName : null,
-            status: item.status,
-          })),
-          [
-            { title: "Running Read the plan", toolName: "TaskProgress", status: "completed" },
-            { title: "Running Grep for handler", toolName: "TaskProgress", status: "running" },
-          ],
-        );
-
-        // Once a real streamed assistant message arrives, close the active progress step and stop synthesizing.
-        yield* h.claude.emitAll([
-          ...subagentAssistant({
-            parentToolUseId: NESTED_TOOL,
-            messageId: "msg_nested_streamed",
-            text: "Found handler directly",
-          }),
-          F.taskProgress({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Late progress after streamed reply",
-            lastToolName: "Bash",
-          }),
-        ]);
-        yield* h.harness.awaitEventOf(
-          "subagent.updated",
-          (e) =>
-            e.subagent.nativeTaskRef?.nativeId === NESTED_TASK &&
-            e.subagent.progress === "Late progress after streamed reply",
-        );
-
-        assert.deepEqual(
-          latestItemsFor(nestedChildId).map((item) => ({
-            title: item.title,
-            status: item.status,
-          })),
-          [
-            { title: "Running Read the plan", status: "completed" },
-            { title: "Running Grep for handler", status: "completed" },
-          ],
-        );
-
-        // A second nested subagent that fails closes its running progress step as failed.
-        const FAILED_TASK = "task-depth2-failed";
-        const FAILED_TOOL = "toolu-depth2-failed";
-        yield* h.claude.emitAll([
-          F.assistantToolUse(
-            {
-              id: FAILED_TOOL,
-              name: "Agent",
-              input: { description: "Failing nested check", prompt: "Fail midway" },
-            },
-            { parentToolUseId: OUTER_TOOL },
-          ),
-          subagentStarted({
-            taskId: FAILED_TASK,
-            toolUseId: FAILED_TOOL,
-            description: "Failing nested check",
-            isBackgrounded: false,
-            spawnDepth: 2,
-            prompt: "Fail midway",
-          }),
-          F.taskProgress({
-            taskId: FAILED_TASK,
-            toolUseId: FAILED_TOOL,
-            description: "Running Bash tests",
-            lastToolName: "Bash",
-          }),
-        ]);
-        yield* h.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.title === "Running Bash tests",
-        );
-        const failedChildId = finalSubagents().get(FAILED_TASK)!.childThreadId;
-
-        yield* h.claude.emitAll([
-          F.taskNotification({
-            taskId: FAILED_TASK,
-            toolUseId: FAILED_TOOL,
-            status: "failed",
-            summary: "Command failed",
-          }),
-          subagentToolResult(OUTER_TOOL, FAILED_TOOL),
-          F.taskNotification({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            summary: "Found handler",
-          }),
-          subagentToolResult(OUTER_TOOL, NESTED_TOOL),
-          F.taskNotification({
-            taskId: OUTER_TASK,
-            toolUseId: OUTER_TOOL,
-            summary: "Review complete",
-          }),
-          F.result({ result: "All done." }),
-        ]);
-        yield* h.awaitTerminal(1);
-
-        assert.deepEqual(
-          latestItemsFor(failedChildId).map((item) => ({
-            title: item.title,
-            status: item.status,
-          })),
-          [{ title: "Running Bash tests", status: "failed" }],
-        );
-      }).pipe(Effect.provide(layerAdapterTest)),
+      yield* h.claude.emitAll([
+        ...subagentAssistant({ parentToolUseId: "toolu-nested", text: "Found the handler" }),
+        progress("nested", "Running Bash tests"),
+        ...launch("stopped", "toolu-outer"),
+      ]);
+      yield* h.claude.emit(progress("stopped", "Running Bash lint"));
+      yield* shown("Running Bash lint");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      yield* h.awaitTerminal(1);
+      assert.deepEqual(steps("nested"), [
+        "Running Read the plan: completed",
+        "Running Grep for handler: completed",
+      ]);
+      assert.deepEqual(steps("stopped"), ["Running Bash lint: interrupted"]);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #63692 nested launches waited for the next wake and took the root's identity
