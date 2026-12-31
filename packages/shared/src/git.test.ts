@@ -28,6 +28,9 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("ssh://git@github.com/T3Tools/T3Code")).toBe(
       "github.com/t3tools/t3code",
     );
+    expect(normalizeGitRemoteUrl("ssh://git@github.com/T3Tools%2FT3Code.git")).toBe(
+      "github.com/t3tools/t3code",
+    );
     expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git?view=compact")).toBe(
       "github.com/t3tools/t3code",
     );
@@ -42,6 +45,13 @@ describe("normalizeGitRemoteUrl", () => {
     }
     expect(normalizeGitRemoteUrl("ssh://git@code.example.test/owner/repo.git.git")).toBe(
       normalizeGitRemoteUrl("git@code.example.test:owner/repo.git.git"),
+    );
+    const hash = normalizeGitRemoteUrl("ssh://git@code.example.test/team/spec#2026.git");
+    expect(hash).toBe("code.example.test/team/spec%232026");
+    expect(normalizeGitRemoteUrl("git://code.example.test/team/spec#2026.git")).toBe(hash);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec#2026.git")).toBe(hash);
+    expect(normalizeGitRemoteUrl("git@code.example.test:/team/spec%232026.git")).toBe(
+      "code.example.test/team/spec%25232026",
     );
   });
 
@@ -269,6 +279,7 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
+    expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef\u00a0`)).toBe(false);
   });
 });
 
@@ -282,6 +293,7 @@ describe("applyGitStatusStreamEvent", () => {
         baseUrl: "https://github.com",
       },
       hasPrimaryRemote: true,
+      hasOnlyOriginRemote: true,
       isDefaultRef: false,
       refName: "feature/demo",
       hasWorkingTreeChanges: true,
@@ -321,12 +333,12 @@ describe("sanitizeFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([["refine toolbar", "feature/refine-toolbar"]])(
-    "keeps the fallback for unprefixed input %s",
-    (input, expected) => {
-      expect(sanitizeFeatureBranchName(input)).toBe(expected);
-    },
-  );
+  it.each([
+    ["refine toolbar", "feature/refine-toolbar"],
+    ["Don't lose the user’s draft", "feature/dont-lose-the-users-draft"],
+  ])("keeps the fallback for unprefixed input %s", (input, expected) => {
+    expect(sanitizeFeatureBranchName(input)).toBe(expected);
+  });
 });
 
 describe("resolveAutoFeatureBranchName", () => {

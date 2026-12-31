@@ -1,3 +1,4 @@
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { useAtomValue } from "@effect/atom-react";
@@ -46,7 +47,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { useFloatingBottom, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -240,6 +241,7 @@ interface FileProps {
 
 /** A binary, media, archive, or document file shown through its signed URL. */
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
+  const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
   const url = useAssetUrl(props.threadRef.environmentId, fileAssetResource(props));
@@ -268,6 +270,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               url,
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              player,
             ),
           ],
         }}
@@ -277,7 +280,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (
@@ -295,6 +298,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const insets = useSafeArea("left", "right");
+  const markdownBottomPadding = useListBottomPadding(32);
   const sourceBarBottom = useFloatingBottom(12);
   const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
@@ -502,7 +506,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           <ScrollViewContent
             layout={{
               paddingTop: 12,
-              paddingBottom: 32,
+              paddingBottom: markdownBottomPadding,
               paddingLeft: insets.left + 16,
               paddingRight: insets.right + 16,
             }}
