@@ -1,0 +1,72 @@
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { useRouter } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect } from "react";
+
+import { registerCommands } from "../../shortcuts/dispatcher";
+import { createDoubleHoldGesture } from "./doubleHoldGesture";
+import { closeShortcutSheet, holdShortcutSheet, useShortcutSheetStore } from "./shortcutSheetStore";
+
+const LazyShortcutSheet = lazy(() =>
+  import("./ShortcutSheet").then((module) => ({ default: module.ShortcutSheet })),
+);
+
+/** Tap Cmd (Ctrl on Windows and Linux), then press it again and hold, to see every shortcut. */
+export function ShortcutSheetHost() {
+  const router = useRouter();
+  const input = useShortcutSheetStore((state) => state.input);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listens for a modifier pressed on its own, which no keybinding can express.
+  useEffect(() => {
+    let releaseKeys: (() => void) | null = null;
+    const gesture = createDoubleHoldGesture({
+      modifier: isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey",
+      onHold: () => {
+        if (!holdShortcutSheet(router)) return false;
+        // Focus stays behind the sheet, so Escape must not reach a terminal or stop a turn there.
+        // Every other key goes on to run the shortcut it completes.
+        releaseKeys = registerCommands(
+          {},
+          {
+            capture: true,
+            onKeyDown: (event) => {
+              if (event.key !== "Escape") return false;
+              event.preventDefault();
+              event.stopImmediatePropagation();
+              gesture.reset();
+            },
+          },
+        );
+        return true;
+      },
+      onRelease: () => {
+        releaseKeys?.();
+        releaseKeys = null;
+        if (useShortcutSheetStore.getState().mode === "held") closeShortcutSheet();
+      },
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      // The scope above takes Escape, whichever listener runs first.
+      if (event.key === "Escape" && releaseKeys !== null) return;
+      gesture.keyDown(event);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", gesture.keyUp, true);
+    window.addEventListener("pointerdown", gesture.reset, true);
+    window.addEventListener("blur", gesture.reset);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", gesture.keyUp, true);
+      window.removeEventListener("pointerdown", gesture.reset, true);
+      window.removeEventListener("blur", gesture.reset);
+      gesture.reset();
+      closeShortcutSheet();
+    };
+  }, [router]);
+
+  if (input === null) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyShortcutSheet input={input} />
+    </Suspense>
+  );
+}

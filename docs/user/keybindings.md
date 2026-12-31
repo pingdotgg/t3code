@@ -6,6 +6,12 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 > Note: `mod` means `Cmd` on macOS and `Ctrl` on Windows and Linux.
 
+## See every shortcut
+
+On web and desktop, tap `mod`, then press it again and hold to see every shortcut. The ones that work where you are come first; the rest are grouped by where they work. Press the rest of a shortcut to run it, or let go to close the sheet.
+
+To search the list instead, run **Show keyboard shortcuts** from the command palette. The sheet shows your own bindings, and leaves out unassigned commands.
+
 ## Keyboard focus
 
 On web and desktop, `F6` and `Shift+F6` cycle workspace or Settings areas. Add `mod` if your browser takes F6. Use arrows to browse, `Enter` to open, `Tab` for actions, `F2` to rename and `Shift+F10` for the menu.

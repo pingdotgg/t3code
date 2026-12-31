@@ -72,6 +72,7 @@ import {
   BugIcon,
   ChartNoAxesColumnIcon,
   GiftIcon,
+  KeyboardIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -298,6 +299,7 @@ import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
+import { pinShortcutSheet } from "./shortcutSheet/shortcutSheetStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -2102,6 +2104,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:keyboard-shortcuts",
+    searchTerms: ["keyboard shortcuts", "keybindings", "hotkeys", "cheat sheet", "help"],
+    title: gt`Show keyboard shortcuts`,
+    icon: <KeyboardIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      pinShortcutSheet(router);
+    },
+  });
 
   actionItems.push({
     kind: "action",

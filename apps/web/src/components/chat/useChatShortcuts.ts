@@ -11,6 +11,7 @@ import {
 } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { registerChatShortcutSource } from "../shortcutSheet/shortcutSheetStore";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -410,5 +411,15 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       }
     };
   }, [composerElement, embedded, view]);
+  const readShortcutSource = useEffectEvent(() => ({
+    context: input.getShortcutContext(view.document.activeElement),
+    scriptKeybindings: input.scriptKeybindings,
+  }));
+  const describesMainWindow = input.enabled && !embedded && view === window;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the chat on screen for its context when it opens.
+  useEffect(() => {
+    if (!describesMainWindow) return;
+    return registerChatShortcutSource(() => readShortcutSource());
+  }, [describesMainWindow]);
   return findStepRef;
 }
