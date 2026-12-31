@@ -3113,6 +3113,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["Next question.", "/compact"])(
+    "retires a Codex that never starts a stopped compaction when %s waits for it",
+    (text) =>
+      Effect.gen(function* () {
+        const asked = yield* Deferred.make<void>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "stopped-compaction-never-starts",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/compact/start"
+                ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never))
+                : fallback(),
+          },
+        });
+        const compaction = yield* thread
+          .compact()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(asked);
+        yield* Fiber.interrupt(compaction);
+        const sent = controller.requests().length;
+        const next = yield* (text === "/compact" ? thread.compact() : thread.startTurn(text)).pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("5 minutes");
+        yield* controller.emitTurnStarted({ threadId: nativeThreadId(), turnId: "too-late" });
+        assert.isEmpty(
+          controller
+            .requests()
+            .slice(sent)
+            .filter(({ method }) => method === "turn/start" || method === "thread/compact/start"),
+        );
+        assert.isEmpty(harness.eventsOf("provider_turn.updated"));
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(next)));
+        const refused = yield* Effect.exit(
+          harness.ensureThread({ threadId: ThreadId.make("thread-after-retire") }),
+        );
+        assert.isTrue(Exit.isFailure(refused));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { itemType: "contextCompaction" as const, outcome: "failed" as const },
     { itemType: "webSearch" as const, outcome: "completed" as const },

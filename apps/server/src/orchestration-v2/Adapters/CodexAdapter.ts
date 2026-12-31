@@ -646,13 +646,15 @@ function codexMcpToolOutput(
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 // Session setup and turn start requests answer promptly; silence this long means a wedged app-server.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
+// Codex reports a compaction's turn within milliseconds, also with hanging MCP servers or a loaded CPU.
+const CODEX_STOPPED_COMPACTION_DEADLINE = "30 seconds";
 
 class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerUnresponsiveError>()(
   "CodexAppServerUnresponsiveError",
-  { method: Schema.String },
+  { method: Schema.String, deadline: Schema.String },
 ) {
   override get message() {
-    return `Codex app-server did not answer ${this.method} within ${CODEX_APP_SERVER_REQUEST_DEADLINE}.`;
+    return `Codex app-server did not answer ${this.method} within ${this.deadline}.`;
   }
 }
 
@@ -2880,13 +2882,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.awaitTermination.pipe(Effect.catch(retireAppServer), Effect.forkScoped);
         // The outcome of an unanswered request is unknown, so it fails rather than retries.
         const withAppServerDeadline =
-          (method: string) =>
+          (
+            method: string,
+            deadline:
+              | typeof CODEX_APP_SERVER_REQUEST_DEADLINE
+              | typeof CODEX_STOPPED_COMPACTION_DEADLINE = CODEX_APP_SERVER_REQUEST_DEADLINE,
+          ) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             effect.pipe(
               Effect.timeoutOrElse({
-                duration: CODEX_APP_SERVER_REQUEST_DEADLINE,
+                duration: deadline,
                 orElse: () => {
-                  const error = new CodexAppServerUnresponsiveError({ method });
+                  const error = new CodexAppServerUnresponsiveError({ method, deadline });
                   return retireAppServer(error).pipe(Effect.andThen(Effect.fail(error)));
                 },
               }),
@@ -3283,8 +3290,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const orphanTurns = new Map<
           string,
           {
-            /** Unset until a compaction stopped while its request was in flight reports its turn. */
             nativeTurnId?: string;
+            /** Only for a compaction stopped before it had a turn: done once Codex names that turn. */
+            readonly started?: Deferred.Deferred<void>;
             readonly ended: Deferred.Deferred<void>;
             onStart?: Effect.Effect<void>;
           }
@@ -3299,6 +3307,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             orphanTurns.delete(nativeThreadId);
             return Effect.asVoid(Deferred.succeed(orphan.ended, undefined));
           });
+        // A turn that never ends fails the start that waits for it: its prompt would join that turn.
+        // Only that start fails, since the app-server still serves its other threads. A stopped
+        // compaction that never starts could still take the next turn's place, so that retires it.
+        const awaitOrphanTurn = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const orphan = orphanTurns.get(nativeThreadId);
+          if (orphan !== undefined) {
+            const ended = Deferred.await(orphan.ended);
+            if (orphan.started !== undefined) {
+              yield* Effect.raceFirst(Deferred.await(orphan.started), ended).pipe(
+                withAppServerDeadline("the stopped /compact", CODEX_STOPPED_COMPACTION_DEADLINE),
+              );
+            }
+            if (
+              Option.isNone(
+                yield* ended.pipe(Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE)),
+              )
+            ) {
+              return yield* toProtocolError(
+                `Codex did not report the end of the previous turn within ${CODEX_APP_SERVER_REQUEST_DEADLINE}; the new turn was not started.`,
+              );
+            }
+          }
+          yield* rejectIfRetired;
+        });
         const recordNativeGoal = (
           nativeThreadId: string,
           goal: OrchestrationV2ProviderGoal | null,
@@ -6711,8 +6743,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
             const orphan = orphanTurns.get(payload.threadId);
-            if (orphan !== undefined && orphan.nativeTurnId === undefined) {
+            if (orphan?.started !== undefined && orphan.nativeTurnId === undefined) {
               orphan.nativeTurnId = payload.turn.id;
+              yield* Deferred.succeed(orphan.started, undefined);
               yield* interruptStalledRetry(payload.threadId, payload.turn.id).pipe(
                 Effect.forkIn(scope),
               );
@@ -9748,19 +9781,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   return yield* retryExpired();
                 if (Deferred.isDoneUnsafe(continuation.stop)) return yield* retryStopped;
               }
-              const orphan = orphanTurns.get(threadId);
-              if (orphan !== undefined) {
-                // A turn that never ends fails this start: its prompt would join that turn. Only
-                // this start fails, since the app-server still serves its other threads.
-                const ended = yield* Deferred.await(orphan.ended).pipe(
-                  Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE),
-                  (effect) => withRetryDeadline(effect, threadId),
-                );
-                if (Option.isNone(ended)) {
-                  return yield* toProtocolError(
-                    `Codex did not report the end of the previous turn within ${CODEX_APP_SERVER_REQUEST_DEADLINE}; the new turn was not started.`,
-                  );
-                }
+              if (orphanTurns.has(threadId)) {
+                yield* withRetryDeadline(awaitOrphanTurn(threadId), threadId);
                 continue;
               }
               const goal = continuesRestartGoal ? goalsByNativeThread.get(threadId) : undefined;
@@ -10536,21 +10558,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           compactThread: Effect.fn("CodexAdapter.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
-              const previous = orphanTurns.get(threadId);
-              if (previous !== undefined) {
-                yield* Deferred.await(previous.ended).pipe(
-                  Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE),
-                );
-              }
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
               );
-              const request = yield* client
-                .request("thread/compact/start", { threadId })
-                .pipe(Effect.forkIn(scope, { startImmediately: true }));
+              const compact = client.request("thread/compact/start", { threadId });
+              let request: Fiber.Fiber<unknown, unknown> | undefined;
               // Codex still runs a compaction stopped before its answer. Until that turn ends it is
               // an orphan, so the next message neither adopts it nor starts beside it.
-              yield* Fiber.join(request).pipe(
+              yield* awaitOrphanTurn(threadId).pipe(
+                Effect.andThen(compact.pipe(Effect.forkIn(scope, { startImmediately: true }))),
+                Effect.tap((fiber) => Effect.sync(() => (request = fiber))),
+                Effect.flatMap(Fiber.join),
                 Effect.onError((cause) =>
                   Effect.gen(function* () {
                     const pending = yield* Ref.get(pendingRootTurns);
@@ -10560,15 +10578,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       next.delete(threadId);
                       return next;
                     });
-                    if (!Cause.hasInterruptsOnly(cause)) return;
-                    const orphan = { ended: yield* Deferred.make<void>() };
-                    orphanTurns.set(threadId, orphan);
-                    yield* Fiber.join(request).pipe(
-                      Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE),
-                      Effect.catchCause(() =>
-                        orphanTurns.get(threadId) === orphan
-                          ? endOrphanTurn(threadId)
-                          : Effect.void,
+                    if (request === undefined || !Cause.hasInterruptsOnly(cause)) return;
+                    orphanTurns.set(threadId, {
+                      started: yield* Deferred.make<void>(),
+                      ended: yield* Deferred.make<void>(),
+                    });
+                    yield* Fiber.await(request).pipe(
+                      Effect.flatMap((exit) =>
+                        Exit.isFailure(exit) ? endOrphanTurn(threadId) : Effect.void,
                       ),
                       Effect.forkIn(scope),
                     );
