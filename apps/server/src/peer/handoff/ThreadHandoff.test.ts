@@ -1902,24 +1902,26 @@ it.live(
           .getThreadProjection(threadId)
           .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
         // The agent only asks, with a card in its turn; the user answers it in a client.
-        const askToMove = a.handoff.propose(
-          {
-            environmentId: laptop.environmentId,
-            requestNamespace: "test",
-            thread: {
-              threadId,
-              providerSessionId: "session",
-              providerInstanceId: modelSelection.instanceId,
+        const propose = (input: Parameters<typeof a.handoff.propose>[1]) =>
+          a.handoff.propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
             },
-            client: undefined,
-            capabilities: new Set(["orchestration"]),
-            issuedAt: 0,
-          },
-          {
-            environmentId: EnvironmentId.make("unlinked-suggestion"),
-            continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
-          },
-        );
+            input,
+          );
+        const askToMove = propose({
+          environmentId: EnvironmentId.make("unlinked-suggestion"),
+          continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
+        });
         const cards = a.orchestrator
           .getThreadProjection(threadId)
           .pipe(
@@ -1956,6 +1958,16 @@ it.live(
 
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
+        // A project here is not a move between machines: no card, and the agent hears why.
+        for (const input of [
+          { projectId: ProjectId.make("project:laptop") },
+          { environmentId: laptop.environmentId },
+        ]) {
+          const refused = yield* propose(input).pipe(Effect.flip);
+          expect(refused).toMatchObject({ reason: "refused" });
+          expect(refused.message).toContain("Move to project");
+        }
+        expect(yield* cards).toEqual([]);
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
@@ -2293,6 +2305,33 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       expect(
         woken.messages.find((message) => message.notification?.outcome === "failed")?.text,
       ).toContain(lastError);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("moves a thread whose title is longer than the import accepts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:rename:long-title"),
+        threadId,
+        // The flag straddles the limit.
+        title: `${"a".repeat(509)} 🇺🇸 tail`,
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.title).toBe("a".repeat(509));
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
