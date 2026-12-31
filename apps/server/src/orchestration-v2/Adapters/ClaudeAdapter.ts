@@ -1129,6 +1129,7 @@ async function sendClaudeControlRequest(
   queryRuntime: ClaudeQuery,
   request: {
     readonly subtype:
+      | "cancel_async_message"
       | "mcp_call"
       | "list_permission_rules"
       | "rename_session"
@@ -2620,6 +2621,15 @@ export const makeClaudeQueryRunner = (
               }),
             ),
           ),
+        withdrawPrompt: (uuid) =>
+          Effect.tryPromise({
+            try: () =>
+              sendClaudeControlRequest(queryRuntime, {
+                subtype: "cancel_async_message",
+                message_uuid: uuid,
+              }),
+            catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
+          }).pipe(Effect.asVoid),
         hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
@@ -6644,8 +6654,8 @@ interface ActiveClaudeTurnContext {
       readonly direct: boolean;
       readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
-      readonly appContextOffered: ReadonlyMap<string, string> | undefined;
-      readonly appContextBefore: ReadonlyMap<string, string> | undefined;
+      /** The notes this steer itself carries. */
+      readonly appContextCarried: ReadonlyMap<string, string> | undefined;
     }
   >;
   // Claude may settle a turn with a result that echoes only a steer's uuid.
@@ -12453,11 +12463,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (dropped === undefined) return;
           context.pendingSteers.delete(uuid);
           // The follow-up turn sends the same files and notes again.
-          if (
-            dropped.appContextOffered !== undefined &&
-            context.appContextOffered === dropped.appContextOffered
-          ) {
-            context.appContextOffered = dropped.appContextBefore;
+          if (dropped.appContextCarried !== undefined && context.appContextOffered !== undefined) {
+            const carried = dropped.appContextCarried;
+            context.appContextOffered = new Map(
+              [...context.appContextOffered].filter(([key, digest]) => carried.get(key) !== digest),
+            );
           }
           if (dropped.pdfReservation.delivered && !dropped.pdfReservation.refunded) {
             dropped.pdfReservation.refund();
@@ -16154,25 +16164,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               // Claude can drop a steer without a word. A turn it opens meanwhile, for the steer or
               // for other work, ends with a result of its own.
-              yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
-                Effect.andThen(
-                  sdkMessageLock.withPermits(1)(
+              const waiting = Effect.gen(function* () {
+                return (
+                  (yield* Ref.get(activeTurn)) === context &&
+                  context.heldResult === message &&
+                  !liveQuery.replyProgress.inTurn &&
+                  !liveQuery.stopping &&
+                  !(yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+                );
+              });
+              yield* Effect.gen(function* () {
+                while (yield* waiting) {
+                  const waited = new Set(context.pendingSteers.keys());
+                  yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE);
+                  // A steer sent meanwhile gets the full wait too.
+                  if ([...context.pendingSteers.keys()].some((uuid) => !waited.has(uuid))) continue;
+                  if (!(yield* waiting)) return;
+                  // These are sent again, so Claude must not run its own copies later.
+                  for (const uuid of context.pendingSteers.keys()) {
+                    yield* (liveQuery.query.withdrawPrompt?.(uuid) ?? Effect.void).pipe(
+                      Effect.timeout("10 seconds"),
+                      Effect.ignore,
+                    );
+                  }
+                  yield* sdkMessageLock.withPermits(1)(
                     Effect.gen(function* () {
-                      if (
-                        (yield* Ref.get(activeTurn)) !== context ||
-                        context.heldResult !== message ||
-                        liveQuery.replyProgress.inTurn ||
-                        liveQuery.stopping ||
-                        (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
-                      )
-                        return;
+                      if (!(yield* waiting)) return;
                       yield* Effect.logWarning("orchestration-v2.claude-steer-turn-never-opened", {
                         providerTurnId: context.providerTurnId,
                         nativeThreadId: context.nativeThreadId,
                       });
-                      for (const uuid of context.pendingSteers.keys()) {
-                        yield* dropUnreadSteer(context, uuid);
-                      }
+                      for (const uuid of waited) yield* dropUnreadSteer(context, uuid);
+                      if (context.pendingSteers.size > 0) return;
                       yield* finalizeActiveTurn({
                         context,
                         status: "completed",
@@ -16181,10 +16204,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         resultQuery: input.query,
                       });
                     }),
-                  ),
-                ),
-                Effect.forkIn(sessionScope),
-              );
+                  );
+                }
+              }).pipe(Effect.forkIn(sessionScope));
               return;
             }
             const preInitFailure =
@@ -18899,9 +18921,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const appContext = turnInput.appContext ?? [];
             const seenAppContext =
               currentTurn.appContextOffered ?? deliveredAppContext.get(existing.nativeThreadId);
+            const unseenAppContext = unseenClaudeAppContext(appContext, seenAppContext);
             const userMessage = withClaudeAppContext(
               steerMessage,
-              unseenClaudeAppContext(appContext, seenAppContext),
+              unseenAppContext,
               pdfReservation,
             );
             const direct =
@@ -18911,15 +18934,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 turnInput.message.creationSource === "mobile");
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
             let offerCommitted = false;
-            const appContextBefore = currentTurn.appContextOffered;
-            const appContextOffered =
-              userMessage === steerMessage ? undefined : claudeAppContextDigests(appContext);
+            const appContextCarried =
+              userMessage === steerMessage ? undefined : claudeAppContextDigests(unseenAppContext);
             const commitOffer = () => {
               if (offerCommitted) return;
               offerCommitted = true;
               pdfReservation.commit();
-              if (appContextOffered !== undefined) {
-                currentTurn.appContextOffered = appContextOffered;
+              if (appContextCarried !== undefined) {
+                currentTurn.appContextOffered = claudeAppContextDigests(appContext);
               }
               // The user has spoken since those calls were blocked. A later block still counts.
               if (direct) passClaudeBlockedCalls(currentTurn);
@@ -18955,8 +18977,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 direct,
                 liveQuery: existing,
                 pdfReservation,
-                appContextOffered,
-                appContextBefore,
+                appContextCarried,
               });
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);

@@ -208,6 +208,8 @@ export interface ClaudeAgentSdkQuerySession {
   readonly backgroundTasks: (
     toolUseId: string,
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
+  /** Takes a prompt Claude has not started back out of its queue. */
+  readonly withdrawPrompt?: (uuid: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly lostStdioRoute?: () => boolean;
   readonly retriedMcpServers?: ReadonlyArray<string>;
   readonly failedStdio?: () => ReadonlyArray<string>;

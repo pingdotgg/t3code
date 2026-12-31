@@ -12625,7 +12625,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const wake = yield* h.startWakeTurn("Background task completed.", {
           providerTurnOrdinal: 2,
         });
-        yield* h.steerTurn(wake, "And the tests?");
+        const notes = ["a", "b"].map((key) => ({ key, text: `note ${key}` }));
+        yield* h.steerTurn(wake, "And the tests?", { appContext: notes.slice(0, 1) });
         yield* h.claude.emitAndWait(wakeAssistant);
         yield* h.claude.emitAndWait(
           F.result({
@@ -12634,6 +12635,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             usage: { input_tokens: 40, output_tokens: 20 },
           }),
         );
+        yield* TestClock.adjust("1 minute");
+        yield* h.steerTurn(wake, "And the docs?", { appContext: notes });
+        yield* TestClock.adjust("1 minute");
+        // The later steer gets the full wait too.
         assert.lengthOf(h.harness.terminals(), 1);
 
         if (how === "dropped") yield* TestClock.adjust("2 minutes");
@@ -12653,6 +12658,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           h.harness.eventsOf("steer.updated").at(-1)?.status,
           how === "dropped" ? "pending" : "cancelled",
         );
+        yield* h.startTurn("And the tests?", { appContext: notes });
+        const sent = encodeJsonString(h.claude.offers().at(-1)?.message.content);
+        assert.include(sent, "note a");
+        assert.include(sent, "note b");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
