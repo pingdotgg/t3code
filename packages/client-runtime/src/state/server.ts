@@ -1913,6 +1913,14 @@ export function createServerEnvironmentAtoms<R, E>(
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+              // A server that cannot load prices now answers without spend, which would erase it.
+              Effect.map((history) =>
+                history.spend === undefined &&
+                Option.isSome(saved) &&
+                saved.value.spend !== undefined
+                  ? saved.value
+                  : history,
+              ),
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
                 (cause) => {
