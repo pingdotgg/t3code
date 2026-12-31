@@ -202,6 +202,35 @@ it("keeps a value put back to what the form opened with once it was changed else
   );
 });
 
+it("follows a field changed elsewhere when only its neighbour was edited here", () => {
+  const opened = taskToDraft(legacyTask);
+  const branch = (baseRef: string, projectId = legacyTask.projectId): ScheduledTask => ({
+    ...legacyTask,
+    projectId,
+    workspaceStrategy: { type: "worktree", baseRef },
+  });
+  // Same group: the toggle was edited here and put back, the branch changed elsewhere.
+  const toggled = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, startFromOrigin: !opened.startFromOrigin } },
+    branch("dev"),
+  );
+  expect(toggled.draft.baseRef).toBe("release");
+  const restored = {
+    ...toggled,
+    draft: { ...toggled.draft, startFromOrigin: opened.startFromOrigin },
+  };
+  expect(rebaseTaskDraft(restored, branch("dev")).draft.baseRef).toBe("dev");
+  // The checkout joins the destination only while the projects differ.
+  const moved = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, threadMode: "continue" } },
+    branch("release", ProjectId.make("other")),
+  );
+  expect(rebaseTaskDraft(moved, branch("dev")).draft).toMatchObject({
+    threadMode: "continue",
+    baseRef: "dev",
+  });
+});
+
 it("keeps an edited schedule put back after its type was changed elsewhere", () => {
   const opened = taskToDraft(legacyTask);
   const elsewhere: ScheduledTask = {

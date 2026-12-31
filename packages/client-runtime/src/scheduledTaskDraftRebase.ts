@@ -8,7 +8,7 @@ type FieldGroup<T> = ReadonlyArray<keyof T>;
 
 /**
  * `base` holds, per field, what the server last sent while the draft still matched it. `kept`
- * names the fields the server changed under a user's edit: equal to `base` again is still an edit.
+ * names the fields both sides changed: such a field equal to `base` again is still the user's.
  */
 export type RebasedDraft<T> = {
   readonly base: T;
@@ -27,6 +27,16 @@ const sameValue = (left: unknown, right: unknown) =>
 
 function keep<T>(session: RebasedDraft<T>, keys: ReadonlyArray<PropertyKey>): RebasedDraft<T> {
   return { ...session, kept: new Set([...(session.kept ?? []), ...keys]) };
+}
+
+/** Whether both sides moved a field away from `base`. Identity first: it spares long values. */
+function changedOnBothSides<T>({ base, draft }: RebasedDraft<T>, remote: T, key: keyof T) {
+  return (
+    base[key] !== draft[key] &&
+    base[key] !== remote[key] &&
+    !sameValue(base[key], remote[key]) &&
+    !sameValue(base[key], draft[key])
+  );
 }
 
 function takeRemote<T extends object>(
@@ -54,7 +64,7 @@ function rebaseFields<T extends object>(
   remote: T,
 ): RebasedDraft<T> {
   let rebased = session;
-  const edited: Array<PropertyKey> = [];
+  const contested: Array<PropertyKey> = [];
   for (const keys of groups) {
     const kept = keys.some((key) => session.kept?.has(key));
     if (kept || keys.some((key) => !sameValue(session.base[key], session.draft[key]))) {
@@ -65,16 +75,14 @@ function rebaseFields<T extends object>(
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
         };
       }
-      if (!kept && keys.some((key) => !sameValue(session.base[key], remote[key]))) {
-        edited.push(...keys);
-      }
+      if (!kept) contested.push(...keys.filter((key) => changedOnBothSides(session, remote, key)));
       continue;
     }
     if (keys.every((key) => sameValue(session.base[key], remote[key]))) continue;
     rebased = takeRemote(rebased, keys, remote);
   }
-  return edited.length > 0
-    ? keep({ ...rebased, kept: session.kept }, edited)
+  return contested.length > 0
+    ? keep({ ...rebased, kept: session.kept }, contested)
     : { ...rebased, kept: session.kept };
 }
 
@@ -122,9 +130,15 @@ export function rebaseScheduledTaskSchedule<
   // Opening "once" fills in a suggested run time that outlives the switch back, so it is no edit.
   const unused: ReadonlyArray<PropertyKey> = draft[mode] === "once" ? [] : ["runAt", "savedRunAt"];
   if (keys.some((key) => session.kept?.has(key))) return session;
-  const edited = keys.filter((key) => !unused.includes(key) && !sameValue(base[key], draft[key]));
-  if (edited.length === 0) return takeRemote(session, keys, remote);
-  return keys.every((key) => sameValue(base[key], remote[key])) ? session : keep(session, edited);
+  if (keys.every((key) => unused.includes(key) || sameValue(base[key], draft[key]))) {
+    return takeRemote(session, keys, remote);
+  }
+  // A type changed elsewhere contests the whole edited schedule, whichever field was edited.
+  const contested =
+    base[mode] === remote[mode]
+      ? keys.filter((key) => !unused.includes(key) && changedOnBothSides(session, remote, key))
+      : [mode];
+  return contested.length > 0 ? keep(session, contested) : session;
 }
 
 type MobileScheduleDraft = WebhookDedupeDraft & {
