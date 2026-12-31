@@ -1037,7 +1037,7 @@ export const SidebarNoDeps = SidebarDef.make({
     ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
     HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
-    PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
+    PressedSearchKey: ($, { key, held }) => $.combine(pressedSearchKey(key, held)),
     AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
     SettledMessageOrder: ($, { query }) => $.combine(settledMessageOrder(query)),
     FocusedSearch: ($) => $.evolve({ searchFocused: true }),
@@ -2500,7 +2500,9 @@ export const SidebarNoDeps = SidebarDef.make({
                   LucideIcon(h, Search, { size: 16 }),
                   h.input
                     .ref(SearchInputRef)
-                    .attr("type", "search")
+                    // Native search inputs clear on Escape even during IME composition.
+                    .attr("type", "text")
+                    .attr("enterkeyhint", "search")
                     .attr("dir", textDirection(model.search) ?? "auto")
                     .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
                     .attr("aria-label", m(msg("Search threads")))
@@ -2527,14 +2529,25 @@ export const SidebarNoDeps = SidebarDef.make({
                     .on("blur", () => SidebarMessage.BlurredSearch())
                     .on(
                       "keydown",
-                      ({ key, composing }) =>
-                        !composing &&
-                        (key === "ArrowDown" ||
-                          key === "ArrowUp" ||
-                          key === "Enter" ||
-                          key === "Escape")
-                          ? SidebarMessage.PressedSearchKey({ key })
-                          : undefined,
+                      ({ key, composing, repeat, meta, ctrl, alt, shift }) => {
+                        if (composing) return undefined;
+                        if (key === "Escape") {
+                          const modified = meta || ctrl || alt || shift;
+                          // After a held Escape clears the field, its repeats must not close the sheet or page behind it.
+                          if (
+                            !derived.searching &&
+                            !recent &&
+                            model.search.length === 0 &&
+                            (modified || !repeat)
+                          ) {
+                            return undefined;
+                          }
+                          return SidebarMessage.PressedSearchKey({ key, held: modified || repeat });
+                        }
+                        return key === "ArrowDown" || key === "ArrowUp" || key === "Enter"
+                          ? SidebarMessage.PressedSearchKey({ key, held: false })
+                          : undefined;
+                      },
                       { preventDefault: true },
                     ),
                   derived.searching &&

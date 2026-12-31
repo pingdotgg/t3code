@@ -1398,7 +1398,7 @@ describe("Sidebar", () => {
     // Once the arrow keys move, the rows already shown keep their places.
     const held = start();
     held.s
-      .send(SidebarMessage.PressedSearchKey({ key: "ArrowDown" }))
+      .send(SidebarMessage.PressedSearchKey({ key: "ArrowDown", held: false }))
       .resolve(HtmlCommand.ScrollIntoView, { found: true });
     held.s.loaded("messageSearchAcross", held.own, better);
     assert.deepStrictEqual(shown(held.s), [remoteThread.ref.threadId, first!.ref.threadId]);
@@ -1417,7 +1417,7 @@ describe("Sidebar", () => {
     assert.deepStrictEqual(shown(settling.s), [remoteThread.ref.threadId, first!.ref.threadId]);
 
     // The older title match lands above the highlighted row; Enter still opens the highlighted one.
-    held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter" })).emitted(
+    held.s.send(SidebarMessage.PressedSearchKey({ key: "Enter", held: false })).emitted(
       SidebarEvents.SelectedThread({
         thread: remoteThread.ref,
         find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
