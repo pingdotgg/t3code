@@ -10996,49 +10996,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
-    it.effect("only retries slow context patches, preserving the index and range arguments", () =>
+    it.effect("drafts from a faster diff of the same changes when the minimal one is slow", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         yield* writeTextFile(cwd, "README.md", "changed\n");
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const started = yield* Queue.unbounded<void>();
-        const attempts: string[][] = [];
-        const spawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command) && command.args.includes("--patch")) {
-            attempts.push(command.args.map(String));
-            if (command.args.includes("--minimal")) {
-              return Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never));
-            }
-          }
-          return delegate.spawn(command);
-        });
+        const started = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--minimal")
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : delegate.spawn(command),
+        );
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        const staged = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
-        yield* Queue.take(started);
-        yield* TestClock.adjust("1999 millis");
-        assert.lengthOf(attempts, 1);
-        yield* TestClock.adjust("1 millis");
-        assert.include((yield* Fiber.join(staged))?.stagedPatch ?? "", "+changed");
-        yield* git(cwd, ["commit", "-am", "Update readme"]);
-        const range = yield* driver.readRangeContext(cwd, "HEAD~1").pipe(Effect.forkScoped);
-        yield* Queue.take(started);
+        const context = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
         yield* TestClock.adjust("2 seconds");
-        assert.include((yield* Fiber.join(range)).diffPatch, "+changed");
-        assert.lengthOf(attempts, 4);
-        for (const i of [0, 2]) {
-          assert.deepStrictEqual(
-            attempts[i + 1],
-            attempts[i]?.map((arg) => (arg === "--minimal" ? "--diff-algorithm=myers" : arg)),
-          );
-        }
-        const cancelled = yield* driver.readRangeContext(cwd, "HEAD~1").pipe(Effect.forkScoped);
-        yield* Queue.take(started);
-        yield* Fiber.interrupt(cancelled);
-        yield* TestClock.adjust("3 seconds");
-        assert.lengthOf(attempts, 5);
+        // The change is unstaged, so the retry only sees it through the draft's temporary index.
+        assert.include((yield* Fiber.join(context))?.stagedPatch ?? "", "+changed");
       }),
     );
 

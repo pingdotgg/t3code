@@ -6542,9 +6542,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation,
         cwd,
         [...commitDiff, "--no-color", "--submodule=short", "--patch", algorithm, ...revisions],
-        { env, timeoutMs, maxOutputBytes, appendTruncationMarker: true },
+        { env, timeoutMs, maxOutputBytes, appendTruncationMarker: true, stopAtOutputLimit: true },
       );
-    // Minimal diffs fit more context in the prompt, but can take seconds on large reorders.
+    // Minimal diffs fit more context in the prompt, but can take over 20 seconds on large reorders.
     // Use the command timeout so waiting for a Git process slot doesn't spend the budget.
     return patch("--minimal", 2_000).pipe(
       Effect.catchIf(
