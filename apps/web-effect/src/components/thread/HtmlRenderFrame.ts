@@ -205,9 +205,9 @@ export class MintPageUrl extends Command.Service<MintPageUrl>()(
 
 // apps/web dialog-styles' media variant and button.tsx's `media-close` / `overlay` looks.
 const MEDIA_BACKDROP =
-  "fixed inset-0 z-[60] transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 bg-black/75 backdrop-blur-none";
+  "fixed inset-0 z-50 transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 bg-black/75 backdrop-blur-none";
 const MEDIA_VIEWPORT =
-  "fixed inset-0 z-[60] grid grid-rows-1 justify-items-center place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]";
+  "fixed inset-0 z-50 grid grid-rows-1 justify-items-center place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]";
 const MEDIA_POPUP =
   "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-1 flex min-h-0 w-auto min-w-0 max-h-[92vh] max-w-[92vw] scale-[calc(1-0.1*var(--nested-dialogs))] flex-col overflow-visible rounded-none border border-transparent bg-transparent p-0 opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-none outline-none transition-[scale,opacity,translate] duration-200 ease-in-out will-change-transform data-nested:data-ending-style:translate-y-8 data-nested:data-starting-style:translate-y-8 data-nested-dialog-open:origin-top data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]";
 const MEDIA_CLOSE =
