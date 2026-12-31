@@ -678,6 +678,29 @@ describe("IssueService", () => {
         expect((yield* service.detail({ ...other, allowHeld: true })).held).toBeUndefined();
       }
 
+      const kept = { ...ref, key: "4" };
+      yield* service.detail(kept);
+      yield* later;
+      const last = yield* Deferred.make<void>();
+      answer = Deferred.await(last);
+      const pending = yield* Effect.forkChild(service.detail(kept), { startImmediately: true });
+      answer = Effect.void;
+      const crowd = (from: number, count: number) =>
+        Effect.forEach(
+          Array.from({ length: count }, (_, index) => `${from + index}`),
+          (key) => service.detail({ ...ref, key }),
+        );
+      yield* crowd(1000, 511);
+      expect((yield* service.detail({ ...kept, allowHeld: true })).held).toBe(true);
+      yield* crowd(2000, 1);
+      answer = Effect.fail(new IssueTrackerError({ ...refusal, reason: "failed" }));
+      yield* Effect.flip(service.linkMetadata(kept));
+      answer = Effect.void;
+      yield* Deferred.succeed(last, undefined);
+      yield* Fiber.join(pending);
+      yield* later;
+      expect((yield* service.detail({ ...kept, allowHeld: true })).held).toBeUndefined();
+
       account = null;
       yield* opened;
       yield* later;

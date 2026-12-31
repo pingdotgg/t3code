@@ -868,16 +868,22 @@ const make = Effect.gen(function* () {
     }
     // A whole detail already here serves a brief one too.
     const asked = input.brief === true && !(yield* Cache.has(details, whole)) ? read(true) : whole;
-    const entry = held.get(subject) ?? { notBefore: -Infinity, endedAt: 0, copy: null };
-    if (reader !== null) hold(subject, entry);
+    if (reader !== null)
+      hold(subject, held.get(subject) ?? { notBefore: -Infinity, endedAt: steps, copy: null });
     const answer = yield* Cache.get(details, asked);
     const { issue, step } = answer;
     const at = yield* Clock.currentTimeMillis;
     const current = Option.getOrNull(yield* Cache.getSuccess(details, whole)) === answer;
-    const { copy, ...limits } = held.get(subject) ?? entry;
-    const allowed = step > limits.endedAt && changedAt(issue) >= limits.notBefore;
-    if (reader !== null && current && copy?.issue !== issue && allowed)
-      hold(subject, { ...limits, copy: { reader, at, issue } });
+    const entry = held.get(subject);
+    if (
+      reader !== null &&
+      current &&
+      entry !== undefined &&
+      entry.copy?.issue !== issue &&
+      step > entry.endedAt &&
+      changedAt(issue) >= entry.notBefore
+    )
+      hold(subject, { ...entry, copy: { reader, at, issue } });
     return toDetail(project, issue);
   });
 
