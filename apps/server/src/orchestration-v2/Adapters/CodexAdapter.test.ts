@@ -1568,6 +1568,75 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // Another process can archive a thread Codex has loaded, and Codex refuses it then too.
+  it.effect.each(["an earlier load", "a later stopped resume"] as const)(
+    "a late archived refusal keeps the listener owner of %s",
+    (owner) =>
+      Effect.gen(function* () {
+        const refused = yield* Deferred.make<void>();
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `late-archived-refusal-${owner.replaceAll(" ", "-")}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method !== "thread/resume") return fallback();
+              resumes += 1;
+              if (resumes === 1) {
+                return Deferred.await(refused).pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32600, "session x is archived")),
+                  ),
+                );
+              }
+              return owner === "a later stopped resume" && resumes === 2
+                ? Effect.never
+                : fallback();
+            },
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        const loaded = harness.session.listenerLoadId?.(providerThread);
+        assert.isString(loaded);
+        const resume = thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        if (owner === "an earlier load") {
+          const lost = yield* resume;
+          yield* TestClock.adjust("121 seconds");
+          assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+          yield* Deferred.succeed(refused, undefined);
+          yield* TestClock.adjust("1 second");
+          assert.equal(harness.session.listenerLoadId?.(yield* thread.resume()), loaded);
+          return;
+        }
+        yield* harness.session.unloadThread!({ providerThread });
+        const lost = yield* resume;
+        yield* TestClock.adjust("60 seconds");
+        const stopped = yield* resume;
+        yield* TestClock.adjust("61 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+        yield* Deferred.succeed(refused, undefined);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.interrupt(stopped);
+        // Codex may still load the thread for the stopped one.
+        const load = harness.session.listenerLoadId?.(yield* thread.resume());
+        const owners = controller
+          .requests()
+          .filter(({ method }) => method === "thread/resume")
+          .map(
+            ({ params }) =>
+              (params as { config: Record<string, unknown> }).config[
+                "shell_environment_policy.set.T3CODE_LISTENER_OWNER"
+              ],
+          );
+        assert.deepEqual(
+          owners,
+          Array(3).fill(`${encodeURIComponent(harness.session.providerSessionId)}/${load}`),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a late unarchive keeps the listener owner of a resume lost since", () =>
     Effect.gen(function* () {
       const unarchived = yield* Deferred.make<void>();
@@ -3593,6 +3662,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const sessionScope = yield* Scope.make();
       let rejectResume = false;
       let hangResume = false;
+      const hung: Array<Deferred.Deferred<never, CodexError.CodexAppServerError>> = [];
       const startupStatus = (threadId: string, status: "failed" | "ready") => ({
         threadId,
         name: "docs",
@@ -3606,7 +3676,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           onRequest: (method, params, ctrl, fallback) => {
             if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
             if (method === "thread/archive") return Effect.succeed({});
-            if (method === "thread/resume" && hangResume) return Effect.never;
+            if (method === "thread/resume" && hangResume) {
+              const refusal = Deferred.makeUnsafe<never, CodexError.CodexAppServerError>();
+              hung.push(refusal);
+              return Deferred.await(refusal);
+            }
             if (method === "thread/resume" && rejectResume) {
               return ctrl
                 .emitNotification(
@@ -3692,6 +3766,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.lengthOf(yield* sessions.startupFailures, 1);
       assert.deepEqual(yield* failuresAfterSiblingReady, []);
       rejectResume = false;
+
+      // Codex can still load the thread for a later resume when it refuses a lost one.
+      for (const [code, message] of [
+        [-32600, "session x is archived"],
+        [-32001, "Server overloaded; retry later."],
+      ] as const) {
+        yield* thread.resume();
+        yield* unload(true);
+        hangResume = true;
+        hung.length = 0;
+        const resume = thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const first = yield* resume;
+        yield* TestClock.adjust("60 seconds");
+        const second = yield* resume;
+        yield* TestClock.adjust("61 seconds");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(first)));
+        yield* Deferred.fail(hung[0]!, codexRpcError("thread/resume", code, message));
+        yield* TestClock.adjust("1 second");
+        yield* report(native, "failed");
+        assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+        // Its own refusal ends that load.
+        yield* Deferred.fail(hung[1]!, codexRpcError("thread/resume", -32603, "refused"));
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(second)));
+        assert.deepEqual(yield* failuresAfterSiblingReady, []);
+        hangResume = false;
+      }
 
       // A refused resume of a loaded thread leaves its load alone, also after a stopped one.
       yield* thread.resume();
