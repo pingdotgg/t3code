@@ -5,7 +5,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState } from "react";
+import { memo, useState, type MouseEvent } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -55,7 +55,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   /** The project's threads waiting in the Working shelf, outside the folder. */
   workingThreads: readonly EnvironmentThreadShell[];
-  onRevealWorking: (group: SidebarProjectSnapshot, from: HTMLElement) => void;
+  onRevealWorking: (group: SidebarProjectSnapshot, event: MouseEvent<HTMLElement>) => void;
   onOpenThread: (threadRef: ScopedThreadRef) => void;
   onDragProject: ((key: string | null) => void) | undefined;
   draggedProject: SidebarProjectSnapshot | undefined;
@@ -101,6 +101,36 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     <li
       data-testid="sidebar-project-folder"
       className="group/project-folder relative mt-2 grid list-none grid-cols-[minmax(0,1fr)_auto_auto] items-center first:mt-0"
+      onDragOver={(event) => {
+        if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setDragOver(false);
+      }}
+      onDrop={(event) => {
+        if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
+        event.preventDefault();
+        setDragOver(false);
+        props.onDropProject(group);
+      }}
+      onContextMenu={(event) => {
+        // The badge's hover card is a portal, so its events bubble here too.
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        props.onContextMenu(
+          group,
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        );
+      }}
     >
       <button
         type="button"
@@ -114,36 +144,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           props.onDragProject?.(group.projectKey);
         }}
         onDragEnd={() => props.onDragProject?.(null)}
-        onDragOver={(event) => {
-          if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
-          setDragOver(true);
-        }}
-        onDragLeave={(event) => {
-          if (
-            event.relatedTarget instanceof Node &&
-            event.currentTarget.contains(event.relatedTarget)
-          )
-            return;
-          setDragOver(false);
-        }}
-        onDrop={(event) => {
-          if (!canDrop || !event.dataTransfer.types.includes(PROJECT_DRAG_TYPE)) return;
-          event.preventDefault();
-          setDragOver(false);
-          props.onDropProject(group);
-        }}
         data-thread-move-over={dragOver ? "" : undefined}
         onClick={() => props.onToggle(group)}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          props.onContextMenu(
-            group,
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        }}
         className="col-span-full row-start-1 grid h-8 cursor-pointer grid-cols-subgrid [&[draggable=true]]:cursor-grab items-center rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none group-hover/project-folder:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70"
       >
         <span className="flex min-w-0 items-center gap-2.5">

@@ -598,8 +598,6 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
-const FOLDER_WORKING_COUNT = ({ count }: { count: number }) => msg`${{ count }} working`;
-
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
@@ -614,7 +612,6 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { scope, targetProject, onNewThreadInProject } = props;
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
@@ -670,7 +667,7 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
       </Pressable>
       {props.collapsed && props.workingCount > 0 ? (
         <Pressable
-          accessibilityLabel={m(FOLDER_WORKING_COUNT({ count: props.workingCount }))}
+          accessibilityLabel={gt`${{ project: scope.title }}, ${{ count: props.workingCount }} working`}
           accessibilityHint={gt`Shows them in the Working section.`}
           accessibilityRole="button"
           className="h-10 flex-row items-center gap-1 px-1"
@@ -1127,15 +1124,16 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
 
 const ThreadListProjectFolderWorkingRow = memo(function ThreadListProjectFolderWorkingRow(props: {
   readonly folderKey: string;
+  readonly projectTitle: string;
   readonly count: number;
   readonly pane?: "screen" | "sidebar";
   readonly onPress: (folderKey: string) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const sidebarPane = props.pane === "sidebar";
   return (
     <Pressable
+      accessibilityLabel={gt`${{ project: props.projectTitle }}, ${{ count: props.count }} working`}
       accessibilityHint={gt`Shows them in the Working section.`}
       accessibilityRole="button"
       onPress={() => props.onPress(props.folderKey)}
@@ -1155,7 +1153,7 @@ const ThreadListProjectFolderWorkingRow = memo(function ThreadListProjectFolderW
         className="min-w-0 shrink text-xs font-t3-medium tabular-nums text-adaptive-sky-600-400"
         numberOfLines={1}
       >
-        {m(FOLDER_WORKING_COUNT({ count: props.count }))}
+        {gt`${{ count: props.count }} working`}
       </Text>
     </Pressable>
   );
@@ -1207,9 +1205,11 @@ export function renderThreadListProjectFolderRow(input: {
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "list-project-folder-working") {
-    return (
+    const scope = input.scopeByKey.get(input.item.folderKey);
+    return scope === undefined ? null : (
       <ThreadListProjectFolderWorkingRow
         folderKey={input.item.folderKey}
+        projectTitle={scope.title}
         count={input.item.count}
         onPress={input.onShowWorking}
         pane={input.pane}

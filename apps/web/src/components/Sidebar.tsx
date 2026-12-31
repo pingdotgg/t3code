@@ -2002,10 +2002,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
   const revealWorkingProject = useStableCallback(
-    (group: SidebarProjectSnapshot, from: HTMLElement) => {
+    (group: SidebarProjectSnapshot, event: ReactMouseEvent<HTMLElement>) => {
       // Commit the expanded shelf first, so its project label exists to scroll to.
       flushSync(expandWorkingShelf);
-      scrollToWorkingProject(group.projectKey, from);
+      scrollToWorkingProject(group.projectKey, event);
     },
   );
 

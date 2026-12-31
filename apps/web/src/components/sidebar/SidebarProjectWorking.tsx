@@ -3,7 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
-import { memo, useState, type ReactElement, type ReactNode } from "react";
+import { memo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
 
 import { textDirection } from "~/textDirection";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -15,11 +15,16 @@ const workingProjectSelector = (projectKey: string) =>
   `[data-working-project="${CSS.escape(projectKey)}"]`;
 
 /** Scrolls the Working shelf to a project's label; the shelf must already list it. */
-export function scrollToWorkingProject(projectKey: string, from: Element) {
-  from
+export function scrollToWorkingProject(projectKey: string, event: MouseEvent<HTMLElement>) {
+  const label = event.currentTarget
     .closest("[data-slot=scroll-area-viewport]")
-    ?.querySelector(workingProjectSelector(projectKey))
-    ?.scrollIntoView({ block: "start" });
+    ?.querySelector(workingProjectSelector(projectKey));
+  label?.scrollIntoView({ block: "start" });
+  // A key press clicks with no detail. Left on the count, focus would scroll back on the next arrow.
+  if (event.detail === 0)
+    label?.nextElementSibling
+      ?.querySelector<HTMLElement>("[data-sidebar-row]")
+      ?.focus({ preventScroll: true });
 }
 
 /** Heads a project's threads in the boring sidebar's Working shelf. */
@@ -45,7 +50,7 @@ export function SidebarWorkingProjectLabel(props: { group: SidebarProjectSnapsho
 interface WorkingThreadsProps {
   group: SidebarProjectSnapshot;
   threads: readonly EnvironmentThreadShell[];
-  onReveal: (group: SidebarProjectSnapshot, from: HTMLElement) => void;
+  onReveal: (group: SidebarProjectSnapshot, event: MouseEvent<HTMLElement>) => void;
   onOpenThread: (threadRef: ScopedThreadRef) => void;
 }
 
@@ -55,15 +60,23 @@ function WorkingThreadsPreview(
 ) {
   // Both clicks move the user elsewhere, so the card closes instead of waiting for the pointer.
   const [open, setOpen] = useState(false);
+  // A click before the delay ends leaves the open timer running, so ignore it until the next visit.
+  const clicked = useRef(false);
+  const startVisit = () => {
+    clicked.current = false;
+  };
   return (
-    <PreviewCard open={open} onOpenChange={setOpen}>
+    <PreviewCard open={open} onOpenChange={(next) => setOpen(next && !clicked.current)}>
       <PreviewCardTrigger
         delay={350}
         closeDelay={120}
         render={props.trigger}
+        onPointerEnter={startVisit}
+        onFocus={startVisit}
         onClick={(event) => {
+          clicked.current = true;
           setOpen(false);
-          props.onReveal(props.group, event.currentTarget);
+          props.onReveal(props.group, event);
         }}
       >
         {props.children}
@@ -117,7 +130,7 @@ export const SidebarFolderWorkingIndicator = memo(function SidebarFolderWorkingI
         trigger={
           <button
             type="button"
-            aria-label={gt`${{ count }} working`}
+            aria-label={gt`${{ project: props.group.displayName }}, ${{ count }} working`}
             data-sidebar-row={`${props.folderRow}:working`}
             data-sidebar-parent={props.folderRow}
             className="flex h-9 w-full cursor-pointer items-center gap-1 rounded-md px-2.5 text-sm font-medium text-info-foreground tabular-nums outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -158,7 +171,7 @@ export const SidebarFolderWorkingBadge = memo(function SidebarFolderWorkingBadge
       trigger={
         <button
           type="button"
-          aria-label={gt`${{ count }} working`}
+          aria-label={gt`${{ project: props.group.displayName }}, ${{ count }} working`}
           data-sidebar-action-for={props.folderRow}
           className="relative col-start-2 row-start-1 -mr-1 ml-1.5 flex h-5 cursor-pointer items-center gap-1 rounded-sm px-1 text-xs font-medium text-info-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />

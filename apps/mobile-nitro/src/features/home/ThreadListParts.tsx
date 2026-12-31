@@ -487,7 +487,9 @@ export function ProjectFolderHeader(props: {
       {props.collapsed && props.workingCount > 0 ? (
         <Pressable
           onPress={props.onShowWorking}
-          accessibilityTitle={m(msg`${{ count: props.workingCount }} working`)}
+          accessibilityTitle={m(
+            msg`${{ project: props.scope.title }}, ${{ count: props.workingCount }} working`,
+          )}
           layout={{
             height: 40,
             flexDirection: "row",
@@ -567,6 +569,7 @@ export function ProjectFolderMoreRow(props: {
 
 /** An open folder's note that some of its threads wait in the Working section. */
 export function ProjectFolderWorkingRow(props: {
+  readonly projectTitle: string;
   readonly count: number;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
@@ -578,6 +581,7 @@ export function ProjectFolderWorkingRow(props: {
   return (
     <Pressable
       onPress={props.onPress}
+      accessibilityTitle={m(msg`${{ project: props.projectTitle }}, ${{ count }} working`)}
       layout={{
         flexDirection: "row",
         alignItems: "center",

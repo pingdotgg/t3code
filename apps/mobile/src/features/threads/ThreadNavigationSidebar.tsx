@@ -465,6 +465,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     items: listItems,
     workingShelfExpanded,
     toggleWorkingShelf,
+    topInset: Platform.OS === "ios" ? barInset : 0,
   });
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(

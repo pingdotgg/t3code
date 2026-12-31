@@ -256,6 +256,7 @@ type Rows = {
     readonly sidebarPane: boolean;
   };
   projectFolderWorking: {
+    readonly projectTitle: string;
     readonly count: number;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
@@ -456,7 +457,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderWorking: (left, right) =>
-    left.data.count === right.data.count && left.data.sidebarPane === right.data.sidebarPane,
+    left.data.projectTitle === right.data.projectTitle &&
+    left.data.count === right.data.count &&
+    left.data.sidebarPane === right.data.sidebarPane,
   workingProject: (left, right) =>
     left.data.scope.title === right.data.scope.title &&
     left.data.scope.representative === right.data.scope.representative &&
@@ -1419,6 +1422,12 @@ function ChatsContent() {
     },
     [toggleShelf],
   );
+  // The list holds an anchored row in place until a drag, so let go once it has jumped there.
+  useEffect(() => {
+    if (workingAnchorKey === null) return;
+    const timer = setTimeout(() => setWorkingAnchorKey(null), 400);
+    return () => clearTimeout(timer);
+  }, [workingAnchorKey]);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1658,10 +1667,13 @@ function ChatsContent() {
           },
         });
       } else if (entry.type === "list-project-folder-working") {
+        const scope = folderScopeByKey.get(entry.folderKey);
+        if (scope === undefined) continue;
         listRows.push({
           type: "projectFolderWorking",
           key: entry.key,
           data: {
+            projectTitle: scope.title,
             count: entry.count,
             sidebarPane: inSidebar,
             onPress: () => showWorkingProject(entry.folderKey),
