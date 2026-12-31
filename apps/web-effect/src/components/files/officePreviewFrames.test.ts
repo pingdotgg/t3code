@@ -43,3 +43,16 @@ it("shows RTF small caps, as apps/web (#68837)", () => {
   const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
   expect(style).toContain("[data-rtf-small-caps]{font-variant-caps:small-caps}");
 });
+
+it("letters an OpenDocument list aa, bb, cc after z, as apps/web (#69537)", () => {
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain(
+    "@counter-style odf-doubled-lower-alpha{system:symbolic;symbols:a b c d e f g h i j k l m n o p q r s t u v w x y z}",
+  );
+  expect(style).toContain(
+    "ol[data-odf-format=aa]>li{--odf-counter:odf-doubled-lower-alpha;list-style-type:odf-doubled-lower-alpha}",
+  );
+  expect(style).toContain(
+    "ol[data-odf-format=AA]>li{--odf-counter:odf-doubled-upper-alpha;list-style-type:odf-doubled-upper-alpha}",
+  );
+});
