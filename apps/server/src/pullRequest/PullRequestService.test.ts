@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   type PullRequestListInput,
@@ -915,6 +915,69 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
         );
       }
     }
+  }),
+);
+
+it.effect("leaves archived projects out of the all-projects list until they are restored", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/old/legacy": identityOf("acme/legacy"),
+      "/old/shared": identityOf("acme/shared"),
+    };
+    const reads: Array<string> = [];
+    const { service, projectService } = yield* makePullRequestServiceHarness({
+      projects: [
+        {
+          ...project({ id: "old", title: "old clones", workspaceRoot: "/old" }),
+          trackedFolders: [
+            { name: "legacy", path: "/old/legacy", discovered: true },
+            { name: "shared", path: "/old/shared", discovered: true },
+          ],
+        },
+        project({ id: "active", title: "shared", workspaceRoot: "/a", repository: "acme/shared" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) => {
+            reads.push(repository);
+            return repository === "acme/legacy"
+              ? Effect.fail(requestFailed)
+              : Effect.succeed({
+                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                  truncated: false,
+                  continues: false,
+                });
+          },
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+    const setArchived = (commandId: string, archived: boolean) =>
+      projectService.update({
+        commandId: CommandId.make(commandId),
+        projectId: "old" as ProjectId,
+        archived,
+      });
+    const list = service.list({ state: "open" }).pipe(
+      Effect.map(({ entries, errors }) => ({
+        entries: entries.map(({ projectId, repository }) => `${projectId} ${repository}`),
+        errors: errors.map(({ projectId }) => projectId),
+      })),
+    );
+    const activeOnly = { entries: ["active acme/shared"], errors: [] };
+
+    yield* setArchived("archive", true);
+    assert.deepStrictEqual(yield* list, activeOnly);
+    assert.deepStrictEqual(reads, ["acme/shared"]);
+
+    yield* setArchived("restore", false);
+    assert.deepStrictEqual((yield* list).errors, ["old"]);
+
+    // The list just read is still cached here.
+    yield* setArchived("archive-again", true);
+    assert.deepStrictEqual(yield* list, activeOnly);
   }),
 );
 
