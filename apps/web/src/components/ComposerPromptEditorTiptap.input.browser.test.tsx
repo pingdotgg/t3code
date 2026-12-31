@@ -572,6 +572,24 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
 });
 
+it("keeps a pasted line of one space above a dash rule", async () => {
+  await using screen = await mountEditor("");
+  const { editor } = screen;
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "hello\n \n---\nworld");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(
+    editor.state.doc.content.content.map((node) => [node.type.name, node.textContent]),
+  ).toEqual([
+    ["paragraph", "hello"],
+    ["paragraph", " "],
+    ["horizontalRule", ""],
+    ["paragraph", "world"],
+  ]);
+});
+
 // A drag leaves the code styled; a caret in it shows its backticks, one position each.
 it.each([
   { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },

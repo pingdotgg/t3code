@@ -1054,6 +1054,8 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    /** The value was written by `serializeEditorDoc`, not pasted, so its rule separators are not content. */
+    serialized?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -1267,6 +1269,7 @@ export function buildTiptapContent(
       Number.parseInt(next.line.list.marker, 10) !== 1;
     const following = entries[entryIndex + 1];
     const dashRuleSeparator =
+      options?.serialized === true &&
       isProseLine(entries[entryIndex - 1], false) &&
       "line" in entry &&
       !entry.line.list &&
@@ -1363,7 +1366,7 @@ export function buildDocJson(
   skillLabelFor: (name: string) => SkillMeta | null,
   options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
 ) {
-  const content = buildTiptapContent(value, skillLabelFor, options);
+  const content = buildTiptapContent(value, skillLabelFor, { ...options, serialized: true });
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
   return { type: "doc", content };
 }
