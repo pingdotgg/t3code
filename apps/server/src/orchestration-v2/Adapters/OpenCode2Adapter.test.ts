@@ -623,8 +623,9 @@ const toolOk = (
   metadata: Record<string, unknown> = {},
   executed = false,
   sid = SESSION,
+  msg?: string,
 ) => {
-  const t = toolOf(sid, id);
+  const t = toolOf(sid, id, msg);
   return [
     ev("session.tool.input.started", { ...t, name }),
     ev("session.tool.called", { ...t, name, input, executed }),
@@ -971,6 +972,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
       assert.lengthOf(calls, 3);
       assert.lengthOf(new Set(calls), 3);
+    }),
+  );
+
+  // regression: #70080
+  it.effect("keeps a row per call when replies in one turn repeat a model's call ID", () =>
+    Effect.gen(function* () {
+      const shell = (command: string, reply: string) =>
+        toolOk("call_0", "shell", { command }, [], {}, false, SESSION, reply);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...shell("echo one", "msg_reply_one"),
+        ...shell("echo two", "msg_reply_two"),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const rows = new Map(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "command_execution" ? [[turnItem.id, turnItem.input] as const] : [],
+          ),
+      );
+      assert.deepEqual([...rows.values()], ["echo one", "echo two"]);
     }),
   );
 
@@ -3627,7 +3652,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, `attempt:${threadId}:1:call-background`]],
+          [[threadId, `attempt:${threadId}:1:msg_assistant:call-background`]],
         );
       }),
   );
@@ -4522,11 +4547,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           undefined,
           2,
         ),
-        textEnded("msg_assistant_gap", "Before the gap."),
+        textEnded("msg_assistant", "Before the gap."),
         ...toolOk("call_before", "shell", { command: "echo BEFORE" }, [
           { type: "text", text: "BEFORE" },
         ]),
         ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          id: "msg_assistant",
           content: [
             {
               type: "tool",
@@ -6624,9 +6650,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              [`attempt:${threadId}:1:call-background`, undefined],
+              [`attempt:${threadId}:1:msg_assistant:call-background`, undefined],
               ["sh_root", undefined],
-              ["sh_child", `attempt:${threadId}:1:call-background`],
+              ["sh_child", `attempt:${threadId}:1:msg_assistant:call-background`],
             ],
           ],
         ],
