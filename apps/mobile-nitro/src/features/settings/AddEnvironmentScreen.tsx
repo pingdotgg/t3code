@@ -87,12 +87,23 @@ export function AddEnvironmentScreen() {
     }
   }
 
-  const onHostChange = (value: string) => {
-    // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
-    const pasted = value.length - host.length > 1;
+  // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
+  // refilling remounts the fields, which would end typing mid-link.
+  const fillFromPastedLink = (value: string, previous: string): boolean => {
+    if (value.length - previous.length <= 1) return false;
     const pairing = parsePairingUrl(value);
-    if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    if (!pairing.code) return false;
+    fill(pairing);
+    return true;
+  };
+
+  const onHostChange = (value: string) => {
+    if (!fillFromPastedLink(value, host)) setHost(value);
+    setError(null);
+  };
+
+  const onCodeChange = (value: string) => {
+    if (!fillFromPastedLink(value, code)) setCode(value);
     setError(null);
   };
 
@@ -299,10 +310,7 @@ export function AddEnvironmentScreen() {
               label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
-              onChange={(value) => {
-                setCode(value);
-                setError(null);
-              }}
+              onChange={onCodeChange}
             />
           </View>
           <Text

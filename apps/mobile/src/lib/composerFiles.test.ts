@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 // Bytes of image files the tests create, so stored attachments can be read back and measured.
@@ -693,6 +696,28 @@ describe("composer file attachments", () => {
       error: "'archive.zip' exceeds the 1 MB attachment limit.",
     });
     expect(mocks.copy).not.toHaveBeenCalled();
+  });
+
+  it("gives the last slot to the next pick when the draft's server refuses the first", async () => {
+    const pick = (name: string, size: number) => ({
+      uri: `file:///downloads/${name}`,
+      name,
+      mimeType: "application/pdf",
+      size,
+    });
+    mocks.pickFile.mockResolvedValue({
+      canceled: false,
+      assets: [pick("large.pdf", 12), pick("small.pdf", 1), pick("extra.pdf", 1)],
+    });
+    mocks.size.mockImplementation((uri: string) => (uri.endsWith("large.pdf") ? 12 : 1));
+
+    const result = await pickComposerFiles({
+      existingCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+      countAccepted: (files) => files.filter((file) => file.sizeBytes <= 10).length,
+    });
+
+    expect(result.files.map((file) => file.name)).toEqual(["large.pdf", "small.pdf"]);
+    expect(result.error).toBe("You can attach up to 100 files per message.");
   });
 
   it("copies an Android file whose provider reports no size and only streams", async () => {
