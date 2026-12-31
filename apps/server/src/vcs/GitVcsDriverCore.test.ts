@@ -969,6 +969,9 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const hidden = yield* leftover(".early-hidden", 2, "README.md");
     assert.equal(yield* git(hidden, ["status", "--porcelain"]), "");
     yield* git(cwd, ["config", "core.ignorestat", "false"]);
+    const skipped = yield* leftover(".early-skipped", 2, "README.md");
+    yield* git(skipped, ["update-index", "--skip-worktree", "README.md"]);
+    assert.equal(yield* git(skipped, ["status", "--porcelain"]), "");
     yield* writeTextFile(cwd, "README.md", "saved work\n");
     yield* git(cwd, ["stash", "push", "-m", "saved work"]);
     yield* git(cwd, ["config", "status.showStash", "true"]);
@@ -977,6 +980,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const kept = [
       paused,
       hidden,
+      skipped,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),
@@ -1018,7 +1022,9 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       [],
     );
     yield* git(paused, ["rebase", "--abort"]);
-    assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
+    for (const folder of [paused, hidden, skipped]) {
+      assert.equal(NodeFS.readFileSync(NodePath.join(folder, "README.md"), "utf8"), "keep\n");
+    }
 
     const unused = yield* createAhead;
     yield* Fiber.interrupt(unused.fiber);

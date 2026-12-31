@@ -67,6 +67,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
+import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
 import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -11865,7 +11866,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (!commit || extra !== undefined || (folderName !== name && folderName !== `${name}-unused`))
       return;
     const operation = "GitVcsDriver.removeAbandonedEarlyWorktrees";
+    // Git compares skip-worktree files that exist on disk only with sparse checkout on. Without
+    // optional locks, it does not save that to the index of a worktree that stays.
+    const comparePresentFiles = [
+      "-c",
+      "core.sparseCheckout=true",
+      "-c",
+      "sparse.expectFilesOutsideOfPatterns=false",
+    ];
     const status = [
+      "--no-optional-locks",
+      ...comparePresentFiles,
       "-c",
       "status.showStash=false",
       "status",
@@ -11879,12 +11890,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const refs = ["--branches", "--remotes", "--tags"];
     const unsaved = ["rev-list", "--max-count=1", "HEAD", "--not", ...refs];
     if ((yield* runGitStdout(operation, folder, unsaved)) !== "") return;
-    // Status and removal miss edits to assume-unchanged files (core.ignorestat); this fails on them.
-    yield* runGit(operation, folder, ["update-index", "--really-refresh"]);
+
+    const admin = path.dirname(marker);
+    const index = path.join(admin, "index");
+    if (
+      (yield* fileSystem.stat(index)).size > IN_PROCESS_INDEX_MAX_BYTES ||
+      inspectIndex(yield* fileSystem.readFile(index))?.flagged !== false
+    ) {
+      // Status and removal miss edits to assume-unchanged files (core.ignorestat); this fails on them.
+      yield* runGit(operation, folder, [
+        ...comparePresentFiles,
+        "update-index",
+        "--really-refresh",
+      ]);
+    }
 
     // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
     // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
-    const admin = path.dirname(marker);
     const head = path.join(admin, "HEAD");
     const lock = `${head}.lock`;
     yield* Effect.acquireUseRelease(
