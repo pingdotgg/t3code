@@ -6703,6 +6703,15 @@ interface ActiveClaudeSubagent {
   resultItemOrdinal: number | null;
   lastAssistantText: string | null;
   lastAssistantMessageId: string | null;
+  receivedStreamedStep: boolean;
+  progressStepCount: number;
+  activeProgressStep: {
+    readonly nativeItemId: string;
+    readonly description: string;
+    readonly toolName: string;
+    readonly ordinal: number;
+    readonly startedAt: DateTime.Utc;
+  } | null;
 }
 
 // A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
@@ -9977,6 +9986,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             resultItemOrdinal: null,
             lastAssistantText: null,
             lastAssistantMessageId: null,
+            receivedStreamedStep: false,
+            progressStepCount: 0,
+            activeProgressStep: null,
           };
           yield* Ref.update(sessionSubagentsByTaskId, (current) =>
             new Map(current).set(resume.taskId, subagent),
@@ -10577,6 +10589,91 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         });
 
+        const emitSubagentProgressStep = Effect.fnUntraced(function* (input: {
+          readonly subagent: ActiveClaudeSubagent;
+          readonly step: NonNullable<ActiveClaudeSubagent["activeProgressStep"]>;
+          readonly status: "running" | "completed" | "failed" | "cancelled";
+          readonly now: DateTime.Utc;
+        }) {
+          const completedAt = input.status === "running" ? null : input.now;
+          const nodeId = idAllocator.derive.nodeFromProviderItem({
+            driver: CLAUDE_PROVIDER,
+            nativeItemId: input.step.nativeItemId,
+          });
+          const turnItemId = idAllocator.derive.turnItemFromProviderItem({
+            driver: CLAUDE_PROVIDER,
+            nativeItemId: input.step.nativeItemId,
+          });
+          const nativeItemRef = {
+            driver: CLAUDE_PROVIDER,
+            nativeId: input.step.nativeItemId,
+            strength: "strong" as const,
+          };
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CLAUDE_PROVIDER,
+            node: {
+              id: nodeId,
+              threadId: input.subagent.childThreadId,
+              runId: null,
+              parentNodeId: input.subagent.childRootNodeId,
+              rootNodeId: input.subagent.childRootNodeId,
+              kind: "tool_call",
+              status: input.status,
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: input.step.startedAt,
+              completedAt,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CLAUDE_PROVIDER,
+            turnItem: {
+              id: turnItemId,
+              threadId: input.subagent.childThreadId,
+              runId: null,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef,
+              parentItemId: null,
+              ordinal: input.step.ordinal,
+              status: input.status,
+              title: input.step.description,
+              startedAt: input.step.startedAt,
+              completedAt,
+              updatedAt: input.now,
+              type: "dynamic_tool",
+              toolName: input.step.toolName,
+              input: {},
+            },
+          });
+        });
+
+        const closeSubagentProgressStep = Effect.fnUntraced(function* (
+          subagent: ActiveClaudeSubagent,
+          status: "completed" | "failed" | "cancelled",
+          now: DateTime.Utc,
+        ) {
+          const step = subagent.activeProgressStep;
+          if (step === null) return;
+          subagent.activeProgressStep = null;
+          yield* emitSubagentProgressStep({ subagent, step, status, now });
+        });
+
+        const markSubagentStreamedStep = Effect.fnUntraced(function* (
+          subagent: ActiveClaudeSubagent,
+          now: DateTime.Utc,
+        ) {
+          subagent.receivedStreamedStep = true;
+          yield* closeSubagentProgressStep(subagent, "completed", now);
+        });
+
         const updateClaudeSubagentNode = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
           readonly taskId: string;
@@ -10801,6 +10898,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.reopen === true ? null : (existingSubagent?.lastAssistantText ?? null),
             lastAssistantMessageId:
               input.reopen === true ? null : (existingSubagent?.lastAssistantMessageId ?? null),
+            receivedStreamedStep: isReopen
+              ? false
+              : (existingSubagent?.receivedStreamedStep ?? false),
+            progressStepCount: existingSubagent?.progressStepCount ?? 0,
+            activeProgressStep: isReopen ? null : (existingSubagent?.activeProgressStep ?? null),
           } satisfies ActiveClaudeSubagent;
           // Ingestion can terminalize after lookup; reopen only that generation to preserve newer results.
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
@@ -10834,6 +10936,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             for (const toolCall of openCalls) {
               subagentToolCalls.delete(toolCall.nativeItemId);
             }
+            yield* closeSubagentProgressStep(subagent, input.status, now);
           }
           input.context.subagentsByTaskId.set(input.taskId, subagent);
           if (input.toolUseId !== undefined) {
@@ -10953,6 +11056,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? { workflowScript: task.workflow !== undefined }
                 : {}),
               ordinal: existingSubagent === undefined ? 100 : ++subagent.nextChildItemOrdinal,
+              now,
+            });
+          }
+          if (
+            input.status === "running" &&
+            input.progress !== undefined &&
+            workflowWithThreads === undefined &&
+            !subagent.receivedStreamedStep &&
+            (yield* isNestedSubagentTask(input.taskId)) &&
+            subagent.activeProgressStep?.description !== input.progress
+          ) {
+            yield* closeSubagentProgressStep(subagent, "completed", now);
+            const nextStep = {
+              nativeItemId: `${subagent.resultNativeItemId}:progress:${++subagent.progressStepCount}`,
+              description: input.progress,
+              toolName: "TaskProgress",
+              ordinal: ++subagent.nextChildItemOrdinal,
+              startedAt: now,
+            };
+            subagent.activeProgressStep = nextStep;
+            yield* emitSubagentProgressStep({
+              subagent,
+              step: nextStep,
+              status: "running",
               now,
             });
           }
@@ -11300,6 +11427,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             startedAt: yield* DateTime.now,
           };
           if (subagent !== undefined) {
+            yield* markSubagentStreamedStep(subagent, call.startedAt);
             return yield* startSubagentToolCall(subagentProjectionTarget(subagent), call);
           }
           return yield* startToolCall({
@@ -15825,9 +15953,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "assistant" && assistantParentToolUseId !== null) {
             const subagent = yield* resolveSubagentByToolUseId(context, assistantParentToolUseId);
             if (subagent !== undefined) {
+              const now = yield* DateTime.now;
+              yield* markSubagentStreamedStep(subagent, now);
               const target = subagentProjectionTarget(subagent);
               yield* emitSubagentContextUsage(target, message);
-              yield* emitSubagentThinking(target, message, yield* DateTime.now);
+              yield* emitSubagentThinking(target, message, now);
             }
           }
           const assistantText = assistantTextFromSdkMessage(message);
