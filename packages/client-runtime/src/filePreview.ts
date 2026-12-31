@@ -44,7 +44,7 @@ const HTML_TAG_BODY = String.raw`(?:[^=<>]|=\s*(?:${HTML_ATTRIBUTE_VALUE}|(?=>))
 const HTML_MARKUP = new RegExp(
   [
     String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))`,
-    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*>|$)`,
+    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*(?:>|$)|$)`,
     String.raw`<(\?xml|[a-z][^\s"'<>/]*)(?=[\s/>]|$)(${HTML_TAG_BODY})`,
   ].join("|"),
   "gi",
