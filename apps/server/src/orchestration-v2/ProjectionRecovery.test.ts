@@ -520,7 +520,7 @@ it.effect("one damaged row costs the visible list at most its own thread", () =>
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET fork_run_ids_json = '{', payload_json = json_set(payload_json, '$.forkedFrom',
-        json_object('type', 'run', 'threadId', ${unreadable}, 'runId', 'run:unreadable'))
+        json_object('type', 'run', 'threadId', ${unreadable}, 'runId', ${`run:${unreadable}:1`}))
       WHERE thread_id = ${fork}
     `;
     yield* sql`
