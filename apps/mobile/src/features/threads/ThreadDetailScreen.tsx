@@ -248,6 +248,7 @@ import {
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
+  COMPOSER_PANEL_MAX_HEIGHT,
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
@@ -1378,20 +1379,25 @@ function ThreadDetailBody(
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
     }),
   );
-  // A question pads itself clear of the bottom inset, below the card's own height limit.
-  const questionBottomInset = activeUserInputRequestId !== null ? composerBottomInset : 0;
   const composerPanelsHeightStyle = useAnimatedStyle(() => ({
-    maxHeight: pendingUserInputMaxHeight.value + questionBottomInset,
+    // A question pads itself clear of the bottom inset, below the card's own height limit.
+    maxHeight:
+      activeUserInputRequestId !== null
+        ? pendingUserInputMaxHeight.value + composerBottomInset
+        : Math.min(COMPOSER_PANEL_MAX_HEIGHT, pendingUserInputMaxHeight.value),
     flexGrow: 0,
   }));
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
   const approvalHeightStyle = useAnimatedStyle(() => ({
-    maxHeight: derivePendingUserInputMaxHeight({
-      windowHeight: screenAreaHeight,
-      keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
-      navigationHeaderHeight,
-      composerOverlapHeight,
-    }),
+    maxHeight: Math.min(
+      COMPOSER_PANEL_MAX_HEIGHT,
+      derivePendingUserInputMaxHeight({
+        windowHeight: screenAreaHeight,
+        keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
+        navigationHeaderHeight,
+        composerOverlapHeight,
+      }),
+    ),
     flexGrow: 0,
   }));
   // The usage panel stacks with the composer and any approval card, so it gets
