@@ -4,7 +4,9 @@
  *
  * @module DesktopManagedPolicy
  */
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import * as NodeModule from "node:module";
+
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   layerWindowsRegistry,
   ManagedPolicyFileError,
@@ -41,6 +43,8 @@ const layerSystemHttpClient = FetchHttpClient.layer.pipe(
   ),
 );
 
+const requireForFfi = NodeModule.createRequire(import.meta.url);
+
 export const layer = Layer.effect(
   DesktopManagedPolicy,
   Effect.gen(function* () {
@@ -54,7 +58,12 @@ export const layer = Layer.effect(
     );
     return DesktopManagedPolicy.of({ read });
   }),
-).pipe(Layer.provide([layerWindowsRegistry(() => import("ffi-rs")), layerSystemHttpClient]));
+).pipe(
+  Layer.provide([
+    layerWindowsRegistry(async () => requireForFfi("ffi-rs") as typeof import("ffi-rs")),
+    layerSystemHttpClient,
+  ]),
+);
 
 /** A machine with `policy` deployed, one whose policy cannot be used, or none. */
 export const layerTest = (policy?: ManagedPolicyDocument | ManagedPolicyFileError) =>

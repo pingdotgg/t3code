@@ -5,23 +5,32 @@ import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@t3tools/contracts";
+import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { diffIgnoreWhitespaceAtom } from "../../state/diff-preferences";
 import { useCheckpointDiff } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
-import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  resolveThreadGitCheckout,
+  reviewRepositoryChoices,
+  reviewTurnDiffText,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
-import { useSelectedThreadProjection } from "../../state/use-thread-detail";
+import { environmentThreadDetails } from "../../state/threads";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { useThreadOutline } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { vcsEnvironment } from "../../state/vcs";
@@ -41,6 +50,10 @@ const NO_GIT_SECTIONS_ATOM = Atom.make<ReadonlyArray<ReviewDiffPreviewSource>>([
   Atom.keepAlive,
   Atom.withLabel("mobile:review:git-sections:null"),
 );
+const NO_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpointSummary>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:review:checkpoints:null"),
+);
 const NO_TURN_DIFFS_ATOM = Atom.make<Readonly<Record<number, string>>>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:turn-diffs:null"),
@@ -51,6 +64,7 @@ export function useReviewSections(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly reviewCache: ReviewCacheForThread;
+  readonly repositoryPath: string | null;
 }) {
   const { environmentId, reviewCache, threadId } = input;
   const messages = useMessages();
@@ -74,22 +88,67 @@ export function useReviewSections(input: {
     messages,
   );
   const { canReadFiles } = fileAccess;
-  const selectedThread = useSelectedThreadProjection();
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
-  const { selectedThreadProject } = useThreadSelection();
-  const atomRegistry = useContext(RegistryContext);
-  const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
-    canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
-      ? reviewEnvironment.diffPreview({
-          environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
-        })
-      : null;
-  const gitStatus = useEnvironmentQuery(
-    enabled && environmentId !== undefined && selectedThreadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+  const ignoreWhitespace = useAtomValue(diffIgnoreWhitespaceAtom);
+  const whitespaceInput = ignoreWhitespace ? { ignoreWhitespace } : {};
+  const { selectedThreadCwd: threadCwd, selectedThreadWorktreePath: worktreePath } =
+    useSelectedThreadWorktree();
+  const { selectedThreadDetailRef, selectedThreadProject } = useThreadSelection();
+  const thread = useThreadOutline(selectedThreadDetailRef);
+  const readFolders = enabled && canReadFiles && environmentId !== undefined;
+  const taskFolder = useEnvironmentQuery(
+    readFolders && worktreePath !== null
+      ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
       : null,
   );
+  const folders = useEnvironmentQuery(
+    readFolders && worktreePath === null && selectedThreadProject?.trackedFolders?.length
+      ? filesystemEnvironment.listFolders({
+          environmentId,
+          input: { projectId: selectedThreadProject.id },
+        })
+      : null,
+  );
+  const rootStatus = useEnvironmentQuery(
+    enabled && environmentId !== undefined && threadCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: threadCwd, includeRemote: false } })
+      : null,
+  );
+  const checkout = resolveThreadGitCheckout({
+    projection: thread?.projection ?? null,
+    taskFolder: taskFolder.data?.taskFolder ?? null,
+    folders: folders.data?.folders ?? null,
+    threadCwd,
+    threadFolderIsRepo: rootStatus.data?.isRepo ?? true,
+    repositoryPath: input.repositoryPath,
+    discoveryError: taskFolder.error ?? folders.error,
+    isPending:
+      (taskFolder.isPending && taskFolder.data === null) ||
+      (folders.isPending && folders.data === null),
+  });
+  const { gitCwd, gitRepository } = checkout;
+  const gitChoices = reviewRepositoryChoices(
+    checkout,
+    selectedThreadProject?.title ?? messages(msg("Project")),
+  );
+  const checkpointSummaries = useAtomValue(
+    selectedThreadDetailRef === null
+      ? NO_CHECKPOINT_SUMMARIES_ATOM
+      : environmentThreadDetails.checkpointSummariesAtom(selectedThreadDetailRef),
+  );
+  const atomRegistry = useContext(RegistryContext);
+  const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
+    canReadFiles && enabled && environmentId !== undefined && gitCwd !== null
+      ? reviewEnvironment.diffPreview({
+          environmentId,
+          input: { cwd: gitCwd, sourceKind, ...whitespaceInput },
+        })
+      : null;
+  const repositoryStatus = useEnvironmentQuery(
+    enabled && environmentId !== undefined && gitRepository !== null && gitCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } })
+      : null,
+  );
+  const gitStatus = gitRepository === null ? rootStatus : repositoryStatus;
   const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
     const query = diffPreviewQuery(kind);
     const detail =
@@ -101,8 +160,8 @@ export function useReviewSections(input: {
   const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
   const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
   const lastGitSections = useAtomValue(
-    environmentId !== undefined && selectedThreadCwd !== null
-      ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
+    environmentId !== undefined && gitCwd !== null
+      ? lastReviewGitSectionsAtom(environmentId, gitCwd, ignoreWhitespace)
       : NO_GIT_SECTIONS_ATOM,
   );
 
@@ -120,25 +179,28 @@ export function useReviewSections(input: {
 
   const lastTurnDiffs = useAtomValue(
     environmentId !== undefined && threadId !== undefined
-      ? lastReviewTurnDiffsAtom(environmentId, threadId)
+      ? lastReviewTurnDiffsAtom(environmentId, threadId, ignoreWhitespace)
       : NO_TURN_DIFFS_ATOM,
   );
 
-  const readyCheckpoints = getReadyReviewCheckpoints(
-    selectedThread === null ? [] : deriveThreadCheckpointSummaries(selectedThread.projection),
-  );
+  const readyCheckpoints = getReadyReviewCheckpoints(checkpointSummaries);
   const checkpointBySectionId = new Map(
     readyCheckpoints.map((checkpoint) => [getReviewSectionIdForCheckpoint(checkpoint), checkpoint]),
   );
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
+  const discoveryState = checkout.gitRepositoryResolving
+    ? "loading"
+    : checkout.gitRepositoryError
+      ? "failed"
+      : null;
   const cachedSections = buildReviewSectionItems({
     checkpoints: readyCheckpoints,
     gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
     turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
     gitSectionStates: {
-      "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
-      "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
+      "working-tree": discoveryState ?? gitSectionState(fileAccess.isPending, workingTreePreview),
+      "branch-range": discoveryState ?? gitSectionState(fileAccess.isPending, branchPreview),
     },
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
     resolve: messages,
@@ -161,7 +223,7 @@ export function useReviewSections(input: {
     fromTurnCount:
       enabled && activeCheckpoint ? Math.max(0, activeCheckpoint.checkpointTurnCount - 1) : null,
     toTurnCount: enabled ? (activeCheckpoint?.checkpointTurnCount ?? null) : null,
-    ignoreWhitespace: false,
+    ignoreWhitespace,
   });
   const activeTurnDiffData = activeTurnDiff.data;
   const activeTurnDiffText = useMemo(
@@ -200,7 +262,12 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
-    if (environmentId !== undefined && selectedThreadCwd !== null) {
+    if (checkout.gitRepositoryError) {
+      if (worktreePath !== null) taskFolder.refresh();
+      else folders.refresh();
+      return;
+    }
+    if (environmentId !== undefined && gitCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
           ? [selectedSection.kind]
@@ -208,7 +275,7 @@ export function useReviewSections(input: {
       for (const sourceKind of refreshedKinds) {
         reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
           environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
+          input: { cwd: gitCwd, sourceKind, ...whitespaceInput },
         });
       }
     }
@@ -234,7 +301,7 @@ export function useReviewSections(input: {
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
-        : (selectedGitPreview?.error ?? null)) ??
+        : (checkout.gitRepositoryError ?? selectedGitPreview?.error ?? null)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
         : null),
@@ -243,6 +310,9 @@ export function useReviewSections(input: {
         ? activeTurnDiff.isPending
         : (selectedGitPreview?.isPending ?? false),
     reviewSections,
+    gitChoices,
+    gitRepository,
+    gitCwd,
     selectedSection,
     refreshSelectedSection,
     selectSection,

@@ -3,16 +3,18 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { scrubErrorTag, scrubModelId } from "@t3tools/shared/telemetryScrub";
+import type { ClientOs } from "@t3tools/contracts/baseSchemas";
 import {
-  type ClientOs,
-  isTelemetryTierBelow,
   sendingTelemetryTier,
-  type ServerSetTelemetryTierInput,
-  type ServerSettingsError,
-  type ServerTelemetryStatus,
   TelemetryLockedError,
+  type ServerSetTelemetryTierInput,
+  type ServerTelemetryStatus,
+} from "@t3tools/contracts/server";
+import {
+  isTelemetryTierBelow,
+  type ServerSettingsError,
   type TelemetryTier,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -473,6 +475,35 @@ export const make = Effect.gen(function* () {
       const dropped = yield* Ref.modify(bufferRef, (current) => {
         // The tier dropped while this event was being prepared, so it is not queued.
         if (revokedSince(before, tier)) return [undefined, current] as const;
+        // Coalesce only unsent reads. A retry must keep the original counts and UUID.
+        const fields = projected.properties;
+        if (
+          event === "mcp.tool.invoked" &&
+          fields.tool === "t3_thread_read" &&
+          fields.batchSize === 1
+        ) {
+          const index = current.findLastIndex(
+            (entry) =>
+              entry.event === event &&
+              entry.tier === tier &&
+              entry.properties.tool === fields.tool &&
+              entry.properties.callerProvider === fields.callerProvider &&
+              entry.properties.delivery === fields.delivery &&
+              entry.properties.outcome === fields.outcome &&
+              entry.properties.errorCode === fields.errorCode &&
+              entry.properties.mode === fields.mode,
+          );
+          const previous = current[index];
+          if (previous && typeof previous.properties.batchSize === "number") {
+            return [
+              false,
+              current.with(index, {
+                ...previous,
+                properties: { ...fields, batchSize: previous.properties.batchSize + 1 },
+              }),
+            ] as const;
+          }
+        }
         const next = [
           ...current,
           {

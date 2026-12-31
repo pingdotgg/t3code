@@ -1,4 +1,4 @@
-import type { VcsBranchStatus } from "@t3tools/contracts";
+import type { VcsBranchStatus } from "@t3tools/contracts/git";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 /**

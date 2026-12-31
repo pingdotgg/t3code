@@ -1,9 +1,22 @@
 import { assert, describe, it } from "@effect/vitest";
 import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { KiroSettings } from "../settings.ts";
 import { kiroApprovalPresentation } from "./acpSupport.ts";
-import { kiroAuthFromWhoami } from "./status.ts";
+import { buildInitialKiroProviderSnapshot, kiroAuthFromWhoami } from "./status.ts";
+
+const decodeKiroSettings = Schema.decodeEffect(KiroSettings);
 
 describe("KiroDriver", () => {
+  it.effect("reports that Kiro cannot generate application text", () =>
+    Effect.gen(function* () {
+      const settings = yield* decodeKiroSettings({ enabled: true });
+      const snapshot = yield* buildInitialKiroProviderSnapshot(settings);
+      assert.strictEqual(snapshot.supportsTextGeneration, false);
+    }),
+  );
+
   // Outputs recorded from `kiro-cli whoami --format json` on Kiro CLI 2.27.0.
   it("reads the sign-in state from kiro-cli whoami", () => {
     assert.deepEqual(kiroAuthFromWhoami({ code: 1, stdout: '{"account":null}\n' }, {}), {

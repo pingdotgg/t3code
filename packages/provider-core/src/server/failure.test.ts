@@ -2,15 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
-  ProviderSetupError,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -170,6 +169,37 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   }
   assert.isUndefined(
     knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
+  );
+});
+
+it("explains a session an ACP agent refuses because it was sent MCP servers", () => {
+  const messageFor = (error: { code: number; errorMessage: string; data?: unknown }) =>
+    makeProviderFailure({
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        providerSessionId: ProviderSessionId.make("provider-session:mcp-refused"),
+        cause: { _tag: "AcpRequestError", method: "session/new", ...error },
+      }),
+    }).message;
+
+  for (const refusal of [
+    {
+      code: -32602,
+      errorMessage: "Invalid params: session-level mcpServers declarations are not supported",
+    },
+    {
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details: "ACP bridge mode does not support per-session MCP servers. Private hint." },
+    },
+  ]) {
+    const message = messageFor(refusal);
+    assert.match(message, /does not accept the MCP servers/u);
+    assert.notMatch(message, /session-level|Private hint/u);
+  }
+  assert.notMatch(
+    messageFor({ code: -32602, errorMessage: "Invalid params: cwd is not supported" }),
+    /MCP/u,
   );
 });
 

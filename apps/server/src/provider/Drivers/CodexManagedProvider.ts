@@ -1,24 +1,23 @@
-import {
-  ProviderDriverKind,
-  ProviderSetupError,
-  TextGenerationError,
-  type CodexSettings,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { CodexSettings } from "@t3tools/contracts/settings";
 import {
   createProviderVersionAdvisory,
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
@@ -33,8 +32,10 @@ import {
   enabledSkillNames,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
+  type CodexAppServerProviderSnapshot,
   checkCodexProviderStatus,
   makePendingCodexProvider,
+  probeCodexAppServerProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -43,9 +44,9 @@ import {
   type ProviderDriverCreateInput,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
-import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
+import { codexContinuationIdentity, codexSharedConfigChanges } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",
@@ -160,6 +161,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       }),
     ),
   );
+  const sharedHomeReady = yield* Deferred.make<void>();
   const check = Effect.gen(function* () {
     const base = yield* pending;
     if (!enabled) return base;
@@ -220,9 +222,18 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     return yield* runtime.auth.controller.withAccess!(runtime.resolve).pipe(
       Effect.flatMap((effective) =>
         Effect.gen(function* () {
+          yield* Deferred.succeed(sharedHomeReady, undefined);
+          let configuredEffort: string | undefined;
           const draft = yield* checkCodexProviderStatus(
             effective.config,
-            undefined,
+            (probeInput) =>
+              probeCodexAppServerProvider(probeInput).pipe(
+                Effect.tap((probed: CodexAppServerProviderSnapshot) =>
+                  Effect.sync(() => {
+                    configuredEffort = probed.reasoningEffort;
+                  }),
+                ),
+              ),
             effective.environment,
             managedAuth,
           ).pipe(Effect.provideService(Scope.Scope, providerScope));
@@ -238,9 +249,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
-            Effect.provideService(HttpClient.HttpClient, http),
-          );
+          const models = yield* chatGptModels(
+            credentials.accessToken,
+            draft.models,
+            configuredEffort,
+          ).pipe(Effect.provideService(HttpClient.HttpClient, http));
           return { ...draft, models };
         }),
       ),
@@ -331,6 +344,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
     Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Effect.forkScoped,
+  );
+  // The first signed-in check creates the shared home; each later check links a new shared config.
+  yield* Deferred.await(sharedHomeReady).pipe(
+    Effect.andThen(
+      codexSharedConfigChanges(runtime.homeLayout).pipe(
+        Stream.debounce(Duration.millis(250)),
+        Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+      ),
+    ),
     Effect.forkScoped,
   );
   // An update lookup or a finished update changes what is offered or installed.

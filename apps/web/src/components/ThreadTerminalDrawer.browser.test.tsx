@@ -2,21 +2,19 @@ import {
   applyTerminalAttachStreamEvent,
   EMPTY_TERMINAL_SESSION_STATE,
 } from "@t3tools/client-runtime/state/terminal";
-import {
-  EnvironmentId,
-  ThreadId,
-  TerminalProcessChangedError,
-  type ScopedThreadRef,
-  type FilesystemEntryMetadata,
-  type ResolvedKeybindingsConfig,
-  type TerminalSummary,
-} from "@t3tools/contracts";
-import { Cause } from "effect";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { TerminalProcessChangedError, type TerminalSummary } from "@t3tools/contracts/terminal";
+import * as Cause from "effect/Cause";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { GhosttyTerminalSurfaceOptions } from "@t3tools/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
@@ -292,7 +290,10 @@ vi.mock("../state/use-atom-command", () => ({
 vi.mock("../state/server", async () => {
   const Atom = await import("effect/reactivity/Atom");
   const config = Atom.make(null);
-  return { serverEnvironment: { configValueAtom: () => config } };
+  return {
+    primaryServerKeybindingsAtom: Atom.make([]),
+    serverEnvironment: { configValueAtom: () => config },
+  };
 });
 vi.mock("../state/terminal", () => ({
   terminalEnvironment: {
@@ -343,6 +344,7 @@ vi.mock("../hooks/useSettings", async () => {
 function Drawer(props: {
   threadRef: ScopedThreadRef;
   cwd?: string;
+  mode?: "drawer" | "panel";
   visible?: boolean;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
@@ -370,6 +372,7 @@ function Drawer(props: {
       onHeightChange={() => {}}
       onAddTerminalContext={() => {}}
       keybindings={props.keybindings ?? []}
+      {...(props.mode === undefined ? {} : { mode: props.mode })}
       {...(props.visible === undefined ? {} : { visible: props.visible })}
     />
   );
@@ -477,6 +480,54 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
     true,
   ]);
+});
+
+it("hands a focused right-panel terminal's keys to the app only for commands that apply there", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const keybindings = compileResolvedKeybindingsConfig([
+    ...DEFAULT_KEYBINDINGS,
+    { key: "ctrl+shift+y", command: "usage.open", when: "terminalFocus && !previewFocus" },
+  ]);
+  using commands = new DisposableStack();
+  commands.defer(
+    registerCommands(
+      {
+        "preview.toggle": () => {},
+        "preview.refresh": () => {},
+        "commandPalette.toggle": () => {},
+        "usage.open": () => {},
+      },
+      { keybindings: () => keybindings },
+    ),
+  );
+  await using _screen = await render(
+    <div data-preview-panel-mode="inline">
+      <Drawer
+        threadRef={threadRef}
+        mode="panel"
+        onCloseTerminal={() => {}}
+        keybindings={keybindings}
+      />
+    </div>,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  fixture.surfaceMounts.at(-1)!.focus();
+  const terminalHandles = (key: string, shiftKey: boolean) =>
+    fixture.surfaceOptions.at(-1)!.beforeKey(
+      new KeyboardEvent("keydown", {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: true,
+        shiftKey,
+      }),
+    );
+
+  expect([terminalHandles("J", true), terminalHandles("Y", true)]).toEqual([false, false]);
+  // `!terminalFocus` and `previewFocus` defaults stay with the shell.
+  expect([terminalHandles("k", false), terminalHandles("r", false)]).toEqual([true, true]);
 });
 
 it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {

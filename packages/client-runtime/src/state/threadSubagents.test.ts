@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -278,7 +275,8 @@ describe("deriveThreadTurnSubagents", () => {
         createdAt: at("2026-06-20T00:00:00.000Z"),
       },
     ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
-    const family = { currentThreadId: parentId, projection, shells, childShellsComplete: true };
+    const excludedChildIds = new Set([archivedId]);
+    const family = { currentThreadId: parentId, projection, shells, excludedChildIds };
 
     const sheetChildIds = deriveThreadSubagentsOverview(family).rows.map(
       (row) => row.childThreadId,
@@ -415,7 +413,7 @@ describe("deriveThreadSubagentsOverview", () => {
         currentThreadId: parentId,
         projection: { runs, subagents },
         shells,
-        childShellsComplete,
+        excludedChildIds: childShellsComplete ? new Set([archivedId]) : null,
       });
 
     const settled = derive(true);

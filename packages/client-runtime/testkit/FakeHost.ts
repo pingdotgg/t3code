@@ -1,17 +1,18 @@
+import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { ClientActivityReportInput } from "@t3tools/contracts/background";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  ClientActivityReportInput,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
   ServerConfig,
   ServerConfigStreamEvent,
-  WS_METHODS,
-  type AuthEnvironmentScope,
-  type ExecutionEnvironmentDescriptor,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -257,6 +258,12 @@ export interface HostEndpointBehavior {
   descriptorOverride: ExecutionEnvironmentDescriptor | null;
   /** Fail WebSocket open immediately with a close/error before entering OPEN. */
   failSocketOpen: boolean;
+  /**
+   * What becomes of sockets that authenticate with upgrade headers, such as behind a proxy that
+   * drops them: the handshake fails or is never answered, or the socket opens and then closes or
+   * stays silent.
+   */
+  headerSockets: "ok" | "refused" | "ignored" | "closed" | "silent";
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
   /** Delay before firing `open` on new sockets. */
@@ -276,6 +283,7 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   descriptorStatus: null,
   descriptorOverride: null,
   failSocketOpen: false,
+  headerSockets: "ok",
   socketOpenSilent: false,
   socketOpenDelay: null,
   socketSilent: false,
@@ -349,6 +357,7 @@ export interface FakeHost {
     fault:
       | null
       | { readonly status: 503; readonly once?: boolean }
+      | { readonly status: "slow"; readonly delay: Duration.Input }
       | {
           readonly status: 401;
           readonly reason?: string;
@@ -585,17 +594,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     | { readonly mode: "silent" }
     | { readonly mode: "fail"; readonly message?: string } = { mode: "ok" };
 
-  let wsTicketFault:
-    | null
-    | { readonly status: 503; readonly once?: boolean }
-    | {
-        readonly status: 401;
-        readonly reason?: string;
-        readonly dpopFailureReason?: string;
-        readonly credentialFailureReason?: string;
-        readonly traceId?: string;
-        readonly once?: boolean;
-      } = null;
+  let wsTicketFault: Parameters<FakeHost["setWebSocketTicketFault"]>[0] = null;
 
   let tokenExchangeBehavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0] = null;
 
@@ -687,7 +686,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         url.pathname === "/api/auth/websocket-ticket/rpc" ||
         url.pathname === "/api/auth/websocket-ticket"
       ) {
-        if (wsTicketFault !== null) {
+        if (wsTicketFault?.status === "slow") {
+          yield* Effect.sleep(wsTicketFault.delay);
+        } else if (wsTicketFault !== null) {
           const fault = wsTicketFault;
           if (fault.once) wsTicketFault = null;
           if (fault.status === 503) {
@@ -816,6 +817,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const handleRpcFrame = (socket: FakeWebSocket, raw: string) => {
     const behavior = getBehavior(socket.origin);
     if (behavior.socketSilent) return;
+    if (behavior.headerSockets !== "ok" && socket.headers !== undefined) return;
     let frame: unknown;
     try {
       frame = decodeJson(raw);
@@ -984,10 +986,11 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets.push(socket);
     Queue.offerUnsafe(socketChanges, undefined);
 
-    if (behavior.socketOpenSilent) {
+    const headerSocket = headers === undefined ? "ok" : behavior.headerSockets;
+    if (behavior.socketOpenSilent || headerSocket === "ignored") {
       return socket;
     }
-    if (behavior.failSocketOpen) {
+    if (behavior.failSocketOpen || headerSocket === "refused") {
       Effect.runForkWith(services)(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.sync(() => socket.failHandshake())),
@@ -996,12 +999,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       );
       return socket;
     }
-    const openEffect =
-      behavior.socketOpenDelay !== null
-        ? Effect.sleep(behavior.socketOpenDelay).pipe(
-            Effect.andThen(Effect.sync(() => socket.open())),
-          )
-        : Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => socket.open())));
+    const open = Effect.sync(() => {
+      socket.open();
+      if (headerSocket === "closed") socket.serverClose(1008, "unauthorized");
+    });
+    const openEffect = (
+      behavior.socketOpenDelay !== null ? Effect.sleep(behavior.socketOpenDelay) : Effect.yieldNow
+    ).pipe(Effect.andThen(open));
     Effect.runForkWith(services)(openEffect.pipe(Effect.forkIn(scope)));
     return socket;
   };

@@ -1,6 +1,21 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 import { ProcessSignalActions } from "./ProcessSignalActions";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import type { BackgroundBooleanState } from "@t3tools/contracts/background";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ResourceAttributionEntry,
+  ResourceTelemetryAggregate,
+  ResourceTelemetryHistoryBucket,
+  ResourceTelemetryIoSemantics,
+  ResourceTelemetryProcess,
+  ResourceTelemetryProcessCategory,
+  ResourceTelemetryProcessSummary,
+  ResourceTelemetrySourceHealth,
+  ResourceTelemetrySourceStatus,
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ServerProcessSignal } from "@t3tools/contracts/server";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
@@ -14,20 +29,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import type {
-  BackgroundBooleanState,
-  EnvironmentId,
-  ResourceAttributionEntry,
-  ResourceTelemetryAggregate,
-  ResourceTelemetryHistoryBucket,
-  ResourceTelemetryIoSemantics,
-  ResourceTelemetryProcess,
-  ResourceTelemetryProcessCategory,
-  ResourceTelemetryProcessSummary,
-  ResourceTelemetrySourceHealth,
-  ResourceTelemetrySourceStatus,
-  ServerProcessSignal,
-} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
@@ -986,13 +987,22 @@ function ResourceTelemetryDiagnosticsBody({
           throw squashAtomCommandFailure(result);
         }
         if (result.value.signaled) return;
+        const message = Option.getOrUndefined(result.value.message);
+        if (isStaleProcessSignalMessage(message)) {
+          telemetry.refresh();
+          toastManager.add({
+            type: "info",
+            title: gt`Process already exited`,
+            description: gt`The process is not a child of the T3 Server. It might already have exited.`,
+          });
+          return;
+        }
         toastManager.add({
           type: "error",
           title: gt`Could not send ${{ signal }}`,
-          description: Option.getOrElse(
-            result.value.message,
-            () => gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
-          ),
+          description:
+            message ??
+            gt`Failed to send ${{ signal }} to process ${{ pid: process.identity.pid }}.`,
         });
       })
       .catch((error: unknown) => {

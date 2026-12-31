@@ -42,6 +42,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { uuidv4 } from "../../lib/uuid";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import { projectWorkspaceState, type WorkspaceState } from "../../state/workspaceModel";
@@ -338,12 +339,11 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
       : navigation.getParent();
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
-    if (
+    const onDraft =
       route.params?.requestId === undefined &&
       routeDraftId === undefined &&
-      isDraftThreadRoute(threadRoute)
-    ) {
-      setProject(project);
+      isDraftThreadRoute(threadRoute);
+    if (onDraft && setProject(project)) {
       root?.goBack();
       return;
     }
@@ -369,11 +369,12 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
       name: "Thread",
       params: {
         draft: {
-          requestId: route.params?.requestId,
           environmentId: String(project.environmentId),
           projectId: String(project.id),
           draftId,
           incomingShareId: incomingShare?.id,
+          // The open draft stays on the machine that saved its secret; the project gets its own.
+          requestId: onDraft ? uuidv4() : route.params?.requestId,
         },
       },
     });

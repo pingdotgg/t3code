@@ -5,13 +5,15 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
+  directWebSocketUrl,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectDpopWebSocketConnection,
   resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
@@ -222,6 +224,28 @@ describe("remote environment authorization", () => {
     }),
   );
 
+  it.effect("puts a DPoP credential in the upgrade headers and keeps it out of the URL", () =>
+    Effect.gen(function* () {
+      const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
+      const result = yield* resolveDirectDpopWebSocketConnection({
+        url: yield* directWebSocketUrl({ wsBaseUrl: "ws://192.168.1.50:3773/" }),
+        accessToken: "dpop-access-token",
+        createProof: (input) => {
+          proofs.push(input);
+          return Effect.succeed("upgrade-proof");
+        },
+      });
+
+      expect(proofs).toEqual([
+        { method: "GET", url: "http://192.168.1.50:3773/ws", accessToken: "dpop-access-token" },
+      ]);
+      expect(result).toEqual({
+        socketUrl: "ws://192.168.1.50:3773/ws?connectionMethod=direct",
+        socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "upgrade-proof" },
+      });
+    }),
+  );
+
   it.effect("falls back to the bare ticket path on a server without the audience route", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -303,12 +327,13 @@ describe("remote environment authorization", () => {
   it.effect("hedges a hung descriptor request and keeps waiting for a success", () =>
     Effect.gen(function* () {
       const attempts: Array<{
+        readonly cache: RequestCache | undefined;
         readonly resolve: (response: Response) => void;
         readonly reject: (error: unknown) => void;
       }> = [];
-      const fetchFn = (() =>
+      const fetchFn = ((_input, init) =>
         new Promise<Response>((resolve, reject) => {
-          attempts.push({ resolve, reject });
+          attempts.push({ cache: init?.cache, resolve, reject });
         })) satisfies typeof fetch;
       const fiber = yield* fetchRemoteEnvironmentDescriptor({
         httpBaseUrl: "http://remote.example.com/",
@@ -318,6 +343,8 @@ describe("remote environment authorization", () => {
       expect(attempts).toHaveLength(1);
       yield* TestClock.adjust(Duration.millis(1));
       expect(attempts).toHaveLength(2);
+      // Chrome holds a second cacheable GET until the first one settles.
+      expect(attempts.map(({ cache }) => cache)).toEqual([undefined, "no-store"]);
 
       // A failure after the hedge starts must not cancel the attempt that is about to succeed.
       attempts[0]?.reject(new TypeError("Network request failed"));

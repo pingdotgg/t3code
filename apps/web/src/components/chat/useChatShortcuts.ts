@@ -1,4 +1,4 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -24,6 +24,8 @@ import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
+  eventPathContainsSelector,
+  isComposerBehindModal,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
@@ -57,6 +59,9 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+// The code editor's search panel sits in a shadow root, so match it on the event path.
+const FIND_BAR = '[role="search"], [data-search-panel]';
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -172,10 +177,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const findStepRef = useRef<((delta: 1 | -1) => void) | null>(null);
   const handleFindShortcut = (event: KeyboardEvent) => {
     if (!event.metaKey && !event.ctrlKey) return false;
-    const step = input.threadFindActive ? findStepFromShortcut(event) : null;
+    const step = findStepFromShortcut(event);
+    const target = isElementOfAnyWindow(event.target) ? event.target : null;
+    if (step !== null && !input.threadFindActive) {
+      // Other find bars (terminal, preview, Markdown, PDF) handle Mod+(Shift+)G before chat chords.
+      return eventPathContainsSelector(event, FIND_BAR);
+    }
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
-    const target = isElementOfAnyWindow(event.target) ? event.target : null;
     const doc = view.document;
     const context = input.getShortcutContext(event.target);
     const inBar = target?.closest("[data-thread-find-bar]");
@@ -187,7 +196,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context.previewFocus ||
       context.modelPickerOpen ||
       doc.querySelector(OPEN_LAYER) ||
-      (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
+      (!inBar &&
+        eventPathContainsSelector(
+          event,
+          `${FIND_BAR}, [role="searchbox"], input[type="search"]`,
+        )) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
     ) {
       // Only step shortcuts must bypass the branch picker. Cmd+E can have a custom binding.
@@ -198,6 +211,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       findStepRef.current?.(step);
     } else {
       if (!input.threadFindKey) return false;
+      // Unfiltered, so commands handled by other listeners also keep the key.
+      const boundCommand = resolveChatShortcutCommand(
+        event,
+        input.keybindings,
+        input.scriptKeybindings,
+        { context },
+      );
+      if (boundCommand !== null) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
       setThreadFindSelection(input.threadFindKey, query);
@@ -266,6 +287,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (
+      (COMPOSER_SHORTCUT_COMMANDS.has(command) || command === "composer.cycleHost") &&
+      isComposerBehindModal(doc, { embedded: false })
+    )
+      return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
@@ -339,6 +365,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       (isInsideComposerFloatingLayer(event.target) ||
         (event.target instanceof Node && composerElement?.contains(event.target)))
     ) {
+      if (isComposerBehindModal(pane.ownerDocument, { embedded: true })) return;
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }
     if (!run || run({ event, terminalFocusOwner: null }) === false) return;
