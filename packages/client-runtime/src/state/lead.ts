@@ -844,7 +844,7 @@ export function leadThreadModel(
 }
 
 /** The model all of a lead's threads run on, to name once instead of on every row. */
-export function sharedLeadsl(
+export function sharedLeadModel(
   models: ReadonlyArray<LeadThreadModel | null>,
 ): LeadThreadModel | null {
   const [first = null] = models;

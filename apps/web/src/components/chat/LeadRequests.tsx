@@ -25,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { use, useState, type FormEvent, type ReactNode } from "react";
@@ -34,7 +35,11 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   derivePendingUserInputProgress,
 } from "~/pendingUserInput";
+import { getUploadedAttachments } from "~/lib/attachmentUploadQueue";
 import {
+  countQuestionAttachments,
+  questionAttachmentDraftId,
+  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
 } from "~/questionAttachments";
@@ -125,12 +130,32 @@ function QuestionBody({
     }
     const resolved = buildPendingUserInputAnswers(pending.questions, current);
     if (resolved === null) return;
+    // Files attached to the question in the thread itself go with the answer.
+    const attachmentsByQuestionId: Record<string, UserInputAttachments[string]> = {};
+    for (const question of pending.questions) {
+      const key = questionAttachmentDraftId(
+        environmentId,
+        threadId,
+        pending.requestId,
+        question.id,
+      );
+      if (countQuestionAttachments([key]) === 0) continue;
+      const draft = useComposerDraftStore.getState().getComposerDraft(key);
+      const files = draft ? [...draft.images, ...draft.files] : [];
+      const uploaded = getUploadedAttachments({ environmentId, images: files });
+      if (!uploaded || uploaded.length < countQuestionAttachments([key])) {
+        setError(m(msg("Wait for attachments to finish uploading, or remove failed uploads.")));
+        return;
+      }
+      attachmentsByQuestionId[question.id] = uploaded as UserInputAttachments[string];
+    }
     void send({
       environmentId,
       input: {
         threadId,
         requestId: pending.requestId,
         answers: resolved,
+        ...(Object.keys(attachmentsByQuestionId).length > 0 ? { attachmentsByQuestionId } : {}),
         ...questionAnswerModel(
           pending,
           thread.modelSelection,
@@ -167,10 +192,20 @@ function QuestionBody({
             optionValue,
           );
           const displaced = displacedCustomAnswer(answers[questionId], answer);
+          const target = scopeThreadRef(environmentId, threadId);
+          // An option replaces the typed answer and its files, so both wait in the thread's composer.
+          const key = questionAttachmentDraftId(
+            environmentId,
+            threadId,
+            pending.requestId,
+            questionId,
+          );
+          if (setQuestionAttachmentsAside(key, target, target) === null) {
+            setError(m(msg("The attachment limit has been reached.")));
+            return false;
+          }
           update(questionId, answer);
           if (displaced !== "") {
-            // The user's own words wait in the thread's composer, as in the thread itself.
-            const target = scopeThreadRef(environmentId, threadId);
             const store = useComposerDraftStore.getState();
             store.setPrompt(
               target,

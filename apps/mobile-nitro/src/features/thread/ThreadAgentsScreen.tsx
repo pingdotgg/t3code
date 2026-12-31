@@ -10,7 +10,7 @@ import {
   leadThreadModel,
   orderLeadRows,
   pickLeadRequest,
-  sharedLeadsl,
+  sharedLeadModel,
   type LeadRequest,
 } from "@t3tools/client-runtime/state/lead";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -695,7 +695,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const sharedModel = isLead
-    ? sharedLeadsl(
+    ? sharedLeadModel(
         overview.rows.map((row) =>
           leadThreadModel(
             row,

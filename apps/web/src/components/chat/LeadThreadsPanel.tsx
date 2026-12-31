@@ -9,7 +9,7 @@ import {
   canRemoveFromLead,
   groupLeadThreads,
   pickLeadRequest,
-  sharedLeadsl,
+  sharedLeadModel,
   type LeadRequest,
   type LeadThreadGroup,
   type LeadThreadModel,
@@ -285,7 +285,7 @@ export function LeadThreadsPanel({ threadRef }: { readonly threadRef: ScopedThre
       leadThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
     ]),
   );
-  const sharedModel = sharedLeadsl([...models.values()]);
+  const sharedModel = sharedLeadModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const groups = groupLeadThreads(
     folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),

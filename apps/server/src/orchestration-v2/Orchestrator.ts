@@ -3294,7 +3294,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Only the newest completed or failed run is checked, so every run that can end with nothing to
-   * show (a scheduled run or an idle compaction) notes the last result as it starts. Behind an
+   * show (a scheduled run, an idle compaction or a lead's) notes the last result as it starts. Behind an
    * active run the queued start notes it instead, once that run has ended.
    */
   const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
@@ -3307,7 +3307,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const previous = runs.findLast((run) => run.status === "completed" || run.status === "failed");
     if (
-      (message.scheduledTaskId === undefined && message.idleCompaction === undefined) ||
+      (thread.lead == null &&
+        message.scheduledTaskId === undefined &&
+        message.idleCompaction === undefined) ||
       previous === undefined ||
       previous.completedAt === null ||
       runs.some(isActiveRun)
@@ -3322,9 +3324,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.unsettledAt != null &&
         DateTime.isLessThanOrEqualTo(previous.completedAt, thread.unsettledAt));
     if (putAway) return thread;
-    // Only a check or an idle compaction can end quiet, so any other run needs no read.
+    // Outside a lead only a check or an idle compaction can end quiet, so other runs need no read.
     const prompt = messages.find((candidate) => candidate.id === previous.userMessageId);
     if (
+      thread.lead == null &&
       prompt !== undefined &&
       prompt.scheduledTaskId === undefined &&
       idleCompactionOf(prompt) === undefined
@@ -13328,10 +13331,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    // A monitor update only reports progress on work that is still open.
+    // A monitor update only reports progress on work that is still open. A lead that was told its
+    // pull request is ready has to hear what a later review made of it.
     if (
       command.notification?.source.kind === "monitor" &&
-      command.notification.outcome === "updated"
+      command.notification.outcome === "updated" &&
+      (parent.thread.lead == null || command.notification.source.pullRequest === undefined)
     )
       return;
     const owner = followUpOwnerRun(parent.runs);

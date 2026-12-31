@@ -64,6 +64,8 @@ describe("Spec: Leads", () => {
       Story.emit(Provider.turnCompleted(lead)),
       Story.shell(lead, (shell) => {
         assert.isTrue(shell?.latestRunQuiet);
+        // What it said before is still there to read.
+        assert.isNotNull(shell?.lastResultAt ?? null);
       }),
 
       // Its question is still open, and closes with the role.
@@ -663,6 +665,18 @@ describe("Spec: Leads", () => {
         Story.emit(Provider.assistantMessage(worker, "main broke #7.")),
         Story.emit(Provider.turnCompleted(worker)),
         Story.turnStarts(lead, /main broke #7/),
+        Story.emit(Provider.turnCompleted(lead)),
+        Story.advance("10 seconds"),
+        Story.when(
+          Thread.prNews(worker, 7, "New review on #7", {
+            outcome: "updated",
+            checksPending: false,
+          }),
+        ),
+        Story.turnStarts(worker, /New review/),
+        Story.emit(Provider.assistantMessage(worker, "The review asks for a rewrite.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(lead, /asks for a rewrite/),
       );
     });
 
