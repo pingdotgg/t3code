@@ -326,10 +326,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-        <ComposerBanner.ScrollGroup key={activeQuestion.id}>
+        {/* A question may use the chat pane's height, less a full-height composer; other notices keep the shared limit. */}
+        <ComposerBanner.ScrollGroup
+          key={activeQuestion.id}
+          className="max-h-[max(min(24rem,40dvh),calc(var(--chat-canvas-height,0px)-22rem))]"
+        >
           {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
           <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
-            <ComposerBanner.Scroll className="flex flex-col">
+            <ComposerBanner.Scroll className="flex max-h-none flex-col">
               <ComposerBanner.Body
                 id={questionTextId}
                 className="ps-6 pe-4 wrap-anywhere sm:ps-5.5"
@@ -344,7 +348,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               </ComposerBanner.Body>
             </ComposerBanner.Scroll>
           </div>
-          <ComposerBanner.Scroll className="flex flex-col">
+          <ComposerBanner.Scroll className="flex max-h-none flex-col">
             <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
               {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
               <div

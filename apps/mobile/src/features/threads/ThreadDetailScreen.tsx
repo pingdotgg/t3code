@@ -1367,24 +1367,30 @@ function ThreadDetailBody(
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
-  const pendingUserInputMaxHeight = useDerivedValue(() =>
-    derivePendingUserInputMaxHeight({
+  const pendingUserInputMaxHeight = useDerivedValue(() => {
+    const keyboardHeight = keyboardStickyEnabled ? -keyboardTranslation.value : 0;
+    const progress = keyboardProgress.value;
+    return derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
-      keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
+      keyboardHeight,
       navigationHeaderHeight,
       // An in-flow question shares the room above it with the floating control.
       composerOverlapHeight:
         composerBottomInset +
         (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
-      // The iOS card overlays the feed, so its extra height stops below the floating row.
-      growthReserve:
+      growth:
         activeUserInputRequestId === null
           ? undefined
-          : questionInFlow
-            ? 0
-            : FLOATING_WORKING_CONTROL_COVERAGE,
-    }),
-  );
+          : {
+              // The iOS card overlays the feed, so its extra height stops below the floating row.
+              reserve: questionInFlow ? 0 : FLOATING_WORKING_CONTROL_COVERAGE,
+              // The keyboard's full height from its first frame: a limit that followed each
+              // frame would lay the card out again on every one of them.
+              restingKeyboardHeight:
+                keyboardHeight > 0 && progress > 0 ? Math.round(keyboardHeight / progress) : 0,
+            },
+    });
+  });
   // A question pads itself clear of the bottom inset, below the card's own height limit.
   const questionBottomInset = activeUserInputRequestId !== null ? composerBottomInset : 0;
   const composerPanelsHeightStyle = useAnimatedStyle(() => ({

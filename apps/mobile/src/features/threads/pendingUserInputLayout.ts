@@ -12,24 +12,32 @@ export function derivePendingUserInputMaxHeight(input: {
   readonly keyboardHeight: number;
   readonly navigationHeaderHeight: number;
   readonly composerOverlapHeight: number;
-  /** Set for a question: it may grow past the default limit, leaving this much room above it. */
-  readonly growthReserve?: number;
+  /**
+   * Set for a question: it may grow past the default limit, leaving `reserve` above it. The room
+   * is counted with the keyboard at `restingKeyboardHeight`, so it stays put while the keyboard moves.
+   */
+  readonly growth?: { readonly reserve: number; readonly restingKeyboardHeight: number };
 }): number {
   "worklet";
-  const availableHeight =
+  const keyboardHeight = Math.max(0, input.keyboardHeight);
+  const roomAboveKeyboard =
     input.windowHeight -
-    Math.max(0, input.keyboardHeight) -
     Math.max(0, input.navigationHeaderHeight) -
     Math.max(0, input.composerOverlapHeight) -
     PENDING_USER_INPUT_VERTICAL_GAP;
+  const availableHeight = roomAboveKeyboard - keyboardHeight;
 
   const defaultHeight = Math.min(
     PENDING_USER_INPUT_MAX_HEIGHT,
     Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight),
   );
-  return input.growthReserve === undefined
-    ? defaultHeight
-    : Math.max(defaultHeight, availableHeight - Math.max(0, input.growthReserve));
+  if (input.growth === undefined) return defaultHeight;
+  return Math.max(
+    defaultHeight,
+    roomAboveKeyboard -
+      Math.max(keyboardHeight, input.growth.restingKeyboardHeight) -
+      Math.max(0, input.growth.reserve),
+  );
 }
 
 // Card padding, border and the gaps around the question text and the footer.

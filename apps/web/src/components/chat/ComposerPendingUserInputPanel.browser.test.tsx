@@ -1,5 +1,5 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -268,3 +268,50 @@ it("shows the next question from the top after the previous one was scrolled", a
 
   expect(optionsViewport().scrollTop).toBe(0);
 });
+
+it.each([
+  { pane: "a tall chat pane", canvasHeight: "1000px", fits: true },
+  { pane: "no known pane height", canvasHeight: undefined, fits: false },
+])(
+  "a long question in $pane is readable without scrolling: $fits",
+  async ({ canvasHeight, fits }) => {
+    const longPrompt: PendingUserInput = {
+      ...prompt,
+      questions: [
+        {
+          id: "long",
+          header: "Rollout",
+          question: Array.from({ length: 12 }, (_, line) => `Question line ${line + 1}`).join("\n"),
+          options: Array.from({ length: 6 }, (_, option) => ({
+            label: `Option ${option + 1}`,
+            description: "A description of what picking this option means.",
+          })),
+          multiSelect: false,
+        },
+      ],
+    };
+    await using screen = await render(
+      <div style={{ "--chat-canvas-height": canvasHeight } as CSSProperties}>
+        <ComposerPendingUserInputPanel
+          pendingUserInputs={[longPrompt]}
+          cwd={undefined}
+          threadRef={threadRef}
+          respondingRequestIds={[]}
+          answers={{}}
+          questionIndex={0}
+          onToggleOption={vi.fn(() => true)}
+          onAdvance={vi.fn()}
+          onDismiss={vi.fn()}
+        />
+      </div>,
+    );
+    await expect.element(screen.getByText("Option 6")).toBeVisible();
+    // The question's scroll area comes before the options' one.
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    expect(viewport.textContent).toContain("Question line 12");
+
+    expect(viewport.scrollHeight > viewport.clientHeight).toBe(!fits);
+  },
+);
