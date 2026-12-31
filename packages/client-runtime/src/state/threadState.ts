@@ -47,6 +47,8 @@ export function resolveThreadSyncPhase(input: {
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
+  /** A warm reopen retains live status before its new subscription has caught up. */
+  readonly resuming?: boolean;
   readonly error: Option.Option<ThreadSyncError>;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment

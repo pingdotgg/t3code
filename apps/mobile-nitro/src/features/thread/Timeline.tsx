@@ -172,6 +172,13 @@ export interface TimelineActions {
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
+export const TimelineActivityContext = createContext({
+  workingSince: null as string | null,
+  liveRunId: null as RunId | null,
+  detailLive: false,
+  dimMessages: false,
+  setupLive: false,
+});
 
 function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
@@ -203,11 +210,9 @@ export interface TimelineRow {
   readonly showAssistantMeta: boolean;
   /** A steer straight after another steer; only the first of them is labelled. */
   readonly continuesSteer?: boolean;
-  readonly compactionActive: boolean;
+  readonly pending?: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  /** The cached entry can be out of date while the thread checks in. */
-  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -1102,10 +1107,16 @@ const RunFold = memo(function RunFold(props: {
   const m = useMessages();
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const agentsLink = runFoldAgentsLink(entry, m);
+  const activity = useContext(TimelineActivityContext);
+  const agentsLink = runFoldAgentsLink(
+    activity.detailLive ? entry : { ...entry, threadActiveAgents: 0 },
+    m,
+  );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  const current = activity.workingSince === workingSince;
+  const nowMs = useSecondClock(working && current);
+  if (working && !current) return null;
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true
@@ -1222,6 +1233,7 @@ function ShimmerWorkContent(props: {
   readonly environmentId?: EnvironmentId;
 }) {
   const theme = useTheme();
+  const { workingSince } = useContext(TimelineActivityContext);
   const copy = (highlighted: boolean) => {
     const color = highlighted ? theme.foreground : theme.iconSubtle;
     const icon =
@@ -1252,7 +1264,11 @@ function ShimmerWorkContent(props: {
   };
   return (
     <View layout={SHIMMER_SLOT}>
-      <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
+      <Shimmer
+        active={props.active && workingSince !== null}
+        base={copy(false)}
+        highlight={copy(true)}
+      />
     </View>
   );
 }
@@ -1270,6 +1286,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
       : noStreamingText,
   );
+  if (useContext(TimelineActivityContext).workingSince !== props.entry.createdAt) return null;
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label =
     props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
@@ -2000,6 +2017,7 @@ function Subagents({
   const m = useMessages();
   const { threadRef, toggleGroup } = useActions();
   const openAgentThread = useOpenAgentThread();
+  const { detailLive } = useContext(TimelineActivityContext);
   const toggle = entry.agentToggle;
   const agents = entry.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
@@ -2036,10 +2054,14 @@ function Subagents({
             >
               {presentation.title}
             </Text>
-            <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
-              {presentation.statusLabel}
-            </Text>
-            <SubagentStatusDot tone={presentation.tone} />
+            {detailLive || !presentation.live ? (
+              <>
+                <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                  {presentation.statusLabel}
+                </Text>
+                <SubagentStatusDot tone={presentation.tone} />
+              </>
+            ) : null}
           </Pressable>
         );
       })}
@@ -2099,6 +2121,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   const { entry } = props;
   const m = useMessages();
   const { threadRef } = useActions();
+  const { liveRunId } = useContext(TimelineActivityContext);
   const first = entry.activities[0];
   if (first === undefined) return null;
   const expanded = new Set(props.row.expandedRowIds);
@@ -2125,6 +2148,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
     return <Subagents entry={entry} />;
   }
   if (isContextCompactionActivityGroup(entry)) {
+    const active = liveRunId !== null && entry.runId === liveRunId && item.status === "running";
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
     return (
@@ -2132,12 +2156,12 @@ const ActivityGroup = memo(function ActivityGroup(props: {
         label={
           failure
             ? `${first.summary} · ${failure}`
-            : props.row.compactionActive
-              ? m(msg("Compacting context"))
+            : !active && item.status === "running"
+              ? m(msg("Context compaction"))
               : first.summary
         }
         failed={item.status === "failed"}
-        active={props.row.compactionActive}
+        active={active}
       />
     );
   }
@@ -2155,9 +2179,10 @@ const UNDIMMED_STYLE = { opacity: 1 } as const;
 
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  const dimmed = useContext(TimelineActivityContext).dimMessages && !props.row.pending;
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
-    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+    <View style={dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
       <TimelineEntryContent row={props.row} />
     </View>
   );

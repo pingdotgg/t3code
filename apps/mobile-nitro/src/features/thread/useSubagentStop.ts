@@ -17,7 +17,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { threadEnvironment } from "../../state/threads.ts";
+import { confirmedSnapshotAtom, threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
@@ -84,6 +84,25 @@ export function useSubagentStop(props: {
         destructive: true,
       });
       if (!confirmed) return;
+      if (props.childThreadId && props.subagent?.origin !== "provider_native") {
+        const snapshot = appAtomRegistry.get(confirmedSnapshotAtom(props.environmentId));
+        const child = snapshot?.threads.find((row) => row.id === props.childThreadId);
+        const expected = props.childShell;
+        if (
+          !snapshot ||
+          child?.activeRunId !== expected?.activeRunId ||
+          child?.latestRunId !== expected?.latestRunId
+        ) {
+          return;
+        }
+      }
+      const childRunId =
+        props.subagent?.origin === "provider_native" ? null : props.childShell?.activeRunId;
+      const input = !childRunId
+        ? target.input
+        : target.kind === "thread"
+          ? { ...target.input, runId: childRunId }
+          : { ...target.input, childRunId };
       const result =
         target.kind === "workflow"
           ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {
@@ -92,7 +111,7 @@ export function useSubagentStop(props: {
             })
           : await runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
               environmentId: props.environmentId,
-              input: target.input,
+              input,
             });
       if (result._tag === "Failure") {
         void showAlert(

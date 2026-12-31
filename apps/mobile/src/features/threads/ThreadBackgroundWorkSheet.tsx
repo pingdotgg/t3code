@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -28,12 +29,18 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { environmentThreadShells } from "../../state/threads";
+import { useEnvironmentConnection } from "../../state/presentation";
+import {
+  backgroundTasksAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads";
 import { useThreadStructureValue } from "../../state/use-thread-detail";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
@@ -73,7 +80,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const target = route.params;
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const pendingTasks = thread?.pendingBackgroundTasks ?? [];
+  const { connection } = useEnvironmentConnection(target.environmentId);
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(threadRef));
+  const checking = !useAppActive() || confirmedTasks === null;
+  const detailLive = useAtomValue(
+    environmentThreadDetails.stateAtom(threadRef),
+    (state) => state.status === "live" && !state.resuming,
+  );
+  const pendingTasks = checking ? [] : confirmedTasks;
   const turnItems = useThreadStructureValue(
     threadRef,
     makeBackgroundWorkTurnItemsSelector(pendingTasks),
@@ -106,16 +120,17 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .map((item) => {
       const pending = byTask.get(item.taskId);
       const itemKey = pending?.nativeItemId ?? item.taskId;
-      const turnItem = turnItems.findLast((candidate) =>
+      const matched = turnItems.findLast((candidate) =>
         pending?.itemId === undefined
           ? candidate.id === itemKey ||
             candidate.nativeItemRef?.nativeId === itemKey ||
             (candidate.type === "subagent" && candidate.subagentId === item.taskId)
           : candidate.id === pending.itemId,
       );
+      const turnItem = detailLive ? matched : undefined;
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
-      const remoteChild = agent?.remoteChild;
+      const remoteChild = matched?.type === "subagent" ? matched.remoteChild : undefined;
       const request = requests.find(
         (child) =>
           child.environmentId === (remoteChild?.environmentId ?? target.environmentId) &&
@@ -154,7 +169,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
         >
           {presentation === null ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              <T>Nothing running in the background.</T>
+              {checking ? (
+                connection && connection.phase !== "connected" ? (
+                  connectionStatusTitle(connection, m)
+                ) : (
+                  gt`Loading…`
+                )
+              ) : (
+                <T>Nothing running in the background.</T>
+              )}
             </Text>
           ) : null}
           {agents.length > 0 ? (

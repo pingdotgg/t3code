@@ -37,11 +37,13 @@ import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import {
+  confirmedSnapshotAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
@@ -312,6 +314,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   useMountThreadFamily(target, "sheet");
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(target));
 
+  const detailLive = useAtomValue(
+    environmentThreadDetails.stateAtom(target),
+    (state) => state.status === "live" && !state.resuming,
+  );
+  const shellLive = useAtomValue(confirmedSnapshotAtom(target.environmentId), Boolean);
+  const live = useAppActive() && detailLive && shellLive;
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const parentShell = useQuietThreadShell(target)?.source ?? null;
@@ -345,7 +353,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     ),
   ];
   const reach = useLinkedThreadReach(target.environmentId, reachSubagents);
-  const hasLiveAgent = overview.liveCount > 0;
+  const hasLiveAgent = live && overview.liveCount > 0;
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
     void Haptics.selectionAsync();
@@ -403,6 +411,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const tree: AgentTreeContext = {
+    live,
     environmentId: target.environmentId,
     reach,
     tickSeconds: hasLiveAgent,
@@ -442,6 +451,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
           return (
             <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
               <ThreadWorkflowGroup
+                live={live}
                 key={item.key}
                 environmentId={target.environmentId}
                 subagent={item.subagent}
@@ -510,6 +520,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 }
 
 type AgentTreeContext = {
+  readonly live: boolean;
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly tickSeconds: boolean;
@@ -579,7 +590,7 @@ function AgentRow(props: {
   readonly trunkLines?: ReadonlyArray<TrunkLine>;
   readonly tree: AgentTreeContext;
 }) {
-  if (props.row.stopTarget !== null) {
+  if (props.tree.live && props.row.stopTarget !== null) {
     return <StoppableAgentRow key={props.row.key} {...props} />;
   }
   return <AgentRowBody {...props} stop={null} />;
@@ -646,6 +657,7 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
+  const stale = row.active && !tree.live;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
 
   return (
@@ -654,7 +666,7 @@ function AgentRowBody(props: {
       branch={props.branch}
       stem={props.stem}
       trunkLines={props.trunkLines}
-      leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
+      leading={stale ? null : <SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
       title={presentation.title}
       meta={
         <>
@@ -662,13 +674,15 @@ function AgentRowBody(props: {
             textRole="label"
             className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
           >
-            {presentation.statusLabel}
+            {stale ? gt`Syncing messages…` : presentation.statusLabel}
           </Text>
-          <AgentElapsed
-            environmentId={tree.environmentId}
-            row={row}
-            tickSeconds={tree.tickSeconds}
-          />
+          {stale ? null : (
+            <AgentElapsed
+              environmentId={tree.environmentId}
+              row={row}
+              tickSeconds={tree.tickSeconds}
+            />
+          )}
           {presentation.runsOn !== null ? (
             <>
               <MetaSeparator />
