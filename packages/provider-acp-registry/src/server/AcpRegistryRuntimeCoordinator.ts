@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -53,6 +52,7 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       agentId: string,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<Option.Option<A>, E, R>;
+    readonly awaitForegroundIdle: (agentId: string) => Effect.Effect<void>;
     readonly withSessionMutation: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
@@ -126,7 +126,7 @@ const selectedChanges = <S, A>(
 
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
-  const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
+  const activeForegroundCounts = yield* SubscriptionRef.make(new Map<string, number>());
   // Each publish stores a new object, so a repeated advertisement still reaches the watchers.
   const availableCommands = yield* SubscriptionRef.make<
     ReadonlyMap<ProviderInstanceId, { readonly commands: AcpRegistryAvailableCommands }>
@@ -145,14 +145,14 @@ const make = Effect.gen(function* () {
     effect,
   ) =>
     Effect.acquireUseRelease(
-      Ref.update(activeForegroundCounts, (current) => {
+      SubscriptionRef.update(activeForegroundCounts, (current) => {
         const next = new Map(current);
         next.set(agentId, (next.get(agentId) ?? 0) + 1);
         return next;
       }).pipe(Effect.andThen(PubSub.publish(foregroundStarts, agentId))),
       () => effect,
       () =>
-        Ref.update(activeForegroundCounts, (current) => {
+        SubscriptionRef.update(activeForegroundCounts, (current) => {
           const next = new Map(current);
           const remaining = (next.get(agentId) ?? 1) - 1;
           if (remaining <= 0) next.delete(agentId);
@@ -169,7 +169,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribe first so foreground starts cannot slip between the state check and probe.
         const subscription = yield* PubSub.subscribe(foregroundStarts);
-        if ((yield* Ref.get(activeForegroundCounts)).has(agentId)) {
+        if ((yield* SubscriptionRef.get(activeForegroundCounts)).has(agentId)) {
           return Option.none();
         }
         const foregroundStarted = Stream.fromSubscription(subscription).pipe(
@@ -179,6 +179,15 @@ const make = Effect.gen(function* () {
         );
         return yield* Effect.raceFirst(effect.pipe(Effect.asSome), foregroundStarted);
       }),
+    );
+
+  const awaitForegroundIdle: AcpRegistryRuntimeCoordinator["Service"]["awaitForegroundIdle"] = (
+    agentId,
+  ) =>
+    SubscriptionRef.changes(activeForegroundCounts).pipe(
+      Stream.filter((counts) => !counts.has(agentId)),
+      Stream.runHead,
+      Effect.asVoid,
     );
 
   const withSessionMutation: AcpRegistryRuntimeCoordinator["Service"]["withSessionMutation"] = (
@@ -322,6 +331,7 @@ const make = Effect.gen(function* () {
   return AcpRegistryRuntimeCoordinator.of({
     withForegroundStartup,
     runBackgroundProbe,
+    awaitForegroundIdle,
     withSessionMutation,
     clearAvailableCommands,
     publishAvailableCommands,

@@ -1149,14 +1149,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             }),
           );
         const enrichment = enrichProviderCached(targetSnapshot, publishEnriched);
+        const agentKey =
+          effectiveConfig.source === "local" ? `local:${instanceId}` : effectiveConfig.agentId;
         const publishEnrichment = (
           Option.isSome(runtimeCoordinator)
-            ? runtimeCoordinator.value.runBackgroundProbe(
-                effectiveConfig.source === "local"
-                  ? `local:${instanceId}`
-                  : effectiveConfig.agentId,
-                enrichment,
-              )
+            ? // A sign-in or session start stops this check, and a cancelled sign-in never reruns it.
+              runtimeCoordinator.value
+                .awaitForegroundIdle(agentKey)
+                .pipe(
+                  Effect.andThen(runtimeCoordinator.value.runBackgroundProbe(agentKey, enrichment)),
+                  Effect.repeat({ until: Option.isSome }),
+                )
             : enrichment.pipe(Effect.asSome)
         ).pipe(
           Effect.flatMap(
