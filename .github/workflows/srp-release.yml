@@ -113,6 +113,13 @@ jobs:
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
         run: vp run build:desktop:bundle
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest="apps/server/dist/client/.vite/manifest.json"
+          if [ -f "$manifest" ]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
       - name: Upload JS bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -120,6 +127,8 @@ jobs:
           path: |
             apps/server/dist
             apps/desktop/dist-electron
+            !apps/server/dist/client/**/*.map
+            !apps/desktop/dist-electron/**/*.map
           if-no-files-found: error
           retention-days: 1
 
@@ -142,7 +151,7 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.preflight.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.preflight.outputs.relay_url }}
       label: macOS arm64
-      runner: macos-15
+      runner: macos-26
       platform: mac
       target: dmg
       arch: arm64
