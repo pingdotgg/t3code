@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
+import { pullRequestViewFilterKey } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 
 import type { SavedView, SavedViewsKind } from "../SavedViewsMenu";
@@ -16,9 +17,16 @@ function pullRequestViewMatches(
 ): boolean {
   const key = (value: PullRequestListPreferences) => {
     const normalized = pullRequestListPreferences(value);
+    const { q, draft, review, checks, author, labels, ...scope } = normalized;
     return JSON.stringify({
-      ...normalized,
-      labels: normalized.labels?.toSorted(),
+      ...scope,
+      filters: pullRequestViewFilterKey(q ?? "", {
+        ...(draft ? { draft } : {}),
+        ...(review ? { review } : {}),
+        ...(checks ? { checks } : {}),
+        ...(author ? { author } : {}),
+        ...(labels ? { labels: labels.map((label) => [label]) } : {}),
+      }),
     });
   };
   return key(pullRequestListPreferences(view.preferences)) === key(preferences);

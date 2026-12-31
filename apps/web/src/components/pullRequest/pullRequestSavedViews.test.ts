@@ -5,7 +5,7 @@ import {
   pullRequestListPreferences,
   type PullRequestListPreferences,
 } from "./pullRequestListPreferences";
-import { pullRequestSavedViewPatch } from "./pullRequestSavedViews";
+import { PULL_REQUEST_SAVED_VIEWS, pullRequestSavedViewPatch } from "./pullRequestSavedViews";
 
 const preferences = {
   involvement: "reviewing",
@@ -23,6 +23,37 @@ const preferences = {
 } as const satisfies PullRequestListPreferences;
 
 describe("saved PR views", () => {
+  it("matches case-only query and filter edits", () => {
+    for (const [savedQuery, currentQuery] of [
+      ["Fix Bug", "fix bug"],
+      ["label:Bug", "label:bug"],
+      ["author:@me", "author:me"],
+    ]) {
+      const saved = {
+        id: "view",
+        name: "Fixes",
+        preferences: pullRequestListPreferences({ ...preferences, q: savedQuery }),
+      };
+      expect(PULL_REQUEST_SAVED_VIEWS.matches(saved, { ...preferences, q: currentQuery })).toBe(
+        true,
+      );
+    }
+    expect(
+      PULL_REQUEST_SAVED_VIEWS.matches(
+        {
+          id: "view",
+          name: "Fixes",
+          preferences: pullRequestListPreferences({
+            ...preferences,
+            author: "Alice",
+            labels: ["Bug"],
+          }),
+        },
+        { ...preferences, author: "alice", labels: ["bug"] },
+      ),
+    ).toBe(true);
+  });
+
   it("replaces all filters while preserving the selected PR", () => {
     const current = {
       ...preferences,

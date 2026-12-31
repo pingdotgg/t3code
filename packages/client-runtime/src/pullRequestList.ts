@@ -383,31 +383,41 @@ export type PullRequestSavedViewScope = Pick<
   "environmentId" | "controls" | "query"
 >;
 
+/** A stable key for the query and menu filters that define a pull-request list. */
+export function pullRequestViewFilterKey(
+  query: string,
+  menuFilters: PullRequestListFilters,
+): string {
+  const normalize = (value: string) => value.toLowerCase();
+  const parsed = parsePullRequestQuery(query);
+  const filters = combinePullRequestFilters(menuFilters, parsed.filters);
+  const author = filters.author?.trim();
+  return JSON.stringify([
+    foldPullRequestCompletionSearch(parsed.text),
+    filters.draft,
+    filters.review,
+    filters.checks,
+    author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
+    filters.labels
+      ?.map((group) => group.map(normalize).sort())
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    filters.excludedLabels?.map(normalize).sort(),
+  ]);
+}
+
 export function pullRequestViewMatches(
   view: PullRequestSavedViewScope,
   scope: PullRequestSavedViewScope,
 ) {
-  const normalize = (value: string) => value.toLowerCase();
   const key = ({ environmentId, controls, query }: PullRequestSavedViewScope) => {
-    const parsed = parsePullRequestQuery(query);
-    const filters = combinePullRequestFilters(controls.filters, parsed.filters);
-    const author = filters.author?.trim();
     return JSON.stringify([
       environmentId,
-      foldPullRequestCompletionSearch(parsed.text),
       controls.state,
       controls.involvement,
       controls.sort,
       controls.projectId,
       controls.projectEnvironmentId,
-      filters.draft,
-      filters.review,
-      filters.checks,
-      author === undefined ? undefined : /^@?me$/i.test(author) ? "me" : normalize(author),
-      filters.labels
-        ?.map((group) => group.map(normalize).sort())
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-      filters.excludedLabels?.map(normalize).sort(),
+      pullRequestViewFilterKey(query, controls.filters),
     ]);
   };
   return key(view) === key(scope);
