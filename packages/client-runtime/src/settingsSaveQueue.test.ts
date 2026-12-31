@@ -47,4 +47,19 @@ describe("settings save queue", () => {
       ),
     ).toEqual(["futureSetting"]);
   });
+
+  it("does not report coupled background activity reset fields as dropped", () => {
+    const previous = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      backgroundActivityProfile: "performance",
+    });
+    const patch: ServerSettingsPatch = {
+      backgroundActivity: DEFAULT_SERVER_SETTINGS.backgroundActivity,
+      backgroundActivityProfile: DEFAULT_SERVER_SETTINGS.backgroundActivityProfile,
+      automaticGitFetchInterval: DEFAULT_SERVER_SETTINGS.automaticGitFetchInterval,
+      providerHealthRefreshInterval: DEFAULT_SERVER_SETTINGS.providerHealthRefreshInterval,
+    };
+    const saved = applyServerSettingsPatch(previous, patch);
+
+    expect(droppedSettingKeys({ previous, patch }, saved)).toEqual([]);
+  });
 });
