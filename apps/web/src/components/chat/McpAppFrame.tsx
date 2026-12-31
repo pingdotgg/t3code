@@ -384,8 +384,9 @@ export function McpAppFrame(props: {
         setDisplayMode("inline");
       },
       (input) => {
-        if (input === "input") appInputAt = performance.now();
-        else readLive().props.onEscape?.();
+        if (input === "escape") readLive().props.onEscape?.();
+        else if (input === "left") appInputAt = Number.NEGATIVE_INFINITY;
+        else appInputAt = performance.now();
       },
     );
     const host = makeMcpAppHost({

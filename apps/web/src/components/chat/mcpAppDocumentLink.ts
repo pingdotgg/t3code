@@ -7,8 +7,8 @@ export function attachMcpAppDocumentLink(
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
-  /** The user clicked or typed in the app, or pressed an Escape it left unused. */
-  onInput: (input: "input" | "escape") => void,
+  /** The user clicked or typed in the app, pressed an Escape it left unused, or moved the focus out. */
+  onInput: (input: "input" | "escape" | "left") => void,
 ) {
   // The app posts to the window it is drawn in, which is a thread pop-out's own.
   const view = frame.ownerDocument.defaultView ?? window;
@@ -61,6 +61,7 @@ export function attachMcpAppDocumentLink(
         if (typeof key === "string") {
           if (reply.data?.input === key) onInput("input");
           if (reply.data?.escape === key) onInput("escape");
+          if (reply.data?.left === key) onInput("left");
         }
         const probe: unknown = reply.data?.alive;
         if (typeof probe !== "number" || !unconfirmed.has(probe)) return;

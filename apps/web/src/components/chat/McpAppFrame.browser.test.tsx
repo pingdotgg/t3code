@@ -199,6 +199,7 @@ t3.ready.then(() => { if (!t3.supports("save") && t3.supports("send") && t3.view
     ["a thread pop-out", "a press elsewhere in T3", 120_000, "asks"],
     ["the main window", "a press in another app's frame", 180_000, "asks"],
     ["the main window", "a click in it beside another app's frame", 240_000, "sends"],
+    ["the main window", "a click in it, then one in another app's frame", 300_000, "asks"],
   ])(
     "a pinned app in %s with the focus, after %s (%i ms later): %s",
     async (place, press, later, outcome) => {
@@ -297,7 +298,10 @@ t3.setBadge(1);
           .querySelector("button")!
           .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       }
-      if (outcome === "sends") await userEvent.click(frame);
+      if (press.startsWith("a click in it")) await userEvent.click(frame);
+      if (press.includes("then one")) {
+        await userEvent.click(view.document.querySelector('iframe[title="Other app"]')!);
+      }
       frame.contentWindow!.postMessage("go", "*");
       const question = () => view.document.querySelector('[role="alertdialog"]')?.textContent;
       if (outcome === "sends") {

@@ -296,9 +296,20 @@ port.onmessage=function(event){
 // The app can reach the port through the events it delivers, but not this key, so it cannot claim
 // a click it did not get.
 var key=crypto.getRandomValues(new Uint32Array(4)).join();
+// Input in another frame is seen neither here nor by the host, but typing there takes the focus.
+// So input counts only while this window has it, and until it leaves.
+var focused=document.hasFocus();
+var apply=Reflect.apply,target=Object.getOwnPropertyDescriptor(Event.prototype,"target").get;
+["focus","blur"].forEach(function(type){
+  window.addEventListener(type,function(event){
+    if(!live||!event.isTrusted||apply(target,event,[])!==window)return;
+    focused=type==="focus";
+    if(!focused)post({left:key});
+  },true);
+});
 ["pointerdown","pointerup","click","keydown"].forEach(function(type){
   window.addEventListener(type,function(event){
-    if(!live||!event.isTrusted||event.repeat)return;
+    if(!live||!focused||!event.isTrusted||event.repeat)return;
     post({input:key});
     if(event.key!=="Escape"||event.isComposing||document.fullscreenElement||document.querySelector(":modal"))return;
     // The app may use the key itself.

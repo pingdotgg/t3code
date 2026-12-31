@@ -79,6 +79,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
       },
       document: {
         currentScript: { remove: () => {} },
+        hasFocus: () => false,
         addEventListener: (type: string, listener: (event: Event) => void) =>
           listeners.set(type, listener),
         dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
@@ -138,6 +139,7 @@ describe("injectMcpAppDocumentBootstrap", () => {
       window,
       document: {
         currentScript: { remove: () => {} },
+        hasFocus: () => false,
         addEventListener: (type: string, listener: (event: Event) => void) =>
           listeners.set(type, listener),
         dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
