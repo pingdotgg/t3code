@@ -20,7 +20,6 @@ import {
   outstandingModelWrites,
   settleModelWrite,
 } from "../providerModels.ts";
-import { isLostTransportCause } from "../rpc/client.ts";
 import {
   type AtomCommand,
   type AtomCommandResult,
@@ -31,10 +30,15 @@ import {
 
 type ModelFavorite = ModelPreferences["favorites"][number];
 
-const connectionLost = (result: AtomCommandResult<unknown, unknown>) =>
-  result._tag === "Failure" &&
-  (isLostTransportCause(result.cause) ||
-    isEnvironmentRpcUnavailable(squashAtomCommandFailure(result)));
+/**
+ * There was no connection to send on. A connection lost after sending does not count: the
+ * environment may have saved the choice, and another device may have changed it since.
+ */
+const neverSent = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure") return false;
+  const error = squashAtomCommandFailure(result);
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown !== true;
+};
 
 const starsModel =
   ({ provider, model }: ModelFavorite) =>
@@ -43,7 +47,7 @@ const starsModel =
     return change?.provider === provider && change.model === model;
   };
 
-/** The model picker's stars: a choice shows at once and outlives a dropped connection. */
+/** The model picker's stars: a choice shows at once, and one made while disconnected is sent later. */
 export function createModelFavorites<E>(options: {
   readonly updateSettings: AtomCommand<
     {
@@ -73,20 +77,34 @@ export function createModelFavorites<E>(options: {
     }).pipe(Atom.withLabel(`model-favorite-settings:${environmentId}`)),
   );
 
-  /** Resolves with the generation of a live connection other than the one already `tried`. */
-  const nextConnection = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    tried: number | null,
-  ) =>
-    AtomRegistry.toStream(registry, options.connectionStateAtom(environmentId)).pipe(
+  // The state can still say connected once the connection is gone, so each one is tried once.
+  const triedGenerations = new Map<EnvironmentId, number>();
+  const reconnects = new Map<EnvironmentId, Promise<void>>();
+  /** Resolves on the environment's next connection. Every waiting choice shares one subscription. */
+  const nextConnection = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) => {
+    const waiting = reconnects.get(environmentId);
+    if (waiting !== undefined) return waiting;
+    const reconnect = AtomRegistry.toStream(
+      registry,
+      options.connectionStateAtom(environmentId),
+    ).pipe(
       Stream.map((state) => AsyncResult.getOrElse(state, () => null)),
-      Stream.map((state) => (state?.phase === "connected" ? state.generation : null)),
-      Stream.filter((generation) => generation !== null && generation !== tried),
-      Stream.runHead,
-      Effect.map((generation) => (generation._tag === "Some" ? generation.value : null)),
+      Stream.filter(
+        (state) =>
+          state?.phase === "connected" && state.generation !== triedGenerations.get(environmentId),
+      ),
+      Stream.take(1),
+      Stream.runForEach((state) =>
+        Effect.sync(() => {
+          if (state !== null) triedGenerations.set(environmentId, state.generation);
+          reconnects.delete(environmentId);
+        }),
+      ),
       Effect.runPromise,
     );
+    reconnects.set(environmentId, reconnect);
+    return reconnect;
+  };
 
   /**
    * Stars or unstars `row`. Resolves with the environment's answer, or null when nothing was
@@ -130,20 +148,19 @@ export function createModelFavorites<E>(options: {
       ...outstandingModelWrites(current, settings).filter((write) => !replaced(write)),
       { patch, saved: null },
     ]);
-    let tried: number | null = null;
     for (;;) {
       const result = await runAtomCommand(registry, options.updateSettings, {
         environmentId,
         input: { patch },
       });
-      if (!connectionLost(result)) {
+      if (!neverSent(result)) {
         const latest = registry.get(options.settingsValueAtom(environmentId)) ?? settings;
         registry.update(writes, (current) =>
           settleModelWrite(current, patch, result._tag === "Success" ? latest : null),
         );
         return result;
       }
-      tried = await nextConnection(registry, environmentId, tried);
+      await nextConnection(registry, environmentId);
       if (!registry.get(writes).some((write) => write.patch === patch)) return null;
     }
   };

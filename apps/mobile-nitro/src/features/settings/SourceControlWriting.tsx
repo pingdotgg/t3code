@@ -36,6 +36,7 @@ import {
   SettingsPage,
   ValueRow,
 } from "./controls.tsx";
+import { savePickedModel, useModelPickTargets } from "./modelPicks.ts";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { planMobileScopedSettingsPatch, uniformMobileSetting } from "./scopedServerSettings.ts";
 import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
@@ -183,7 +184,7 @@ function ModelRow(props: {
 }) {
   const m = useMessages();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const targets = useModelPickTargets(page.availability([setting]).targets);
   // The picker keeps the callback it was opened with while it changes the model's options.
   const latest = useRef(page);
   useLayoutEffect(() => {
@@ -202,7 +203,14 @@ function ModelRow(props: {
     const lacking = targetsWithoutModel(open, readProviders, setting, next);
     const note = modelKeptNote(open, lacking, mNow);
     const able = open.filter((candidate) => !lacking.includes(candidate));
-    if (able.length > 0) void current.write({ [setting]: next }, able);
+    if (able.length > 0) {
+      void savePickedModel({
+        targets: able,
+        setting,
+        selection: next,
+        save: () => current.write({ [setting]: next }, able),
+      });
+    }
     if (note !== null) setTimeout(() => void showAlert(note, ""), SHEET_CLOSE_MS);
   };
   return (
@@ -235,7 +243,12 @@ function ModelRow(props: {
           ]}
           onSelect={(id) => {
             if (id === "fallback") {
-              void page.write({ [setting]: null });
+              void savePickedModel({
+                targets,
+                setting,
+                selection: null,
+                save: () => page.write({ [setting]: null }),
+              });
             } else if (target) {
               openModelPickerForDraft({
                 environmentId: target.environment.environmentId,

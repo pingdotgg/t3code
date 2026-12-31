@@ -142,6 +142,7 @@
     "./scheduled-task-send-mode": "./src/scheduledTaskSendMode.ts",
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
+    "./pending-model-picks": "./src/pendingModelPicks.ts",
     "./settings-models": "./src/settingsModels.ts",
     "./settings-text": "./src/settingsText.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",

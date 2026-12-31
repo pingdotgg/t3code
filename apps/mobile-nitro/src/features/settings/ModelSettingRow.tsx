@@ -7,7 +7,12 @@ import {
   UNSET_MODEL_LABELS,
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
+import {
+  isSavingModelPick,
+  pendingModelPicksAtom,
+} from "@t3tools/client-runtime/pending-model-picks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect, useRef } from "react";
@@ -17,6 +22,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { ValueRow } from "./controls.tsx";
+import { savePickedModel, useModelPickTargets } from "./modelPicks.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Picks out the targets that a save leaves as they are. */
@@ -40,10 +46,14 @@ export function ModelSettingRow(props: {
   readonly label: string;
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
   readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => void;
+  /** Another save is running. A model that is itself being saved can still be changed. */
+  readonly saving: boolean;
+  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => Promise<boolean>;
 }) {
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting } = props;
+  const targets = useModelPickTargets(props.targets);
+  const savingPick = isSavingModelPick(useAtomValue(pendingModelPicksAtom), setting);
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
@@ -57,10 +67,19 @@ export function ModelSettingRow(props: {
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
-  const latest = useRef({ modelTargets, onChange: props.onChange });
+  const latest = useRef({ targets, modelTargets, onChange: props.onChange });
   useLayoutEffect(() => {
-    latest.current = { modelTargets, onChange: props.onChange };
+    latest.current = { targets, modelTargets, onChange: props.onChange };
   });
+  const save = (next: ModelSelection | null, keeps: KeepsSetting = () => false) => {
+    const current = latest.current;
+    void savePickedModel({
+      targets: current.targets.filter((target) => !keeps(target)),
+      setting,
+      selection: next,
+      save: () => current.onChange({ [setting]: next }, keeps),
+    });
+  };
   const shown = targets[0];
   const shownModels = modelTargets[0];
   const textGeneration = setting === "textGenerationModelSelection";
@@ -71,7 +90,7 @@ export function ModelSettingRow(props: {
       value={value}
       {...(note === null ? {} : { line: note })}
       chevron="right"
-      disabled={props.disabled}
+      disabled={props.disabled || (props.saving && !savingPick)}
       onPress={() => {
         if (shown === undefined || shownModels === undefined) return;
         openModelPickerForDraft({
@@ -82,16 +101,15 @@ export function ModelSettingRow(props: {
           noModel: {
             label: m(UNSET_MODEL_LABELS[setting]),
             selected: unset,
-            onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
+            onSelect: () => save(unsetModelSetting(setting)),
           },
           onSelectModel: (next) => {
-            const current = latest.current;
             const { keeps, note } = skipTargetsWithoutModel(
-              current.modelTargets,
+              latest.current.modelTargets,
               offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
               m,
             );
-            current.onChange({ [setting]: next }, ({ environment, projectId }) =>
+            save(next, ({ environment, projectId }) =>
               keeps({ environmentId: environment.environmentId, projectId }),
             );
             if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);

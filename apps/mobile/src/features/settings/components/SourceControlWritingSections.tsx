@@ -11,6 +11,7 @@ import { useGT, useMessages } from "gt-react-native";
 
 import { useEnvironmentServerConfig } from "../../../state/entities";
 import { uniformMobileSetting } from "../settings-scoped-server";
+import { savePickedModel, useModelPickTargets } from "../useModelPicks";
 import type { ScopedSettings } from "../useScopedSettingsTargets";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -159,7 +160,7 @@ function ModelRow(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const targets = useModelPickTargets(page.availability([setting]).targets);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
@@ -189,8 +190,14 @@ function ModelRow(props: {
             ]
       }
       onSelect={(id) => {
-        if (id === "fallback") void page.write({ [setting]: null });
-        else navigation.navigate("SettingsModelPicker", { setting });
+        if (id === "fallback") {
+          void savePickedModel({
+            targets,
+            setting,
+            selection: null,
+            save: () => page.write({ [setting]: null }),
+          });
+        } else navigation.navigate("SettingsModelPicker", { setting });
       }}
     />
   );

@@ -490,12 +490,12 @@ export function ServerSettingsScreen() {
   const isMixed = (key: keyof ServerSettings) =>
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
-  const disabledFor = (key: keyof ServerSettings) =>
+  const lockedFor = (key: keyof ServerSettings) =>
     !canWrite ||
-    pending ||
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
+  const disabledFor = (key: keyof ServerSettings) => pending || lockedFor(key);
 
   const managedOrganizations = [
     ...new Set(
@@ -616,7 +616,8 @@ export function ServerSettingsScreen() {
       setting={setting}
       label={label}
       targets={displayTargets}
-      disabled={disabledFor(setting)}
+      disabled={lockedFor(setting)}
+      saving={pending}
       onChange={write}
     />
   );

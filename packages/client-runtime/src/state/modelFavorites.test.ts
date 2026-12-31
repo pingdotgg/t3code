@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import { expect, it } from "vite-plus/test";
 
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
@@ -69,5 +70,51 @@ it("shows a choice made while disconnected and saves only the last one after rec
     { provider, model: "luna", favorite: true },
   ]);
   expect(starred()).toEqual(["sol", "luna"]);
+  registry.dispose();
+});
+
+it("does not send a choice again when the reply was lost, so another device's later change stands", async () => {
+  const registry = AtomRegistry.make();
+  const settingsAtom = Atom.keepAlive(
+    Atom.make<ServerSettings | null>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] }),
+  );
+  const connectionAtom = Atom.keepAlive(Atom.make(connected(1)));
+  let durable = registry.get(settingsAtom)!;
+  let requests = 0;
+  const favorites = createModelFavorites({
+    updateSettings: {
+      label: "update-settings",
+      run: (_registry, { input }) =>
+        Effect.suspend(() => {
+          requests += 1;
+          durable = applyServerSettingsPatch(durable, input.patch);
+          return Effect.fail(
+            new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            }),
+          );
+        }),
+    },
+    settingsValueAtom: () => settingsAtom,
+    connectionStateAtom: () => connectionAtom,
+  });
+
+  const row = { provider, model: "sol" };
+  const choice = favorites.toggle(registry, { environmentId, providers: [], row });
+  registry.set(connectionAtom, connected(2));
+  expect((await choice)?._tag).toBe("Failure");
+  expect(durable.favorites).toEqual([row]);
+  durable = applyServerSettingsPatch(durable, {
+    setModelFavorites: [{ ...row, favorite: false }],
+  });
+  registry.set(settingsAtom, durable);
+  registry.set(connectionAtom, connected(3));
+
+  expect(requests).toBe(1);
+  expect(durable.favorites).toEqual([]);
+  expect(registry.get(favorites.settingsAtom(environmentId))?.favorites).toEqual([]);
   registry.dispose();
 });
