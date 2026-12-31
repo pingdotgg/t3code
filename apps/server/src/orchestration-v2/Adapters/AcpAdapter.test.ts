@@ -2253,6 +2253,8 @@ describe("AcpAdapter", () => {
 
   it.effect("keeps a call's T3 tool and a command's exit code when Devin reports neither", () =>
     Effect.gen(function* () {
+      const auto = { number: 7, auto: true };
+      const proxied = { arguments: { name: "pull_request_merge", arguments: auto } };
       const acp = yield* openAcpHarness({
         clientTerminals: { shellCommands: true },
         flavor: devinFlavor,
@@ -2271,6 +2273,15 @@ describe("AcpAdapter", () => {
                 },
               }),
               u.done("merge", { title: "Merged pull request", rawInput: {} }),
+              ...[{}, { rawInput: proxied }, { rawInput: null }].flatMap((fields, index) => [
+                u.tc(`auto ${index}`, "Calling tool_call from t3-code", "other", "in_progress", {
+                  rawInput: proxied,
+                }),
+                u.done(`auto ${index}`, {
+                  title: "Called pull_request_merge from t3-code",
+                  ...fields,
+                }),
+              ]),
               u.tc("meta", "t3-code_pull_request_merge", "other", "in_progress"),
               u.done("meta", { _meta: { serverId: "other" } }),
               u.tc("field", "Calling pull_request_merge from t3-code", "other", "completed", {
@@ -2293,6 +2304,7 @@ describe("AcpAdapter", () => {
       };
       assert.equal(tool("merge")?.toolName, "t3-code.pull_request_merge");
       assert.deepEqual(tool("merge")?.input, { number: 7 });
+      for (const id of ["auto 0", "auto 1", "auto 2"]) assert.deepEqual(tool(id)?.input, auto);
       // A server the call names beats both its title and what the call was known as.
       assert.deepEqual(
         ["meta", "field", "title"].map((id) => tool(id)?.toolName),

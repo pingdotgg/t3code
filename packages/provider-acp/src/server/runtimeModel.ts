@@ -1179,7 +1179,10 @@ export function extractMcpToolCallIdentity(
     const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
-      return { server: "t3-code", tool: candidateTool };
+      // A new title can name the tool while the input is still the proxy's.
+      const proxy = { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY };
+      const proxied = unwrapT3ToolCallProxy(proxy, rawInput);
+      return proxied.tool === candidateTool ? proxied : { server: "t3-code", tool: candidateTool };
     }
   }
   const commands = [

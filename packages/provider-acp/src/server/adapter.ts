@@ -7245,7 +7245,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (foreignMcpServer(toolCall) !== undefined) {
             context.mcpIdentities.delete(toolCall.toolCallId);
           } else if (reportedIdentity !== undefined && reportedIdentity.tool !== "tool_call") {
-            context.mcpIdentities.set(toolCall.toolCallId, reportedIdentity);
+            const known = context.mcpIdentities.get(toolCall.toolCallId);
+            const keepsInput =
+              rawInputRecord === undefined && known?.tool === reportedIdentity.tool;
+            if (!keepsInput) context.mcpIdentities.set(toolCall.toolCallId, reportedIdentity);
           }
           const mcpIdentity = context.mcpIdentities.get(toolCall.toolCallId) ?? reportedIdentity;
           let turnItem: OrchestrationV2TurnItem;
