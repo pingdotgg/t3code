@@ -1567,6 +1567,7 @@ export const make = Effect.gen(function* () {
     nodeIds.set(key, nodeId);
   };
 
+  // Untraced, like the remark helpers below: the calling operation owns the span.
   const withPullRequestNodeId = Effect.fnUntraced(function* <
     A,
     E extends { readonly _tag: string },
@@ -1601,6 +1602,8 @@ export const make = Effect.gen(function* () {
     timeToLive: "1 hour",
     lookup: (_key: string) => Effect.void,
   });
+  // Null when a request may fall back from the app to the user's own credential: a listing then
+  // does not show which account saw the remark.
   const remarksKey = Effect.fnUntraced(function* (input: PullRequestTarget) {
     const { source } = yield* api.credential(normalizeHost(input.host));
     return source === "app" && (yield* GitHubRequestPolicy.PinnedGitHubCredential) === null
