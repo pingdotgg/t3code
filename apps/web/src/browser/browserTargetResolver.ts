@@ -114,11 +114,7 @@ const resolveLoopbackUrl = (
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, isElectron);
 
-/** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
-export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, false);
-
-/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
+/** The URL for the system browser, which has no tunnel; throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,

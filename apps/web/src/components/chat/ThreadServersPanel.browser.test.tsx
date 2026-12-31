@@ -65,6 +65,7 @@ vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
 }));
 vi.mock(import("../../state/presentation"), async (importOriginal) => {
   const { useAtomValue } = await import("@effect/atom-react");

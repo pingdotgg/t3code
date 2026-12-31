@@ -64,7 +64,7 @@ describe("browser target resolver", () => {
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
     // WSL NAT advertises a distro IP, but loopback-bound servers only answer on localhost.
-    const { resolveDiscoveredServerUrl, resolveExternalServerUrl } =
+    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
       await import("./browserTargetResolver");
     env.isElectron = true;
     try {
@@ -85,15 +85,18 @@ describe("browser target resolver", () => {
       expect(
         resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/"),
       ).toBe("http://localhost:3001/");
-      expect(resolveExternalServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/")).toBe(
-        "http://192.168.1.25:3001/",
-      );
+      expect(
+        resolveReachableExternalServerUrl(EnvironmentId.make("environment-1"), "localhost:3001/"),
+      ).toBe("http://192.168.1.25:3001/");
       readPreparedConnection.mockReturnValue({
         httpBaseUrl: "http://127.0.0.1:43123",
         target: { _tag: "SshConnectionTarget" },
       });
       expect(
-        resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
+        resolveReachableExternalServerUrl(
+          EnvironmentId.make("environment-1"),
+          "http://[::1]:8081/config",
+        ),
       ).toBe("http://localhost:8081/config");
     } finally {
       env.isElectron = false;
