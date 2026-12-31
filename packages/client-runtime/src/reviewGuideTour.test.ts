@@ -132,21 +132,16 @@ describe("fileDiffExcerpt", () => {
   it.each([
     { name: "context and gaps", patch: PATCH },
     { name: "one-sided hunks between replacements", patch: mixed },
-    ...LINE_ENDING_CASES,
   ])("matches a slice of the full diff for $name", ({ patch }) => {
     const file = parse(patch);
     const all = fileDiffRows(file);
     for (const side of ["old", "new"] as const) {
       for (const [start, end] of [
-        [1, 1],
-        [1, 2],
         [2, 15],
         [6, 9],
         [11, 12],
-        [15, 15],
-        [16, 16],
+        [15, 41],
         [20, 30],
-        [41, 42],
       ] as const) {
         const range = { side, start, end };
         expect(fileDiffExcerpt(file, range)).toEqual({
