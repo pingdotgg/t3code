@@ -16,6 +16,7 @@ const WORD_SEPARATOR = new RegExp(
 // abbreviation such as צה"ל, not the edge of a quote.
 const QUOTE =
   /«[^«»\n]*»|“[^“”\n]*”|„[^„“”\n]*[“”]|(?<![\p{L}\p{N}])"(?=\S)(?:[^"\n]|(?<=\p{L})"(?=\p{L}))*(?<!\s)"(?![\p{L}\p{N}])/gu;
+export const QUOTE_MARK = /[«“„"]/;
 
 function majority(
   units: Iterable<TextDirection | undefined>,
@@ -52,14 +53,11 @@ function wordDirection(word: string): TextDirection | undefined {
  */
 export function textDirection(text: string): TextDirection | undefined {
   if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
-  // Quoted words are often in another language, so they only count when there are no others.
-  const unquoted = text.replace(QUOTE, " ");
-  const counted = LETTER.test(unquoted) ? unquoted : text;
   return majority(
-    counted
+    text
       .split(SENTENCE_END)
       .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
-    () => majority(counted.split(WORD_SEPARATOR).map(wordDirection)),
+    () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
   );
 }
 
@@ -69,12 +67,9 @@ export interface OpposingQuote {
   readonly direction: TextDirection;
 }
 
-/**
- * The insides of the quotes in `text` that read against `direction`, the line's own. Isolate them,
- * or a quote that mixes scripts shows its words in the line's order.
- */
+/** The insides of the quotes in `text` that read against `direction`, the line's own. */
 export function opposingQuotes(text: string, direction: TextDirection): OpposingQuote[] {
-  if (direction === "ltr" && !RTL_LETTER.test(text)) return [];
+  if (!RTL_LETTER.test(text) && direction === "ltr") return [];
   const quotes: OpposingQuote[] = [];
   for (const match of text.matchAll(QUOTE)) {
     const start = match.index + 1;
@@ -85,6 +80,27 @@ export function opposingQuotes(text: string, direction: TextDirection): Opposing
     }
   }
   return quotes;
+}
+
+export interface UnquotedDirection {
+  readonly direction: TextDirection | undefined;
+  readonly quotes: ReadonlyArray<OpposingQuote>;
+}
+
+const NO_QUOTES: ReadonlyArray<OpposingQuote> = [];
+
+/**
+ * `textDirection` by the author's own words: quoted ones only count when there are no others. Only
+ * for a caller that isolates every one of `quotes`, or a quote that mixes scripts reads out of order.
+ */
+export function unquotedDirection(text: string): UnquotedDirection {
+  if (!RTL_LETTER.test(text)) {
+    return { direction: LETTER.test(text) ? "ltr" : undefined, quotes: NO_QUOTES };
+  }
+  const unquoted = text.replace(QUOTE, " ");
+  if (unquoted === text) return { direction: textDirection(text), quotes: NO_QUOTES };
+  const direction = textDirection(LETTER.test(unquoted) ? unquoted : text);
+  return { direction, quotes: direction ? opposingQuotes(text, direction) : NO_QUOTES };
 }
 
 /** Closes a `textDirectionIsolate` mark. */
@@ -136,6 +152,24 @@ export function markdownProseDirection(
 ): TextDirection | undefined {
   const prose = markdownProse(markdown);
   return textDirection(options?.flatten ? prose.replace(/\s+/g, " ") : prose);
+}
+
+/** `unquotedDirection` for one Markdown text shown in parts, with the quotes to isolate in each. */
+export function markdownPartsDirection(parts: ReadonlyArray<string>): {
+  readonly direction: TextDirection | undefined;
+  readonly quotes: ReadonlyArray<ReadonlyArray<OpposingQuote>>;
+} {
+  const prose = markdownProse(parts.join(" "));
+  const { direction, quotes } = unquotedDirection(prose);
+  if (direction && quotes.length > 0) {
+    const found = parts.map((part) => opposingQuotes(part, direction));
+    // A quote around a part between these ones cannot be isolated.
+    if (found.flat().length >= quotes.length) return { direction, quotes: found };
+  }
+  return {
+    direction: quotes.length > 0 ? textDirection(prose) : direction,
+    quotes: parts.map(() => NO_QUOTES),
+  };
 }
 
 /** One direction for Markdown fields shown together; code left open in one cannot hide the next. */

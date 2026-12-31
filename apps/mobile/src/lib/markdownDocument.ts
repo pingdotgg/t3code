@@ -21,13 +21,13 @@ import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path"
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
+import { quoteIsolateEdits } from "@t3tools/shared/markdownQuoteIsolates";
 import {
   DIRECTION_MARK,
   hasRightToLeftLetter,
-  opposingQuotes,
-  POP_DIRECTIONAL_ISOLATE,
   textDirection,
-  textDirectionIsolate,
+  unquotedDirection,
+  type TextDirection,
 } from "@t3tools/shared/textDirection";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
@@ -1489,6 +1489,28 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
   return firstLeafOffset(node.children[0]!);
 }
 
+/** The isolates of each paragraph in `block`, or null unless all `quoteCount` quotes get them. */
+function blockIsolates(
+  block: MarkdownNode,
+  source: string,
+  direction: TextDirection,
+  quoteCount: number,
+): ReadonlyMap<MarkdownNode, ReadonlyArray<MarkdownEdit>> | null {
+  const edits = new Map<MarkdownNode, ReadonlyArray<MarkdownEdit>>();
+  let count = 0;
+  const visit = (node: MarkdownNode): boolean => {
+    if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
+      const found = quoteIsolateEdits(node, source, direction);
+      if (found === null) return false;
+      edits.set(node, found);
+      count += found.length / 2;
+      return true;
+    }
+    return !("children" in node) || node.children.every(visit);
+  };
+  return visit(block) && count === quoteCount ? edits : null;
+}
+
 /**
  * The native renderer gives each paragraph the direction of its first letter, so an Arabic
  * line that opens with an English name renders left to right. Like the web's
@@ -1508,37 +1530,25 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
   const [, source] = splitLeadingBom(markdown);
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
-    const direction =
-      textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
+    let text = proseText(block, true);
+    let { direction, quotes } = unquotedDirection(text);
+    if (!direction) {
+      text = proseText(block, false);
+      ({ direction, quotes } = unquotedDirection(text));
+    }
     if (!direction) continue;
-    // The line's direction would otherwise reorder the words of a quote that mixes scripts.
-    const isolateQuotes = (node: MarkdownNode) => {
-      // A reference's text can be its label, which has to keep matching its definition.
-      if (node.type === "linkReference") return;
-      if ("children" in node) node.children.forEach(isolateQuotes);
-      const offset = node.position?.start.offset;
-      if (node.type !== "text" || offset === undefined) return;
-      const { value } = node;
-      // An escape or character reference makes the source longer than the text it stands for.
-      if (!source.startsWith(value, offset) || node.position?.end.offset !== offset + value.length)
-        return;
-      for (const quote of opposingQuotes(value, direction)) {
-        const start = offset + quote.start;
-        const end = offset + quote.end;
-        edits.push(
-          { start, end: start, content: textDirectionIsolate(value.slice(quote.start, quote.end)) },
-          { start: end, end, content: POP_DIRECTIONAL_ISOLATE },
-        );
-      }
-    };
+    const isolates =
+      quotes.length > 0 ? blockIsolates(block, source, direction, quotes.length) : null;
+    const blockDirection =
+      quotes.length > 0 && !isolates ? (textDirection(text) ?? direction) : direction;
     const mark = (node: MarkdownNode) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offset = firstLeafOffset(node);
         const first = renderedText(node).match(/\p{L}/u)?.[0];
-        if (offset !== undefined && first && textDirection(first) !== direction) {
-          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
+        if (offset !== undefined && first && textDirection(first) !== blockDirection) {
+          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[blockDirection] });
         }
-        isolateQuotes(node);
+        edits.push(...(isolates?.get(node) ?? []));
         return;
       }
       if ("children" in node) node.children.forEach(mark);

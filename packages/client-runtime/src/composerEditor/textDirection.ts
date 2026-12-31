@@ -4,11 +4,10 @@ import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 import {
-  hasRightToLeftLetter,
-  opposingQuotes,
   textDirection,
-  type OpposingQuote,
+  unquotedDirection,
   type TextDirection,
+  type UnquotedDirection,
 } from "@t3tools/shared/textDirection";
 
 interface ComposerTextDirections {
@@ -20,8 +19,7 @@ interface ComposerTextDirections {
 // Nodes are immutable and blocks are shared between documents, so a keystroke
 // only recounts the block it changed, and every reader of one document shares
 // one result.
-const blockDirections = new WeakMap<ProseMirrorNode, TextDirection | null>();
-const blockQuotes = new WeakMap<ProseMirrorNode, ReadonlyArray<OpposingQuote>>();
+const blockDirections = new WeakMap<ProseMirrorNode, UnquotedDirection>();
 const docDirections = new WeakMap<ProseMirrorNode, ComposerTextDirections>();
 
 function proseText(block: ProseMirrorNode): string {
@@ -36,31 +34,44 @@ function proseText(block: ProseMirrorNode): string {
   return text;
 }
 
-function blockDirection(block: ProseMirrorNode): TextDirection | null {
-  let direction = blockDirections.get(block);
-  if (direction === undefined) {
-    direction = textDirection(proseText(block)) ?? null;
-    blockDirections.set(block, direction);
-  }
-  return direction;
+/**
+ * Moves `quotes` from offsets in `proseText` to positions in the block. A decoration wraps each
+ * text node on its own, so a quote across several, as around bold words, cannot be isolated.
+ */
+function quotesInBlock(
+  block: ProseMirrorNode,
+  quotes: UnquotedDirection["quotes"],
+): UnquotedDirection["quotes"] | null {
+  const moved: Array<UnquotedDirection["quotes"][number]> = [];
+  let offset = 0;
+  block.descendants((node, position) => {
+    const code = node.marks.some((mark) => mark.type.spec.code);
+    const length =
+      node.isText && !code ? node.text!.length : node.isText || node.isBlock || node.isAtom ? 1 : 0;
+    for (let quote = quotes[moved.length]; quote; quote = quotes[moved.length]) {
+      if (!node.isText || code || quote.start < offset || quote.end > offset + length) break;
+      const shift = position - offset;
+      moved.push({ ...quote, start: quote.start + shift, end: quote.end + shift });
+    }
+    offset += length;
+  });
+  return moved.length === quotes.length ? moved : null;
 }
 
-/** Quotes to isolate, as they read against the block around them, at positions in the block. */
-function quotesIn(block: ProseMirrorNode): ReadonlyArray<OpposingQuote> {
-  const cached = blockQuotes.get(block);
-  if (cached) return cached;
-  const quotes: OpposingQuote[] = [];
-  const direction = blockDirection(block);
-  if (direction && hasRightToLeftLetter(block.textContent)) {
-    block.descendants((node, position) => {
-      if (!node.isText || node.marks.some((mark) => mark.type.spec.code)) return;
-      for (const quote of opposingQuotes(node.text ?? "", direction)) {
-        quotes.push({ ...quote, start: position + quote.start, end: position + quote.end });
-      }
-    });
+function blockDirection(block: ProseMirrorNode): UnquotedDirection {
+  let found = blockDirections.get(block);
+  if (found === undefined) {
+    const text = proseText(block);
+    found = unquotedDirection(text);
+    if (found.quotes.length > 0) {
+      const quotes = quotesInBlock(block, found.quotes);
+      found = quotes
+        ? { direction: found.direction, quotes }
+        : { direction: textDirection(text), quotes: [] };
+    }
+    blockDirections.set(block, found);
   }
-  blockQuotes.set(block, quotes);
-  return quotes;
+  return found;
 }
 
 /**
@@ -80,16 +91,15 @@ export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirect
       blocks.push("ltr");
       return;
     }
-    const dir = blockDirection(block) ?? previous;
+    const { direction, quotes } = blockDirection(block);
+    const dir = direction ?? previous;
     blocks.push(dir);
-    if (dir) {
-      decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
-      for (const quote of quotesIn(block)) {
-        const start = offset + 1;
-        decorations.push(
-          Decoration.inline(start + quote.start, start + quote.end, { dir: quote.direction }),
-        );
-      }
+    if (dir) decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
+    for (const quote of quotes) {
+      const start = offset + 1;
+      decorations.push(
+        Decoration.inline(start + quote.start, start + quote.end, { dir: quote.direction }),
+      );
     }
     previous = dir;
   });

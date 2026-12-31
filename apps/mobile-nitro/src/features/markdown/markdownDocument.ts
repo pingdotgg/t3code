@@ -4,6 +4,10 @@ import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdow
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import {
+  markdownWithQuoteIsolates,
+  withoutQuoteIsolates,
+} from "@t3tools/shared/markdownQuoteIsolates";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   bareMarkdownLinkDestinationEnd,
@@ -409,6 +413,15 @@ export function markdownCitationRange(
     text += block;
   }
   return { text, start: offset + start, end: offset + end };
+}
+
+/** A selection in the text a native view shows, as the message has it. */
+export function markdownSelection(text: string, start: number, end: number) {
+  return {
+    text: withoutQuoteIsolates(text),
+    start: withoutQuoteIsolates(text.slice(0, start)).length,
+    end: withoutQuoteIsolates(text.slice(0, end)).length,
+  };
 }
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
@@ -1557,6 +1570,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
+/** `markdownWithoutFileLinks` as the native view is given it. */
+export const preparedForgeMarkdown = cached((text) => markdownWithQuoteIsolates(text));
+
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
@@ -1574,7 +1590,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       fileLink,
     );
     return {
-      markdown: prepareProseFileLinks(linked.markdown, windowsDrivePaths),
+      markdown: markdownWithQuoteIsolates(
+        prepareProseFileLinks(linked.markdown, windowsDrivePaths),
+      ),
       closed: scripted.closed && linked.closed,
     };
   };
@@ -1602,12 +1620,14 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return prepareProseFileLinks(
-        markdownWithMultilineFileLinks(
-          markdownWithoutFileLinks(text, nativeAutolinks),
+      return markdownWithQuoteIsolates(
+        prepareProseFileLinks(
+          markdownWithMultilineFileLinks(
+            markdownWithoutFileLinks(text, nativeAutolinks),
+            windowsDrivePaths,
+          ),
           windowsDrivePaths,
         ),
-        windowsDrivePaths,
       );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;

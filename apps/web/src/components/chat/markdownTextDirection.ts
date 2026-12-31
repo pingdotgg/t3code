@@ -1,9 +1,9 @@
 import {
   LETTER,
-  opposingQuotes,
   RTL_LETTER,
   textDirection,
-  type TextDirection,
+  unquotedDirection,
+  type OpposingQuote,
 } from "~/textDirection";
 
 type HastNode = {
@@ -61,34 +61,86 @@ function isolateInlineCode(node: HastNode): void {
   node.children?.forEach(isolateInlineCode);
 }
 
-/** Isolates quotes that read against `direction`, so their words keep their own order. */
-function isolateQuotes(node: HastNode, direction: TextDirection): void {
-  if (!node.children || node.tagName === "pre" || node.tagName === "svg" || isLeftOut(node, true)) {
-    return;
-  }
-  node.children = node.children.flatMap((child) => {
-    if (child.type !== "text") {
-      isolateQuotes(child, direction);
-      return [child];
+/**
+ * Wraps `quotes`, given at offsets in the block's `proseText`, in elements with their own direction.
+ * Changes nothing and returns false when one starts and ends in different elements.
+ */
+function isolateQuotes(
+  block: HastNode,
+  quotes: ReadonlyArray<OpposingQuote>,
+  skipMath: boolean,
+): boolean {
+  const wraps: Array<() => void> = [];
+  const plan = (node: HastNode, offset: number, inside: ReadonlyArray<OpposingQuote>): boolean => {
+    if (node.tagName === "svg" || isLeftOut(node, true)) return false;
+    let position = node.tagName && BLOCK_TAGS.has(node.tagName) ? offset + 1 : offset;
+    const from = position;
+    const children = (node.children ?? []).map((child) => {
+      const start = position;
+      position += proseText(child, skipMath).length;
+      return { child, start, end: position };
+    });
+    const own: OpposingQuote[] = [];
+    let index = 0;
+    for (let at = 0; at < inside.length;) {
+      const quote = inside[at]!;
+      while (index < children.length && children[index]!.end < quote.start) index += 1;
+      const open = children[index];
+      if (!open) return false;
+      if (open.child.type !== "text") {
+        let next = at;
+        while (next < inside.length && inside[next]!.end < open.end) next += 1;
+        if (next === at || !plan(open.child, open.start, inside.slice(at, next))) return false;
+        at = next;
+        continue;
+      }
+      let last = index;
+      while (last < children.length && children[last]!.end <= quote.end) last += 1;
+      if (children[last]?.child.type !== "text") return false;
+      own.push(quote);
+      at += 1;
     }
-    const text = child.value ?? "";
-    const quotes = opposingQuotes(text, direction);
-    if (quotes.length === 0) return [child];
-    const parts: HastNode[] = [];
-    let offset = 0;
-    for (const quote of quotes) {
-      parts.push({ ...child, value: text.slice(offset, quote.start) });
-      parts.push({
-        type: "element",
-        tagName: "span",
-        properties: { dir: quote.direction },
-        children: [{ ...child, value: text.slice(quote.start, quote.end) }],
-      });
-      offset = quote.end;
-    }
-    parts.push({ ...child, value: text.slice(offset) });
-    return parts;
-  });
+    if (own.length === 0) return true;
+    wraps.push(() => {
+      let next = 0;
+      let cursor = from;
+      const take = (to: number): HastNode[] => {
+        const taken: HastNode[] = [];
+        for (; next < children.length; next += 1) {
+          const { child, start, end } = children[next]!;
+          if (child.type !== "text") {
+            if (end > to) break;
+            taken.push(child);
+          } else {
+            const value = (child.value ?? "").slice(cursor - start, to - start);
+            if (value) taken.push({ ...child, value });
+            if (end > to) {
+              cursor = to;
+              break;
+            }
+          }
+          cursor = end;
+        }
+        return taken;
+      };
+      node.children = [
+        ...own.flatMap((quote) => [
+          ...take(quote.start),
+          {
+            type: "element",
+            tagName: "span",
+            properties: { dir: quote.direction },
+            children: take(quote.end),
+          },
+        ]),
+        ...take(position),
+      ];
+    });
+    return true;
+  };
+  if (!plan(block, 0, quotes)) return false;
+  for (const wrap of wraps) wrap();
+  return true;
 }
 
 /**
@@ -111,7 +163,8 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    if (!setDirection(block, true)) setDirection(block, false);
+    const dir = directionOf(block, true) ?? directionOf(block, false);
+    if (dir) block.properties = { ...block.properties, dir };
   }
 }
 
@@ -131,11 +184,12 @@ function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined 
   return visit(node) ? "rtl" : found;
 }
 
-function setDirection(block: HastNode, skipMath: boolean): boolean {
+/** The block's direction. Isolates the quotes in it that read the other way. */
+function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
   const script = scriptOf(block, skipMath);
-  const dir = script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
-  if (!dir) return false;
-  block.properties = { ...block.properties, dir };
-  if (script === "rtl") isolateQuotes(block, dir);
-  return true;
+  if (script !== "rtl") return script;
+  const text = proseText(block, skipMath);
+  const { direction, quotes } = unquotedDirection(text);
+  if (quotes.length === 0 || isolateQuotes(block, quotes, skipMath)) return direction;
+  return textDirection(text);
 }

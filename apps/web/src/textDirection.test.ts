@@ -4,6 +4,7 @@ import {
   markdownFieldsDirection,
   markdownProseDirection,
   textDirection,
+  unquotedDirection,
   withTextDirectionMark,
 } from "./textDirection";
 
@@ -34,6 +35,13 @@ describe("textDirection", () => {
       "راجع @apps/web/src/components/ChatView.tsx وأصلح الخطأ",
       "rtl",
     ],
+  ])("reads %s", (_, text, direction) => {
+    expect(textDirection(text)).toBe(direction);
+  });
+});
+
+describe("unquotedDirection", () => {
+  it.each([
     [
       "an English list that quotes Arabic phrases",
       "Open the shop page.\nSay: «أريد قهوة كبيرة بدون سكر، مع كأس ماء بارد»\nSay: «كم السعر اليوم؟». When it asks, say: «لا، شكرا جزيلا لك»\nSay: «أضف الـ oat milk إلى الطلب الأول». When it asks, say: «ok»",
@@ -45,7 +53,7 @@ describe("textDirection", () => {
       "rtl",
     ],
   ])("reads %s", (_, text, direction) => {
-    expect(textDirection(text)).toBe(direction);
+    expect(unquotedDirection(text).direction).toBe(direction);
   });
 });
 

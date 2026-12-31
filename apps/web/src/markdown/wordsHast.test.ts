@@ -26,8 +26,8 @@ const wordsHtml = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
 // remark and the chat's plugins rendered for it before Words replaced them.
 const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   [
-    "1. Open the shop.\n2. Say: «أضف الـ oat milk إلى الطلب»",
-    '<ol dir="ltr">\n<li>Open the shop.</li>\n<li>Say: «<span dir="rtl">أضف الـ oat milk إلى الطلب</span>»</li>\n</ol>',
+    "1. Open the shop.\n2. Say: «أضف الـ **oat milk** إلى الطلب»",
+    '<ol dir="ltr">\n<li>Open the shop.</li>\n<li>Say: «<span dir="rtl">أضف الـ <strong>oat milk</strong> إلى الطلب</span>»</li>\n</ol>',
   ],
   [
     "| a | b |\n|:-|-:|\n| `x \\| y` | **2** |\n| 3 |",

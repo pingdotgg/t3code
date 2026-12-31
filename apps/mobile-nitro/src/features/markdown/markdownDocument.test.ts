@@ -17,6 +17,7 @@ import {
   markdownParts,
   markdownPartsWithTemplates,
   markdownCitationRange,
+  markdownSelection,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
@@ -30,6 +31,18 @@ it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
+
+it("isolates an Arabic quote in an English line, and cites it as written", () => {
+  const list = "1. Open the shop.\n2. Say: «أضف الـ **oat milk** إلى الطلب»";
+  const shown = "1. Open the shop.\n2. Say: «\u2067أضف الـ **oat milk** إلى الطلب\u2069»";
+  expect(preparedMarkdown(list, true)).toBe(shown);
+  expect(preparedMarkdown(list, false)).toBe(shown);
+  expect(markdownSelection("Say: «\u2067مرحبا\u2069» now", 7, 12)).toEqual({
+    text: "Say: «مرحبا» now",
+    start: 6,
+    end: 11,
+  });
 });
 
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {

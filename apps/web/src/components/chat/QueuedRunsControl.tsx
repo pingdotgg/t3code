@@ -47,7 +47,7 @@ import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runt
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
+import { markdownPartsDirection, type OpposingQuote } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
@@ -536,6 +536,23 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
+function withIsolatedQuotes(text: string, quotes: ReadonlyArray<OpposingQuote>): ReactNode {
+  if (quotes.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { start, end, direction } of quotes) {
+    parts.push(
+      text.slice(cursor, start),
+      <bdi key={start} dir={direction}>
+        {text.slice(start, end)}
+      </bdi>,
+    );
+    cursor = end;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}
+
 function QueuedMessageText(props: {
   readonly text: string;
   readonly environmentId: EnvironmentId;
@@ -568,10 +585,14 @@ function QueuedMessageText(props: {
     cursor = chip.end;
   }
   parts.push(text.slice(cursor));
-  const prose = parts.filter((part) => typeof part === "string").join(" ");
+  const { direction, quotes } = markdownPartsDirection(
+    parts.map((part) => (typeof part === "string" ? part : "")),
+  );
   return (
-    <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
-      {parts}
+    <p className="whitespace-pre-wrap wrap-anywhere" dir={direction}>
+      {parts.map((part, index) =>
+        typeof part === "string" ? withIsolatedQuotes(part, quotes[index]!) : part,
+      )}
     </p>
   );
 }

@@ -1,6 +1,7 @@
 import { type M, mSource } from "gt-react-native";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { createAssistantTextSelector } from "@t3tools/shared/assistantCitations";
+import { withoutQuoteIsolates } from "@t3tools/shared/markdownQuoteIsolates";
 import {
   splitCodexArtifactTemplateMarkdown,
   renderCodexInlineDirectivesAsMarkdown,
@@ -101,10 +102,7 @@ export function collectMobileAssistantTextSelectors(
   selection: string,
   m: M = mSource,
 ) {
-  // The isolates markdownWithTextDirection puts around quotes are not in the message.
-  const selected = /[\u2066-\u2069]/.test(markdown)
-    ? selection
-    : selection.replace(/[\u2066-\u2069]/g, "");
+  const selected = withoutQuoteIsolates(selection);
   if (!selected.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(selected);
