@@ -133,7 +133,10 @@ export function QueuedRunsControl({
   const threadKey = scopedThreadKey(props);
   const [busyRunId, setBusyRunId] = useAtom(queueBusyRunAtom(threadKey));
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
-  const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
+  const acknowledgedMessageIds =
+    projection && props.optimisticMessages.some((message) => message.inputIntent === "queued_turn")
+      ? new Set(projection.messages.map((message) => message.id))
+      : null;
   const queuedImageAttachmentResources = queuedImageResources(projection);
   const queuedImageAttachmentUrls = useAssetUrls(
     props.environmentId,
@@ -155,7 +158,7 @@ export function QueuedRunsControl({
     }),
   );
   const optimisticQueued = props.optimisticMessages.filter(
-    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
+    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds?.has(message.id),
   );
   const items = [
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
