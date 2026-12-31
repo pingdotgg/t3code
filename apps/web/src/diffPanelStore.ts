@@ -62,7 +62,11 @@ interface DiffPanelStoreState {
   ) => void;
   selectDefaultScope: (ref: ScopedThreadRef, repositoryPath?: string | null) => void;
   setDefaultScope: (scope: DiffPanelDefaultScope) => void;
-  selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
+  selectBranchBaseRef: (
+    ref: ScopedThreadRef,
+    baseRef: string | null,
+    repositoryPath?: string | null,
+  ) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
   selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
   selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
@@ -146,11 +150,19 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         diffPanelStorage.claim("defaultScope");
         set({ defaultScope });
       },
-      selectBranchBaseRef: (ref, baseRef) =>
+      selectBranchBaseRef: (ref, baseRef, repositoryPath) =>
         setThread(ref, (state) => {
           const threadKey = scopedThreadKey(ref);
           const normalizedBaseRef = normalizeBaseRef(baseRef);
           return {
+            gitRepositoryPathByThreadKey:
+              repositoryPath === undefined
+                ? state.gitRepositoryPathByThreadKey
+                : withGitRepositoryPath(
+                    state.gitRepositoryPathByThreadKey,
+                    threadKey,
+                    repositoryPath,
+                  ),
             byThreadKey: {
               ...state.byThreadKey,
               [threadKey]: { kind: "branch", baseRef: normalizedBaseRef },

@@ -784,7 +784,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     });
   };
   const androidHeaderSubtitle = [
-    selectedSection?.title,
+    activeSection?.title,
     selectedRepository?.name ?? gitRepositoryName,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
@@ -867,7 +867,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const headerTitleText = selectedSection?.title ?? gt`Review changes`;
+  const headerTitleText = activeSection?.title ?? gt`Review changes`;
 
   return (
     <>

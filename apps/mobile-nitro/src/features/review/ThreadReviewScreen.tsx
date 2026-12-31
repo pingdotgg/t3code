@@ -146,16 +146,17 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const { thread, cwd, projectName, project, worktreePath } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   const [repositoryPath, setRepositoryPath] = useState<string | null>(null);
-  const taskFolder = useOptionalAtomValue(
+  const taskFolderAtom =
     access.canReadFiles && worktreePath != null
       ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
-      : null,
-  );
-  const folders = useOptionalAtomValue(
+      : null;
+  const foldersAtom =
     access.canReadFiles && worktreePath == null && project?.trackedFolders?.length
       ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })
-      : null,
-  );
+      : null;
+  const taskFolder = useOptionalAtomValue(taskFolderAtom);
+  const folders = useOptionalAtomValue(foldersAtom);
+  const discovery = taskFolder ?? folders;
   const rootStatus = useOptionalAtomValue(
     access.canReadFiles && cwd !== null
       ? vcsEnvironment.status({ environmentId, input: { cwd } })
@@ -173,7 +174,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     threadFolderIsRepo:
       rootStatus === null || (AsyncResult.getOrElse(rootStatus, () => null)?.isRepo ?? true),
     repositoryPath,
-    isPending: taskFolder?._tag === "Initial" || folders?._tag === "Initial",
+    isPending: discovery?._tag === "Initial",
+    discoveryError: discovery?._tag === "Failure" ? formatQueryError(discovery.cause) : null,
   });
   const choices = reviewRepositoryChoices(checkout, projectName);
   const gitCwd = access.canReadFiles ? checkout.gitCwd : null;
@@ -200,7 +202,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
   );
   const gitState = (kind: ReviewGitSectionKind) => {
-    if (access.isPending) return "loading" as const;
+    if (access.isPending || checkout.gitRepositoryResolving) return "loading" as const;
+    if (checkout.gitRepositoryError) return "failed" as const;
     const { result } = previewFor(kind);
     if (result === null) return null;
     if (result._tag === "Failure") return "failed" as const;
@@ -424,6 +427,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : null
       : section !== null
         ? (() => {
+            if (checkout.gitRepositoryError) return checkout.gitRepositoryError;
             const { result } = previewFor(section.kind);
             return result?._tag === "Failure" ? formatQueryError(result.cause) : null;
           })()
@@ -508,6 +512,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       if (turnAtom !== null) await executeAtomQuery(appAtomRegistry, turnAtom, options);
       return;
     }
+    if (checkout.gitRepositoryError) {
+      if (taskFolderAtom) appAtomRegistry.refresh(taskFolderAtom);
+      if (foldersAtom) appAtomRegistry.refresh(foldersAtom);
+      return;
+    }
     const { atom } = section === null ? branch : previewFor(section.kind);
     if (atom !== null) await executeAtomQuery(appAtomRegistry, atom, options);
   };
@@ -538,7 +547,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
         title={{
-          text: section?.title ?? m(msg("Review changes")),
+          text: baseSection?.title ?? m(msg("Review changes")),
           ...(subtitle ? { subtitle } : {}),
         }}
         actions={{
@@ -603,7 +612,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage {...empty} />
+        <ListMessage
+          {...empty}
+          {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
+            ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
+            : {})}
+        />
       ) : (
         <ReviewDiffView
           data={data}

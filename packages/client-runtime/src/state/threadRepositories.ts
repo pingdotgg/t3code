@@ -497,6 +497,7 @@ export function resolveThreadGitCheckout(input: {
   readonly threadFolderIsRepo: boolean;
   readonly repositoryPath: string | null;
   readonly isPending: boolean;
+  readonly discoveryError: string | null;
 }) {
   const gitRepositories = threadGitRepositories({
     changed: input.projection ? threadChangedRepositories(input.projection) : [],
@@ -510,13 +511,22 @@ export function resolveThreadGitCheckout(input: {
     (repository) => repository.repositoryPath === input.repositoryPath,
   );
   // A checkpoint can still name the checkout a moved thread left. Wait for the current listing.
-  const gitRepositoryResolving =
-    input.isPending && (input.repositoryPath !== null || !threadFolderIsRepo);
+  const needsListing = input.repositoryPath !== null || !threadFolderIsRepo;
+  const gitRepositoryResolving = input.isPending && needsListing;
+  const gitRepositoryError = needsListing ? input.discoveryError : null;
   const gitRepository = saved ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
-  const gitCwd = gitRepositoryResolving
-    ? null
-    : (gitRepository?.cwd ?? (threadFolderIsRepo ? input.threadCwd : null));
-  return { gitRepositories, threadFolderIsRepo, gitRepository, gitCwd, gitRepositoryResolving };
+  const gitCwd =
+    gitRepositoryResolving || gitRepositoryError !== null
+      ? null
+      : (gitRepository?.cwd ?? (threadFolderIsRepo ? input.threadCwd : null));
+  return {
+    gitRepositories,
+    threadFolderIsRepo,
+    gitRepository,
+    gitCwd,
+    gitRepositoryResolving,
+    gitRepositoryError,
+  };
 }
 
 /** The thread folder is a Git choice only when it has its own checkout. */
@@ -539,11 +549,16 @@ export function reviewRepositoryChoices(
 
 /** Keep viewed files and pending comments on identically named files in different checkouts apart. */
 export function reviewSectionForRepository<
-  T extends { readonly kind: string; readonly id: string },
+  T extends { readonly kind: string; readonly id: string; readonly title: string },
 >(section: T, repository: ThreadGitRepository | null): T {
   return repository === null || section.kind === "turn"
     ? section
-    : { ...section, id: JSON.stringify([section.id, repository.cwd]) };
+    : {
+        ...section,
+        id: JSON.stringify([section.id, repository.cwd]),
+        // The agent receives the title and checkout-relative file path, but not the section ID.
+        title: `${section.title} · ${repository.cwd}`,
+      };
 }
 
 /**

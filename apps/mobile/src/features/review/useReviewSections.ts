@@ -120,6 +120,7 @@ export function useReviewSections(input: {
     threadCwd,
     threadFolderIsRepo: rootStatus.data?.isRepo ?? true,
     repositoryPath: input.repositoryPath,
+    discoveryError: taskFolder.error ?? folders.error,
     isPending:
       (taskFolder.isPending && taskFolder.data === null) ||
       (folders.isPending && folders.data === null),
@@ -188,13 +189,18 @@ export function useReviewSections(input: {
   );
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
+  const discoveryState = checkout.gitRepositoryResolving
+    ? "loading"
+    : checkout.gitRepositoryError
+      ? "failed"
+      : null;
   const cachedSections = buildReviewSectionItems({
     checkpoints: readyCheckpoints,
     gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
     turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
     gitSectionStates: {
-      "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
-      "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
+      "working-tree": discoveryState ?? gitSectionState(fileAccess.isPending, workingTreePreview),
+      "branch-range": discoveryState ?? gitSectionState(fileAccess.isPending, branchPreview),
     },
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
     resolve: messages,
@@ -256,6 +262,11 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
+    if (checkout.gitRepositoryError) {
+      if (worktreePath !== null) taskFolder.refresh();
+      else folders.refresh();
+      return;
+    }
     if (environmentId !== undefined && gitCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
@@ -290,7 +301,7 @@ export function useReviewSections(input: {
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
-        : (selectedGitPreview?.error ?? null)) ??
+        : (checkout.gitRepositoryError ?? selectedGitPreview?.error ?? null)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
         : null),

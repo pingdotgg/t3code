@@ -671,8 +671,57 @@ it("does not call a declined edit's message an unsupported diff", async () => {
   expect(screen.getByText(/Unsupported diff format/).query()).toBeNull();
 });
 
-it("selects the first matching base ref on Enter after searching", async () => {
+const apiTaskFolder = {
+  taskFolder: {
+    root: cwd,
+    projectIsWorktree: false,
+    repositories: [{ repositoryPath: "/project/api", worktreePath: `${cwd}/api`, name: "api" }],
+  },
+};
+
+it("retries repository discovery when the task folder could not be loaded", async () => {
   using context = setup("origin/orphan");
+  let failed = true;
+  state.taskFolder = Atom.make(() =>
+    failed
+      ? AsyncResult.fail(new Error("Cannot list worktrees"))
+      : AsyncResult.success(apiTaskFolder),
+  );
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "branch", "/project/api");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Cannot list worktrees")).toBeVisible();
+  failed = false;
+  await userEvent.click(screen.getByRole("button", { name: "Refresh diff" }));
+  await expect.element(screen.getByRole("button", { name: "Repository: api" })).toBeVisible();
+});
+
+it("selects the first matching base ref on Enter after searching in the default checkout", async () => {
+  using context = setup("origin/orphan");
+  state.taskFolder = Atom.make(AsyncResult.success(apiTaskFolder));
+  const metadata = preview();
+  state.previews.set(
+    "main",
+    Atom.make(
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...metadata.sources[0]!,
+            files: [{ path: "api.test.ts", previousPath: null, additions: 2, deletions: 0 }],
+          },
+        ],
+      }),
+    ),
+  );
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   await using screen = await render(
     <RegistryContext.Provider value={context.registry}>
@@ -697,6 +746,7 @@ it("selects the first matching base ref on Enter after searching", async () => {
       baseRef: "origin/orphan",
     });
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe("/project/api");
   });
 });
 it("skips diff, patch, status, checkpoint, and ref queries while hidden and loads them on show", async () => {

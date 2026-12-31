@@ -212,6 +212,7 @@ describe("threadRepositorySections", () => {
 
   it("reviews an explicitly chosen tracked checkout even before a turn changes it", () => {
     const input = {
+      discoveryError: null,
       projection: null,
       threadCwd: "/work",
       threadFolderIsRepo: false,
@@ -241,11 +242,14 @@ describe("threadRepositorySections", () => {
     });
     expect(root.gitCwd).toBe("/work");
     expect(reviewRepositoryChoices(root, "Project")[0]?.selected).toBe(true);
-    const section = { id: "git:working-tree", kind: "working-tree" };
+    const section = { id: "git:working-tree", kind: "working-tree", title: "Uncommitted" };
+    expect(reviewSectionForRepository(section, checkout.gitRepository).title).toContain(
+      "/work/tracks",
+    );
     expect(reviewSectionForRepository(section, checkout.gitRepository).id).not.toBe(
       reviewSectionForRepository(section, checkout.gitRepositories[0]!).id,
     );
-    const turn = { id: "turn:1", kind: "turn" };
+    const turn = { id: "turn:1", kind: "turn", title: "Turn 1" };
     expect(reviewSectionForRepository(turn, checkout.gitRepository)).toBe(turn);
   });
 
