@@ -51,6 +51,7 @@ import {
 } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
+import * as OrchestrationMcp from "../../mcp/OrchestratorMcpService.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { importableContext } from "../../orchestration-v2/importedHistory.ts";
@@ -980,9 +981,10 @@ const make = Effect.gen(function* () {
           : withoutAgentModePicks(
               thread.modelSelection.options,
               providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === thread.modelSelection.instanceId,
-                ),
+                OrchestrationMcp.withWorkspaceModels(
+                  yield* providerRegistry.getProviders,
+                  cwd,
+                ).find((provider) => provider.instanceId === thread.modelSelection.instanceId),
               ),
             );
       const modelSelection =
