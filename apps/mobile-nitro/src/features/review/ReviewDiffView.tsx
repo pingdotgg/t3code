@@ -179,9 +179,7 @@ export function ReviewDiffView(
     [collapsedFileIdsKey],
   );
   // Like apps/mobile's, tokens follow the content, the color scheme and the row set.
-  const tokensBaseKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}`;
-  const tokensResetKey =
-    props.tokensKey === undefined ? tokensBaseKey : `${tokensBaseKey}:${props.tokensKey}`;
+  const tokensResetKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}:${props.tokensKey ?? ""}`;
   const highlighting = useNativeReviewDiffHighlighting({
     files: props.data.files,
     rows: props.data.rows,
