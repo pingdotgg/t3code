@@ -12,7 +12,11 @@ import {
   type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
-import { isSelectedIssueRow, issueParamsKey } from "@t3tools/client-runtime/change-request-routes";
+import {
+  issueParamsKey,
+  type OpenedIssue,
+  selectedIssueRow,
+} from "@t3tools/client-runtime/change-request-routes";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -113,7 +117,7 @@ const rowKey = (item: EnvironmentIssueEntry) =>
 export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
-    readonly selectedIssueKey?: string | null;
+    readonly selectedIssue?: OpenedIssue | null;
     /** Places the list under a header of the caller's (the Android toolbar). */
     readonly renderFrame?: (filters: PullRequestFilterMenu | null, list: ReactNode) => ReactNode;
   } = {},
@@ -283,7 +287,11 @@ export function IssuesScreen(
 
   const paneRole = usePaneRole();
   const sidebar = props.sidebar === true || (primaryColumn !== null && paneRole === "sidebar");
-  const selectedKey = props.selectedIssueKey ?? primaryColumn?.selectedIssueKey;
+  const selectedRow = selectedIssueRow(
+    props.selectedIssue ?? primaryColumn?.selectedIssue,
+    entries,
+  );
+  const selectedKey = selectedRow && rowKey(selectedRow);
   const selectDetail = useSelectWorkspaceDetail();
   const selectIssue = (item: EnvironmentIssueEntry) => {
     Keyboard.dismiss();
@@ -448,7 +456,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={isSelectedIssueRow(selectedKey, item)}
+            selected={rowKey(item) === selectedKey}
             sidebar={sidebar}
           />
         )}

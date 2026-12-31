@@ -11,6 +11,7 @@ import {
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
+import { selectedIssueRow } from "@t3tools/client-runtime/change-request-routes";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -464,19 +465,11 @@ export function IssuesPage() {
     null;
 
   const panelListEntry =
-    renderedSurface?.kind === "issue"
-      ? (groups
-          .flatMap((group) => group.rows)
-          .find(
-            (row) =>
-              row.environmentId === panelEnvironmentId &&
-              issueEntryKey(row) ===
-                issueEntryKey({
-                  ...renderedSurface,
-                  host: renderedSurface.host ?? row.host,
-                  projectId: renderedSurface.projectId as ProjectId,
-                }),
-          ) ?? null)
+    renderedSurface?.kind === "issue" && panelEnvironmentId !== null
+      ? selectedIssueRow(
+          { ...renderedSurface, environmentId: panelEnvironmentId, issueKey: renderedSurface.key },
+          groups.flatMap((group) => group.rows),
+        )
       : null;
 
   const selectSurfaceInUrl = (surface: RightPanelSurface | null) =>

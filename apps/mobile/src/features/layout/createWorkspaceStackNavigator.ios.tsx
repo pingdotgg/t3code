@@ -40,7 +40,7 @@ import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
-import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
+import { isIssueParams, type OpenedIssue } from "@t3tools/client-runtime/change-request-routes";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
@@ -104,7 +104,7 @@ function ColumnScreen(props: {
   readonly animatesPush?: boolean;
   readonly selectedThreadKey?: string | null;
   readonly selectedPullRequestKey?: string | null;
-  readonly selectedIssueKey?: string | null;
+  readonly selectedIssue?: OpenedIssue | null;
   readonly onDismiss: (routeKey: string, native: boolean) => void;
   readonly onAppearance: (
     type: "willAppear" | "didAppear" | "willDisappear" | "didDisappear",
@@ -129,7 +129,7 @@ function ColumnScreen(props: {
         presented,
         selectedThreadKey: props.selectedThreadKey ?? null,
         selectedPullRequestKey: props.selectedPullRequestKey ?? null,
-        selectedIssueKey: props.selectedIssueKey ?? null,
+        selectedIssue: props.selectedIssue ?? null,
       }
     : null;
   const key = descriptor.route.key;
@@ -331,7 +331,8 @@ function WorkspaceColumns(
     typeof pullRequestParams.number === "number"
       ? `${pullRequestParams.environmentId}:${pullRequestParams.host}:${pullRequestParams.repository}:${pullRequestParams.number}`
       : null;
-  const selectedIssueKey = selectedIssueKeyOf(props.detail.findLast(isIssueRoute)?.params);
+  const issueParams = props.detail.findLast(isIssueRoute)?.params;
+  const selectedIssue = isIssueParams(issueParams) ? issueParams : null;
   const selectedThreadKey =
     threadParams &&
     "environmentId" in threadParams &&
@@ -427,7 +428,7 @@ function WorkspaceColumns(
             footer={deviceType === "pad" ? <WorkspaceTabDock placement="column" /> : undefined}
             selectedThreadKey={selectedThreadKey}
             selectedPullRequestKey={selectedPullRequestKey}
-            selectedIssueKey={selectedIssueKey}
+            selectedIssue={selectedIssue}
             onDismiss={handleNativeDismiss}
             onAppearance={followAppearance}
             navigation={props.navigation}

@@ -1,5 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
-import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
+import { isIssueParams } from "@t3tools/client-runtime/change-request-routes";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type IssueListEntry, type IssueRef } from "@t3tools/contracts/issue";
 
@@ -34,13 +34,13 @@ export function issueIdentity({ initialSummary: _, ...identity }: IssueParams) {
 }
 
 /** The issue the detail pane shows, for marking its row in the Android sidebar. */
-export function selectedIssueKey(state: Pick<NavigationState, "routes" | "index">) {
+export function openedIssue(state: Pick<NavigationState, "routes" | "index">) {
   for (let index = state.index; index >= 0; index--) {
     const route = state.routes[index];
     if (!route) continue;
     if (route.name === "Home" || !route.name.startsWith("Issue")) return null;
-    const key = selectedIssueKeyOf(route.params);
-    if (key !== null || route.name === "Issue") return key;
+    if (isIssueParams(route.params)) return route.params;
+    if (route.name === "Issue") return null;
   }
   return null;
 }

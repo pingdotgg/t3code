@@ -1,3 +1,4 @@
+import type { OpenedIssue } from "@t3tools/client-runtime/change-request-routes";
 import { createContext } from "react";
 
 import type { InspectorContent } from "../features/layout/inspector-panes";
@@ -47,7 +48,7 @@ export const NativePrimaryColumnContext = createContext<{
   readonly presented: boolean;
   readonly selectedThreadKey: string | null;
   readonly selectedPullRequestKey: string | null;
-  readonly selectedIssueKey: string | null;
+  readonly selectedIssue: OpenedIssue | null;
 } | null>(null);
 export const NativeWorkspaceInspectorContext = createContext<{
   readonly routeKey: string | undefined;

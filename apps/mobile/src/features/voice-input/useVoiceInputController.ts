@@ -11,7 +11,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import * as Dialog from "../../components/ui/Dialog";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
-import { selectedIssueKeyOf } from "@t3tools/client-runtime/change-request-routes";
+import { isIssueParams, issueParamsKey } from "@t3tools/client-runtime/change-request-routes";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
@@ -118,8 +118,11 @@ export function useVoiceInputController(input: {
           if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
             return true;
           if (entry.name === "Issue" && route.name === "Issue") {
-            const key = selectedIssueKeyOf(route.params);
-            return key !== null && selectedIssueKeyOf(entry.params) === key;
+            return (
+              isIssueParams(route.params) &&
+              isIssueParams(entry.params) &&
+              issueParamsKey(entry.params) === issueParamsKey(route.params)
+            );
           }
           if (entry.name !== "Thread" || route.name !== "Thread") return false;
           const current = entry.params as ReactNavigation.RootParamList["Thread"];

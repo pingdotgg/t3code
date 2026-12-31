@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  isSelectedIssueRow,
-  sameChangeRequestRoute,
-  selectedIssueKeyOf,
-} from "./changeRequestRoutes.ts";
+import { sameChangeRequestRoute, selectedIssueRow } from "./changeRequestRoutes.ts";
 
 describe("sameChangeRequestRoute", () => {
   const pullRequest = {
@@ -45,26 +41,33 @@ describe("sameChangeRequestRoute", () => {
   });
 });
 
-describe("isSelectedIssueRow", () => {
-  it("marks only the opened issue among rows sharing a scope and key", () => {
-    const opened = {
-      environmentId: "env-1",
-      projectId: "project-a",
-      host: "github.com",
-      scope: "acme/app",
-      key: "17",
-    };
-    const rows = [
-      opened,
-      { ...opened, host: "ghe.example.com" },
-      { ...opened, projectId: "project-b" },
-    ];
-    const { key: issueKey, host: _, ...route } = opened;
-    const marked = (params: object) =>
-      rows.filter((row) => isSelectedIssueRow(selectedIssueKeyOf(params), row));
+describe("selectedIssueRow", () => {
+  const row = {
+    environmentId: "env-1",
+    projectId: "project-a",
+    host: "github.com",
+    scope: "acme/app",
+    key: "17",
+    url: "https://github.com/acme/app/issues/17",
+  };
+  const { key: issueKey, host: _, url: __, ...identity } = row;
+  const opened = { ...identity, issueKey };
 
-    expect(marked({ ...route, issueKey, host: "GitHub.com", scope: "Acme/App" })).toEqual([opened]);
+  it("picks only the opened issue among rows sharing a scope and key", () => {
+    const enterprise = { ...row, host: "ghe.example.com" };
+    const otherProject = { ...row, projectId: "project-b" };
+    const rows = [otherProject, enterprise, row];
+    expect(selectedIssueRow({ ...opened, host: "GitHub.com", scope: "Acme/App" }, rows)).toBe(row);
+    expect(selectedIssueRow({ ...opened, host: "github.com" }, [enterprise])).toBeNull();
     // A link to a public host omits it.
-    expect(isSelectedIssueRow(selectedIssueKeyOf({ ...route, issueKey }), opened)).toBe(true);
+    expect(selectedIssueRow(opened, [row])).toBe(row);
+  });
+
+  it("follows the issue when the server lists it through another project", () => {
+    const fromB = { ...opened, projectId: "project-b", host: row.host };
+    expect(selectedIssueRow({ ...fromB, url: `${row.url}#issuecomment-1` }, [row])).toBe(row);
+    // Another account's issue with the same team and key is not the open one.
+    const url = "https://linear.app/staging/issue/ENG-1";
+    expect(selectedIssueRow({ ...fromB, initialSummary: { url } }, [row])).toBeNull();
   });
 });
