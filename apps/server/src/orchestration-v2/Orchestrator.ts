@@ -3347,6 +3347,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        readonly replayed?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
@@ -3371,8 +3372,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Nothing is stored as active here, so the active run only awaits its checkpoint capture.
       if (projection.runs.some(isActiveRun)) {
         const first = firstQueuedMessage(projection);
-        // A retried older Send now is no longer first and must not replace the newer one.
-        if (first !== undefined && first.id === options?.queuedRunId) {
+        // A retried Send now must not bring back a pick that a Stop cleared.
+        if (first !== undefined && first.id === options?.queuedRunId && !options.replayed) {
           captureStarts.set(threadId, first.id);
         }
         return;
@@ -20992,6 +20993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
           userStarted: true,
+          replayed: true,
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
