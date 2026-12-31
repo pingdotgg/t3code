@@ -527,6 +527,76 @@ describe("RunExecutionService provider event routing", () => {
     assert.isFalse(accepts(reply, first, after(first, events)));
   });
 
+  // Codex and OpenCode 1 announce a nested child without naming the run.
+  it("keeps a working child's own subagents with the run that called it after its root turn", () => {
+    const first = identityFor("nested-late");
+    const root = first.threadId;
+    const runOf = (ordinal: number): ProviderEventRouteIdentity => ({
+      ...first,
+      runId: RunId.make(`run:nested-late:${ordinal}`),
+      attemptId: RunAttemptId.make(`attempt:nested-late:${ordinal}`),
+    });
+    const [second, third] = [runOf(2), runOf(3)];
+    const turnId = ProviderTurnId.make("provider-turn:nested-late");
+    const child = ThreadId.make("thread:nested-late:child");
+    const nested = ThreadId.make("thread:nested-late:nested");
+    const deeper = ThreadId.make("thread:nested-late:deeper");
+    const start = (identity: ProviderEventRouteIdentity) =>
+      makeProviderEventRoutingState({ identity, providerTurnId: turnId });
+    const after = (
+      identity: ProviderEventRouteIdentity,
+      state: ProviderEventRoutingState,
+      seen: ReadonlyArray<Event>,
+    ) => seen.reduce((current, event) => route(event, identity, current)[1], state);
+    const owners = (
+      thread: ThreadId,
+      runs: ReadonlyArray<readonly [ProviderEventRouteIdentity, ProviderEventRoutingState]>,
+    ) =>
+      runs
+        .filter(([identity, state]) => accepts(assistantMessage(thread, null), identity, state))
+        .map(([identity]) => identity.runId);
+
+    const call = subagent({ threadId: root, runId: second.runId, childThreadId: child });
+    const handoff = subagentUpdated(call);
+    const nestedCall = subagentUpdated({
+      ...subagent({ threadId: child, runId: second.runId, childThreadId: nested }),
+      runId: null,
+    });
+    const spawns = [
+      childCreated(nested, child, root),
+      nestedCall,
+      childCreated(deeper, nested, root),
+    ];
+    const olderRun = after(first, start(first), [
+      childCreated(child, root, root),
+      ...spawns,
+      rootTerminal(first, turnId),
+      handoff,
+    ]);
+    const callingRun = after(second, start(second), [handoff, rootTerminal(second, turnId)]);
+
+    const runs = [
+      [first, after(first, olderRun, spawns)],
+      [second, after(second, callingRun, spawns)],
+      [third, after(third, start(third), spawns)],
+    ] as const;
+    assert.deepEqual(owners(nested, runs), [second.runId]);
+    assert.deepEqual(owners(deeper, runs), [second.runId]);
+
+    // Once the call ends, the calling run takes in nothing new, so the older run keeps what it has.
+    const settled = [
+      subagentUpdated({ ...call, status: "completed", completedAt: at }),
+      childCreated(nested, child, root),
+    ];
+    assert.deepEqual(
+      owners(nested, [
+        [first, after(first, olderRun, settled)],
+        [second, after(second, callingRun, settled)],
+      ]),
+      [first.runId],
+    );
+  });
+
   it("keeps a child when an earlier run's call to it is reported again", () => {
     const identity = identityFor("older-call");
     const child = ThreadId.make("thread:older-call:child");

@@ -80,10 +80,18 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
+interface ChildCall {
+  readonly id: NodeId;
+  /** Null for a call made by a child, which belongs to the run that owns that child. */
+  readonly runId: OrchestrationV2Run["id"] | null;
+  readonly startedAt: OrchestrationV2Subagent["startedAt"];
+  readonly active: boolean;
+}
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
-  /** This run's own call to each child, which tells a handoff from an older call reported again. */
-  readonly ownCalls: ReadonlyMap<ThreadId, Pick<OrchestrationV2Subagent, "id" | "startedAt">>;
+  /** The latest call to each child, by any run. While it is active, its run takes in what the child starts. */
+  readonly latestCalls: ReadonlyMap<ThreadId, ChildCall>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
@@ -462,7 +470,7 @@ export function makeProviderEventRoutingState(input: {
 }): ProviderEventRoutingState {
   return {
     ownedThreadIds: new Set([input.identity.threadId, ...(input.relatedThreadIds ?? [])]),
-    ownCalls: new Map(),
+    latestCalls: new Map(),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
     ownedProviderThreadIds: new Set([
@@ -543,18 +551,50 @@ function releaseChildThread(
   return { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns };
 }
 
-/** Whether a call from another run was made before this run's own call to the same child. */
+/** Whether `call` was made before the latest known call to the same child. */
 function isOlderCall(
   call: OrchestrationV2Subagent,
-  own: Pick<OrchestrationV2Subagent, "id" | "startedAt"> | undefined,
+  latest: ChildCall | undefined,
+  runId: OrchestrationV2Run["id"],
 ): boolean {
   // One record that changes runs is a resume, never an older call.
-  if (own === undefined || own.id === call.id) return false;
-  return (
-    call.startedAt === null ||
-    own.startedAt === null ||
-    DateTime.isLessThanOrEqualTo(call.startedAt, own.startedAt)
-  );
+  if (latest === undefined || latest.id === call.id) return false;
+  if (call.startedAt === null || latest.startedAt === null) {
+    return latest.runId === runId && call.runId !== runId;
+  }
+  return DateTime.isLessThan(call.startedAt, latest.startedAt);
+}
+
+function withLatestCall(
+  state: ProviderEventRoutingState,
+  call: OrchestrationV2Subagent,
+  runId: OrchestrationV2Run["id"],
+): ProviderEventRoutingState {
+  // A workflow's coordinator lists its members, so they are taken in by that list instead.
+  if (
+    call.origin !== "provider_native" ||
+    call.childThreadId === null ||
+    call.workflow !== undefined
+  ) {
+    return state;
+  }
+  const latest = state.latestCalls.get(call.childThreadId);
+  const active = isOrchestrationV2WorkActive(call.status);
+  if (
+    isOlderCall(call, latest, runId) ||
+    (latest?.id === call.id && latest.runId === call.runId && latest.active === active)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    latestCalls: new Map(state.latestCalls).set(call.childThreadId, {
+      id: call.id,
+      runId: call.runId,
+      startedAt: call.startedAt,
+      active,
+    }),
+  };
 }
 
 export function routeProviderEvent(
@@ -591,20 +631,26 @@ export function routeProviderEvent(
       if (event.appThread.id === input.threadId) {
         return [true, state];
       }
+      const parentThreadId = event.appThread.lineage.parentThreadId;
+      const parentCall =
+        parentThreadId === null ? undefined : state.latestCalls.get(parentThreadId);
       const isOwnedSubagent =
         event.appThread.lineage.relationshipToParent === "subagent" &&
-        event.appThread.lineage.parentThreadId !== null &&
-        ownsThread(event.appThread.lineage.parentThreadId) &&
+        parentThreadId !== null &&
+        ownsThread(parentThreadId) &&
         (!state.rootTurnEnded ||
           event.runId === input.runId ||
-          state.workflowMemberParents.get(event.appThread.id) ===
-            event.appThread.lineage.parentThreadId);
+          // Not every provider names the run, and no newer run owns a parent this run still calls.
+          (event.runId === undefined &&
+            parentCall?.active === true &&
+            (parentCall.runId === null || ownsRun(parentCall.runId))) ||
+          state.workflowMemberParents.get(event.appThread.id) === parentThreadId);
       if (!isOwnedSubagent) {
-        // The parent moved to another run, and that run takes this child in with this event.
-        // Until then the child stays here, since no other run knows it.
-        const parentThreadId = event.appThread.lineage.parentThreadId;
+        // The run whose active call has the parent takes this child in with this event.
+        // Without such a call no other run may know the child, so it stays here.
         return parentThreadId !== null &&
           !ownsThread(parentThreadId) &&
+          parentCall?.active === true &&
           ownsChildThread(event.appThread.id)
           ? [
               false,
@@ -661,6 +707,7 @@ export function routeProviderEvent(
     }
     case "subagent.updated": {
       const moved = event.subagent;
+      const called = withLatestCall(state, moved, input.runId);
       if (
         moved.origin === "provider_native" &&
         moved.threadId === input.threadId &&
@@ -668,33 +715,24 @@ export function routeProviderEvent(
         !ownsRun(moved.runId) &&
         moved.childThreadId !== null &&
         ownsChildThread(moved.childThreadId) &&
-        !isOlderCall(moved, state.ownCalls.get(moved.childThreadId))
+        !isOlderCall(moved, state.latestCalls.get(moved.childThreadId), input.runId)
       ) {
-        return [false, releaseChildThread(state, moved.childThreadId, moved.providerThreadId)];
+        return [false, releaseChildThread(called, moved.childThreadId, moved.providerThreadId)];
       }
       const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
       const coordinator = event.subagent;
       // Resumes reattribute child threads to the live run, which may not have observed their creation.
-      const calledThreadId =
-        ownsRun(coordinator.runId) && coordinator.origin === "provider_native"
-          ? coordinator.childThreadId
-          : null;
-      const called =
-        calledThreadId !== null && state.ownCalls.get(calledThreadId)?.id !== coordinator.id
-          ? {
-              ...state,
-              ownCalls: new Map(state.ownCalls).set(calledThreadId, {
-                id: coordinator.id,
-                startedAt: coordinator.startedAt,
-              }),
-            }
-          : state;
       const adopted =
-        calledThreadId !== null &&
+        ownsRun(coordinator.runId) &&
         !state.rootTurnEnded &&
         isOrchestrationV2WorkActive(coordinator.status) &&
-        !ownsThread(calledThreadId)
-          ? { ...called, ownedThreadIds: new Set([...state.ownedThreadIds, calledThreadId]) }
+        coordinator.origin === "provider_native" &&
+        coordinator.childThreadId !== null &&
+        !ownsThread(coordinator.childThreadId)
+          ? {
+              ...called,
+              ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
+            }
           : called;
       if (
         !ownsRun(coordinator.runId) ||
