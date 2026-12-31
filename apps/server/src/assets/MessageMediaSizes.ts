@@ -1,6 +1,6 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyMarkdownImageSource,
   markdownImageSizeKey,
@@ -11,12 +11,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { chatAttachmentStableKey, createDeterministicAttachmentId } from "../attachmentStore.ts";
+import { createDeterministicAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaFile.ts";
+import { cloneFile, HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaFile.ts";
 
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
 const MESSAGE_MEDIA_SIZES_MAX = 32;
@@ -49,40 +49,35 @@ export const readViewedImageSize = Effect.fn("MessageMediaSizes.readViewedImageS
  * Returns the copy's path, or null when the file itself has to do.
  */
 export const keepViewedImage = Effect.fn("MessageMediaSizes.keepViewedImage")(
-  function* (item: { threadId: ThreadId; viewedImagePath: string; output?: unknown }, cwd: string) {
-    const source = classifyMarkdownImageSource(
-      viewedImageMarkdownSource(item.viewedImagePath),
-      cwd,
-    );
+  function* (item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>, cwd: string) {
+    const viewed = viewedImageMarkdownSource(item.viewedImagePath!);
+    const source = classifyMarkdownImageSource(viewed, cwd);
     if (source._tag !== "WorkspaceFile") return null;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-    const file = path.parse(yield* toHostDrivePath(source.path));
-    const filePath = path.format(file);
+    const file = yield* toHostDrivePath(source.path);
     // The asset route refuses these files, so nothing read from them is kept either.
-    if (yield* (yield* makeIsServerInternalPath)(filePath)) return null;
-    // The file may already hold the next picture, so prefer the one the provider returned.
+    if (yield* (yield* makeIsServerInternalPath)(file)) return null;
+    const folderOf = (key: string) =>
+      path.join(attachmentsDir, createDeterministicAttachmentId(item.threadId, key)!);
+    const part = `${folderOf(item.id)}.part`;
+    const clone = yield* cloneFile(file, part, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
     const received = toolOutputImages(item.output).find((image) => image.data);
-    if (!received) {
-      const { type, size } = yield* fileSystem.stat(filePath);
-      if (type !== "File" || size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) return null;
-    }
-    const bytes = received
-      ? Buffer.from(received.data!, "base64")
-      : yield* fileSystem.readFile(filePath);
-    const key = chatAttachmentStableKey("viewed-image", 0, bytes);
-    // Clients show the file's name, so the copy keeps it and its folder carries the id.
-    const folder = path.join(attachmentsDir, createDeterministicAttachmentId(item.threadId, key)!);
-    const copy = path.join(
-      folder,
-      file.name + (received ? inferImageExtension(received) : file.ext),
-    );
-    if (yield* fileSystem.exists(copy)) return copy;
+    if (!clone && !received) return null;
+    // A file unchanged since the call began is what the tool read, at full quality.
+    const callStart = received ? Number(item.startedAt?.epochMilliseconds) : Infinity;
+    const isRead = clone !== null && clone.changedAt <= callStart;
+    if (!isRead) yield* fileSystem.writeFile(part, Buffer.from(received!.data!, "base64"));
+    const { name, ext } = path.parse(file);
+    // Clients show the file's name and open a workspace file by its path; see `mediaFileReference`.
+    const inside = path.relative(cwd, file);
+    const original = /^\.\.|^([a-z]:)?[\\/]/i.test(inside) ? "" : `workspace/${inside}`;
+    const folder = path.join(folderOf((isRead && clone.revision) || item.id), original);
+    const copy = path.join(folder, name + (isRead ? ext : inferImageExtension(received!)));
+    if (yield* fileSystem.exists(copy)) return yield* Effect.as(fileSystem.remove(part), copy);
     yield* fileSystem.makeDirectory(folder, { recursive: true });
-    yield* fileSystem.writeFile(`${copy}.part`, bytes);
-    yield* fileSystem.rename(`${copy}.part`, copy);
-    return copy;
+    return yield* Effect.as(fileSystem.rename(part, copy), copy);
   },
   Effect.orElseSucceed(() => null),
 );

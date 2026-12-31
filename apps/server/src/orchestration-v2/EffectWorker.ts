@@ -742,8 +742,7 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            // The agent could still add files until it was disconnected, after the deletion's own
-            // cleanup was listed. The purge removes the rows that name them.
+            // Until it was disconnected, the agent could add files the deletion did not list.
             return projectionStore.getThreadAttachmentIds(effect.threadId).pipe(
               Effect.flatMap(resourceCleanup.cleanupAttachments),
               Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),

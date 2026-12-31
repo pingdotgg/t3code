@@ -13,6 +13,11 @@ describe("mediaFileReference", () => {
       ...(relativePath === undefined ? {} : { relativePath }),
     });
   });
+
+  it("names the original of a viewed workspace image's copy", () => {
+    const copy = "/t3/attachments/thread-0123456789ab/workspace/a/shot.png/shot.jpg";
+    expect(mediaFileReference(copy, "/work").path).toBe("/work/a/shot.png");
+  });
 });
 
 describe("mediaReferenceFileName", () => {

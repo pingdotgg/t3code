@@ -112,6 +112,20 @@ export const readFileRevision = (filePath: string) =>
     NodeFSP.stat(filePath, { bigint: true }).then(mediaFileRevision, () => null),
   );
 
+/** Clones a file, at no cost where the disk can share it. Null when there is nothing to clone. */
+export const cloneFile = (from: string, to: string, maxBytes: number) => {
+  const clone = async () => {
+    const before = await NodeFSP.stat(from);
+    if (!before.isFile() || before.size > maxBytes) return null;
+    await NodeFSP.copyFile(from, to, NodeFS.constants.COPYFILE_FICLONE);
+    // Read last, so it also tells of a change during the clone. The file may be gone by now.
+    const after = await NodeFSP.stat(from, { bigint: true }).catch(() => null);
+    const changedAt = after ? Math.max(Number(after.mtimeMs), Number(after.ctimeMs)) : Infinity;
+    return { changedAt, revision: after && mediaFileRevision(after) };
+  };
+  return Effect.promise(() => clone().catch(() => null));
+};
+
 const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>
   Effect.tryPromise({
     try: async () => {

@@ -3100,10 +3100,8 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   const fileSystem = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
-  const pagePath = path.join(
-    attachmentsDir,
-    `${attachmentId}${input.viewedImage ? "/shot.png" : ".html"}`,
-  );
+  const name = input.viewedImage ? "/shot.png" : ".html";
+  const pagePath = path.join(attachmentsDir, `${attachmentId}${name}`);
   yield* fileSystem.makeDirectory(path.dirname(pagePath), { recursive: true });
   yield* fileSystem.writeFileString(pagePath, "<p>Page</p>");
   yield* eventSink.write({

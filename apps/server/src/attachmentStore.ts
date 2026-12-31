@@ -155,7 +155,7 @@ export const canReadThreadAttachment = (
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
-  items: Iterable<{ toolName: string | null | undefined; output?: unknown; keptImage?: string }>,
+  items: Iterable<{ toolName: string | null | undefined; output?: unknown; viewed?: unknown }>,
 ) {
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
@@ -164,7 +164,10 @@ export function threadHtmlRenderAttachmentIds(
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
       previewRecordingIdFromToolItem(item) ??
-      item.keptImage;
+      // A folder of a viewed image's copy is its id.
+      `${item.viewed}`
+        .split(/[\\/]/)
+        .find((id) => parseThreadSegmentFromAttachmentId(id) === segment);
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]

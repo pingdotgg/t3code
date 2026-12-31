@@ -62,11 +62,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import {
-  keepViewedImage,
-  readMessageMediaSizes,
-  readViewedImageSize,
-} from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import { keepViewedImage } from "../assets/MessageMediaSizes.ts";
 import * as ServerConfig from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -928,7 +925,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
-    const serverConfig = yield* ServerConfig.ServerConfig;
+    const config = yield* ServerConfig.ServerConfig;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readWithinDeadline = <A, E>(
       read: Effect.Effect<
@@ -2145,19 +2142,15 @@ export const layer: Layer.Layer<
             event.turnItem.viewedImageDimensions === undefined
           ) {
             const { cwd } = input.checkpointScope;
-            const { threadId, output, viewedImagePath: file } = event.turnItem;
+            const keep = keepViewedImage(event.turnItem, cwd);
             const copy = yield* readWithinDeadline(
-              keepViewedImage({ threadId, output, viewedImagePath: file }, cwd).pipe(
-                Effect.provideService(ServerConfig.ServerConfig, serverConfig),
-              ),
+              Effect.provideService(keep, ServerConfig.ServerConfig, config),
             );
-            const viewedImagePath = copy ?? file;
-            const viewedImageDimensions =
-              (yield* readWithinDeadline(readViewedImageSize(viewedImagePath, cwd))) ?? undefined;
-            return {
-              ...event,
-              turnItem: { ...event.turnItem, viewedImagePath, viewedImageDimensions },
-            };
+            const viewedImagePath = copy ?? event.turnItem.viewedImagePath;
+            const size = yield* readWithinDeadline(readViewedImageSize(viewedImagePath, cwd));
+            const viewedImageDimensions = size ?? undefined;
+            const turnItem = { ...event.turnItem, viewedImagePath, viewedImageDimensions };
+            return { ...event, turnItem };
           }
           return event;
         });

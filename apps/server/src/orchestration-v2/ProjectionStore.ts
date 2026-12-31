@@ -10751,12 +10751,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           yield* visitPayloadPages(keys, (_key, payload) =>
             Effect.sync(() => {
               if (payload === undefined) return;
-              const { toolName, output, viewedImagePath } = parseEncodedPayload(payload);
-              // The folder of a viewed image's copy is its id.
-              const keptImage = String(viewedImagePath).split(/[\\/]/).at(-2) ?? "";
+              const { toolName, output, viewedImagePath: viewed } = parseEncodedPayload(payload);
               renders.push(
                 ...threadHtmlRenderAttachmentIds(threadId, [
-                  { toolName: typeof toolName === "string" ? toolName : null, output, keptImage },
+                  { toolName: typeof toolName === "string" ? toolName : null, output, viewed },
                 ]),
               );
             }),

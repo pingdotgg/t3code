@@ -34,6 +34,9 @@ export function mediaFileReference(
   path: string,
   workspaceRoot?: string | null,
 ): Extract<MediaReference, { kind: "file" }> {
+  // The server's copy of a viewed workspace image names the original in its folders.
+  const original = /attachments[\\/][\w-]+-[\da-f]{12}[\\/]workspace[\\/](.+)[\\/]/.exec(path)?.[1];
+  if (original && workspaceRoot) path = `${workspaceRoot}/${original}`;
   const target = absolutePathParts(path);
   const workspace = workspaceRoot ? absolutePathParts(workspaceRoot) : undefined;
   if (
