@@ -45,7 +45,6 @@ import {
   ToggleGroup,
   Tooltip,
 } from "../../ui/index.ts";
-import { OpenExternal } from "../pullRequest/listShared.ts";
 import { SourceControlIconImage } from "../settings/AgentsSourceControlIcons.ts";
 
 class SourceControlDiscoveryError extends Schema.TaggedError<SourceControlDiscoveryError>()(
@@ -141,7 +140,6 @@ export const PublishMessage = UiSchema.TaggedEnum({
   PressedPublish: {},
   PressedClose: {},
   PressedSetup: {},
-  PressedOpenRepository: { url: Schema.String },
   SucceededPublish: { result: SourceControlPublishRepositoryResult },
   FailedPublish: { message: Schema.String },
 });
@@ -405,7 +403,6 @@ export const PublishRepositoryDialog = Html.component({
       },
       PressedClose: ($) => $.emit(PublishRepositoryDialogEvents.RequestedClose()),
       PressedSetup: ($) => $.emit(PublishRepositoryDialogEvents.RequestedClose()),
-      PressedOpenRepository: ($, { url }) => $.run(OpenExternal.make({ url })),
       SucceededPublish: ($, { result }) => $.evolve({ pending: false, result, step: 2 }),
       FailedPublish: ($, { message }) => $.evolve({ pending: false, error: message }),
     },
@@ -905,11 +902,8 @@ function summaryStep(
           .class("min-w-0 flex-1 truncate font-mono text-xs text-foreground")
           .children(result.repository.nameWithOwner),
       ),
-    Button(h, {
-      variant: "outline",
-      size: "sm",
-      onPress: PublishMessage.PressedOpenRepository({ url: result.repository.url }),
-    })
+    // A link, so a modified or middle click opens it in the browser, as apps/web.
+    LinkButton(h, { variant: "outline", size: "sm", href: result.repository.url })
       .class("w-full")
       .children(m(msg`Open on ${{ provider: published.pickerLabel }}`)),
   );
