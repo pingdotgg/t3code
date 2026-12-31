@@ -15,7 +15,10 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
-import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
+import {
+  hasClaudeSkillMention,
+  requestNamesClaudeSkill,
+} from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -85,15 +88,20 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
-        ) ||
-        // Claude expands one skill per message, so a steer naming one keeps its own turn.
-        (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
+        )
       )
         break;
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
+      // Claude expands one skill per message, so a steer naming one keeps its own turn.
+      if (
+        session.driver === "claudeAgent" &&
+        hasClaudeSkillMention(message.text) &&
+        requestNamesClaudeSkill(text)
+      )
+        break;
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
       if (

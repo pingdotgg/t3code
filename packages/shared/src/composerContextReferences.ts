@@ -463,7 +463,9 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
         `page: ${record.pageTitle?.trim() || record.pageUrl}`,
         `url: ${record.pageUrl}`,
       ];
-      if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
+      // Indented, so a typed line such as `targets: nav` cannot read as the next field.
+      if (record.comment.trim())
+        lines.push(`comment: ${indent(record.comment.trim()).trimStart()}`);
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
       if (record.styleChanges.length > 0) {
         lines.push(
@@ -600,6 +602,60 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
   "gi",
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
+
+// What the user typed inside a record. Pull request chips also fill `comment:`, with other
+// people's words. Their section starts with `PR #` and, unlike a typed comment, no diff follows.
+const USER_COMMENT = new Map([
+  [
+    "review-comment",
+    />\nfile: .*\nrange: .*\nsection: (?!PR #.*\ncomment:\n(?: {2}[^\n]*\n)+<).*\ncomment:\n((?: {2}[^\n]*\n)+)(?=\S)/dy,
+  ],
+  ["preview-annotation", />\npage: .*\nurl: .*\ncomment: ([^\n]*(?:\n {2}[^\n]*)*)/dy],
+]);
+
+/**
+ * Attached data in a projected prompt, in offset order, without the comments the user typed.
+ * Steers can join several projections.
+ */
+export function projectedComposerContextRanges(text: string) {
+  const ranges: Array<{ start: number; end: number; ref?: string }> = [];
+  const referenced = new Map<string, number>();
+  let cursor = 0;
+  while (true) {
+    const open = text.indexOf(MARKER_ENVELOPE_PREFIX, cursor);
+    if (open === -1) break;
+    const close = text.indexOf(ENVELOPE_CLOSE, open);
+    if (close === -1) break;
+    // Payload tags are escaped. An earlier opening tag can be part of the request.
+    const start = text.lastIndexOf(MARKER_ENVELOPE_PREFIX, close);
+    for (const marker of text.slice(cursor, start).matchAll(PROVIDER_MARKER)) {
+      const ref = marker[3]!;
+      const offset = cursor + marker.index;
+      ranges.push({ start: offset, end: offset + marker[0].length, ref });
+      if (!referenced.has(ref)) referenced.set(ref, -1);
+    }
+    let linked = false;
+    const data = [{ start, end: close + ENVELOPE_CLOSE.length }];
+    const envelope = text.slice(start, close);
+    for (const entry of envelope.matchAll(/<context kind="([a-z0-9-]+)" id="([\w-]+)"/g)) {
+      if (!referenced.has(entry[2]!)) continue;
+      referenced.set(entry[2]!, start);
+      linked = true;
+      const pattern = USER_COMMENT.get(entry[1]!);
+      if (!pattern) continue;
+      pattern.lastIndex = entry.index + entry[0].length;
+      const comment = pattern.exec(envelope)?.indices?.[1];
+      if (!comment) continue;
+      const last = data.at(-1)!;
+      data.push({ start: start + comment[1], end: last.end });
+      last.end = start + comment[0];
+    }
+    cursor = close + ENVELOPE_CLOSE.length;
+    if (linked) ranges.push(...data);
+  }
+  // Leave typed examples alone unless a later envelope contains the referenced record.
+  return ranges.filter(({ ref, start }) => ref === undefined || start < referenced.get(ref)!);
+}
 
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
