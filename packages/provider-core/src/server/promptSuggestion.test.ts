@@ -51,9 +51,7 @@ describe("offerablePromptSuggestion", () => {
     ]) {
       assert.isNull(offerablePromptSuggestion(turn, explanation));
     }
-    assert.equal(
-      offerablePromptSuggestion(turn, "add tests for subtract"),
-      "add tests for subtract",
-    );
+    const prompt = "Add a test for when autocomplete returns no suggestions.";
+    assert.equal(offerablePromptSuggestion(turn, prompt), prompt);
   });
 });
