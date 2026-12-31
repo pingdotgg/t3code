@@ -407,7 +407,11 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       actionOpacity.set(withTiming(0, timing));
       translation.set(
         withTiming(Math.min(translation.value, -rowWidth.value), timing, (finished) => {
-          if (!finished) return;
+          if (!finished) {
+            // A cancelled slide must still send its action, and later ones wait behind it.
+            runOnJS(finishDismiss)(id);
+            return;
+          }
           // LegendList re-measures rows only on React commits, so a UI-thread height animation
           // reaches it in late jumps. Collapse through React and let its transition move rows.
           if (listAnimatesLayout) {

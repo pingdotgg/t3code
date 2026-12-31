@@ -26,7 +26,11 @@ export async function withThreadDismissal<T>(
   succeeded: (result: T) => boolean,
 ): Promise<T> {
   const dismissals = Array.from(rows.get(key) ?? [], (dismiss) => dismiss());
-  const finished = Promise.all(dismissals.map((dismissal) => dismissal.finished));
+  // A row that left the screen is unregistered while its action may still wait, so wait for that too.
+  const finished = Promise.all([
+    waiting.get(key),
+    ...dismissals.map((dismissal) => dismissal.finished),
+  ]);
   waiting.set(key, finished);
   let committed = false;
   try {
