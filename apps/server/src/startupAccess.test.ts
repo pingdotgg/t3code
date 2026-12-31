@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -131,6 +132,27 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
       platform: "win32",
     }),
   ).toBe("http://198.18.0.1:3773");
+});
+
+it("pairs over link-local addresses only when no other external address exists", () => {
+  const ipv6 = (address: string): NodeOS.NetworkInterfaceInfo => ({
+    ...ipv4(address),
+    family: "IPv6",
+    scopeid: 0,
+  });
+  const pair = (host: string, interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
+    resolveHeadlessConnectionString(host, 3773, { interfaces, platform: "win32" });
+
+  expect(
+    pair("0.0.0.0", { "Ethernet 2": [ipv4("169.254.83.10")], "Wi-Fi": [ipv4("192.168.1.5")] }),
+  ).toBe("http://192.168.1.5:3773");
+  expect(pair("::", { eth0: [ipv6("fe80::1c2:3ff:fe04:506"), ipv6("2001:db8::5")] })).toBe(
+    "http://[2001:db8::5]:3773",
+  );
+  // An IPv4 listener cannot serve the IPv6 address, so the link-local IPv4 one still wins.
+  expect(pair("0.0.0.0", { eth0: [ipv4("169.254.83.10"), ipv6("2001:db8::5")] })).toBe(
+    "http://169.254.83.10:3773",
+  );
 });
 
 it("names the bound loopback address instead of localhost", () => {
@@ -260,6 +282,7 @@ describe("headlessServeOutput", () => {
       Layer.succeed(
         DirectEndpoints.DirectEndpoints,
         DirectEndpoints.DirectEndpoints.of({
+          subscribeChanges: Effect.succeed(Stream.empty),
           resolve: resolveEndpoints,
           resolveAvailable: resolveEndpoints,
         }),

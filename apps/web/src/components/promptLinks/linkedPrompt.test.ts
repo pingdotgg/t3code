@@ -4,7 +4,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerTargetKey,
+  type ComposerThreadTarget,
+  DraftId,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { clearPendingKeysWhere, hasPendingKeys, usePendingKeys } from "../chat/pendingKeys";
 
 import {
@@ -12,6 +17,7 @@ import {
   countPreparingComposerImages,
 } from "../chat/preparingComposerImages";
 import { toastManager } from "../ui/toast";
+import { shouldRenderThreadScopedToast } from "../ui/toast.logic";
 import { placeLinkedPrompt } from "./linkedPrompt";
 
 vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn(() => "toast"), close: vi.fn() } }));
@@ -47,11 +53,15 @@ function seedPendingKey(owner: string) {
   update(() => [{ id: 1, name: "OPENAI_API_KEY", value: "sk-test", text: "sk-test" }]);
 }
 
-function expectReplaceDraft() {
-  placeLinkedPrompt(threadRef, linked);
+function expectReplaceDraft(target: ComposerThreadTarget = threadRef) {
+  placeLinkedPrompt(target, linked);
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
   const ask = vi.mocked(toastManager.add).mock.calls.at(-1)?.[0];
   expect(ask?.actionProps?.children).toBe("Replace draft");
+  expect(shouldRenderThreadScopedToast(ask?.data, threadRef)).toBe(true);
+  expect(
+    shouldRenderThreadScopedToast(ask?.data, { ...threadRef, threadId: ThreadId.make("other") }),
+  ).toBe(false);
   ask?.actionProps?.onClick?.({} as never);
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(linked.text);
 }
@@ -67,10 +77,13 @@ beforeEach(() => {
 });
 
 describe("placeLinkedPrompt", () => {
-  it("asks before replacing an image the thread's draft is still preparing", () => {
+  it.each([
+    ["thread", threadRef],
+    ["new draft", draftId],
+  ] as const)("asks before replacing an image the %s is still preparing", (_kind, target) => {
     attachDraft();
     addPreparingComposerImages(draftId, [preparingImage()]);
-    expectReplaceDraft();
+    expectReplaceDraft(target);
     expect(countPreparingComposerImages(draftId)).toBe(0);
   });
 

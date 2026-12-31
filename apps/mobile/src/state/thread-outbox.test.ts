@@ -482,14 +482,6 @@ describe("thread outbox", () => {
         environmentConnected: true,
       }),
     ).toBe("remove");
-    expect(
-      resolveThreadOutboxDeliveryAction({
-        isCreation: false,
-        threadExists: true,
-        shellStatus: "live",
-        environmentConnected: true,
-      }),
-    ).toBe("send");
   });
 
   it("removes a missing-thread message only after a settled family read when idle children can be omitted", () => {

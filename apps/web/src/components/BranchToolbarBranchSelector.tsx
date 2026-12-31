@@ -57,6 +57,7 @@ import { ThreadDetailsThreadIssueRows } from "./chat/ThreadDetailsIssueRows";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { getSourceControlPresentation } from "../sourceControlPresentation";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { useComposerMenuProps } from "./chat/composerEventScope";
 import {
   type BranchHold,
@@ -68,7 +69,6 @@ import {
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
-  resolveDefaultWorktreeBaseBranch,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveEnvironmentSelectionAfterBranchChange,
@@ -442,15 +442,17 @@ export function BranchToolbarBranchSelector({
         : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
-  const branchStatusText = hasNextPage
-    ? gt`${plural(
-        { total: totalBranchCount },
-        {
-          one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-          other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
-        },
-      )}`
-    : null;
+  const branchStatusText =
+    branchRefState.error ??
+    (hasNextPage
+      ? gt`${plural(
+          { total: totalBranchCount },
+          {
+            one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+            other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+          },
+        )}`
+      : null);
 
   const copyBranchName = (branchName: string) => {
     void writeTextToClipboard(branchName, {

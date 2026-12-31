@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -7,8 +8,12 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -18,14 +23,16 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -36,6 +43,7 @@ import {
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
 const {
@@ -45,6 +53,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  pickDocuments,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -52,11 +61,12 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  pickDocuments: vi.fn(),
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return { importAttachmentFiles };
+    return { importAttachmentFiles, pickDocuments };
   }),
 }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -66,7 +76,9 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
+    readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
+    writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -84,6 +96,7 @@ vi.mock("./registry.ts", () => ({
 }));
 vi.mock("./environments.ts", () => ({
   environmentPresentations: { connectionPhaseAtom: (id: string) => phaseAtoms.get(id) },
+  environmentCatalog: { catalogValueAtom: Atom.make({ entries: new Map() }) },
 }));
 vi.mock("./server.ts", () => ({
   environmentSession: {
@@ -393,6 +406,26 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   });
 });
 
+it("saves a thread's unsent file with its draft until the message has left", async () => {
+  const { environmentId } = environment("thread-files", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = `${environmentId}:thread`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const attachments = readDraftAttachments(key);
+  expect(readComposerDraft(key).files).toEqual({ environmentId, attachments });
+
+  // A file attached while the first is on its way out is saved beside it, not over it.
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
+  const added = readDraftAttachments(key);
+  expect(added).toHaveLength(1);
+  expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
+  release();
+  expect(readComposerDraft(key).files?.attachments).toEqual(added);
+});
+
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
   const { environmentId } = environment("paste-file", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },
@@ -432,9 +465,86 @@ it("attaches a document pasted on iOS under its original name, within the server
   expect(onFailure).toHaveBeenCalledTimes(1);
 });
 
+const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
+const threadShellAtom = Atom.family((_key: string) =>
+  Atom.make<{ handoff: (ScopedThreadRef & { state: "departed" }) | null }>({ handoff: null }).pipe(
+    Atom.keepAlive,
+  ),
+);
+
+it("holds files to the limits of the server their thread moved to while they were copied", async () => {
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  const { waitForReviewCommentsLoaded } = await import("./reviewComments.ts");
+  const stop = installMovedThreadDrafts();
+  onTestFinished(stop);
+  await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  const capped = (name: string, maxUploadBytes: number) =>
+    environment(name, "reconnecting", {
+      environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
+    }).environmentId;
+  const small = capped("moved-small", 10);
+  const large = capped("moved-large", 1_000);
+  const { environmentId: noFiles } = environment("moved-no-files", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const file = (name: string, sizeBytes: number, kind = "file") => ({
+    path: `composer-attachments/${name}`,
+    name,
+    mimeType: kind === "image" ? "image/png" : "text/plain",
+    sizeBytes,
+    kind,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  });
+  const files = [file("photo.png", 50, "image"), file("small.txt", 5), file("large.txt", 50)];
+  const share = (key: string, environmentId: EnvironmentId) =>
+    addSharedAttachmentFiles({
+      key,
+      environmentId,
+      fileURLs: files.map(({ name }) => `file:///tmp/${name}`),
+    });
+  const pick = (key: string, environmentId: EnvironmentId) =>
+    pickDraftAttachments({ key, environmentId, source: "files", readExistingCount: () => 0 });
+
+  for (const [name, start, copy] of [
+    ["share", share, importAttachmentFiles],
+    ["pick", pick, pickDocuments],
+  ] as const) {
+    for (const [from, to, kept] of [
+      [large, small, ["photo.png", "small.txt"]],
+      [large, noFiles, ["photo.png"]],
+      [small, large, ["photo.png", "small.txt", "large.txt"]],
+    ] as const) {
+      const copied = Promise.withResolvers<unknown>();
+      copy.mockReturnValueOnce(copied.promise);
+      const thread = { environmentId: from, threadId: ThreadId.make(`${name}-to-${to}`) };
+      const moved = { environmentId: to, threadId: ThreadId.make(`${name}-from-${from}`) };
+      const key = scopedThreadKey(thread);
+      atoms.set(threadRefsAtom, [thread]);
+      const importing = start(key, from);
+      atoms.set(threadShellAtom(key), { handoff: { state: "departed", ...moved } });
+      copied.resolve({ attachments: files, failedNames: [] });
+      await importing;
+      expect(readDraftAttachments(key)).toEqual([]);
+      expect(
+        readDraftAttachments(scopedThreadKey(moved)).map((attachment) => attachment.name),
+      ).toEqual(kept);
+      // Android cuts a copy off at this size, so the first server's smaller limit must not reach it.
+      expect(copy.mock.lastCall?.at(-1)).toMatchObject({
+        maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
+    }
+  }
+});
+
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
+  environmentThreadShells: {
+    threadRefsAtom,
+    quietThreadShellAtom: (ref: ScopedThreadRef) => threadShellAtom(scopedThreadKey(ref)),
+  },
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
     editQueuedRun: {

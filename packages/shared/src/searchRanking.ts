@@ -22,6 +22,7 @@ export function normalizeSearchText(value: string): string {
       .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
       .toLowerCase()
       .replace(/ς/g, "σ")
+      .replace(/[\u2018\u2019]/g, "'")
       .replace(/\s+/g, " ")
       .trim()
   );

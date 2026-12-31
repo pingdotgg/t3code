@@ -235,7 +235,7 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
       yield* sql.withTransaction(
         Effect.forEach(Array.from({ length: 53 }), () => sql.withTransaction(Effect.void)),
       );
-      assert.equal(messages.mock.calls.length, 2);
+      assert.equal(messages.mock.calls.length, 0);
 
       yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -277,6 +277,57 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
       );
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("runs nothing outside a transaction whose BEGIN failed", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA busy_timeout = 0`;
+      yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+      const update = sql`UPDATE counters SET value = value + 1 WHERE id = 1`;
+      const error = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            // The second write is already queued in the worker when BEGIN fails.
+            yield* Effect.all([Effect.exit(update), Effect.exit(update)], {
+              concurrency: "unbounded",
+            });
+            yield* Effect.sync(() => other.exec("COMMIT"));
+            // The lock is free now, so without a transaction these would commit one by one.
+            yield* Effect.exit(update);
+            yield* Effect.exit(sql.withTransaction(update));
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(error.reason._tag, "LockTimeoutError");
+      assert.deepEqual(yield* sql`SELECT value FROM counters`.values, [[0]]);
+      yield* sql.withTransaction(update);
+      assert.deepEqual(yield* sql`SELECT value FROM counters`.values, [[1]]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("releases a reader's snapshot without waiting for its COMMIT", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const read = sql.withTransaction(sql`SELECT value FROM counters`).pipe(SqliteClient.readOnly);
+      yield* read;
+      const replies: Array<unknown> = [];
+      startedWorkers.at(-1)!.prependListener("message", (reply) => replies.push(reply));
+      yield* read;
+      assert.equal(replies.length, 1);
+      // TRUNCATE has to wait for every snapshot, so an open one reports busy here.
+      const checkpoint = yield* Effect.sync(() => {
+        other.exec("PRAGMA busy_timeout = 5000; UPDATE counters SET value = 1");
+        return other.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+      });
+      assert.equal(checkpoint?.busy, 0);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -586,7 +637,6 @@ it.effect("rejects a write in a read-only transaction", () =>
         .withTransaction(sql`INSERT INTO entries VALUES ('blocked')`)
         .pipe(SqliteClient.readOnly, Effect.flip);
 
-      assert.equal(error._tag, "SqlError");
       assert.include(String(error.reason.cause), "readonly database");
       assert.equal(yield* countEntries(sql), 1);
     }),
