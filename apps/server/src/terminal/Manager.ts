@@ -2265,6 +2265,7 @@ interface ProviderInstanceTerminalEnvironment {
   /**
    * Names the instance sets from a secret reference. Terminals are not given secret values, and
    * the host's value of the same name must not stand in for the instance's, so they are unset.
+   * So is the host's Claude token for an instance with its own config folder.
    */
   readonly unset: ReadonlyArray<string>;
 }

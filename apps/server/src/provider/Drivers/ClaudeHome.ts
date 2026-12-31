@@ -111,12 +111,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // own home would run on the server's account. Its own environment can still set one.
   const platform = yield* HostProcess.Platform;
   if (hasOwnClaudeConfigDir(config, instanceEnvironment, platform)) {
-    const isOauthToken = (name: string) =>
-      platform === "win32"
-        ? name.toUpperCase() === "CLAUDE_CODE_OAUTH_TOKEN"
-        : name === "CLAUDE_CODE_OAUTH_TOKEN";
     for (const name of Object.keys(baseEnvironment)) {
-      if (isOauthToken(name)) delete baseEnvironment[name];
+      const key = platform === "win32" ? name.toUpperCase() : name;
+      if (key === "CLAUDE_CODE_OAUTH_TOKEN") delete baseEnvironment[name];
     }
   }
   const environment = yield* withVendorCliInstallPath(

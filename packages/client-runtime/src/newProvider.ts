@@ -58,7 +58,11 @@ import {
   settleProviderSecret,
   settleProviderVariable,
 } from "./providerSecretForms.ts";
-import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
+import {
+  deriveProviderSettingsFields,
+  packageFieldText,
+  type ProviderSettingsFieldModel,
+} from "./providerSettingsForm.ts";
 import { getProviderSummary } from "./providerStatus.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
@@ -584,6 +588,17 @@ function missingProviderProgramsNote(
     : null;
 }
 
+/** The server gives an added Claude account its own folder, so an empty one isn't `~/.claude`. */
+export const newProviderField = (
+  driver: string,
+  field: ProviderSettingsFieldModel,
+  locked: boolean,
+  resolve: M = mSource,
+): ProviderSettingsFieldModel =>
+  driver === "claudeAgent" && field.key === "homePath" && !locked
+    ? { ...field, placeholder: packageFieldText("Automatic", resolve) }
+    : field;
+
 /**
  * Describes a draft as if it were added, for the forms of an instance's own page. A field pinned on
  * any of the environments is locked: they all get the same instance.
@@ -612,15 +627,14 @@ function describeNewProvider(
   const [first] = descriptions;
   if (first === undefined) return undefined;
   const locks = descriptions.flatMap((description) => description.locks ?? []);
-  return locks.length === 0
-    ? first
-    : {
-        ...first,
-        locks: {
-          ...locks[0]!,
-          configKeys: new Set(locks.flatMap(({ configKeys }) => [...configKeys])),
-        },
-      };
+  const configKeys = new Set(locks.flatMap((lock) => [...lock.configKeys]));
+  return {
+    ...first,
+    configFields: first.configFields.map((field) =>
+      newProviderField(draft.driver, field, configKeys.has(field.key), resolve),
+    ),
+    ...(locks.length === 0 ? {} : { locks: { ...locks[0]!, configKeys } }),
+  };
 }
 
 export const MULTIPLE_ACCOUNTS_FAQ_URL =
