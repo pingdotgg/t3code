@@ -373,7 +373,6 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
-  readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -407,9 +406,7 @@ export function HtmlRenderDocument(props: {
     held: KeybindingShortcut;
   } | null>(null);
   const handleSelection = (handled: boolean | undefined) => {
-    if (!handled) return;
-    setSelection(null);
-    props.onSelectionHandled?.();
+    if (handled) setSelection(null);
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     const frame = frameRef.current;
@@ -559,7 +556,8 @@ export function HtmlRenderDocument(props: {
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
-      if (expandedImage === null) props.onUnhandledEscape?.();
+      // The press that closed a citation comment can still be held when focus returns here.
+      if (expandedImage === null && !key.repeat) props.onUnhandledEscape?.();
       return;
     }
     const view = frame.ownerDocument.defaultView ?? window;

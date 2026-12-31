@@ -1813,7 +1813,8 @@ export const Composer = memo(function Composer(props: {
       return false;
     }
     replaceDraft(next, range.start + inserted.length);
-    editor.current?.focus();
+    // A full-screen HTML preview cites from above this screen and stays open.
+    if (navigation.isFocused()) editor.current?.focus();
     return true;
   };
   const latestInsertCitation = useRef(insertCitation);

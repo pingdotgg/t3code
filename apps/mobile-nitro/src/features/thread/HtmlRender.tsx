@@ -398,7 +398,6 @@ export function TimelineHtmlRender(props: {
 
 /** A render full screen, as apps/mobile's attachment screen shows one. */
 export function HtmlRenderScreen() {
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const locked = useComposerQuoteLocked(params);
@@ -414,14 +413,11 @@ export function HtmlRenderScreen() {
           uri={page.uri}
           onCite={
             params.citeItemId && !locked
-              ? (text) => {
-                  const inserted = insertComposerCitation(
+              ? (text) =>
+                  insertComposerCitation(
                     params,
                     htmlRenderCitation(params, params.citeItemId!, text),
-                  );
-                  if (inserted) navigation.goBack();
-                  return inserted;
-                }
+                  )
               : undefined
           }
           nested={false}

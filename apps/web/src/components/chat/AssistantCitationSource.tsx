@@ -100,6 +100,8 @@ export function observeAssistantCitationCommentSource({
     }
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
+  // Closing the full-screen preview removes its portal from the body, viewport and all.
+  observer.observe(body, { childList: true });
   return dispose;
 }
 

@@ -25,22 +25,37 @@ export type AssistantCitationSourceAnchor = {
   viewport: HTMLElement;
   /** Where Cite was clicked, relative to `source`. */
   clickedAt?: { x: number; y: number };
+  /** Takes focus when the comment closes, instead of the composer. */
+  returnFocus?: HTMLElement;
 };
 
-/** Undefined for the full-screen preview, which is outside the timeline and closes on Cite. */
 export function frameCitationSourceAnchor(
   frame: HTMLIFrameElement,
   selection: NonNullable<ReturnType<typeof readHtmlRenderSelection>>,
 ): AssistantCitationSourceAnchor | undefined {
-  const source = frame.closest<HTMLElement>("[data-assistant-citation-source]");
-  const viewport = source?.closest<HTMLElement>("[data-assistant-citation-viewport]");
-  if (!source || !viewport) return undefined;
+  const message = frame.closest<HTMLElement>("[data-assistant-citation-source]");
+  // The full-screen preview is outside the timeline and covers the composer.
+  const source = message ?? frame;
+  const viewport = source.closest<HTMLElement>("[data-assistant-citation-viewport]");
+  if (!viewport) return undefined;
   const { left, right, top, bottom } = selection;
   const getBoundingClientRect = () => {
     const box = frame.getBoundingClientRect();
-    return new DOMRect(box.left + left, box.top + top, (right ?? box.width) - left, bottom - top);
+    // The full-screen preview is zoomed; the page reports its own unzoomed pixels.
+    const zoom = box.width / frame.offsetWidth || 1;
+    return new DOMRect(
+      box.left + left * zoom,
+      box.top + top * zoom,
+      ((right ?? frame.offsetWidth) - left) * zoom,
+      (bottom - top) * zoom,
+    );
   };
-  return { source, viewport, range: { frame, getBoundingClientRect } };
+  return {
+    source,
+    viewport,
+    range: { frame, getBoundingClientRect },
+    ...(message ? {} : { returnFocus: frame }),
+  };
 }
 
 /** Keyboard activation reports detail 0. Keep the editor clear of a tapping finger. */
