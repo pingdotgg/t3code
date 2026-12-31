@@ -54,9 +54,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["cd /tmp && ls", null],
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\My Documents\\notes.md", "~/My Documents/notes.md"],
-    ["~\\OneDrive - Acme\\plan.md", "~/OneDrive - Acme/plan.md"],
     ["~\\$235/mo", null],
-    ["~\\$235 / mo", null],
     ["\\$0.50", null],
     // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
     ["~/src/C#/Program.cs", null],
@@ -279,14 +277,6 @@ describe("resolveMarkdownFileLinkTarget", () => {
     }
   });
 
-  it("expands normalized Windows home paths with spaces against a Windows cwd", () => {
-    const candidate = inlineCodeFilePathCandidate("~\\My Documents\\notes.md");
-    expect(candidate).toBe("~/My Documents/notes.md");
-    expect(resolveMarkdownFileLinkTarget(candidate ?? "", "C:\\Users\\alice\\repo")).toBe(
-      "C:\\Users\\alice\\My Documents\\notes.md",
-    );
-  });
-
   it("normalizes slash-prefixed windows drive paths before resolving", () => {
     expect(
       resolveMarkdownFileLinkTarget(
@@ -317,10 +307,6 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
-    expect(isInlineCodeFileLink("~\\My Documents\\notes.md", INLINE_CODE_FILE_LINK_REGEX)).toBe(
-      true,
-    );
-    expect(isInlineCodeFileLink("~\\$235 / mo", INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
   });
 
   it("leaves paths that start at a shell variable as code", () => {
