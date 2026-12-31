@@ -99,14 +99,14 @@ export const make = Effect.gen(function* () {
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
-    const readSettings = serverSettings.getSettings.pipe(
-      Effect.mapError(
-        (cause) =>
-          new TextGenerationError({ operation, detail: "Could not read model settings.", cause }),
-      ),
-    );
+    const readSettings = (detail: string) =>
+      serverSettings.getSettings.pipe(
+        Effect.mapError((cause) => new TextGenerationError({ operation, detail, cause })),
+      );
     const projectSettings =
-      projectId != null && selected?.enabled === true ? yield* readSettings : undefined;
+      projectId != null && selected?.enabled === true
+        ? yield* readSettings("Could not read model settings.")
+        : undefined;
     const selectedDisabled =
       selected?.enabled === false ||
       (projectSettings !== undefined &&
@@ -127,7 +127,8 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = projectSettings ?? (yield* readSettings);
+      const settings =
+        projectSettings ?? (yield* readSettings("Could not read fallback model settings."));
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
