@@ -1871,6 +1871,63 @@ it.live.each(["gitlink", "ignored checkout"] as const)(
   (layout) => mergedTaskFolderWithNestedCheckout(false, layout),
 );
 
+it.live(
+  "keeps a detached worktree its project's layout command cannot recreate while the branch is in use",
+  () =>
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      yield* fs.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({
+          worktreeLayout: {
+            create:
+              'git worktree add "$T3_WORKTREE_PROJECT_PATH" "$T3_WORKTREE_BRANCH" || git worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"',
+          },
+        }),
+      );
+      yield* command(repo, ["add", "t3.json"]);
+      yield* command(repo, ["commit", "-m", "configure layout"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
+          workspaceRoot: repo,
+          trackedFolders: [],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      yield* Effect.provideContext(approveLayoutCommands, context);
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      yield* command(taskFolder.projectPath, ["switch", "--detach"]);
+      yield* command(repo, ["switch", "task"]);
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({
+          branch: "task",
+          worktreePath: taskFolder.projectPath,
+          status: "completed",
+          createdAt: at(-30 * DAY_MS),
+          latestRunCompletedAt: at(-20 * DAY_MS),
+          updatedAt: at(-20 * DAY_MS),
+        }),
+      ]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === taskFolder.root)).toMatchObject({
+        outcome: "kept",
+      });
+      expect(yield* fs.exists(taskFolder.projectPath)).toBe(true);
+    }).pipe(runCleanupTest),
+);
+
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
   mergedTaskFolderWithNestedCheckout(false, undefined, true),
 );
