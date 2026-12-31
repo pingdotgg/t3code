@@ -371,19 +371,28 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   // lookup runs then, in the background, unless update checks are off.
   const subscribe = (input: ProviderSetupInput) =>
     Stream.unwrap(
-      requireRoute(input.instanceId, "observe-install").pipe(
-        Effect.tap(({ route }) =>
-          settings.getSettings.pipe(
-            Effect.flatMap((current) =>
-              current.enableProviderUpdateChecks
-                ? Effect.forkDetach(route.checkForUpdate)
-                : Effect.void,
-            ),
-            Effect.ignore,
+      Effect.gen(function* () {
+        // Subscribed before the settings are read, so no change to them is missed.
+        const changed = yield* instances.subscribeChanges;
+        const initial = yield* requireRoute(input.instanceId, "observe-install");
+        yield* settings.getSettings.pipe(
+          Effect.flatMap((current) =>
+            current.enableProviderUpdateChecks
+              ? Effect.forkDetach(initial.route.checkForUpdate)
+              : Effect.void,
           ),
-        ),
-        Effect.map(({ route }) => route.changes),
-      ),
+          Effect.ignore,
+        );
+        return Stream.fromSubscription(changed).pipe(
+          Stream.mapEffect(() =>
+            requireRoute(input.instanceId, "observe-install").pipe(
+              Effect.orElseSucceed(() => initial),
+            ),
+          ),
+          Stream.prepend([initial]),
+          Stream.switchMap(({ route }) => route.changes),
+        );
+      }),
     );
 
   const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {
