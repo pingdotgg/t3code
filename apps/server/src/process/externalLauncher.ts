@@ -522,10 +522,7 @@ const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-  const scan = buildAvailableEditors(platform, env);
-  // WSL's PATH includes Windows folders, which are large and slow to list.
-  const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
-  return yield* platform === "linux" && !isWsl ? withPathScanIndex(scan) : scan;
+  return yield* withPathScanIndex(buildAvailableEditors(platform, env), env);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(

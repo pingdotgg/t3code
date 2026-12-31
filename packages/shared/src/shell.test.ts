@@ -489,13 +489,18 @@ effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
         };
         const commands = ["hidden", "shadowed", "twice", "folder", "linked", "local", "absent"];
         const probed: Array<string> = [];
-        const lookUp = Effect.suspend(() =>
-          Effect.forEach(commands, (command) =>
+        const listed: Array<string> = [];
+        const lookUp = Effect.forEach(
+          commands,
+          (command) =>
             Effect.all([
               resolveCommandPath(command, { env }),
               resolveCommandPaths(command, { env, until: () => false }),
             ]),
-          ).pipe(
+          { concurrency: "unbounded" },
+        );
+        const run = (scan: typeof lookUp) =>
+          scan.pipe(
             Effect.provideService(CommandResolutionCache, new Map()),
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(FileSystem.FileSystem, {
@@ -505,16 +510,17 @@ effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
                 return fs.stat(file);
               },
               // Search permission without read permission; root ignores the real mode.
-              readDirectory: (directory, options) =>
-                fs.readDirectory(
+              readDirectory: (directory, options) => {
+                listed.push(directory);
+                return fs.readDirectory(
                   directory === searchable ? `${searchable}/hidden` : directory,
                   options,
-                ),
+                );
+              },
             }),
-          ),
-        );
+          );
 
-        const direct = yield* lookUp;
+        const direct = yield* run(lookUp);
         expect(direct.map(([first]) => first)).toEqual([
           path.join(searchable, "hidden"),
           path.join(root, "last/shadowed"),
@@ -525,8 +531,10 @@ effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
           null,
         ]);
         probed.length = 0;
-        expect(yield* withPathScanIndex(lookUp)).toEqual(direct);
+        expect(yield* run(withPathScanIndex(lookUp, env))).toEqual(direct);
         expect(probed).not.toContain(path.join(root, "last/absent"));
+        // Concurrent lookups share one read of each directory.
+        expect(listed.toSorted()).toEqual([`${root}/first`, `${root}/last`, searchable]);
       }),
   );
 });

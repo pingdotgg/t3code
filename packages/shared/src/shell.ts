@@ -1206,37 +1206,50 @@ const currentPathListing = Effect.fnUntraced(function* (
 });
 
 const PLAIN_NAME_PATTERN = /^[ -~]*$/;
+// Reading a directory of several thousand names costs more than the probes it saves.
+const PATH_SCAN_DIRECTORY_MAX_BYTES = 128 * 1024;
 
-// Lowercased names per PATH directory; undefined for one whose commands must be probed.
-const PathScanIndex = Context.Reference<Map<string, ReadonlySet<string> | undefined> | undefined>(
+// Lowercased names, or undefined for a directory whose commands must be probed.
+const scanPathDirectory = Effect.fnUntraced(
+  function* (directory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { size } = yield* fileSystem.stat(directory);
+    if (size > PATH_SCAN_DIRECTORY_MAX_BYTES) return undefined;
+    const entries = yield* fileSystem.readDirectory(directory);
+    // On a case-insensitive filesystem a non-ASCII name can fold to an ASCII command in ways JS does not.
+    return entries.every((entry) => PLAIN_NAME_PATTERN.test(entry))
+      ? new Set(entries.map((entry) => entry.toLowerCase()))
+      : undefined;
+  },
+  // Other failures, such as a directory that is searchable but not readable, prove nothing.
+  Effect.catch((error) =>
+    Effect.succeed(error.reason._tag === "NotFound" ? NO_DIRECTORY_NAMES : undefined),
+  ),
+);
+
+const makePathScanIndex = Cache.make({
+  lookup: scanPathDirectory,
+  capacity: PATH_DIRECTORY_LISTINGS_MAX_ENTRIES,
+  requireServicesAt: "lookup",
+});
+
+const PathScanIndex = Context.Reference<Effect.Success<typeof makePathScanIndex> | undefined>(
   "@t3tools/shared/shell/PathScanIndex",
   { defaultValue: () => undefined },
 );
 
 /**
- * Lists each absolute POSIX PATH directory at most once while `scan` runs, so its many command
+ * On Linux, lists each absolute PATH directory at most once while `scan` runs, so its many command
  * lookups probe only names that exist. Only for one bounded scan: listings are never rechecked.
  */
-export const withPathScanIndex = <A, E, R>(scan: Effect.Effect<A, E, R>) =>
-  Effect.suspend(() => Effect.provideService(scan, PathScanIndex, new Map()));
-
-const scannedPathNames = Effect.fnUntraced(function* (
-  index: Map<string, ReadonlySet<string> | undefined>,
-  directory: string,
+export const withPathScanIndex = Effect.fnUntraced(function* <A, E, R>(
+  scan: Effect.Effect<A, E, R>,
+  env: NodeJS.ProcessEnv,
 ) {
-  if (index.has(directory)) return index.get(directory);
-  const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
-    fileSystem.readDirectory(directory),
-  ).pipe(
-    // Other failures, such as a directory that is searchable but not readable, prove nothing.
-    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : undefined)),
-  );
-  // On a case-insensitive filesystem a non-ASCII name can fold to an ASCII command in ways JS does not.
-  const names = entries?.every((entry) => PLAIN_NAME_PATTERN.test(entry))
-    ? new Set(entries.map((entry) => entry.toLowerCase()))
-    : undefined;
-  index.set(directory, names);
-  return names;
+  // WSL's PATH includes Windows folders, which are large and slow to list.
+  const isWsl = env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined;
+  if ((yield* HostProcess.Platform) !== "linux" || isWsl) return yield* scan;
+  return yield* Effect.provideService(scan, PathScanIndex, yield* makePathScanIndex);
 });
 
 // Called within the traced command resolvers.
@@ -1271,7 +1284,7 @@ const findOnPath = Effect.fnUntraced(function* (
     // `path.join` normalizes `..`, so list the directory the probe below reads.
     const names =
       scanIndex && path.isAbsolute(pathEntry)
-        ? yield* scannedPathNames(scanIndex, path.join(pathEntry))
+        ? yield* Cache.get(scanIndex, path.join(pathEntry))
         : listing?.names;
     for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
       if (isAbsentFromListing(names, candidate)) continue;
