@@ -219,6 +219,8 @@ export type DesktopSnapShot = typeof DesktopSnapShot.Type;
 
 export const DesktopSnapShotAnimationDestination = Schema.Struct({
   id: DesktopSnapShotId,
+  /** The thread pop-out window `viewportFrame` is in; absent for the main window. */
+  popoutName: Schema.optional(Schema.String),
   viewportFrame: Schema.Struct({
     x: Schema.Number,
     y: Schema.Number,

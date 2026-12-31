@@ -168,6 +168,10 @@ export type OrchestratorFixtureInputStep =
       readonly targetRunIndex: number;
       readonly status: OrchestrationV2RunStatus;
       readonly waitForTurnItemType?: OrchestrationV2TurnItem["type"];
+      readonly waitForTurnItemStatus?: OrchestrationV2TurnItem["status"];
+    }
+  | {
+      readonly type: "await_no_background_work";
     }
   | {
       /** Replay finishes background-held runs through the adapter's debounce receipt. */
@@ -623,8 +627,14 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               runId: runIdFor(step.targetRunIndex),
               itemType: step.waitForTurnItemType,
+              ...(step.waitForTurnItemStatus === undefined
+                ? {}
+                : { itemStatus: step.waitForTurnItemStatus }),
             });
           }
+          break;
+        case "await_no_background_work":
+          steps.push({ type: "await_no_background_work", threadId: ids.threadId });
           break;
         case "finish_held_run":
           steps.push({
