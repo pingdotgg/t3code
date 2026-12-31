@@ -333,7 +333,7 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
-  /** Links a draft's issue to its thread on first send; best effort, failures only logged. */
+  /** Links a draft's issue to its thread on first send; a failure offers another try. */
   readonly linkDraftIssue: (threadRef: ScopedThreadRef, issue: DraftLinkedIssue) => void;
 }
 
