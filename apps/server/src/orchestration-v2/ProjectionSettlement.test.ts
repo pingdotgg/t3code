@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -907,4 +908,77 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("a delegated thread keeps an unread answer to the user's own follow-up open", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const dependencies = Layer.mergeAll(
+      PendingSettleScripts.layer,
+      pullRequestServiceTestLayer(),
+      gitManagerTestLayer(),
+    ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      yield* projects.create({
+        projectId: ProjectId.make("project:settlement"),
+        commandId: CommandId.make("settlement:project"),
+        title: "Delegated",
+        workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+      });
+      const delegated = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        branch: null,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment-elsewhere"),
+          threadId: ThreadId.make("thread:elsewhere"),
+          title: "Parent",
+        },
+      } satisfies Partial<OrchestrationV2AppThread>;
+      const untouched = yield* createThread("delegated-untouched", delegated);
+      yield* createRun(untouched);
+      const answered = yield* createThread("delegated-answered", {
+        ...delegated,
+        lastVisitedAt: DateTime.subtract(now, { minutes: 2 }),
+      });
+      yield* createRun(answered);
+      const followUp = yield* createRun(answered, "completed", 2, {
+        requestedAt: DateTime.subtract(now, { minutes: 3 }),
+        startedAt: DateTime.subtract(now, { minutes: 3 }),
+        completedAt: DateTime.subtract(now, { minutes: 1 }),
+      });
+      yield* store.apply({
+        id: EventId.make("event:settlement:follow-up"),
+        type: "message.updated",
+        threadId: answered,
+        occurredAt: old,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: MessageId.make(`message:${followUp}`),
+          threadId: answered,
+          runId: followUp,
+          nodeId: null,
+          role: "user",
+          text: "One more question",
+          attachments: [],
+          streaming: false,
+          createdAt: DateTime.subtract(now, { minutes: 3 }),
+          updatedAt: DateTime.subtract(now, { minutes: 3 }),
+        },
+      });
+      const service = yield* ThreadSettlementService.make;
+      yield* service.start();
+      // The first sweep settles the finished task nobody wrote to, so it has run by then.
+      yield* store.getThread(untouched).pipe(
+        Effect.tap(() => service.drain),
+        Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
+      );
+      assert.isNotNull((yield* store.getThread(untouched)).settledAt);
+      assert.isNull((yield* store.getThread(answered)).settledAt);
+    }).pipe(Effect.provide(dependencies));
+  }),
 );
