@@ -321,7 +321,7 @@ function slashItems(input: {
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
-    command: "side" | "btw" | "clear" | "fork" | "secret" | "wrapped",
+    command: "side" | "btw" | "clear" | "fork" | "usage-limits" | "secret" | "wrapped",
     description: string,
   ) => {
     if (command.includes(query)) {
@@ -360,15 +360,7 @@ function slashItems(input: {
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
-        if (input.local.offersUsageLimits) {
-          items.push({
-            id: `cmd:${command.name}`,
-            type: "command",
-            command: "usage-limits",
-            label: `/${command.name}`,
-            description: command.description ?? "",
-          });
-        }
+        if (input.local.offersUsageLimits) local("usage-limits", command.description ?? "");
         continue;
       }
       if (command.name === "compact" && !input.local.hasCompactableConversation) continue;
