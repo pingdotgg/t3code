@@ -230,7 +230,7 @@ export function McpSignInSheet(props: {
         {canDismiss && settings != null && ownServer ? (
           <Button
             label={gt`Turn off`}
-            accessibilityLabel={gt`Turn off ${{ server }} for agents in T3 Code`}
+            accessibilityLabel={gt`Turn off ${{ server }} for agents in base-layer`}
             tone="secondary"
             disabled={busy}
             onPress={async () => {

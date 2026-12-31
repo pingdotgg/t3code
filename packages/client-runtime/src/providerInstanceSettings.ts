@@ -557,7 +557,7 @@ export function settleProviderInstanceSave(
     ? {
         saved: false,
         error: resolve(
-          msg("This environment does not support this setting. Update T3 Code on it."),
+          msg("This environment does not support this setting. Update base-layer on it."),
         ),
       }
     : { saved: true, instance };
@@ -695,7 +695,7 @@ export function describeProviderInstance(
             msg`The selected project has no checkout on ${{ environment: config.environment.label }}.`,
           )
         : enablement.projectDenial === "unsupported"
-          ? resolve(msg("This environment does not support this setting. Update T3 Code on it."))
+          ? resolve(msg("This environment does not support this setting. Update base-layer on it."))
           : enablement.mixed
             ? resolve(msg("On in some of this project's checkouts, off in others."))
             : enablement.overridden

@@ -95,10 +95,10 @@ export function useEnvironmentUpdate(input: {
       message:
         desktop && !outdated
           ? m(
-              msg`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`,
+              msg`Install ${{ product: "base-layer" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`,
             )
           : m(
-              msg`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+              msg`Install ${{ product: "base-layer" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
             ),
       confirmTitle: m(msg({ context: "verb, install an update" })`Update`),
     });

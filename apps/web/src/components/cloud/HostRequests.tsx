@@ -69,7 +69,7 @@ function HostRequestDetails({ request }: { readonly request: RelayHostRequest })
     <>
       <p>
         <T>
-          Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{" "}
+          Reported: <Var>{platform}</Var> <Var>{arch}</Var>, base-layer{" "}
           <Var>{request.reported.version}</Var>
         </T>
       </p>

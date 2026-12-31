@@ -76,7 +76,7 @@ export function mergeHomeWidgetCache(
 
 export function homeWidgetText(resolve: MessageResolver) {
   return {
-    empty: resolve(msg("Ask an agent in T3 Code to make a widget")),
+    empty: resolve(msg("Ask an agent in base-layer to make a widget")),
     deleted: resolve(msg("This widget was deleted")),
     updated: resolve(msg("Updated {time}")),
     chooseWidget: resolve(msg("Choose a widget")),

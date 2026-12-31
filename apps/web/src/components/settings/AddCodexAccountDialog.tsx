@@ -108,7 +108,7 @@ export function AddCodexAccountDialog({
       <WizardPopup size="wide">
         <WizardHeader
           title={instanceId ? displayName : gt`Add ChatGPT account`}
-          description={gt`T3 Code installs its own copy of Codex, then signs in with your browser.`}
+          description={gt`base-layer installs its own copy of Codex, then signs in with your browser.`}
         />
         <WizardPanel>
           {instanceId ? (

@@ -8,7 +8,7 @@ export function keybindingIssueReason(issue: ServerConfigIssue): string {
   }
   switch (issue.invalidField) {
     case "command":
-      return msg("This version of T3 Code has no command with this name.");
+      return msg("This version of base-layer has no command with this name.");
     case "key":
       return msg("This is not a valid key combination.");
     case "when":

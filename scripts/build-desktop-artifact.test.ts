@@ -367,6 +367,39 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("advertises the layered macOS icon only when its catalog was built", () =>
+    Effect.gen(function* () {
+      for (const hasCatalog of [false, true]) {
+        const config = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "arm64",
+          [],
+          hasCatalog,
+        );
+        assert.equal(config.productName, "base-layer");
+        const mac = config.mac as Record<string, unknown>;
+        assert.equal(mac.icon, "icon.icns");
+        assert.equal(
+          (mac.extendInfo as Record<string, unknown>).CFBundleIconName,
+          hasCatalog ? "app-icon" : undefined,
+        );
+        assert.deepEqual(
+          mac.extraResources,
+          hasCatalog
+            ? [{ from: "apps/desktop/resources/Assets.car", to: "Assets.car" }]
+            : undefined,
+        );
+      }
+    }),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

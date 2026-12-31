@@ -27,7 +27,7 @@ const LAUNCHER = [
   `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/.base-layer-t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
   'runtime="$runtime_dir/t3"',
   'if [ -z "$runtime_dir" ] || [ ! -x "$runtime" ]; then',
-  '  echo "T3 Code has not started its server in WSL yet. Open the app once to set up this command." >&2',
+  '  echo "base-layer has not started its server in WSL yet. Open the app once to set up this command." >&2',
   "  exit 127",
   "fi",
   'exec "$runtime" "$@"',

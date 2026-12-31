@@ -97,7 +97,7 @@ export function presentImageViewer(
       saved: m(msg("Saved to Photos")),
       saveFailed: m(msg("Could not save image")),
       saveFailedDetail: m(msg("Try again.")),
-      photosDenied: m(msg("Allow T3 Code to add photos in Settings.")),
+      photosDenied: m(msg("Allow base-layer to add photos in Settings.")),
       ok: m(msg("OK")),
       counter: m(msg`${{ position }} of ${{ total }}`),
     },

@@ -17,7 +17,7 @@ export function NotificationSettings() {
       {...searchableSetting("thread-notifications")}
       description={
         permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.`
+        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while base-layer is open.`
       }
       control={
         <Select

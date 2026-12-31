@@ -338,7 +338,7 @@ export function LocalModelChoice(props: {
             ? gt`Local model · ${{ size: formatBytes(active.size) }}`
             : voice.canManage
               ? gt`No model installed · Choose one to download`
-              : gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`
+              : gt`No model installed · Add one using ${{ product: "base-layer" }} on ${{ environment: props.label }}`
       }
       selected={props.selected}
       onPress={() => {
@@ -449,7 +449,7 @@ export function EnvironmentVoiceStatus(props: {
     return (
       <VoiceStatusRow
         label={gt`Local model`}
-        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+        description={gt`No model installed · Add one using ${{ product: "base-layer" }} on ${{ environment: props.label }}`}
       />
     );
   return (

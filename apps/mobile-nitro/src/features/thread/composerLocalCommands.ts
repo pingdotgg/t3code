@@ -125,7 +125,9 @@ export function useComposerLocalCommands(
         : shell === null || config === null
           ? m(msg("Side chats are not ready yet. Try again in a moment."))
           : config.environment.capabilities.sideChats !== true
-            ? m(msg`Update this environment's ${{ product: "T3 Code" }} server to use side chats.`)
+            ? m(
+                msg`Update this environment's ${{ product: "base-layer" }} server to use side chats.`,
+              )
             : worktreePending
               ? m(msg("Available once the thread's worktree is set up."))
               : null;

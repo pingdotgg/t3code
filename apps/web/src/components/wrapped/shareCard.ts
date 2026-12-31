@@ -36,7 +36,7 @@ export interface ShareCardCopy {
 
 const SANS_TRACK = -0.05;
 const NAME_TRACK = -0.045;
-/** Inter's capitals as a part of the font size, to set "Code" as tall as the T3 beside it. */
+/** Inter's capitals as a part of the font size, to align the name with the mark. */
 const CAP_HEIGHT = 0.727;
 
 /** The image people post. It names public models only: no projects, computers or money. */
@@ -102,7 +102,7 @@ export function buildShareCard(
     scale: markScale,
     fill: nameInk,
   });
-  o.push(text(codeX, nameBase, "Code", nameSize, 600, nameInk, { track: NAME_TRACK }));
+  o.push(text(codeX, nameBase, "base-layer", nameSize, 600, nameInk, { track: NAME_TRACK }));
   o.push(
     text(W - edge - 8, nameBase, copy.wrapped, port ? 40 : 34, 600, nameDim, {
       anchor: "end",

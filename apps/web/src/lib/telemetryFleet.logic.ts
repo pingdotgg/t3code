@@ -43,7 +43,7 @@ export const TIER_DESCRIPTIONS = {
 
 /** Shown before telemetry is turned off. */
 export const OFF_CONFIRMATION = msg(
-  "T3 Code is open source. Telemetry tells us how many people use it and which providers and models they use.",
+  "base-layer is open source. Telemetry tells us how many people use it and which providers and models they use.",
 );
 
 /** A telemetry choice and when the user made it. A default nobody chose has no time. */

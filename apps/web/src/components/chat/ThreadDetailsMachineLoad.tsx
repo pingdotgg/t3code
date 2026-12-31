@@ -122,7 +122,7 @@ function DiskTooltip({
                   {disk.displayName}
                 </span>
                 {disk.isT3Storage ? (
-                  <span className="shrink-0 text-3xs text-muted-foreground">T3</span>
+                  <span className="shrink-0 text-3xs text-muted-foreground">base-layer</span>
                 ) : null}
               </span>
               <span className="whitespace-nowrap text-end text-foreground/80">

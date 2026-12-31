@@ -36,7 +36,7 @@ export const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelay
     if (status.status === "unsupported") {
       return yield* new CloudEnvironmentLinkError({
         message: m(
-          msg`T3 Code cannot install the relay client automatically on ${{ platform: status.platform }}-${{ arch: status.arch }}.`,
+          msg`base-layer cannot install the relay client automatically on ${{ platform: status.platform }}-${{ arch: status.arch }}.`,
         ),
       });
     }
@@ -74,7 +74,7 @@ export const ensureRelayClientAvailable = Effect.fn("linkEnvironment.ensureRelay
         message:
           installedStatus.status === "unsupported"
             ? m(
-                msg`T3 Code cannot install the relay client automatically on ${{ platform: installedStatus.platform }}-${{ arch: installedStatus.arch }}.`,
+                msg`base-layer cannot install the relay client automatically on ${{ platform: installedStatus.platform }}-${{ arch: installedStatus.arch }}.`,
               )
             : m(msg("The relay client is still unavailable after installation.")),
       });

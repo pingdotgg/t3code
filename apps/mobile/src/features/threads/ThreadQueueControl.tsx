@@ -119,7 +119,7 @@ function QueuedRunSender(props: {
             label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
           }
         : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
+          ? { icon: null, label: gt`Sent by base-layer` }
           : null;
   if (sender === null) return null;
   return (
@@ -309,7 +309,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                 threadTitle: threadShell?.title ?? "",
                 projectTitle:
                   appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
-                    ?.environment.label ?? "T3 Code",
+                    ?.environment.label ?? "base-layer",
               });
             }}
           />

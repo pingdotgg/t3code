@@ -261,7 +261,7 @@ export function WrappedRouteScreen() {
     ready: null,
     loading: gt`reading…`,
     offline: gt`offline`,
-    outdated: gt`update T3 Code there`,
+    outdated: gt`update base-layer there`,
     denied: gt`no access to its history`,
     failed: gt`could not be read`,
   };
@@ -338,7 +338,7 @@ export function WrappedRouteScreen() {
           paddingHorizontal: 24,
         }}
       >
-        {isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
+        {isTooFew ? <T>Not enough prompts.</T> : <T>Your year in base-layer.</T>}
       </Text>
 
       <Animated.View entering={FadeIn.duration(650).easing(EASE)}>

@@ -400,7 +400,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun copyText(text: String) {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      manager?.setPrimaryClip(ClipData.newPlainText("base-layer", text))
       if (!canWriteClipboard(AndroidHost.context)) return@post
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
       activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)

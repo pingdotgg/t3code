@@ -438,7 +438,7 @@ function ProviderDetail(props: {
               footer={
                 (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
                 m(
-                  msg`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`,
+                  msg`This provider uses ${{ driver: String(row.driver) }}, which this version of base-layer doesn't include. Its settings are kept.`,
                 )
               }
             >

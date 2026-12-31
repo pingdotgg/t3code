@@ -122,7 +122,7 @@ export function UpdateAllServersSection() {
                   other: part`Update ${{ count }} servers?`,
                 },
               )}`,
-              message: gt`This restarts ${{ product: "T3 Code" }} on ${{ names }}. Running threads may be interrupted.`,
+              message: gt`This restarts ${{ product: "base-layer" }} on ${{ names }}. Running threads may be interrupted.`,
               confirmText: gt({ context: "verb, install an update" })`Update`,
               onConfirm: () => resolve(true),
               onCancel: () => resolve(false),

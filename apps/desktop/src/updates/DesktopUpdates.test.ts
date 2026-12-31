@@ -856,7 +856,7 @@ describe("DesktopUpdates", () => {
     const harness = makeHarness();
     const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/dev.base-layer.t3.ShipIt/ShipItState.plist`;
     const staged = {
-      targetBundleURL: "file:///Applications/T3%20Code%20(Nightly).app/",
+      targetBundleURL: "file:///Applications/base-layer%20(Nightly).app/",
       launchAfterInstallation: false,
     };
     harness.files.set(statePath, JSON.stringify({ ...staged, useUpdateBundleName: true }));
@@ -1123,7 +1123,7 @@ describe("describeUpdateErrorCause", () => {
 });
 
 describe("DesktopUpdates under a managed policy", () => {
-  const message = "Example Corp manages T3 Code updates.";
+  const message = "Example Corp manages base-layer updates.";
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({

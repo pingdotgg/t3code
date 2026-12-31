@@ -380,7 +380,7 @@ function ServerPage(props: {
               title={agent.label}
               note={
                 agent.unsupported
-                  ? { tone: "muted", text: msg("Uses SSE, which T3 Code doesn't support.") }
+                  ? { tone: "muted", text: msg("Uses SSE, which base-layer doesn't support.") }
                   : null
               }
               {...(single ? {} : { value: m(toolAgentWhere(agent)) })}

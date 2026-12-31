@@ -46,7 +46,7 @@ export function updatableMachine(
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
-export const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+export const UPDATE_ON_THAT_MACHINE = msg("update base-layer on that machine");
 
 export function machineUnavailableReason(
   machine: UpdatableMachine,

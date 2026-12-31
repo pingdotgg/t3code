@@ -75,7 +75,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       <EmptyState
         variant="plain"
         title={gt`Show agent usage?`}
-        detail={gt`Pick the agents whose usage T3 Code may read.`}
+        detail={gt`Pick the agents whose usage base-layer may read.`}
       />
       <View className="gap-5">
         <SettingsSection separated footer={gt`You can change this in Settings → Providers.`}>

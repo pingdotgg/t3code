@@ -80,7 +80,10 @@ const renderForeground = Effect.fn("androidIcons.renderForeground")(function* (
   const paths = text.match(/<path[^>]*\/>/g) ?? [];
   return yield* rasterize(
     "foreground",
-    canvasSvg(size, `<g transform="${wordmarkTransform(size)}">${paths.join("")}</g>`),
+    canvasSvg(
+      size,
+      `<g transform="translate(${size / 2} ${size / 2}) scale(${(size * WORDMARK_FRACTION) / 12.5}) translate(-8 -8)">${paths.join("")}</g>`,
+    ),
     size,
   );
 });

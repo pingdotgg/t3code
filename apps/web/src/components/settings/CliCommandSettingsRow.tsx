@@ -63,12 +63,12 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
+        msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use base-layer's.`,
       )
     : state.wslDistro !== undefined
       ? !installed
         ? resolve(
-            msg`Run T3 Code's CLI as \`t3\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
+            msg`Run base-layer's CLI as \`t3\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
           )
         : state.onPath
           ? resolve(
@@ -78,7 +78,7 @@ export function CliCommandSettingsRow() {
               msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`t3\`.`,
             )
       : !installed
-        ? resolve(msg("Run T3 Code's CLI as `t3` from any terminal."))
+        ? resolve(msg("Run base-layer's CLI as `t3` from any terminal."))
         : state.onPath
           ? resolve(
               msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,

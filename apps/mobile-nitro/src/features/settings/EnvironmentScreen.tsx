@@ -574,7 +574,7 @@ function VersionRow(props: {
   return (
     <GroupedRow
       icon="cube"
-      title="T3 Code"
+      title="base-layer"
       detail={props.version}
       {...(note === null ? {} : { chevron: true, onPress: () => void show() })}
     />

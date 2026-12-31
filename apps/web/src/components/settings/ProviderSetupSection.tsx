@@ -295,7 +295,7 @@ function ProviderInstallationRow(
       : program.customBinary
         ? gt`Check the command below.`
         : provider.setup?.canInstall !== true
-          ? gt`T3 Code can't install it here. Install it yourself or set its command below.`
+          ? gt`base-layer can't install it here. Install it yourself or set its command below.`
           : installerNote === null
             ? null
             : m(installerNote);

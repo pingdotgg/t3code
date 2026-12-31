@@ -169,7 +169,7 @@ export function LinkedEnvironmentsSettings({
       ) : links.data.links.length === 0 ? (
         <SettingsRow
           title={gt`No linked environments`}
-          description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
+          description={gt`Link another machine running base-layer, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (
         <>

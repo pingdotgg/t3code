@@ -175,7 +175,7 @@ export function saveScopedWrites<
     return result._tag === "Success" &&
       sent !== null &&
       droppedSettingKeys(sent, result.value).length > 0
-      ? { refused: msg("This environment does not support this setting. Update T3 Code on it.") }
+      ? { refused: msg("This environment does not support this setting. Update base-layer on it.") }
       : result;
   });
 }

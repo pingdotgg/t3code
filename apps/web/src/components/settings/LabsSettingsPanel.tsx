@@ -158,8 +158,8 @@ function KeepRunningInTrayRow() {
       devicePreference
       description={
         navigator.platform.toLowerCase().includes("linux")
-          ? gt`Keep T3 Code in the system tray when closed. Quits normally if no tray exists.`
-          : gt`Keep T3 Code in the system tray when closed so agents stay active.`
+          ? gt`Keep base-layer in the system tray when closed. Quits normally if no tray exists.`
+          : gt`Keep base-layer in the system tray when closed so agents stay active.`
       }
       status={permissionMessage}
       control={

@@ -95,8 +95,8 @@ export function useEnvironmentUpdate(input: {
       title: gt`Update ${{ environment: label }}?`,
       message:
         !outdated && config?.environment.capabilities.serverSelfUpdate === "desktop-managed"
-          ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-          : gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+          ? gt`Install ${{ product: "base-layer" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+          : gt`Install ${{ product: "base-layer" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
       confirmText: gt({ context: "verb, install an update" })`Update`,
       onConfirm: () => void run(targetVersion),
     });

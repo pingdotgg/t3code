@@ -98,13 +98,13 @@ export function providerAccountStatus(
   if (signsInOutsideApp(provider, auth)) {
     return resolve(
       provider.auth.status === "unauthenticated"
-        ? msg`Sign in to ${{ provider: name }} outside T3 Code.`
-        : msg`If ${{ provider: name }} needs an account, sign in outside T3 Code.`,
+        ? msg`Sign in to ${{ provider: name }} outside base-layer.`
+        : msg`If ${{ provider: name }} needs an account, sign in outside base-layer.`,
     );
   }
   if (!provider.installed) return resolve(msg`Install ${{ provider: program }} to sign in.`);
   if (provider.auth.status === "unknown") {
-    return resolve(msg("T3 Code can't tell whether you're signed in."));
+    return resolve(msg("base-layer can't tell whether you're signed in."));
   }
   if (providerUsesCredentials(provider)) return resolve(msg("Not connected."));
   return resolve(

@@ -145,7 +145,7 @@ export function RoleModelControl({
         value={encodedValue}
         onChange={(event) => selectModel(event.target.value)}
       >
-        <option value="">{gt`Use T3 default`}</option>
+        <option value="">{gt`Use base-layer default`}</option>
         {value !== null && selected === null ? (
           <option value={encodedValue}>
             {gt`${{ model: `${value.providerInstanceId}/${value.model}` }} (not listed)`}
@@ -248,17 +248,17 @@ export function RoleModelsSettings() {
       <WorkspacePageContainer width="readable" className="gap-8">
         <SettingsSection
           title={gt`Role models`}
-          description={gt`Which model each society role runs on. A role left on the T3 default follows T3's current default model.`}
+          description={gt`Which model each society role runs on. A role left on the base-layer default follows base-layer's current default model.`}
         >
           <div className="flex flex-col gap-1 px-3 py-3 sm:px-4">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-foreground">{gt`T3 default model`}</span>
+              <span className="text-sm font-medium text-foreground">{gt`base-layer default model`}</span>
               <code className="rounded-md bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground">
                 {defaultModelLabel}
               </code>
             </div>
             <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
-              {gt`Every role set to "Use T3 default" runs on this model.`}
+              {gt`Every role set to "Use base-layer default" runs on this model.`}
             </p>
           </div>
           {snapshot === null ? (
@@ -300,10 +300,10 @@ export function RoleModelsSettings() {
                     <p className="text-xs text-muted-foreground">
                       {selection === null
                         ? defaultModel !== null
-                          ? gt`Using the T3 default (${{ model: formatModelSelection(defaultModel) }})`
+                          ? gt`Using the base-layer default (${{ model: formatModelSelection(defaultModel) }})`
                           : autoFallbackModel !== null
-                            ? gt`Using the T3 default (auto: ${{ model: formatModelSelection(autoFallbackModel) }})`
-                            : gt`Using the T3 default`
+                            ? gt`Using the base-layer default (auto: ${{ model: formatModelSelection(autoFallbackModel) }})`
+                            : gt`Using the base-layer default`
                         : gt`Running on ${{ model: formatModelSelection(selection) }}`}
                     </p>
                   </div>

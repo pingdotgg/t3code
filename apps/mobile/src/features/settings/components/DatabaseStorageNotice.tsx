@@ -107,14 +107,14 @@ function ReclaimRow({
         status.reclaimFailure !== undefined
           ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
           : status.incrementalVacuumEnabled
-            ? gt`Shrinks on its own over time. Reclaiming it now restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
-            : gt`Restarts T3 Code there. It will be offline for about ${{ minutes }} min.`
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts base-layer there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts base-layer there. It will be offline for about ${{ minutes }} min.`
       }
       {...(restarting ? { loading: true } : { detail: amount })}
       onPress={() =>
         Dialog.confirm({
           title: gt`Reclaim ${{ amount }} on ${{ environment: label }}?`,
-          message: gt`T3 Code on ${{ environment: label }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
+          message: gt`base-layer on ${{ environment: label }} stops, rebuilds its database, and starts again. It will be offline for about ${{ minutes }} min. Running agents stop when it restarts.`,
           confirmText: gt`Restart and reclaim`,
           onConfirm: () => void start(),
         })

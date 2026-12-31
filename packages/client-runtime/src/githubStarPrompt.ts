@@ -4,7 +4,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 // The GitHub star prompt's rules, shared by every client: when to ask, what counts as a
 // dismissal, and which servers still need one written.
 
-const GITHUB_STAR_PROMPT_REPOSITORY = "pingdotgg/t3code";
+const GITHUB_STAR_PROMPT_REPOSITORY = "thesantatitan/base-layer-t3";
 export const GITHUB_STAR_PROMPT_URL = `https://github.com/${GITHUB_STAR_PROMPT_REPOSITORY}`;
 // Separate keys so a count written by another tab can never undo a dismissal.
 export const GITHUB_STAR_PROMPT_SENT_KEY = "t3code:github-star-prompt:sent";

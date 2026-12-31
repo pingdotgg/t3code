@@ -14,12 +14,11 @@ export interface Mark {
   }>;
 }
 
-/* The T sits on y=93 and is 56 tall; the 3 overshoots that box slightly, as a round glyph should. */
 export const T3_MARK: Mark = {
-  x: 15.5309,
-  y: 37,
-  w: 94.3941,
-  h: 56,
+  x: 1.7,
+  y: 1.7,
+  w: 12.6,
+  h: 12.6,
   paths: [{ d: T3_WORDMARK_PATH }],
 };
 

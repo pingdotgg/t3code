@@ -42,7 +42,7 @@ const MARK = 230;
 const HORIZON = Math.round(MARK * 0.6034);
 
 // The mark is 94.4 wide and 57 tall, so this square holds it and two thirds of its reflection.
-const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="15.5309 37 94.3941 94.3941"><path fill="${START.accent}" d="${T3_WORDMARK_PATH}"/><path fill="${START.accent}" transform="matrix(1 0 0 -1 0 187.92)" d="${T3_WORDMARK_PATH}"/></svg>`;
+const MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2.5 1.7 21 21"><path fill="${START.accent}" d="${T3_WORDMARK_PATH}"/><path fill="${START.accent}" transform="matrix(1 0 0 -1 0 28.6)" d="${T3_WORDMARK_PATH}"/></svg>`;
 
 /** The app's button in the slide's colors. */
 function SlideButton(props: {
@@ -163,7 +163,7 @@ export function WrappedScreen() {
     ready: null,
     loading: m(msg("reading…")),
     offline: m(msg("offline")),
-    outdated: m(msg("update T3 Code there")),
+    outdated: m(msg("update base-layer there")),
     denied: m(msg("no access to its history")),
     failed: m(msg("could not be read")),
   };
@@ -228,7 +228,7 @@ export function WrappedScreen() {
               }}
             >
               <Text fontSize={46} fontWeight="bold" color={START.ink} layout={{ maxWidth: 300 }}>
-                {isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))}
+                {isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in base-layer."))}
               </Text>
               <View layout={{ height: 18 }} />
               <T3Reflection />

@@ -89,7 +89,7 @@ it("shows compatibility in the version popover even when the installed version i
   });
 });
 
-it("gives a phone one row: update it, or copy the command where T3 Code can't", () => {
+it("gives a phone one row: update it, or copy the command where base-layer can't", () => {
   const behind = {
     ...provider,
     versionAdvisory: {

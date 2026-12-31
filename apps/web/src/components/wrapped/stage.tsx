@@ -383,7 +383,7 @@ export function CardStage({
           <SceneSvg
             scene={scene}
             id={`card-${portrait ? "port" : "land"}-${frame}`}
-            label={gt`T3 Code Wrapped ${{ year }} share card`}
+            label={gt`base-layer Wrapped ${{ year }} share card`}
           />
         </div>
       </div>

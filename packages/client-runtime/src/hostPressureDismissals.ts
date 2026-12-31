@@ -54,7 +54,7 @@ export function hostPressureExplanation(
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
         ? msg("Agents fail once the disk is full. Remove worktrees you no longer need.")
-        : msg`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
+        : msg`${{ free: formatBytes(pressure.diskFreeBytes) }} left where base-layer keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
     case "cpu":
       return msg("Some tasks are waiting for a free CPU.");
     case "io":
@@ -67,8 +67,8 @@ export function macOSMemoryMessage(
   formatBytes: (bytes: number) => string,
 ) {
   return memory.agentBytes === null
-    ? msg("macOS can include local agents and their tools in T3 Code’s memory total.")
-    : msg`Local agents and their tools use about ${{ usage: formatBytes(memory.agentBytes) }}. macOS can include this in T3 Code’s memory total.`;
+    ? msg("macOS can include local agents and their tools in base-layer’s memory total.")
+    : msg`Local agents and their tools use about ${{ usage: formatBytes(memory.agentBytes) }}. macOS can include this in base-layer’s memory total.`;
 }
 
 /** One machine's warning of one kind, hidden on this device. */

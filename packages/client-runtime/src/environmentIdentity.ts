@@ -31,7 +31,7 @@ export function environmentRenameLock(
 ): string | null {
   if (environment === null) return resolve(msg("Connect to this environment to rename it."));
   if (environment.capabilities.environmentName !== true)
-    return resolve(msg("Update T3 Code on this environment to rename it."));
+    return resolve(msg("Update base-layer on this environment to rename it."));
   return canWriteSettings ? null : resolve(NO_PERMISSION);
 }
 
