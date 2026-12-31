@@ -42,6 +42,8 @@ export const WrappedHistory = Schema.Struct({
       at: WrappedMillis,
       f: WrappedFamily,
       m: Schema.optionalKey(WrappedIndex),
+      /** Who made the model, for a prompt without `m` whose provider is another family. */
+      mf: Schema.optionalKey(WrappedFamily),
       phone: Schema.optionalKey(Schema.Literal(1)),
       /** Set for answers to agents and slash commands, which only count in comparisons. */
       untyped: Schema.optionalKey(Schema.Literal(1)),

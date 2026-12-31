@@ -166,15 +166,18 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
       const driver = driverOf(run.providerInstanceId);
       const m = indexOf(driver, run.modelSelection.model);
+      const modelFamily = familyOf(driver, run.modelSelection.model);
+      const f = wrappedPromptFamilyOf(
+        run.providerThreadId === null ? undefined : ranDrivers.get(run.providerThreadId),
+        run.providerInstanceId,
+        modelFamily,
+      );
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedPromptFamilyOf(
-          run.providerThreadId === null ? undefined : ranDrivers.get(run.providerThreadId),
-          run.providerInstanceId,
-          familyOf(driver, run.modelSelection.model),
-        ),
+        f,
         ...(m === undefined ? {} : { m }),
+        ...(m !== undefined || modelFamily === f ? {} : { mf: modelFamily }),
       });
     }
     for (const task of projection.subagents) {

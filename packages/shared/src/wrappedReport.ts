@@ -270,6 +270,8 @@ interface Sent {
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
   readonly family: WrappedFamily;
+  /** Who made the model, which spend goes by. A year saved earlier has it as `family` too. */
+  readonly modelFamily: WrappedFamily;
   readonly model: WrappedModel | undefined;
 }
 
@@ -700,12 +702,13 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, phone, untyped } of history.prompts) {
+    for (const { t, at, f, m, mf, phone, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
         sentAt: at,
         family: f,
+        modelFamily: model(m)?.family ?? mf ?? f,
         model: model(m),
         fromPhone: phone === 1,
         typed: untyped !== 1,
@@ -805,7 +808,7 @@ function spendReport(
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
     // Spend goes by who made the model, so the prompts beside it do too.
-    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? prompt.family),
+    Map.groupBy(windowPrompts, (prompt) => prompt.modelFamily),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(

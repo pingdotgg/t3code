@@ -88,6 +88,8 @@ it.layer(layer)("WrappedService", (it) => {
       yield* prompt("b", "migrated-custom", null);
       yield* thread("ran", "work", "claude-opus-5-5");
       yield* prompt("c", "ran", "run");
+      yield* thread("ran-unlisted", "work", "work/claude-private");
+      yield* prompt("d", "ran-unlisted", "run-unlisted");
       yield* sql`
         INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id, status,
@@ -95,6 +97,15 @@ it.layer(layer)("WrappedService", (it) => {
         ) VALUES (
           'run', 'ran', 1, 'work', 'work', 'provider-thread', 'completed', ${at},
           ${JSON.stringify({ modelSelection: { instanceId: "work", model: "claude-opus-5-5" } })}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id, status,
+          requested_at, payload_json
+        ) VALUES (
+          'run-unlisted', 'ran-unlisted', 1, 'work', 'work', 'provider-thread', 'completed', ${at},
+          ${JSON.stringify({ modelSelection: { instanceId: "work", model: "work/claude-private" } })}
         )
       `;
       yield* sql`
@@ -106,8 +117,19 @@ it.layer(layer)("WrappedService", (it) => {
 
       const history = yield* (yield* WrappedService.WrappedService).read();
       assert.deepStrictEqual(
-        Object.fromEntries(history.prompts.map(({ t, f }) => [history.threads[t], f])),
-        { "migrated-default": "opencode", "migrated-custom": "codex", ran: "opencode" },
+        Object.fromEntries(
+          history.prompts.map(({ t, f, m, mf }) => [
+            history.threads[t],
+            // Spend goes by who made the model: a listed one's own family, or `mf`.
+            [f, m === undefined ? mf : history.models[m]?.family],
+          ]),
+        ),
+        {
+          "migrated-default": ["opencode", "muse"],
+          "migrated-custom": ["codex", undefined],
+          ran: ["opencode", "claude"],
+          "ran-unlisted": ["opencode", "claude"],
+        },
       );
     }),
   );

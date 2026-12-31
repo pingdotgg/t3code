@@ -312,18 +312,19 @@ const make = Effect.gen(function* () {
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
           (row.source !== "server" || row.runId === null);
+        const modelFamily =
+          named === undefined
+            ? wrappedFamilyOf(row.driver, row.model ?? "")
+            : models[named]!.family;
+        const f = wrappedPromptFamilyOf(row.ranDriver, row.driver, modelFamily);
+        // A thread without stored runs only knows the last model it used.
+        const m = row.runId === null ? undefined : named;
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f: wrappedPromptFamilyOf(
-            row.ranDriver,
-            row.driver,
-            named === undefined
-              ? wrappedFamilyOf(row.driver, row.model ?? "")
-              : models[named]!.family,
-          ),
-          // A thread without stored runs only knows the last model it used.
-          ...(row.runId === null || named === undefined ? {} : { m: named }),
+          f,
+          ...(m === undefined ? {} : { m }),
+          ...(m !== undefined || modelFamily === f ? {} : { mf: modelFamily }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
           ...(typed ? {} : { untyped: 1 }),
         };
