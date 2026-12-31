@@ -683,56 +683,65 @@ const makeDriverLayer = (runBackgroundWork: boolean) =>
   );
 
 it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
-  it.effect(
-    "skips signed-out interval probes until an explicit refresh clears the auth error",
-    () =>
-      Effect.gen(function* () {
-        let probes = 0;
-        let signedOut = true;
-        const instance = yield* AcpRegistryDriver.create({
-          instanceId: identity.instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ agentId: "test-agent" }),
-        }).pipe(
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-            ...catalogWithInspection({
-              status: "ready",
-              agentId: "test-agent",
-              version: "1.0.0",
-              distribution: "npx",
-            }),
-            resolve: () => {
-              probes++;
-              return Effect.fail(
-                new AcpRegistrySupport.AcpRegistryError({
-                  reason: signedOut ? "authentication_failed" : "probe_failed",
-                  detail: "Probe failed",
-                }),
-              );
-            },
+  it.effect("skips a signed-out agent until a refresh or a live session", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      let probes = 0;
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId: "test-agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "test-agent",
+            version: "1.0.0",
+            distribution: "npx",
           }),
-        );
-        const waitForProbe = instance.snapshot.streamChanges.pipe(
-          Stream.filter((s) => s.auth.status === "unauthenticated"),
+          resolve: () => {
+            probes++;
+            return Effect.fail(
+              new AcpRegistrySupport.AcpRegistryError({
+                reason: "authentication_failed",
+                detail: "Probe failed",
+              }),
+            );
+          },
+        }),
+      );
+      const nextAuth = (status: string) =>
+        instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.auth.status === status),
           Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
         );
-        const first = yield* waitForProbe.pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* TestClock.adjust("1 second");
-        yield* Fiber.join(first);
-        expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
-        const initial = probes;
-        yield* TestClock.adjust("15 minutes");
-        expect(probes).toBe(initial);
-        signedOut = false;
-        yield* instance.snapshot.refresh;
-        yield* TestClock.adjust("1 second");
-        expect(probes).toBeGreaterThan(initial);
-        const refreshed = probes;
-        yield* TestClock.adjust("5 minutes");
-        expect(probes).toBeGreaterThan(refreshed);
-      }),
+
+      const signedOut = yield* nextAuth("unauthenticated");
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(signedOut);
+      const startup = probes;
+      yield* TestClock.adjust("15 minutes");
+      expect(probes).toBe(startup);
+
+      const rechecked = yield* nextAuth("unauthenticated");
+      yield* instance.snapshot.refresh;
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(rechecked);
+      const refreshed = probes;
+      expect(refreshed).toBeGreaterThan(startup);
+
+      const recovered = yield* nextAuth("unknown");
+      yield* coordinator.publishLiveConfiguration(
+        identity.instanceId,
+        normalizeAcpRegistryLiveConfiguration([], undefined, undefined),
+      );
+      yield* Fiber.join(recovered);
+      yield* TestClock.adjust("5 minutes");
+      expect(probes).toBeGreaterThan(refreshed);
+    }),
   );
 });
 

@@ -57,6 +57,7 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly withSessionMutation: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** Instances of one agent share credentials. The returned effect refreshes the other instances. */
     readonly registerAuthRefresh: (
       agentId: string,
       instanceId: ProviderInstanceId,
@@ -329,17 +330,21 @@ const make = Effect.gen(function* () {
       (current) => current.get(instanceId)?.action ?? null,
     ).pipe(Stream.runForEach(onUpdate));
 
+  const registerAuthRefresh: AcpRegistryRuntimeCoordinator["Service"]["registerAuthRefresh"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.registerAuthRefresh")(
+      function* (agentId, instanceId, refresh) {
+        const subscription = yield* PubSub.subscribe(authChanges);
+        yield* Stream.fromSubscription(subscription).pipe(
+          Stream.filter((change) => change.agentId === agentId && change.instanceId !== instanceId),
+          Stream.runForEach(() => refresh.pipe(Effect.ignoreCause({ log: true }))),
+          Effect.forkScoped,
+        );
+        return PubSub.publish(authChanges, { agentId, instanceId }).pipe(Effect.asVoid);
+      },
+    );
+
   return AcpRegistryRuntimeCoordinator.of({
-    // Only registry agents share credentials. Notify peers after sign-in or logout finishes.
-    registerAuthRefresh: Effect.fnUntraced(function* (agentId, instanceId, refresh) {
-      const subscription = yield* PubSub.subscribe(authChanges);
-      yield* Stream.fromSubscription(subscription).pipe(
-        Stream.filter((change) => change.agentId === agentId && change.instanceId !== instanceId),
-        Stream.runForEach(() => refresh.pipe(Effect.ignoreCause({ log: true }))),
-        Effect.forkScoped,
-      );
-      return PubSub.publish(authChanges, { agentId, instanceId }).pipe(Effect.asVoid);
-    }),
+    registerAuthRefresh,
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

@@ -14,26 +14,24 @@ describe("AcpRegistryRuntimeCoordinator", () => {
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
 
-      let calls = 0;
-      const register = coordinator.registerAuthRefresh;
-      const own = yield* register(
-        "kilo",
-        ProviderInstanceId.make("first"),
-        Effect.gen(function* () {
-          calls++;
-          if (calls === 1) return yield* Effect.die("settings unavailable");
-        }),
-      );
-      const peer = yield* register("kilo", ProviderInstanceId.make("second"), Effect.void);
-      const unrelated = yield* register("other", ProviderInstanceId.make("third"), Effect.void);
-      yield* own;
-      yield* unrelated;
+      const refreshed: Array<string> = [];
+      const register = (agentId: string, instance: string) =>
+        coordinator.registerAuthRefresh(
+          agentId,
+          ProviderInstanceId.make(instance),
+          Effect.suspend(() => {
+            refreshed.push(instance);
+            return refreshed.length === 1 ? Effect.die("settings unavailable") : Effect.void;
+          }),
+        );
+      const notifyFirst = yield* register("kilo", "first");
+      yield* Effect.asVoid(register("kilo", "second"));
+      yield* Effect.asVoid(register("other", "third"));
+      yield* notifyFirst;
+      yield* notifyFirst;
       yield* TestClock.adjust("0 millis");
-      expect(calls).toBe(0);
-      yield* peer;
-      yield* peer;
-      yield* TestClock.adjust("0 millis");
-      expect(calls).toBe(2);
+      // The second notification still arrives after the first refresh failed.
+      expect(refreshed).toEqual(["second", "second"]);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
   );
 

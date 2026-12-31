@@ -1208,7 +1208,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     if (live.revision !== revision && Option.isNone(live.configuration)) return;
                     yield* observeLiveRevision(revision);
                     const current = yield* getSnapshot;
-                    const updated = yield* applyLiveConfiguration(current, configuration);
+                    // A session opened, so a sign-in outside T3 Code may have replaced the failed
+                    // check. Unknown lets interval checks, which skip signed-out agents, resume.
+                    const updated = yield* applyLiveConfiguration(
+                      current.auth.status === "unauthenticated"
+                        ? { ...current, auth: { status: "unknown" } }
+                        : current,
+                      configuration,
+                    );
                     if (configuration.models.length > 0) {
                       const builtIn = updated.models.filter((model) => !model.isCustom);
                       if (
