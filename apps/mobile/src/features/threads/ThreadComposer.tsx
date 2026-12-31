@@ -1217,6 +1217,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
+                    const previous = getComposerDraftSnapshot(composerDraftKey).text;
+                    if (text !== previous) nativePasteSubmit.draftEdited();
                     // Keep the space the user started typing in, even when the first edit fits inline.
                     if (draftMessage.length === 0) {
                       setReplacedSuggestion(
@@ -1241,8 +1243,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       );
                       return;
                     }
-                    const previous = getComposerDraftSnapshot(composerDraftKey).text;
-                    if (text !== previous) nativePasteSubmit.draftEdited();
                     props.onChangeDraftMessage(text);
                     offerToSecurePastedKeys(previous, text);
                   }}
@@ -1265,6 +1265,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteText={(paste) => {
                     if (composerLocked || !ownsActiveDraft()) return;
                     const insertPaste = () => {
+                      nativePasteSubmit.draftEdited();
                       const insertion = replaceTextSelection({
                         value: paste.value,
                         selection: paste.selection,
