@@ -617,8 +617,11 @@ export function IssuesPage() {
   const handlesShortcut = useEffectEvent((command: KeybindingCommand) => {
     if (panelSurface === null) return false;
     if (command === "thread.copyReference") return readActiveCopyTarget() !== null;
+    if (command === "rightPanel.toggle") return true;
+    if (!rightPanelState.isOpen) return false;
     return (
-      command === "rightPanel.toggle" || (command === "rightPanel.close" && rightPanelState.isOpen)
+      command === "rightPanel.close" ||
+      (command === "pullRequest.copyNumber" && panelSurface.kind === "pull-request")
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The shortcut sheet is drawn at the app root and asks the page what it handles when it opens.
