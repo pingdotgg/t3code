@@ -114,9 +114,10 @@ let liveActivitiesOverride: boolean | undefined;
 let stopForegroundListener: (() => void) | null = null;
 let initialReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 let liveActivityRetryTimer: ReturnType<typeof setTimeout> | null = null;
-let widgetSnapshotReads = 0;
+let activityRefreshes = 0;
 let liveActivityTokenListenerInstalled = false;
-let pendingFilterChange: Promise<void> | null = null;
+// Once the device is registered, local work can arm a card even if its snapshot needs a retry.
+let pendingFilterChange: Promise<void> | "snapshot" | null = null;
 let activityTokenQueue: Promise<unknown> = Promise.resolve();
 const registeredActivityPushTokens = new Map<string, number>();
 
@@ -269,7 +270,7 @@ function registerLiveActivityTokenWithRelay(
   const next = activityTokenQueue.then(() => {
     if (
       expected !== generation ||
-      pendingFilterChange ||
+      (pendingFilterChange && pendingFilterChange !== "snapshot") ||
       !t3Platform().getActiveAgentLiveActivityIds().includes(activityId)
     ) {
       return false;
@@ -354,27 +355,28 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   const current = session;
   const expected = generation;
   if (current === null) return;
-  const isCurrent = () => session === current && generation === expected;
+  // An old card can finish registering after its replacement starts reading the snapshot.
+  const refresh = ++activityRefreshes;
+  const isCurrent = () => generation === expected && refresh === activityRefreshes;
 
   const change = pendingFilterChange;
-  if (change) {
+  if (change && change !== "snapshot") {
     await change;
-    if (change !== pendingFilterChange) return;
+    if (!isCurrent()) return;
     const registered = await refreshPushRegistration();
-    if (change !== pendingFilterChange) return;
+    if (!isCurrent()) return;
     if (!registered || appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
       scheduleLiveActivityRetry();
       return;
     }
-    pendingFilterChange = null;
+    pendingFilterChange = "snapshot";
   }
   const environmentId =
     Platform.OS === "ios" ? appAtomRegistry.get(liveActivityEnvironmentAtom) : null;
   const refreshWidget = async () => {
     if (!isCurrent()) return undefined;
-    const read = ++widgetSnapshotReads;
     const snapshot = await fetchAgentActivitySnapshot(current, environmentId);
-    if (!isCurrent() || read !== widgetSnapshotReads) return undefined;
+    if (!isCurrent()) return undefined;
     if (snapshot) {
       publishAgentActivityWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
     } else {
@@ -401,9 +403,16 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   }
 
   const hadActivities = activeIds.length > 0;
-  if (!hadActivities) {
+  if (hadActivities) {
+    pendingFilterChange = null;
+  } else {
     const snapshot = await refreshWidget();
     if (!isCurrent()) return;
+    if (change && !snapshot) {
+      scheduleLiveActivityRetry();
+      return;
+    }
+    pendingFilterChange = null;
     const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
     if (isLiveActivitiesEnabled() && aggregate && aggregate.activeCount > 0) {
       let currentIds: string[] = [];
@@ -600,7 +609,6 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   ensureLiveActivityTokenListener();
   if (Platform.OS === "ios") {
     stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, () => {
-      widgetSnapshotReads++;
       pendingFilterChange = t3Platform()
         .endAllAgentLiveActivities()
         .catch(() => undefined);

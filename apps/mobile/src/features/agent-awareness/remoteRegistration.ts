@@ -93,16 +93,16 @@ export type AgentAwarenessRegistrationServices =
 // The relay stores one token per device, even when the replacement card has a new ID.
 const activityPushTokenLock = Semaphore.makeUnsafe(1);
 const observedActivityIds = new Set<string>();
-let pendingFilterChange: Promise<void> | null = null;
+// Once the device is registered, local work can arm a card even if its snapshot needs a retry.
+let pendingFilterChange: Promise<void> | "snapshot" | null = null;
 // Each accepted registration replays the relay aggregate, repairing drifted or orphaned activities.
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
 // Match the relay's STALE_AFTER_SECONDS so activities expire even if registration fails.
 const LIVE_ACTIVITY_STALE_AFTER_MS = 10 * 60_000;
 const liveActivityStaleDate = () => new Date(Date.now() + LIVE_ACTIVITY_STALE_AFTER_MS);
 const registeredActivityPushTokens = new Map<string, number>();
-// Refreshes can overlap (sign-in, foreground, retry); only the newest read may
-// repaint, so a slow older response never overwrites newer rows.
-let widgetSnapshotReads = 0;
+// Order refreshes before any token waits so an old card can't supersede its replacement.
+let activityRefreshes = 0;
 let stopEnvironmentListener: (() => void) | null = null;
 
 let androidDeviceReplayedAt: number | null = null;
@@ -262,7 +262,7 @@ export function setAgentAwarenessRelayTokenProvider(
       const loading = previous === undefined;
       previous = next;
       if (next === undefined || (loading && next === null)) return;
-      widgetSnapshotReads++;
+      activityRefreshes++;
       observedActivityIds.clear();
       pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
       runRegistrationInBackground(
@@ -969,7 +969,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   registeredActivityPushTokens.clear();
   observedActivityIds.clear();
   pendingFilterChange = null;
-  widgetSnapshotReads = 0;
+  activityRefreshes = 0;
 }
 
 export const unregisterAgentAwarenessDeviceForCurrentUser: (
@@ -1052,7 +1052,8 @@ const registerLiveActivityPushTokenValue = Effect.fn(
   readonly activityId: string;
   readonly activityPushToken: string;
 }): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
-  if (pendingFilterChange || !observedActivityIds.has(input.activityId)) return false;
+  if (pendingFilterChange && pendingFilterChange !== "snapshot") return false;
+  if (!observedActivityIds.has(input.activityId)) return false;
   const acceptedAt = registeredActivityPushTokens.get(input.activityPushToken);
   if (
     acceptedAt !== undefined &&
@@ -1117,18 +1118,17 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     return;
   }
 
-  // The home-screen widget has no push path of its own, so every foreground
-  // refresh repaints it from one snapshot read. Yields undefined once the
-  // account changed or a newer read started, so a stale result is never
-  // shown or primed.
   const generation = deviceRegistrationGeneration;
-  const isCurrentAccount = () =>
-    relayTokenProvider !== null && deviceRegistrationGeneration === generation;
+  const refresh = ++activityRefreshes;
+  const isCurrent = () =>
+    relayTokenProvider !== null &&
+    deviceRegistrationGeneration === generation &&
+    refresh === activityRefreshes;
   // A retry must commit the new scope before a replacement card can receive pushes.
   const change = pendingFilterChange;
-  if (change) {
+  if (change && change !== "snapshot") {
     yield* Effect.promise(() => change);
-    if (change !== pendingFilterChange) return;
+    if (!isCurrent()) return;
     const registered = yield* registerDevice(undefined, generation).pipe(
       Effect.match({
         onFailure: (error) => {
@@ -1138,24 +1138,18 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
         onSuccess: () => registrationStatus === "registered",
       }),
     );
-    if (change !== pendingFilterChange) return;
+    if (!isCurrent()) return;
     if (!registered) {
       scheduleActiveLiveActivityRegistrationRetry();
       return;
     }
-    pendingFilterChange = null;
+    pendingFilterChange = "snapshot";
   }
-  let read = 0;
-  const isNewestRead = () => isCurrentAccount() && read === widgetSnapshotReads;
   const environmentId = selectedEnvironment();
   const refreshWidget = Effect.gen(function* () {
-    // An obsolete refresh must not supersede the current account's read.
-    if (!isCurrentAccount()) {
-      return undefined;
-    }
-    read = ++widgetSnapshotReads;
+    if (!isCurrent()) return undefined;
     const snapshot = yield* readAgentActivitySnapshot(environmentId);
-    if (!isNewestRead()) {
+    if (!isCurrent()) {
       return undefined;
     }
     if (snapshot) {
@@ -1199,12 +1193,19 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   // update token can be observed and registered immediately — the relay never
   // remote-starts one (background push-to-start wakes proved too unreliable
   // to hand the token over).
-  if (!hadActivities) {
+  if (hadActivities) {
+    pendingFilterChange = null;
+  } else {
     const widgetRead = yield* refreshWidget;
     if (!widgetRead) {
       return;
     }
     const { snapshot } = widgetRead;
+    if (change && !snapshot) {
+      scheduleActiveLiveActivityRegistrationRetry();
+      return;
+    }
+    pendingFilterChange = null;
     const preferencesStore = yield* MobilePreferencesStore;
     const preferences = yield* preferencesStore.load.pipe(
       Effect.mapError(
@@ -1219,7 +1220,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     const m = yield* Effect.promise(() => getMessages());
     // A sign-out, account switch, or newer read during the preference read
     // makes this snapshot stale; priming now could bring old rows back.
-    if (!isNewestRead()) {
+    if (!isCurrent()) {
       return;
     }
     const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
@@ -1284,7 +1285,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     ),
   );
 
-  if (registrationResults.some(Boolean)) {
+  if (isCurrent() && registrationResults.some(Boolean)) {
     scheduleActiveLiveActivityRegistrationRetry();
   }
 

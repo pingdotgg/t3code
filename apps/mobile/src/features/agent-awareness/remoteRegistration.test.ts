@@ -613,47 +613,6 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     }).pipe(Effect.provide(layerRelayTest));
   });
 
-  it.effect(
-    "retries a failed filter change before re-arming the card and restores all environments on clear",
-    () => {
-      stubRelayFetch();
-      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-      return Effect.gen(function* () {
-        yield* runBackgroundOperations();
-        const original = registrationRecordStore.current?.signature;
-        const end = vi.fn(() => Promise.resolve());
-        widgetMocks.getInstances.mockReturnValueOnce([{ end }] as never);
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
-          new Error("transient failure"),
-        );
-        environmentConfigsMock.selected = "env-2" as EnvironmentId;
-        environmentConfigsMock.listener?.(environmentConfigsMock.selected);
-        yield* runBackgroundOperations();
-        expect(end).toHaveBeenCalledWith("immediate");
-        expect(registrationRecordStore.current?.signature).toBe(original);
-        publishWidgetMock.mockClear();
-        vi.advanceTimersByTime(15_000);
-        yield* runBackgroundOperations();
-        expect(registrationRecordStore.current?.signature).toContain("env-2");
-        expect(publishWidgetMock).toHaveBeenCalled();
-        environmentConfigsMock.selected = null;
-        environmentConfigsMock.listener?.(null);
-        yield* runBackgroundOperations();
-        expect(registrationRecordStore.current?.signature).toBe(original);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            vi.useRealTimers();
-          }),
-        ),
-        Effect.provide(layerRelayTest),
-      );
-    },
-  );
-
   it.effect("continues queued device registration after a failed auth lookup", () => {
     Constants.expoConfig!.extra = {
       relay: {
@@ -857,7 +816,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       getAgentActivitySnapshot: (input: {
         readonly liveActivityEnvironmentId?: EnvironmentId;
       }) => Effect.Effect<
-        { readonly aggregate: typeof aggregate },
+        { readonly aggregate: typeof aggregate | null },
         ManagedRelay.ManagedRelayRequestFailedError
       >,
     ) {
@@ -880,7 +839,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           unlinkEnvironment: unexpected,
           getEnvironmentStatus: unexpected,
           connectEnvironment: unexpected,
-          registerDevice: unexpected,
+          registerDevice: () => Effect.succeed({ ok: true as const }),
           unregisterDevice: unexpected,
           registerLiveActivity: unexpected,
           getAgentActivitySnapshot,
@@ -889,29 +848,121 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       ).pipe(Layer.merge(layerPersistenceTest));
     }
 
-    it.effect("keeps the widget global but only primes work from the selected environment", () => {
-      const selected = "env-2" as EnvironmentId;
-      environmentConfigsMock.selected = selected;
-      vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
-      const filtered = {
-        ...aggregate,
-        activities: aggregate.activities.map((row) => ({ ...row, environmentId: selected })),
-      };
-      const relay = fakeRelay((input) => {
-        expect(input.liveActivityEnvironmentId).toBe(selected);
-        return Effect.succeed({ aggregate, liveActivityAggregate: filtered });
-      });
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-a"), "user-a");
-      widgetMocks.start.mockReturnValueOnce(null as never);
-      return Effect.gen(function* () {
-        yield* refreshActiveLiveActivityRemoteRegistration();
-        expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "snapshot", aggregate });
-        expect(widgetMocks.start).toHaveBeenCalledWith(
-          expect.objectContaining(filtered),
-          expect.anything(),
+    it.effect(
+      "retries a failed filter change before re-arming the card and restores all environments on clear",
+      () => {
+        let failRead = true;
+        const relay = fakeRelay(({ liveActivityEnvironmentId }) => {
+          if (!liveActivityEnvironmentId) return Effect.succeed({ aggregate: null });
+          if (failRead) {
+            failRead = false;
+            return Effect.fail(
+              new ManagedRelay.ManagedRelayRequestFailedError({
+                action: "read relay agent activity snapshot",
+                cause: new Error("offline"),
+              }),
+            );
+          }
+          return Effect.succeed({ aggregate, liveActivityAggregate: null });
+        });
+        vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+        return Effect.gen(function* () {
+          yield* runBackgroundOperations();
+          const original = registrationRecordStore.current?.signature;
+          const end = vi.fn(() => Promise.resolve());
+          widgetMocks.getInstances.mockReturnValueOnce([{ end }] as never);
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
+            new Error("transient failure"),
+          );
+          environmentConfigsMock.selected = "env-2" as EnvironmentId;
+          environmentConfigsMock.listener?.(environmentConfigsMock.selected);
+          yield* runBackgroundOperations();
+          expect(end).toHaveBeenCalledWith("immediate");
+          expect(registrationRecordStore.current?.signature).toBe(original);
+          publishWidgetMock.mockClear();
+          vi.advanceTimersByTime(15_000);
+          yield* runBackgroundOperations();
+          expect(registrationRecordStore.current?.signature).toContain("env-2");
+          expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "unavailable" });
+          vi.advanceTimersByTime(15_000);
+          yield* runBackgroundOperations();
+          expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "snapshot", aggregate });
+          expect(widgetMocks.start).not.toHaveBeenCalled();
+          publishWidgetMock.mockClear();
+          vi.advanceTimersByTime(15_000);
+          yield* runBackgroundOperations();
+          expect(publishWidgetMock).not.toHaveBeenCalled();
+          environmentConfigsMock.selected = null;
+          environmentConfigsMock.listener?.(null);
+          yield* runBackgroundOperations();
+          expect(registrationRecordStore.current?.signature).toBe(original);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              vi.useRealTimers();
+            }),
+          ),
+          Effect.provide(relay),
         );
-      }).pipe(Effect.provide(relay));
-    });
+      },
+    );
+
+    it.effect(
+      "keeps the widget global and primes the new filter even when the old token arrives late",
+      () => {
+        const tokenRead = Promise.withResolvers<void>();
+        const releaseToken = Promise.withResolvers<null>();
+        const requested = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        const selected = "env-2" as EnvironmentId;
+        const filtered = {
+          ...aggregate,
+          activities: aggregate.activities.map((row) => ({ ...row, environmentId: selected })),
+        };
+        const relay = fakeRelay(({ liveActivityEnvironmentId }) =>
+          liveActivityEnvironmentId === selected
+            ? Effect.promise(async () => {
+                requested.resolve();
+                await resume.promise;
+                return { aggregate, liveActivityAggregate: filtered };
+              })
+            : Effect.succeed({ aggregate }),
+        );
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+        return Effect.gen(function* () {
+          yield* runBackgroundOperations();
+          vi.mocked(loadPreferences).mockResolvedValue({ liveActivitiesEnabled: true });
+          widgetMocks.getInstances.mockReturnValueOnce([
+            {
+              getId: () => "old",
+              addPushTokenListener: vi.fn(),
+              getPushToken: () => {
+                tokenRead.resolve();
+                return releaseToken.promise;
+              },
+            },
+          ] as never);
+          const old = yield* Effect.forkChild(refreshActiveLiveActivityRemoteRegistration());
+          yield* Effect.promise(() => tokenRead.promise);
+          environmentConfigsMock.selected = selected;
+          environmentConfigsMock.listener?.(selected);
+          widgetMocks.start.mockReturnValueOnce(null as never);
+          const replacement = yield* Effect.forkChild(runBackgroundOperations());
+          yield* Effect.promise(() => requested.promise);
+          releaseToken.resolve(null);
+          yield* Fiber.join(old);
+          resume.resolve();
+          yield* Fiber.join(replacement);
+          expect(publishWidgetMock).toHaveBeenLastCalledWith({ kind: "snapshot", aggregate });
+          expect(widgetMocks.start).toHaveBeenCalledWith(
+            expect.objectContaining(filtered),
+            expect.anything(),
+          );
+        }).pipe(Effect.provide(relay));
+      },
+    );
 
     it.effect("registers an existing Live Activity before waiting on the widget read", () => {
       const order: Array<string> = [];
