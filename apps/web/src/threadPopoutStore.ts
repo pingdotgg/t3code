@@ -267,6 +267,11 @@ function makeNodesWithThisDocument(child: Document): void {
   });
 }
 
+// Preload only guards the main window; Blink pastes PRIMARY on an uncancelled middle mouseup.
+function suppressPrimaryPaste(event: MouseEvent): void {
+  if (event.button === 1) event.preventDefault();
+}
+
 function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
@@ -331,6 +336,9 @@ export async function openThreadPopout(
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
     trackInputWindow(child);
+    if (window.desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+      child.addEventListener("mouseup", suppressPrimaryPaste, true);
+    }
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {
