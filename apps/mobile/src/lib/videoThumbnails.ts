@@ -4,6 +4,7 @@ import type { AttachmentPreviewFile } from "./attachmentDownload";
 
 const thumbnails = new Map<string, VideoThumbnail>();
 const MAX_CACHED_THUMBNAILS = 32;
+const MAX_THUMBNAIL_EDGE = 480;
 let pending: Promise<unknown> = Promise.resolve();
 
 export function cachedVideoThumbnail(key: string): VideoThumbnail | null {
@@ -16,6 +17,7 @@ async function extractFrame(uri: string) {
   let disposed = false;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let attachedSubscription: { remove(): void } | undefined;
+  let loadedSubscription: { remove(): void } | undefined;
   try {
     // Never play or change audio settings: thumbnails must leave the shared audio session alone.
     player.bufferOptions = { preferredForwardBufferDuration: 1 };
@@ -29,13 +31,26 @@ async function extractFrame(uri: string) {
         if (source) resolve();
       });
     });
+    // Android enlarges a small frame up to the limits, so there the limit is the video's own size.
+    const maxEdge =
+      process.env.EXPO_OS === "android"
+        ? new Promise<number>((resolve) => {
+            loadedSubscription = player.addListener("sourceLoad", ({ availableVideoTracks }) => {
+              const size = availableVideoTracks[0]?.size;
+              const edge = size ? Math.max(size.width, size.height) : 0;
+              resolve(edge > 0 ? Math.min(edge, MAX_THUMBNAIL_EDGE) : MAX_THUMBNAIL_EDGE);
+            });
+            setTimeout(resolve, 2_000, MAX_THUMBNAIL_EDGE);
+          })
+        : MAX_THUMBNAIL_EDGE;
     const frame = (async () => {
       await player.replaceAsync({ uri, contentType: "progressive" });
       await attached;
+      const edge = await maxEdge;
       if (disposed) return null;
       const [thumbnail] = await player.generateThumbnailsAsync([0], {
-        maxWidth: 480,
-        maxHeight: 480,
+        maxWidth: edge,
+        maxHeight: edge,
       });
       return thumbnail ?? null;
     })();
@@ -44,6 +59,7 @@ async function extractFrame(uri: string) {
     disposed = true;
     clearTimeout(timeout);
     attachedSubscription?.remove();
+    loadedSubscription?.remove();
     player.release();
   }
 }

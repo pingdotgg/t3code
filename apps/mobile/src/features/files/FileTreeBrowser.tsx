@@ -187,6 +187,8 @@ export function FileTreeBrowser(props: {
   );
 
   const toggleDirectory = (path: string, expand: boolean) => {
+    // Results always show folders open, so a toggle would only show after the search.
+    if (props.searchResultPaths !== null) return;
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);

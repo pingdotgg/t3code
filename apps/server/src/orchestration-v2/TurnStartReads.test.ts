@@ -2,10 +2,13 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   NodeId,
   EventId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -15,13 +18,17 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  makeProviderThread,
+  providerThreadUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -33,9 +40,9 @@ const layerDatabase = Layer.mergeAll(
   ),
 );
 
-it.effect.each(["sqlite"] as const)(
-  "loads startup state without obsolete transcript payloads in %s",
-  (storage) =>
+it.effect(
+  "loads turn startup state from SQLite without decoding obsolete message and tool payloads",
+  () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -197,19 +204,17 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: item,
       });
-      if (storage === "sqlite") {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO orchestration_v2_projection_messages
-          (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-          VALUES ('obsolete-history', ${threadId}, NULL, NULL, 'assistant', 0,
-            ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
-        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
-          (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-            type, status, ordinal, updated_at, payload_json)
-          VALUES ('obsolete-tool', ${threadId}, ${oldRunId}, NULL, NULL, NULL,
-            'tool_call', 'completed', 2, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
-        assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
-      }
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('obsolete-history', ${threadId}, NULL, NULL, 'assistant', 0,
+          ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          type, status, ordinal, updated_at, payload_json)
+        VALUES ('obsolete-tool', ${threadId}, ${oldRunId}, NULL, NULL, NULL,
+          'tool_call', 'completed', 2, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
+      assert.equal((yield* Effect.exit(store.getThreadProjection(threadId)))._tag, "Failure");
       const selected = yield* store.getThreadRecords(threadId, ["runs", "messages"], {
         runIds: [runId],
         messageIds: [messageId],
@@ -241,8 +246,8 @@ it.effect.each(["sqlite"] as const)(
         })).turnItems,
         [],
       );
-      assert.equal(yield* store.getNextTurnItemOrdinal(threadId), storage === "sqlite" ? 3 : 2);
-      assert.equal(yield* store.getMessageCount(threadId), storage === "sqlite" ? 2 : 1);
+      assert.equal(yield* store.getNextTurnItemOrdinal(threadId), 3);
+      assert.equal(yield* store.getMessageCount(threadId), 2);
       assert.deepEqual(
         (yield* store.getThreadRecords(threadId, ["messages"], {
           messageRunIds: [runId],
@@ -265,18 +270,15 @@ it.effect.each(["sqlite"] as const)(
         [],
       );
       assert.deepEqual(yield* store.getThreadAttachmentIds(threadId), []);
-      if (storage === "sqlite") {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_object('text', ${"x".repeat(512_000)}, 'attachments', json_array(json_object('id', 'attachment:old'))) WHERE message_id = 'obsolete-history'`;
-        assert.deepEqual(yield* store.getThreadAttachmentIds(threadId), ["attachment:old"]);
-      }
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = json_object('text', ${"x".repeat(512_000)}, 'attachments', json_array(json_object('id', 'attachment:old'))) WHERE message_id = 'obsolete-history'`;
+      assert.deepEqual(yield* store.getThreadAttachmentIds(threadId), ["attachment:old"]);
       const page = yield* store.getTimelinePage(threadId, { view: "activity", limit: 1 });
       assert.deepEqual(
         page.items.map((row) => row.item),
         [item],
       );
-      assert.equal(page.hasMore, storage === "sqlite");
-      assert.equal(page.totalItems, storage === "sqlite" ? 2 : 1);
+      assert.equal(page.hasMore, true);
+      assert.equal(page.totalItems, 2);
       assert.deepEqual(
         (yield* store.getTimelinePage(threadId, { view: "messages", limit: 1 })).items,
         [],
@@ -322,23 +324,24 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: { ...item, id: resultId },
       });
+      // Past its limit the sum no longer matters, so later items stay unread.
+      let visited = 0;
+      yield* store.sumTurnStartHistory(threadId, () => ++visited, 1);
+      assert.equal(visited, 1);
       assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
-      if (storage === "sqlite") {
-        const sql = yield* SqlClient.SqlClient;
-        const original = yield* sql<{ payload_json: string }>`SELECT payload_json
-          FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
-        yield* sql`UPDATE orchestration_v2_projection_turn_items
-          SET payload_json = 'invalid JSON' WHERE turn_item_id = ${item.id}`;
-        assert.isTrue(
-          yield* store.hasUnpairedRunInterruptRequest(
-            threadId,
-            item.id,
-            TurnItemId.make("absent-result"),
-          ),
-        );
-        yield* sql`UPDATE orchestration_v2_projection_turn_items
-          SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
-      }
+      const original = yield* sql<{ payload_json: string }>`SELECT payload_json
+        FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = 'invalid JSON' WHERE turn_item_id = ${item.id}`;
+      assert.isTrue(
+        yield* store.hasUnpairedRunInterruptRequest(
+          threadId,
+          item.id,
+          TurnItemId.make("absent-result"),
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
       yield* store.apply({
         id: EventId.make("cancel-interrupt-result"),
         type: "turn-item.updated",
@@ -543,6 +546,100 @@ it.effect.each(["sqlite"] as const)(
         "message-file",
         recordingId,
       ]);
+
+      // Omitted IDs reach the start only from a handoff it can deliver, count as covered or write back.
+      const here = ProviderThreadId.make("provider-thread:here");
+      const elsewhere = ProviderThreadId.make("provider-thread:elsewhere");
+      yield* store.apply(
+        providerThreadUpdatedEvent(
+          "event:provider-thread:here",
+          makeProviderThread(threadId, here, now, {
+            nativeThreadRef: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "native:here",
+              strength: "strong",
+            },
+          }),
+        ),
+      );
+      const earlierRunId = RunId.make("run:earlier");
+      const forkTransferId = ContextTransferId.make("transfer:fork");
+      yield* store.apply({
+        id: EventId.make("event:transfer:fork"),
+        type: "context-transfer.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: forkTransferId,
+          type: "fork",
+          sourceThreadId: other,
+          targetThreadId: threadId,
+          sourcePoint: { threadId: other },
+          basePoint: null,
+          sourceProviderInstanceId: instanceId,
+          targetProviderInstanceId: instanceId,
+          targetRunId: earlierRunId,
+          status: "resolved_portable",
+          resolution: null,
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: null,
+        },
+      });
+      const omitted = [TurnItemId.make("item:omitted")];
+      const taken = (nativeThreadId = "native:earlier") => ({
+        nativeThreadId,
+        status: "inline" as const,
+        itemIds: [item.id],
+        omittedItemIds: omitted,
+      });
+      const handoffCases = [
+        ["elsewhere", earlierRunId, elsewhere, taken()],
+        ["here", earlierRunId, here, taken()],
+        ["for this run", runId, elsewhere, taken()],
+        ["undelivered", earlierRunId, elsewhere, undefined],
+        ["fork history", earlierRunId, elsewhere, taken(), forkTransferId],
+        ["in this session", earlierRunId, elsewhere, taken("native:here")],
+      ] as const;
+      for (const [name, targetRunId, toProviderThreadId, delivery, transferId] of handoffCases) {
+        yield* store.apply({
+          id: EventId.make(`event:handoff:${name}`),
+          type: "context-handoff.updated",
+          threadId,
+          runId: targetRunId,
+          occurredAt: now,
+          payload: {
+            id: ContextHandoffId.make(name),
+            transferId,
+            threadId,
+            targetRunId,
+            fromProviderThreadIds: [],
+            toProviderThreadId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Earlier work",
+            history: { messages: [], coverage: "", omittedItems: 1, omittedItemIds: omitted },
+            delivery,
+            createdByProviderInstanceId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* putRun({ ...run, ordinal: 3, providerThreadId: here });
+      const { contextHandoffs } = yield* store.getTurnStartContext(threadId, runId);
+      for (const [name, , , delivery] of handoffCases) {
+        const read = contextHandoffs.find((handoff) => handoff.id === name)!;
+        const ids = name === "elsewhere" ? undefined : omitted;
+        assert.equal(read.history?.omittedItems, 1, name);
+        assert.deepEqual(read.history?.omittedItemIds, ids, name);
+        assert.deepEqual(read.delivery?.omittedItemIds, delivery && ids, name);
+        assert.deepEqual(read.delivery?.itemIds, delivery && [item.id], name);
+      }
     }).pipe(Effect.provide(layerDatabase)),
 );
 

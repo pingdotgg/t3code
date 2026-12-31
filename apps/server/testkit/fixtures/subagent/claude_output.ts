@@ -87,9 +87,19 @@ export function assertClaudeSubagentOutput(
     assert.isDefined(childProjection);
     assert.equal(childProjection.thread.lineage.parentThreadId, projection.thread.id);
     assert.equal(childProjection.thread.lineage.relationshipToParent, "subagent");
-    assert.isNull(childProjection.thread.activeProviderThreadId);
     assert.lengthOf(childProjection.runs, 0);
-    assert.lengthOf(childProjection.providerThreads, 0);
+    // The child's provider thread only carries its context usage: nothing can load or resume it.
+    assert.lengthOf(childProjection.providerThreads, 1);
+    const providerThread = childProjection.providerThreads[0]!;
+    assert.equal(childProjection.thread.activeProviderThreadId, providerThread.id);
+    assert.isNull(providerThread.providerSessionId);
+    assert.isNull(providerThread.nativeThreadRef);
+    // A page opened mid-run gets a snapshot of recent items, which keeps the root node's records.
+    assert.equal(
+      providerThread.ownerNodeId,
+      childProjection.nodes.find((node) => node.kind === "root_turn")?.id,
+    );
+    assert.isAbove(providerThread.contextUsage?.usedTokens ?? 0, 0);
     assert.lengthOf(childProjection.providerTurns, 0);
     assertExecutionNodeKinds(childProjection, ["root_turn", "tool_call"]);
     assertTurnItemTypes(childProjection, ["user_message", "dynamic_tool", "assistant_message"]);

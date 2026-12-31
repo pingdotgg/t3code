@@ -109,6 +109,7 @@ export function openMcpSignInSheet(target: SheetTarget) {
     sheet,
     mNow(msg`Sign in to ${{ server: target.target.server }}`),
     "",
+    true,
     () => {},
     () => {
       if (isOpen(session)) appAtomRegistry.set(sheetTargetAtom, null);

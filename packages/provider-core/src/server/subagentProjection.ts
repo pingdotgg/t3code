@@ -6,6 +6,7 @@ import type {
   NodeId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -67,6 +68,7 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     launchedFrom: _launchedFrom,
     handoff: _handoff,
+    movedFrom: _movedFrom,
     group: _group,
     ...inherited
   } = input.parentThread;
@@ -106,6 +108,7 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     deletedAt: null,
   };
@@ -238,7 +241,12 @@ export function subagentStopNotice(
       OrchestrationV2TurnItem,
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
-      ids.includes(item.id) &&
+      (ids.includes(item.id) ||
+        // The adapter raises a blocked call's notice to a warning when the run ends on it.
+        (run.permissionDenied === true &&
+          item.runId === run.id &&
+          item.type === "system_notice" &&
+          item.level === "warning")) &&
       item.status !== "cancelled" &&
       (item.type === "system_notice" || item.type === "run_interrupt_result"),
   );
@@ -444,7 +452,11 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
-  options?: { readonly unsettled?: boolean },
+  options?: {
+    readonly unsettled?: boolean;
+    /** Queued runs a usage limit blocks that nobody waits on. They stay unheld to start after the reset. */
+    readonly limitedRunIds?: ReadonlySet<RunId>;
+  },
 ) {
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
@@ -458,7 +470,9 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const active = workRuns.some((run) => !terminal(run.status) && !held(run));
+  const active = workRuns.some(
+    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+  );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>
