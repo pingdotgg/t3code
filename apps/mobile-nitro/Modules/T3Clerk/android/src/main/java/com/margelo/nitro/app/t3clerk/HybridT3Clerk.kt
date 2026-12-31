@@ -32,6 +32,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import com.clerk.api.Clerk
+import com.clerk.api.ClerkConfigurationOptions
 import com.clerk.api.FrameworkIntegrationApi
 import com.clerk.api.network.serialization.ClerkResult
 import com.clerk.api.session.GetTokenOptions
@@ -73,7 +74,11 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
     Promise.async {
       val adopted = withContext(Dispatchers.Main) {
         if (configuredKey == publishableKey) return@withContext false
-        Clerk.initialize(AndroidHost.context.applicationContext, publishableKey)
+        val context = AndroidHost.context.applicationContext
+        // Names the session in the account's active devices. Clerk cuts the name at a space.
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
+        val options = ClerkConfigurationOptions().withCustomHeaders(mapOf("User-Agent" to "T3Code/$version"))
+        Clerk.initialize(context, publishableKey, options)
         configuredKey = publishableKey
         runCatching { Clerk.attachActivity(AndroidHost.activity) }
         adoptLegacySession()

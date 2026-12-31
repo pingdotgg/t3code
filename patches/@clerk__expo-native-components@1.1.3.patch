@@ -1,5 +1,37 @@
+diff --git a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+index c6e6bef34589777fef2658b58d4e7dbcfb9ce555..300dcba2292118755f458636b2a03224eb2fcbf0 100644
+--- a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
++++ b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+@@ -111,9 +111,12 @@ class ClerkExpoModule : Module() {
+     private val reactContext: Context?
+         get() = appContext.reactContext
+ 
+-    private fun clerkConfigurationOptions(proxyUrl: String?): ClerkConfigurationOptions {
++    private fun clerkConfigurationOptions(context: Context, proxyUrl: String?): ClerkConfigurationOptions {
+         val hostSdkVersion = BuildConfig.CLERK_EXPO_VERSION.trim()
++        val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.0.0"
+         val customHeaders = buildMap {
++            // Names the session in the account's active devices. Clerk cuts the name at a space.
++            put("User-Agent", "T3Code/$appVersion")
+             put(HOST_SDK_HEADER, HOST_SDK)
+             if (hostSdkVersion.isNotEmpty()) {
+                 put(HOST_SDK_VERSION_HEADER, hostSdkVersion)
+@@ -172,11 +175,11 @@ class ClerkExpoModule : Module() {
+                 val activeProxyUrl = configuredProxyUrl ?: Clerk.proxyUrl
+                 val didConfigure = when {
+                     activePublishableKey == null -> {
+-                        Clerk.initialize(context, pubKey, clerkConfigurationOptions(normalizedProxyUrl))
++                        Clerk.initialize(context, pubKey, clerkConfigurationOptions(context, normalizedProxyUrl))
+                         true
+                     }
+                     activePublishableKey != pubKey || activeProxyUrl != normalizedProxyUrl -> {
+-                        Clerk.switchConfiguration(context, pubKey, clerkConfigurationOptions(normalizedProxyUrl))
++                        Clerk.switchConfiguration(context, pubKey, clerkConfigurationOptions(context, normalizedProxyUrl))
+                         true
+                     }
+                     else -> false
 diff --git a/ios/ClerkAuthNativeView.swift b/ios/ClerkAuthNativeView.swift
-index 1c1941b..496579b 100644
+index 1c1941bdde83b695a60d7dea9cc13a915db02d7b..496579ba4ff39449f1b3bc4d4b35d5166d28117c 100644
 --- a/ios/ClerkAuthNativeView.swift
 +++ b/ios/ClerkAuthNativeView.swift
 @@ -116,7 +116,12 @@ public class ClerkAuthNativeView: ClerkNativeViewHost {
@@ -17,7 +49,7 @@ index 1c1941b..496579b 100644
  
      return ClerkNativeBridge.shared.makeAuthViewController(
 diff --git a/ios/ClerkNativeViewHost.swift b/ios/ClerkNativeViewHost.swift
-index 4e6540a..7429f0c 100644
+index 4e6540aceeaaab56ddf327bb3f16e120438f066f..7429f0ceabc2e0252e6c371f756591e4c25c1edd 100644
 --- a/ios/ClerkNativeViewHost.swift
 +++ b/ios/ClerkNativeViewHost.swift
 @@ -5,6 +5,7 @@ public class ClerkNativeViewHost: ExpoView {
@@ -110,7 +142,7 @@ index 4e6540a..7429f0c 100644
 +  return nil
  }
 diff --git a/ios/ClerkUserProfileNativeView.swift b/ios/ClerkUserProfileNativeView.swift
-index f2ca604..46f406d 100644
+index f2ca604d41f50d05de8ac334879126cdc0414f84..46f406d5361b9a560a7c4ce855e344cbddd1d0b6 100644
 --- a/ios/ClerkUserProfileNativeView.swift
 +++ b/ios/ClerkUserProfileNativeView.swift
 @@ -47,7 +47,12 @@ public class ClerkUserProfileNativeView: ClerkUserProfileCustomPageHost {
