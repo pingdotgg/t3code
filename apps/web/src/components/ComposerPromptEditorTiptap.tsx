@@ -2313,12 +2313,18 @@ function ComposerPromptEditorTiptapInner(
     }
   }, [disabled, editor]);
 
+  const appliedClassNameRef = useRef(className);
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
     if (!editor?.isInitialized) return;
+    // A new class can lower the height limit and leave a caret that was in view below the box.
+    const restyled = appliedClassNameRef.current !== className;
+    appliedClassNameRef.current = className;
+    const caretWasInView = restyled && caretOverflowInEditor(editor) === 0;
     editor.view.setProps({ attributes: editorAttributes });
-  }, [editor, editorAttributes]);
+    if (caretWasInView) revealCaretInEditor(editor);
+  }, [editor, editorAttributes, className]);
 
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
@@ -2956,8 +2962,8 @@ function scrollTiptapCaretIntoView(editor: TiptapEditor): void {
   editor.view.dispatch(editor.state.tr.scrollIntoView());
 }
 
-/** Scrolls only the editor's own box: a mounting composer must not move the timeline or page. */
-function revealCaretInEditor(editor: TiptapEditor): void {
+/** How far the caret sits past the editor's visible box: positive below it, negative above, 0 in view. */
+function caretOverflowInEditor(editor: TiptapEditor): number {
   const scroller = editor.view.dom;
   const caret = editor.view.coordsAtPos(editor.state.selection.head);
   const box = scroller.getBoundingClientRect();
@@ -2965,8 +2971,12 @@ function revealCaretInEditor(editor: TiptapEditor): void {
   const style = getComputedStyle(scroller);
   const bottom = box.bottom - parseFloat(style.paddingBottom);
   const top = box.top + parseFloat(style.paddingTop);
-  if (caret.bottom > bottom) scroller.scrollTop += caret.bottom - bottom;
-  else if (caret.top < top) scroller.scrollTop -= top - caret.top;
+  return caret.bottom > bottom ? caret.bottom - bottom : caret.top < top ? caret.top - top : 0;
+}
+
+/** Scrolls only the editor's own box: a mounting composer must not move the timeline or page. */
+function revealCaretInEditor(editor: TiptapEditor): void {
+  editor.view.dom.scrollTop += caretOverflowInEditor(editor);
 }
 
 function isTextNode(node: ChildNode | null): node is Text {
