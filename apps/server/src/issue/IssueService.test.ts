@@ -517,7 +517,7 @@ describe("IssueService", () => {
       const held = {
         ...issue("42"),
         labels: [label("bug"), label("needs-triage")],
-        assignees: [actor("Sam"), actor("1234"), actor("alex")],
+        assignees: [actor("Sam"), actor("robin"), actor("1234"), actor("Alex")],
       };
       const writes: Array<Parameters<NonNullable<IssueTrackerApi["update"]>>[0]> = [];
       const service = yield* makeService({
@@ -536,12 +536,12 @@ describe("IssueService", () => {
         labels: ["bug", "area:web"],
         labelChanges: { add: ["area:web", "bug"], remove: ["wontfix"] },
         assignees: ["88", "7"],
-        // A picked person is written by id even when the id is someone else's login, and is
-        // not added twice when the tracker already has them.
+        // A picked person is written once, by id, also when the tracker has gained them since:
+        // GitLab reads a kept login of digits as somebody else's id.
         assigneeChanges: {
           add: [
-            { id: "88", login: "robin" },
-            { id: "7", login: "Alex" },
+            { id: "88", login: "1234" },
+            { id: "7", login: "alex" },
           ],
           remove: ["sam"],
         },
@@ -549,7 +549,7 @@ describe("IssueService", () => {
       // A request without changes still replaces the set, as an older client means it to.
       yield* service.update({ ...ref, labels: ["bug"] });
       expect(writes.map(({ labels, assignees }) => ({ labels, assignees }))).toEqual([
-        { labels: ["bug", "needs-triage", "area:web"], assignees: ["1234", "alex", "88"] },
+        { labels: ["bug", "needs-triage", "area:web"], assignees: ["robin", "88", "7"] },
         { labels: ["bug"], assignees: undefined },
       ]);
     }).pipe(Effect.scoped),

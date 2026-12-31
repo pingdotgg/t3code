@@ -931,16 +931,18 @@ const make = Effect.gen(function* () {
                       ...names.filter((name) => !labelChanges.remove.includes(name)),
                       ...labelChanges.add.filter((name) => !names.includes(name)),
                     ],
-              // A kept assignee goes by login and an added one by the id it was picked with, as
-              // a whole set names them.
+              // A kept assignee goes by login and a picked one by the id it was picked with, as a
+              // whole set names them, also when the tracker has gained that person since.
               assignees:
                 assigneeChanges === undefined
                   ? input.assignees
                   : [
-                      ...logins.filter((login) => !assigneeChanges.remove.some(sameLogin(login))),
-                      ...assigneeChanges.add
-                        .filter((person) => !logins.some(sameLogin(person.login)))
-                        .map((person) => person.id),
+                      ...logins.filter(
+                        (login) =>
+                          !assigneeChanges.remove.some(sameLogin(login)) &&
+                          !assigneeChanges.add.some((person) => sameLogin(login)(person.login)),
+                      ),
+                      ...assigneeChanges.add.map((person) => person.id),
                     ],
             });
           }),

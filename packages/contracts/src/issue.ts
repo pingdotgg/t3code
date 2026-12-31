@@ -418,6 +418,8 @@ export const IssueCommentInput = Schema.Struct({
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
 const IssueLabelNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50));
+// An issue can hold more than a write may set, and a picker can take all of it away at once.
+const IssueRemovedNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(1_000));
 const IssueAssigneeNames = Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25));
 
 /**
@@ -431,7 +433,7 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(IssueLabelNames),
   assignees: Schema.optional(IssueAssigneeNames),
-  labelChanges: Schema.optional(Schema.Struct({ add: IssueLabelNames, remove: IssueLabelNames })),
+  labelChanges: Schema.optional(Schema.Struct({ add: IssueLabelNames, remove: IssueRemovedNames })),
   assigneeChanges: Schema.optional(
     Schema.Struct({
       /** A candidate's `id`, which the write names them by, and `login`, which an issue does. */
@@ -439,7 +441,7 @@ export const IssueUpdateInput = Schema.Struct({
         Schema.Struct({ id: TrimmedNonEmptyString, login: TrimmedNonEmptyString }),
       ).check(Schema.isMaxLength(25)),
       /** Logins, as the issue names its assignees. */
-      remove: IssueAssigneeNames,
+      remove: IssueRemovedNames,
     }),
   ),
 });

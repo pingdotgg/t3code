@@ -3,13 +3,16 @@ import {
   type IssueAssigneeCandidate,
   type IssueLabelCandidate,
   IssueTrackerKind,
+  IssueUpdateInput,
 } from "@t3tools/contracts/issue";
+import * as Schema from "effect/Schema";
 
 import {
   issueAssigneeSearchView,
   issueAssigneeSelection,
   issueAssigneeUpdate,
   issueAssigneesAfterPicks,
+  issueLabelUpdate,
   issueLabelsAfterPicks,
   issuePicksFor,
   issueWriteAfterPicks,
@@ -20,6 +23,7 @@ import {
 } from "./issueSelection.ts";
 import { emptySelection, toggleSelection } from "./pullRequestSelection.ts";
 
+const decodeIssueUpdate = Schema.decodeSync(IssueUpdateInput);
 const label = (name: string): IssueLabelCandidate => ({ name, color: null, description: null });
 const person = (login: string, id: string): IssueAssigneeCandidate => ({
   login,
@@ -165,6 +169,24 @@ describe("issue picker picks", () => {
     // One assignee is a choice, not a set to merge into.
     const linear = { ...detail, tracker: IssueTrackerKind.make("linear") };
     expect(issueAssigneeUpdate(linear, first)).toEqual({ assignees: ["sam", "1234"] });
+  });
+
+  it("sends an update the contract accepts when more labels are removed than a write may set", () => {
+    const names = Array.from({ length: 51 }, (_, index) => `label-${index}`);
+    let draft = emptySelection<IssueLabelCandidate>();
+    for (const name of names) draft = toggleSelection(draft, name, label(name), true);
+    const detail = { labels: names.map(label) };
+    const write = issueWriteAfterPicks(issueLabelsAfterPicks(detail, draft), names, null);
+    if (!write) throw new Error("The removal must be written");
+    const input = decodeIssueUpdate({
+      projectId: "web",
+      tracker: "jira",
+      scope: "OPS",
+      key: "OPS-1",
+      ...issueLabelUpdate(write),
+    });
+    expect(input.labels).toEqual([]);
+    expect(input.labelChanges).toEqual({ add: [], remove: names });
   });
 
   it("finds loaded assignees by names typed without their accents", () => {
