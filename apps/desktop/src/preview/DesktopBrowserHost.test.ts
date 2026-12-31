@@ -420,11 +420,117 @@ describe("DesktopBrowserHost", () => {
 
       expect(debuggee.methods).toContain("Target.setAutoAttach");
       expect(debuggee.methods).toContain("Page.stopScreencast");
+      expect(debuggee.methods).toContain("Fetch.disable");
       expect(debuggee.calls.filter((method) => method === "Page.setDownloadBehavior")).toHaveLength(
         2,
       );
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
       expect(debuggee.blockUnload()).toBe(false);
+    }),
+  );
+
+  it.effect("restores native download behavior after a denied relay release", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+      const pending = debuggee.nextSend();
+
+      yield* raw({
+        id: 1,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "deny" },
+      });
+      yield* Effect.promise(() => pending);
+      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+      debuggee.release();
+
+      expect(debuggee.calls.filter((method) => method === "Page.setDownloadBehavior")).toHaveLength(
+        2,
+      );
+      expect(debuggee.calls).toContain("Fetch.disable");
+    }),
+  );
+
+  it.effect(
+    "does not restore a released relay's download directory after its command settles",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        const pending = debuggee.nextSend();
+
+        yield* raw({
+          id: 1,
+          method: "Browser.setDownloadBehavior",
+          params: { behavior: "allowAndName", downloadPath: "/srv/old-downloads" },
+        });
+        yield* Effect.promise(() => pending);
+        yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+        debuggee.release();
+        yield* settle;
+
+        const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+        debuggee.emit("Page.downloadWillBegin", { guid: "released-guid" });
+        expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+      }),
+  );
+
+  it.effect("cleans debugger state when the backend event stream ends", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      const backend = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.yieldNow;
+
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      yield* settle;
+      yield* Fiber.interrupt(backend);
+      yield* settle;
+
+      expect(debuggee.calls).toContain("Fetch.disable");
+      expect(debuggee.calls.filter((method) => method === "Target.setAutoAttach")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not let an ended backend clean a newer event stream", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      const first = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.yieldNow;
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
+      yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+      const second = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* raw({
+        id: 2,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "allowAndName", downloadPath: "/srv/new-downloads" },
+      });
+      yield* Fiber.interrupt(first);
+      yield* settle;
+
+      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+      debuggee.emit("Page.downloadWillBegin", { guid: "new-guid" });
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
+      expect(item.setSavePath).toHaveBeenCalledWith("/srv/new-downloads/new-guid");
+      yield* Fiber.interrupt(second);
     }),
   );
 

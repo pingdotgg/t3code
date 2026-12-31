@@ -599,7 +599,6 @@ export const make = Effect.gen(function* () {
       tab.pendingDownloadGuid !== null ||
       tab.leave !== null;
     const hadScreencast = tab.screencasts.size > 0;
-    const hadDownloadDirectory = tab.downloadDirectory !== null;
     if (hadRelayState) {
       void tab.debuggee.debugger
         .sendCommand("Target.setAutoAttach", {
@@ -611,11 +610,10 @@ export const make = Effect.gen(function* () {
       if (hadScreencast) {
         void tab.debuggee.debugger.sendCommand("Page.stopScreencast").catch(() => {});
       }
-      if (hadDownloadDirectory) {
-        void tab.debuggee.debugger
-          .sendCommand("Page.setDownloadBehavior", { behavior: "default" })
-          .catch(() => {});
-      }
+      void tab.debuggee.debugger
+        .sendCommand("Page.setDownloadBehavior", { behavior: "default" })
+        .catch(() => {});
+      void tab.debuggee.debugger.sendCommand("Fetch.disable").catch(() => {});
     }
     tab.relay = null;
     tab.downloadCompletions.clear();
@@ -872,7 +870,7 @@ export const make = Effect.gen(function* () {
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),
         setDownloadDirectory: (directory) => {
-          tab.downloadDirectory = directory;
+          if (tab.relay === relay) tab.downloadDirectory = directory;
         },
       },
       (message) => {
@@ -1201,6 +1199,7 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  let eventsSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1224,18 +1223,22 @@ export const make = Effect.gen(function* () {
     events: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
+        const subscriptionToken = ++eventsSubscription;
         yield* announceAll;
-        return Stream.fromSubscription(subscription);
+        return Stream.fromSubscription(subscription).pipe(
+          Stream.ensuring(
+            Effect.sync(() => {
+              if (eventsSubscription !== subscriptionToken) return;
+              agentTurns.clear();
+              for (const tab of tabs.values()) {
+                dropRelay(tab);
+                setViewerSize(tab, null);
+              }
+            }),
+          ),
+        );
       }),
-    ).pipe(
-      Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
-      Stream.ensuring(
-        Effect.sync(() => {
-          for (const tab of tabs.values()) setViewerSize(tab, null);
-        }),
-      ),
-    ),
+    ).pipe(Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`))),
     handleCommandLine,
     attach,
     detach,
