@@ -112,6 +112,7 @@ import {
   PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE,
   T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
+  PI_T3_APPROVAL_STATUS,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -342,6 +343,10 @@ interface ActivePiTurn {
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly streamedToolCalls: Map<string, string>;
+  /** Calls another tool made, such as from a codemode script. */
+  readonly nestedToolCalls: Set<string>;
+  /** Calls that Stop caught before they started. */
+  readonly neverRanToolCalls: Set<string>;
   readonly streamToolBlocks: Map<
     number,
     { readonly toolCallId: string; readonly toolName: string; partialJson: string }
@@ -396,6 +401,7 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  readonly toolCallId: string | undefined;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -652,6 +658,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // FIFO per prefix: the extension asks each follow-up right after its own select is answered.
       const customAnswerFollowUps = new Map<string, string[]>();
       const sessionApprovals = new Set<string>();
+      let approvingToolCallId: string | undefined;
       // Async pi-subagents runs launched in this session, by async id, until they settle.
       const piAsyncRuns = new Map<
         string,
@@ -1553,6 +1560,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
+        if (parentToolCallId !== undefined) turn.nestedToolCalls.add(toolCallId);
         if (phase === "end") {
           turn.streamedToolCalls.delete(toolCallId);
           openTools.delete(toolCallId);
@@ -1598,6 +1606,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ...base,
           status,
           completedAt: completed ? emittedAt : null,
+          ...(status === "interrupted" && turn.neverRanToolCalls.has(toolCallId)
+            ? { toolNonExecutionKind: "interrupted" }
+            : {}),
         } as const;
         if (toolName === "bash" || toolName === "powershell") {
           const exitCode =
@@ -2098,6 +2109,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           yield* connection.send({ type: "extension_ui_response", id: nativeRequestId, value });
           return;
         }
+        const toolCallId = method === "confirm" ? approvingToolCallId : undefined;
+        if (method === "confirm") approvingToolCallId = undefined;
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
         if (method === "confirm" && sessionApprovals.has(approvalKey)) {
@@ -2196,6 +2209,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method,
           questionId: nativeRequestId,
           approvalKey,
+          toolCallId,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -2550,6 +2564,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
+          if (recordString(event, "statusKey") === PI_T3_APPROVAL_STATUS) {
+            approvingToolCallId = recordString(event, "statusText");
+            return;
+          }
           if (recordString(event, "statusKey") === PI_T3_COMPACTION_POINT_STATUS) {
             const point = Option.getOrUndefined(
               decodePiJson(recordString(event, "statusText") ?? ""),
@@ -4496,6 +4514,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               toolArgs: new Map(),
               toolStartedAt: new Map(),
               streamedToolCalls: new Map(),
+              nestedToolCalls: new Set(),
+              neverRanToolCalls: new Set(),
               streamToolBlocks: new Map(),
               commandOutputBytes: new Map(),
               interrupted: false,
@@ -4704,6 +4724,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return yield* protocolError(`Pi turn ${interruptInput.providerTurnId} is not active`);
             }
             turn.interrupted = true;
+            for (const { toolCallId } of pendingPrompts.values()) {
+              if (toolCallId === undefined) continue;
+              turn.neverRanToolCalls.add(toolCallId);
+              if (turn.nestedToolCalls.has(toolCallId)) continue;
+              // Pi asks about every call in a batch before it runs any of them.
+              for (const [openId, owner] of openTools) {
+                if (owner === turn && !turn.nestedToolCalls.has(openId))
+                  turn.neverRanToolCalls.add(openId);
+              }
+            }
             if (
               interruptInput.requestRuntimeRestart === true ||
               turn.settleWhenIdle ||
@@ -4739,7 +4769,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             yield* clearNativeQueue(turn);
             yield* request({ type: "abort" }).pipe(
-              Effect.tapError(() => Effect.sync(() => (turn.interrupted = false))),
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  turn.interrupted = false;
+                  turn.neverRanToolCalls.clear();
+                }),
+              ),
             );
           },
           (effect, interruptInput) =>

@@ -11586,10 +11586,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly stopped?: boolean;
         }) {
           const { toolCall } = input;
-          const toolNonExecutionKind = claudeToolNonExecutionKind(
-            input.message,
-            input.toolResult.tool_use_id,
-          );
+          const metadata = claudeToolResultMetadata(input.message, input.toolResult.tool_use_id);
+          const toolNonExecutionKind = metadata?.non_execution_kind ?? undefined;
           // Stop denial metadata distinguishes cancelled work from a real error
           // that happens to arrive after the turn was interrupted.
           const stopped =
@@ -11599,10 +11597,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
           // Claude also says "user-rejected" for a tool stopped mid-run. Only `call_ended` tells them
           // apart, and older CLIs omit it.
-          const callEnded = claudeToolResultMetadata(
-            input.message,
-            input.toolResult.tool_use_id,
-          )?.call_ended;
+          const callEnded = metadata?.call_ended;
           const ranBeforeStop =
             callEnded == null
               ? stopped && toolNonExecutionKind === "user-rejected" && toolCall.unapproved !== true

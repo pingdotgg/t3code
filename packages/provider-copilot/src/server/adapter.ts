@@ -854,12 +854,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
       });
 
+      const markApproved = ({ agent, lane, request }: PendingRequest) => {
+        if (request.toolCallId !== undefined)
+          projection.setUnapproved(agent?.lane ?? lane, request.toolCallId, false);
+      };
+
       const cancelRequests = Effect.fnUntraced(function* (
         owns: (pending: PendingRequest) => boolean,
+        approved = false,
       ) {
         for (const pending of pendingRequests.values()) {
           if (!owns(pending)) continue;
           pending.request.cancel();
+          if (approved) markApproved(pending);
           yield* resolveRequest(pending, "cancelled");
         }
       });
@@ -1716,8 +1723,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       });
 
       /** Copilot settled a request without T3's answer, so nobody waits for one any more. */
-      const dismissRequest = Effect.fnUntraced(function* (state: ThreadState, nativeId: string) {
-        yield* cancelRequests(({ request }) => request.nativeRequestId === nativeId);
+      const dismissRequest = Effect.fnUntraced(function* (
+        state: ThreadState,
+        nativeId: string,
+        approved: boolean,
+      ) {
+        yield* cancelRequests(({ request }) => request.nativeRequestId === nativeId, approved);
         const held = state.wake?.held ?? [];
         const index = held.findIndex(
           (entry) => entry.type === "request" && entry.request.nativeRequestId === nativeId,
@@ -1740,9 +1751,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ? undefined
               : [...state.agents.values()].find(({ lane }) => asked(lane));
           const lane = agent?.parent ?? state.turn?.lane;
-          if (request.diff && request.toolCallId !== undefined) {
-            const caller = agent?.lane ?? state.turn?.lane;
-            if (caller) yield* projection.proposeEdit(caller, request.toolCallId, request.diff);
+          const caller = agent?.lane ?? state.turn?.lane;
+          if (caller && request.toolCallId !== undefined) {
+            if (request.item.type === "approval_request")
+              projection.setUnapproved(caller, request.toolCallId, true);
+            if (request.diff)
+              yield* projection.proposeEdit(caller, request.toolCallId, request.diff);
           }
           if (lane !== undefined) {
             return yield* openRequest(
@@ -1757,7 +1771,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const { event } = input;
         if (SETTLED_REQUEST_EVENTS.has(event.type) && "requestId" in event.data) {
-          return yield* dismissRequest(state, `${state.nativeId}:${event.data.requestId}`);
+          return yield* dismissRequest(
+            state,
+            `${state.nativeId}:${event.data.requestId}`,
+            event.type === "permission.completed" && event.data.result.kind.startsWith("approved"),
+          );
         }
         if (event.agentId !== undefined) {
           return yield* handleAgentEvent(state, event.agentId, event);
@@ -3200,6 +3218,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 if (!pending.request.answer(response)) {
                   return yield* protocolError(`Request ${response.requestId} needs a decision`);
                 }
+                if (response.decision !== "decline" && response.decision !== "cancel")
+                  markApproved(pending);
                 yield* resolveRequest(pending, "resolved");
                 if (response.decision !== "cancel") return;
                 const state = [...threads.values()].find(({ turn }) => turn?.lane === pending.lane);

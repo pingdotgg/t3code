@@ -49,6 +49,7 @@ interface ActiveTool {
   readonly startedAt: DateTime.Utc;
   readonly start: CopilotToolCall["start"];
   proposedDiff?: string;
+  unapproved?: boolean;
   streamedOutput: string;
 }
 
@@ -334,13 +335,16 @@ export function makeCopilotProjection(options: {
       startedAt: tool.startedAt,
       completedAt: status === "running" ? null : now,
     });
+    const item = copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
+      start: tool.start,
+      complete,
+      proposedDiff: tool.proposedDiff,
+      streamedOutput: tool.streamedOutput,
+    });
     yield* emitItem(
-      copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
-        start: tool.start,
-        complete,
-        proposedDiff: tool.proposedDiff,
-        streamedOutput: tool.streamedOutput,
-      }),
+      status === "interrupted" && tool.unapproved === true
+        ? { ...item, toolNonExecutionKind: "interrupted" }
+        : item,
     );
   });
 
@@ -361,6 +365,12 @@ export function makeCopilotProjection(options: {
     lane.tools.set(start.toolCallId, tool);
     yield* writeTool(lane, tool, "running");
   });
+
+  /** A tool with output already ran and is asking again, so it stays approved. */
+  const setUnapproved = (lane: CopilotLane, toolCallId: string, unapproved: boolean) => {
+    const tool = lane.tools.get(toolCallId);
+    if (tool !== undefined) tool.unapproved = unapproved && tool.streamedOutput.length === 0;
+  };
 
   /** Shows an edit while the user decides whether to allow it. */
   const proposeEdit = Effect.fnUntraced(function* (
@@ -829,6 +839,7 @@ export function makeCopilotProjection(options: {
     completeText,
     startTool,
     proposeEdit,
+    setUnapproved,
     completeTool,
     appendToolOutput,
     appendBackgroundOutput,

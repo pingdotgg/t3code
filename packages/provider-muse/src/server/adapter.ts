@@ -139,6 +139,8 @@ interface ActiveTurn {
   /** Commands whose viewers hold the output so far. */
   readonly streamedCommands: Set<string>;
   readonly settledRequests: Set<string>;
+  /** Items whose approval was asked for and never granted, so they did not run. */
+  readonly unapprovedItems: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
   todoPlanId?: PlanId;
@@ -776,7 +778,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             summary: text || item.reason,
           };
         } else {
-          turnItem = { ...base, ...museToolPresentation(item, status) };
+          turnItem = {
+            ...base,
+            ...museToolPresentation(item, status),
+            ...((status === "interrupted" || status === "cancelled") &&
+            turn.unapprovedItems.has(item.itemId)
+              ? { toolNonExecutionKind: status }
+              : {}),
+          };
         }
         yield* emit({
           type: "node.updated",
@@ -1149,6 +1158,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const nativeId =
           native.type === "approval" ? native.value.approvalId : native.value.userInputId;
         if (turn?.settledRequests.has(`${native.type}:${nativeId}`)) return;
+        const itemId = native.type === "approval" ? native.value.itemId : undefined;
+        // A command with output already ran and is asking again.
+        if (turn && itemId && !turn.streamedCommands.has(itemId)) turn.unapprovedItems.add(itemId);
         const previous = [...pending.values()].find(
           (entry) =>
             entry.native.type === native.type &&
@@ -1334,6 +1346,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                   ? museApprovalDecision({ decision: params.decision, scope: "once" })
                   : undefined;
               if (!entry.response && native) entry.response = { decision: native };
+              const decision = native ?? entry.response?.decision;
+              if (
+                entry.native.type === "approval" &&
+                entry.native.value.itemId &&
+                decision !== undefined &&
+                decision !== "decline" &&
+                decision !== "cancel"
+              )
+                turn?.unapprovedItems.delete(entry.native.value.itemId);
               yield* resolvePending(entry, "resolved");
             }
             if (![...pending.values()].some((candidate) => candidate.shown))
@@ -2146,6 +2167,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           dirty: new Set(),
           streamedCommands: new Set(),
           settledRequests: new Set(),
+          unapprovedItems: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),
           nextOrdinal: turnInput.providerTurnOrdinal * 100 + 1,

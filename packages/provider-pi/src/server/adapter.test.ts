@@ -72,6 +72,7 @@ import {
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
+  PI_T3_APPROVAL_STATUS,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -3246,6 +3247,48 @@ describe("PiAdapter", () => {
         );
       }
     }),
+  );
+
+  piEach(
+    ["second prompt", "after approval"] as const,
+    "marks stopped edits as not executed while their batch waits for approval: %s",
+    (stop) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* thread.startTurn("Edit both");
+        yield* fake.takeRequest("prompt");
+        // Pi asks about every call in a batch before it runs the first one.
+        for (const id of ["edit-1", "edit-2"]) {
+          yield* fake.emitAll(
+            pi.toolStart(id, "edit", { path: `${id}.ts` }),
+            pi.status(PI_T3_APPROVAL_STATUS, id),
+            pi.confirm(`ui-${id}`, "Allow edit?", id),
+          );
+          const request = yield* harness.awaitRequest(
+            (candidate) => candidate.nativeRequestRef?.nativeId === `ui-${id}`,
+          );
+          if (id === "edit-1" || stop === "after approval")
+            yield* turn.respond({ requestId: request.id, decision: "accept" });
+        }
+        yield* turn.interrupt();
+        const aborted = { content: [{ type: "text", text: "Operation aborted" }] };
+        yield* fake.emitAll(
+          pi.toolEnd("edit-2", "edit", aborted, { isError: true }),
+          pi.toolEnd("edit-1", "edit", aborted, { isError: true }),
+          pi.agentEnd(),
+          pi.settled(),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const edits = harness.turnItems(turn).filter(({ type }) => type === "file_change");
+        const marker = stop === "after approval" ? undefined : "interrupted";
+        assert.deepEqual(
+          edits.map(({ status, toolNonExecutionKind }) => [status, toolNonExecutionKind]),
+          [
+            ["interrupted", marker],
+            ["interrupted", marker],
+          ],
+        );
+      }),
   );
 
   piTest(

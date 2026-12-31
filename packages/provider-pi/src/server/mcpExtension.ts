@@ -653,6 +653,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       (await isWorkspaceEdit(toolName, input, ctx.cwd))
     )
       return;
+    ctx.ui.setStatus(piMcpConfig.APPROVAL_STATUS, event.toolCallId);
     const approved = await ctx.ui.confirm(
       `Allow ${event.toolName}?`,
       toolInputSummary(event.input),

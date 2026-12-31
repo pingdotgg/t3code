@@ -468,6 +468,36 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect.each([false, true])(
+    "marks a stopped edit as not executed only while unapproved (approved: %s)",
+    (approved) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/started", {
+          item: {
+            itemId: "edit-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            status: "inProgress",
+            revision: 1,
+            tool: "edit_file",
+            args: JSON.stringify({ path: "a.ts" }),
+          },
+        });
+        yield* fake.emit("approval/requested", { ...approval(nativeId), itemId: "edit-1" });
+        yield* turn.awaitRequest();
+        if (approved)
+          yield* fake.emit("approval/resolved", { approvalId: "approval-1", decision: "approved" });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* turn.awaitTerminal();
+        const edit = harness.turnItems(turn).find(({ type }) => type === "file_change");
+        assert.include(["interrupted", "cancelled"], edit?.status);
+        assert.equal(edit?.toolNonExecutionKind, approved ? undefined : edit?.status);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect.each(["normal", "inherited pipe"] as const)(
     "closes its SDK host exactly once on session teardown with %s shutdown",
     (shutdown) =>
