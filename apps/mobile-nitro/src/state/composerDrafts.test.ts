@@ -294,6 +294,7 @@ vi.mock("./environments.ts", () => ({
   },
 }));
 vi.mock("./composerAttachments.ts", () => ({
+  attachmentImportKeysAtom: Atom.make([]),
   draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: vi.fn(),
   draftImportsPending: () => false,
@@ -428,6 +429,24 @@ const beginModelEdit = (threadId: string) => {
   });
   return target;
 };
+
+it("keeps a changed edit when another queued message asks to be edited", () => {
+  const target = beginModelEdit("edit-switch");
+  const draftKey = composerDraftKey(target);
+  setComposerDraftText(draftKey, "changed");
+
+  beginQueuedRunEdit(target, {
+    runId: RunId.make("another-run"),
+    messageId: MessageId.make("another-message"),
+    originalText: "second",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: true,
+  });
+
+  expect(composerDraftKey(target)).toBe(draftKey);
+  expect(readComposerDraft(draftKey).text).toBe("changed");
+});
 
 it("saves a model picked in a queued edit on the message, not the thread", async () => {
   const target = beginModelEdit("model-save");

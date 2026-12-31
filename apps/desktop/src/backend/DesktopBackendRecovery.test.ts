@@ -92,6 +92,17 @@ async function spawnTrackedBackend(
   return { ...backend, token, stopLauncher };
 }
 
+// Vite+ file tracking starts processes through a loader, then restores /proc/<pid>/exe with
+// prctl(PR_SET_MM). Where the kernel refuses that call, the link names the loader for good.
+// The tracker answers a process's reads of its own link, so a child has to read it.
+function fileTrackingHidesExecutable() {
+  if (NodeProcess.platform !== "linux") return false;
+  const link = NodeChildProcess.execFileSync("readlink", [`/proc/${NodeProcess.pid}/exe`], {
+    encoding: "utf8",
+  }).trim();
+  return NodePath.basename(link).startsWith("fspy_preload_");
+}
+
 async function checkPortIsFree(port: number) {
   const listener = NodeNet.createServer();
   listener.listen(port, "127.0.0.1");
@@ -120,7 +131,12 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       assert.isFalse(await records.hasNoPendingRecords());
     });
 
-    it("releases a frozen orphan's port and leaves a backend with a live launcher running", async () => {
+    it("releases a frozen orphan's port and leaves a backend with a live launcher running", async (ctx) => {
+      if (fileTrackingHidesExecutable()) {
+        return ctx.skip(
+          "Vite+ file tracking hides process executables on this kernel. Run `vp test run` in apps/desktop instead.",
+        );
+      }
       await using cleanup = new AsyncDisposableStack();
       const appDataDirectory = await NodeFSP.mkdtemp(
         NodePath.join(NodeOS.tmpdir(), "t3-backend-recovery-"),
