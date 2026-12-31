@@ -76,6 +76,8 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  makeCodeCommitProfile,
+  networkGit,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -1717,6 +1719,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
   // re-read the whole checkout on every poll.
   const failedDriveRefreshes = new Map<string, string>();
+  const codeCommitProfile = yield* makeCodeCommitProfile;
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
@@ -2062,7 +2065,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...input.env,
           ...trace2Monitor.env,
         };
-        const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        const profile = networkGit(input.args) ? yield* codeCommitProfile : undefined;
+        const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform, profile) };
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
         const env = { ...serverEnv };

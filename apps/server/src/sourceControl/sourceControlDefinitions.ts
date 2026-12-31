@@ -14,9 +14,10 @@ export const isChangeRequestCloseCommand = (command: string) =>
 const SHELL_WORD =
   /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
-// hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
+// hosts' close commands Azure and AWS select one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
-const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
+const NAMED_CHANGE_REQUEST =
+  /^(?:--(?:id|pull-request-id)=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;

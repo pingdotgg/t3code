@@ -1,4 +1,5 @@
 import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
+import * as AwsCodeCommit from "@t3tools/source-control-aws-codecommit/shared/definition";
 import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
 import * as BitbucketDataCenter from "@t3tools/source-control-bitbucket-data-center/shared/definition";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
@@ -28,9 +29,11 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     Bitbucket.definition,
     BitbucketDataCenter.definition,
     AzureDevOps.definition,
+    AwsCodeCommit.definition,
   ],
   {
     claimChangeRequestUrlsFirst: [
+      AwsCodeCommit.definition.kind,
       GitCafe.definition.kind,
       TanStackSource.definition.kind,
       CursorOrigin.definition.kind,
@@ -38,6 +41,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       GitLab.definition.kind,
     ],
     recognizeRemotesIn: [
+      AwsCodeCommit.definition.kind,
       GitCafe.definition.kind,
       TanStackSource.definition.kind,
       CursorOrigin.definition.kind,

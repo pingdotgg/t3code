@@ -900,7 +900,7 @@ export const make = Effect.gen(function* () {
   return WorkspaceEntries.of({ browse, list, listIgnoredFiles, refresh, search, searchContents });
 });
 
-export const layer = Layer.effect(WorkspaceEntries, make).pipe(
+export const layerWithVcs = Layer.effect(WorkspaceEntries, make).pipe(
   Layer.provide(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer),
-  Layer.provide(VcsProcess.layer),
 );
+export const layer = layerWithVcs.pipe(Layer.provide(VcsProcess.layer));

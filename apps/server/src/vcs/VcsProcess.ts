@@ -24,6 +24,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
@@ -200,8 +201,50 @@ const SERVER_GIT_CONFIG = [
   ["fetch.hideRefs", "worktrees"],
 ] as const;
 
-export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
-  gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
+// Git resolves remote names itself. URL-scoped helpers leave all other hosts alone.
+function codeCommitConfig(named: boolean) {
+  return ["git-codecommit", "git-codecommit-fips"].flatMap((prefix) => {
+    const scope = `credential.https://${prefix}.*.amazonaws.com`;
+    // A named profile overrides existing helpers. Otherwise let keychain credentials win.
+    const helpers: Array<readonly [string, string]> = named ? [[scope + ".helper", ""]] : [];
+    helpers.push(
+      [
+        scope + ".helper",
+        named
+          ? '!aws --profile="$T3_CODECOMMIT_PROFILE" codecommit credential-helper "$@"'
+          : '!aws codecommit credential-helper "$@"',
+      ],
+      [scope + ".useHttpPath", "true"],
+    );
+    return helpers;
+  });
+}
+const namedConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig(true)];
+const defaultConfig = [...SERVER_GIT_CONFIG, ...codeCommitConfig(false)];
+export function networkGit(args: readonly string[]) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"].includes(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    if (arg === "remote" || arg === "submodule") return args[i + 1] === "update";
+    return ["clone", "fetch", "push", "pull", "ls-remote"].includes(arg);
+  }
+  return false;
+}
+export const serverGitConfigEnv = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  profile?: string,
+) => {
+  if (profile === undefined) return gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
+  const selected = profile || env.AWS_PROFILE;
+  return selected
+    ? { ...gitConfigEntriesEnv(env, namedConfig, platform), T3_CODECOMMIT_PROFILE: selected }
+    : gitConfigEntriesEnv(env, defaultConfig, platform);
+};
 
 /**
  * Stops Git's repository discovery at the T3 home, so No project folders under it never resolve
@@ -294,7 +337,20 @@ const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
 
+export const makeCodeCommitProfile = Effect.gen(function* () {
+  const settings = yield* Effect.serviceOption(ServerSettingsService);
+  if (Option.isNone(settings)) return Effect.succeed("");
+  return settings.value.getSettings.pipe(
+    Effect.map((value) => {
+      const profile = value.sourceControlHosts["aws-codecommit"]?.profile;
+      return typeof profile === "string" ? profile.trim() : "";
+    }),
+    Effect.orElseSucceed(() => ""),
+  );
+});
+
 export const make = Effect.gen(function* () {
+  const codeCommitProfile = yield* makeCodeCommitProfile;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
   // Optional only so bare VcsProcess test harnesses build; the server always provides it.
@@ -321,6 +377,8 @@ export const make = Effect.gen(function* () {
     input: VcsProcessInput,
     baseError: VcsProcessErrorContext,
   ) {
+    const profile =
+      input.command === "git" && networkGit(input.args) ? yield* codeCommitProfile : undefined;
     let failedExit = false;
     const execution = processRunner
       .run({
@@ -350,7 +408,7 @@ export const make = Effect.gen(function* () {
               }
             : {}),
           ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform, profile),
           ...(input.command === "git" && Option.isSome(baseDir)
             ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
             : {}),

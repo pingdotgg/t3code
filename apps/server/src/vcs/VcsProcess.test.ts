@@ -593,3 +593,42 @@ describe("VcsProcess.run", () => {
     }).pipe(provideLive),
   );
 });
+
+it.effect("scopes the selected CodeCommit helper to AWS even with an exact regional helper", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const host = "git-codecommit.us-east-1.amazonaws.com";
+    const helper = "!f() { echo username=existing; echo password=dummy; }; f";
+    const env = {
+      GIT_CONFIG_GLOBAL: cwd + "/config",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "credential.helper",
+      GIT_CONFIG_VALUE_0: helper,
+      GIT_CONFIG_KEY_1: "credential.https://" + host + ".helper",
+      GIT_CONFIG_VALUE_1: helper,
+    };
+    const injected = VcsProcess.serverGitConfigEnv(env, "linux", "sandbox");
+    // Substitute a local helper so the test exercises Git's credential matching offline.
+    for (const [key, value] of Object.entries(injected)) {
+      if (value?.startsWith("!aws "))
+        injected[key] = '!f() { echo username="$T3_CODECOMMIT_PROFILE"; echo password=dummy; }; f';
+    }
+    const fill = (hostname: string) =>
+      run({
+        ...baseInput,
+        cwd,
+        args: ["credential", "fill"],
+        env: { ...env, ...injected },
+        stdin: "url=https://" + hostname + "/v1/repos/example\n\n",
+      });
+    expect((yield* fill(host)).stdout).toContain("username=sandbox");
+    expect((yield* fill("example.org")).stdout).toContain("username=existing");
+    expect(
+      VcsProcess.serverGitConfigEnv({ AWS_PROFILE: "inherited" }, "linux", "")
+        .T3_CODECOMMIT_PROFILE,
+    ).toBe("inherited");
+  }).pipe(Effect.provide(Layer.merge(layerLive, NodeServices.layer))),
+);
