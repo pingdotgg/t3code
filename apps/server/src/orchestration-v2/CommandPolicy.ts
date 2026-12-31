@@ -2,6 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isCompactionCommandMessage,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -85,8 +86,8 @@ export function isNativeMaintenanceCommand(message: {
     | undefined;
 }): boolean {
   return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+    isCompactionCommandMessage({ role: "user", ...message }) ||
+    (message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout")
   );
 }
 

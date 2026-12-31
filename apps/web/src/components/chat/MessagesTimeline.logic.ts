@@ -79,6 +79,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   idleCompactionOf,
+  isBareCompactionMessage,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2IdleCompaction,
@@ -2375,6 +2376,8 @@ export function deriveMessagesTimelineRows(
   // continuing?" question folds into the compaction it asked for.
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  // These keep their prompt, which holds the instructions.
+  const instructedCompactionRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2382,9 +2385,15 @@ export function deriveMessagesTimelineRows(
     if (
       entry.kind === "message" &&
       entry.message.runId !== null &&
-      isCompactionCommandMessage(entry.message)
+      isBareCompactionMessage(entry.message)
     ) {
       compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+    } else if (
+      entry.kind === "message" &&
+      entry.message.runId !== null &&
+      isCompactionCommandMessage(entry.message)
+    ) {
+      instructedCompactionRunIds.add(entry.message.runId);
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {
@@ -2431,7 +2440,7 @@ export function deriveMessagesTimelineRows(
       (entry) =>
         timelineEntryRunId(entry) === unsettledRunId &&
         !timelineEntryIsCompaction(entry) &&
-        !(entry.kind === "message" && isCompactionCommandMessage(entry.message)),
+        !(entry.kind === "message" && isBareCompactionMessage(entry.message)),
     );
   const runningCompactionRunId =
     activeRunIsCompaction && !compactionRunFinished ? unsettledRunId : null;
@@ -2545,7 +2554,8 @@ export function deriveMessagesTimelineRows(
       (timelineEntry.projectedItem.item.type === "run_interrupt_request" ||
         (timelineEntry.projectedItem.item.type === "run_interrupt_result" &&
           timelineEntry.projectedItem.item.runId !== null &&
-          compactionRuns.has(timelineEntry.projectedItem.item.runId) &&
+          (compactionRuns.has(timelineEntry.projectedItem.item.runId) ||
+            instructedCompactionRunIds.has(timelineEntry.projectedItem.item.runId)) &&
           compactedRunIds.has(timelineEntry.projectedItem.item.runId)))
     ) {
       continue;
@@ -2918,7 +2928,7 @@ export function deriveMessagesTimelineRows(
 
     const compactionRunId = timelineEntry.message.runId;
     const compactionRun =
-      compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
+      compactionRunId !== null && isBareCompactionMessage(timelineEntry.message);
     if (compactionRun) {
       if (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId) {
         const pending = compactionRunId === runningCompactionRunId;
@@ -3296,7 +3306,7 @@ function updateTimelineRows(
     prompt !== previousEntries[start] ||
     prompt.message.runId !== runId ||
     prompt.optimistic ||
-    isCompactionCommandMessage(prompt.message)
+    isBareCompactionMessage(prompt.message)
   ) {
     return null;
   }

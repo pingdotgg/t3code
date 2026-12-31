@@ -473,7 +473,7 @@ describe("handoff budget", () => {
     });
 
     it("classifies /compact before history drops its attachments", () => {
-      const compact = (attachments: ReadonlyArray<ChatAttachment>) =>
+      const compact = (attachments: ReadonlyArray<ChatAttachment>, text = "/compact") =>
         historicalMessage({
           ...item("u203", 203),
           type: "user_message",
@@ -481,7 +481,7 @@ describe("handoff budget", () => {
           creationSource: "web",
           messageId: MessageId.make("m203"),
           inputIntent: "turn_start",
-          text: "/compact",
+          text,
           attachments,
         })!;
       const image: ChatAttachment = {
@@ -493,6 +493,8 @@ describe("handoff budget", () => {
       };
       assert.isTrue(compact([]).compactionCommand);
       assert.isFalse(compact([image]).compactionCommand);
+      // Instructions are the user's words, so a handoff keeps them.
+      assert.isUndefined(compact([], "/compact Keep auth decisions").compactionCommand);
     });
 
     it("keeps the last file change when a later command and conversation fill the budget", () => {

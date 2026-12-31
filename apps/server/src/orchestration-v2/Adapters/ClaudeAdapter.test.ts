@@ -7991,6 +7991,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       status: "completed" as const,
     },
     {
+      // regression: #69873 the status text was repeated as a reply
+      name: "completes an unlimited failed /compact with instructions",
+      limited: false,
+      compaction: "failed" as const,
+      compact: true,
+      instructions: " Keep auth decisions",
+      status: "completed" as const,
+    },
+    {
       name: "completes a successful limited /compact",
       limited: true,
       compaction: "success" as const,
@@ -8004,7 +8013,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       compact: false,
       status: "completed" as const,
     },
-  ])("$name", ({ limited, compaction, compact, status }) =>
+  ])("$name", ({ limited, compaction, compact, instructions = "", status }) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({
         captureUsageLogin: () => Effect.succeed(() => Effect.succeed(false)),
@@ -8012,7 +8021,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const resetsAt = 1791991200;
       const compactError =
         "Error during compaction: You've hit your session limit · resets 5:20pm (Europe/Berlin).";
-      yield* h.startTurn(compact ? "/compact" : "Continue.");
+      yield* h.startTurn(compact ? `/compact${instructions}` : "Continue.");
       yield* h.claude.emitAll([
         ...(limited
           ? [F.rateLimit({ status: "rejected", rateLimitType: "five_hour", resetsAt })]

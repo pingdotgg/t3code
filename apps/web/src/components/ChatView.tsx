@@ -98,6 +98,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isBareCompactionMessage,
+  isCompactionCommandMessage,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
@@ -497,11 +499,7 @@ import {
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
-import {
-  isCompactCommandMessage,
-  type LocalThreadErrorEntry,
-  makeThreadErrorSetter,
-} from "./ChatView.logic";
+import { type LocalThreadErrorEntry, makeThreadErrorSetter } from "./ChatView.logic";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
@@ -1791,15 +1789,16 @@ export default function ChatView(props: ChatViewProps) {
   const latestServerUserItem = serverConversationRows.findLast(
     (row) => row.item.type === "user_message",
   )?.item;
-  const compactRequestIsActive =
-    (isSendBusy &&
-      optimisticCompactionMessage !== undefined &&
-      isCompactCommandMessage(optimisticCompactionMessage)) ||
-    (latestServerUserItem?.type === "user_message" &&
-      latestServerUserItem.text.trim().toLowerCase() === "/compact" &&
-      latestServerUserItem.attachments.length === 0 &&
-      latestServerUserItem.runId === activeActivityRun?.runId &&
-      !isLatestRunSettled(activeActivityRun, activeRuntime));
+  const activeRequests = [
+    ...(isSendBusy && optimisticCompactionMessage !== undefined
+      ? [optimisticCompactionMessage]
+      : []),
+    ...(latestServerUserItem?.type === "user_message" &&
+    latestServerUserItem.runId === activeActivityRun?.runId &&
+    !isLatestRunSettled(activeActivityRun, activeRuntime)
+      ? [{ ...latestServerUserItem, role: "user" as const }]
+      : []),
+  ];
   const compactionSettled = serverCompactionRows.some(
     ({ item }) =>
       item.type === "compaction" &&
@@ -1816,10 +1815,13 @@ export default function ChatView(props: ChatViewProps) {
       item.runId === activeRuntime?.activeRunId &&
       item.status === "running",
   );
-  const compactCommandIsActive = compactRequestIsActive && !compactionSettled;
+  const compactCommandIsActive =
+    activeRequests.some(isCompactionCommandMessage) && !compactionSettled;
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
-    (compactionRunning || compactCommandIsActive);
+    (compactionRunning ||
+      // Some providers answer instructions as chat, so those wait for the compaction row.
+      (activeRequests.some(isBareCompactionMessage) && !compactionSettled));
   const steerInput = {
     compactCommandIsActive,
     compactionRunning,

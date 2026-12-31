@@ -12,6 +12,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type RuntimeMode,
@@ -183,8 +184,7 @@ function selectRunCompaction(activeRunId: string | null) {
       ({ item }) =>
         item.runId === activeRunId &&
         item.type === "user_message" &&
-        item.text.trim().toLowerCase() === "/compact" &&
-        item.attachments.length === 0,
+        isCompactionCommandMessage({ role: "user", ...item }),
     );
     return {
       commandActive:
@@ -430,8 +430,7 @@ export function useThreadComposerState(input: {
     selectedThreadQueuedMessages.some(
       (message) =>
         message.messageId === dispatchingQueuedMessageId &&
-        message.text.trim().toLowerCase() === "/compact" &&
-        message.attachments.length === 0,
+        isCompactionCommandMessage({ role: "user", ...message }),
     ) || runCompaction.commandActive;
   const compactionRunning = runCompaction.running;
   const isCompacting = compactCommandIsActive || compactionRunning;

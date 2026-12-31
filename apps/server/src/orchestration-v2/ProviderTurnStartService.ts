@@ -15,6 +15,7 @@ import {
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
   idleCompactionOf,
+  isBareCompactionMessage,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
@@ -2067,8 +2068,7 @@ export const layer: Layer.Layer<
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
         session.injectHistory === undefined &&
-        providerMessage.attachments.length === 0 &&
-        providerMessage.text.trim().toLowerCase() === "/compact" &&
+        isCompactionCommandMessage(providerMessage) &&
         (handoffs.some(
           (handoff) =>
             handoff.strategy === "full_thread_summary" &&
@@ -2312,7 +2312,7 @@ export const layer: Layer.Layer<
             Effect.undefined
           ),
           blocked: session.preparedCompactionBlocked?.(providerThread) ?? Effect.succeed(false),
-          message: isCompactionCommandMessage(providerMessage)
+          message: isBareCompactionMessage(providerMessage)
             ? "compaction"
             : isSlashCommandMessage(providerMessage)
               ? "other_slash"

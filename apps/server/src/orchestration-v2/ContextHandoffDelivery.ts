@@ -1,6 +1,6 @@
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  isCompactionCommandMessage,
+  isBareCompactionMessage,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -105,7 +105,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     // have lost its attachments, so it keeps its place as an instruction.
     const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
       ...message,
-      ...(isCompactionCommandMessage(message)
+      ...(isBareCompactionMessage(message)
         ? { compactionCommand: message.compactionCommand === true }
         : {}),
       text: quoteSlashCommands(message.text),

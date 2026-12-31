@@ -783,12 +783,20 @@ interface CompactionMessageFields {
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
 }
 
-/** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
+/** `/compact`, with or without instructions, so its turn is the compaction itself. */
 export function isCompactionCommandMessage(message: CompactionMessageFields): boolean {
   return (
     message.role === "user" &&
-    message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT &&
+    /^\/compact(?:\s|$)/i.test(message.text.trim()) &&
     (message.attachments?.length ?? 0) === 0
+  );
+}
+
+/** A `/compact` without instructions. Only its text can be dropped, hidden or replaced. */
+export function isBareCompactionMessage(message: CompactionMessageFields): boolean {
+  return (
+    isCompactionCommandMessage(message) &&
+    message.text.trim().length === IDLE_COMPACTION_TEXT.length
   );
 }
 
@@ -859,7 +867,7 @@ export function parseGoalCommand(message: {
 export function idleCompactionOf(
   message: CompactionMessageFields,
 ): OrchestrationV2IdleCompaction | undefined {
-  if (!isCompactionCommandMessage(message)) return undefined;
+  if (!isBareCompactionMessage(message)) return undefined;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"

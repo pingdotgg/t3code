@@ -1,4 +1,8 @@
-import { type OrchestrationV2Run, parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2Run,
+  parseGoalCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
@@ -97,7 +101,9 @@ export const isProviderCommand = (message: {
   const text = message.text.trim();
   return (
     text.startsWith("/") &&
-    (["/compact", "/logout"].includes(text.toLowerCase()) || parseGoalCommand(message) !== null)
+    (isCompactionCommandMessage({ role: "user", ...message }) ||
+      text.toLowerCase() === "/logout" ||
+      parseGoalCommand(message) !== null)
   );
 };
 
