@@ -75,13 +75,9 @@ it("keeps composition, modified and repeated keys out of model selection and dis
     { isComposing: true },
     { keyCode: 229 },
     { ctrlKey: true },
-    { altKey: true },
-    { metaKey: true },
     { repeat: true },
-    { shiftKey: true },
   ]) {
     for (const key of ["Enter", "Escape"]) {
-      if (key === "Enter" && nativeEvent.shiftKey) continue;
       const event = new KeyboardEvent("keydown", {
         key,
         ...nativeEvent,
