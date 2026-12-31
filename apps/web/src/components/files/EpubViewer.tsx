@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
+import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 import { externalUrl } from "./office/links";
 import { useTheme } from "~/hooks/useTheme";
 import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -129,6 +130,8 @@ function ReadingFrame(props: {
               const doc = event.currentTarget.contentDocument;
               if (!doc?.body) return;
               prepareEpubDocument(doc);
+              for (const video of doc.querySelectorAll("video"))
+                video.onfullscreenchange = () => focusFullscreenVideo(video);
               // WKWebView can only start media from controls in the parent of this sandbox.
               if ("ReactNativeWebView" in window && "webkit" in window) {
                 setMedia(
@@ -258,8 +261,18 @@ export default function EpubViewer(props: {
               </SelectTrigger>
               <SelectPopup>
                 {options.map((option, i) => (
-                  <SelectItem key={`${option.index}:${option.anchor ?? ""}`} value={i}>
-                    {option.title}
+                  <SelectItem
+                    key={`${option.index}:${option.anchor ?? ""}`}
+                    value={i}
+                    label={option.title}
+                  >
+                    <span
+                      dir={
+                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
+                      }
+                    >
+                      {option.title}
+                    </span>
                   </SelectItem>
                 ))}
               </SelectPopup>

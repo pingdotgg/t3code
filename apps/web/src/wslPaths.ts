@@ -28,8 +28,9 @@ const WSL_UNC_PREFIXES = ["\\\\wsl.localhost\\", "\\\\wsl$\\"] as const;
 const WSL_DISTRO_NAME_PATTERN = /^(?!\.{1,2}$)[\w.-](?:[\w .-]*[\w.-])?$/;
 const WSL_DEFAULT_BACKEND_ID = "wsl:default";
 
+// Trailing whitespace belongs to the picked folder's name; trimming it would name a sibling.
 export function parseWslUncPath(input: string): WslUncPath | null {
-  const normalized = input.trim().replaceAll("/", "\\");
+  const normalized = input.trimStart().replaceAll("/", "\\");
   const prefix = WSL_UNC_PREFIXES.find((candidate) =>
     normalized.toLowerCase().startsWith(candidate.toLowerCase()),
   );
@@ -143,6 +144,8 @@ export function applyWslEnvironmentConfiguration<TEnvironmentId extends string>(
   if (
     configuration.enabled &&
     configuration.wslOnly &&
+    // The preference can still be WSL-only while Windows is running for this launch.
+    primaryRunningDistro !== null &&
     primaryEnvironmentId !== null &&
     !candidates.some((candidate) => candidate.environmentId === primaryEnvironmentId)
   ) {
@@ -151,7 +154,7 @@ export function applyWslEnvironmentConfiguration<TEnvironmentId extends string>(
       {
         environmentId: primaryEnvironmentId,
         ...configuredBackend,
-        runningDistro: primaryRunningDistro ?? configuredBackend.runningDistro,
+        runningDistro: primaryRunningDistro,
       },
     ];
   }

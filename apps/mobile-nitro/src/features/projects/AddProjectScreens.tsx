@@ -1,3 +1,4 @@
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomValue } from "@effect/atom-react";
 import {
   addProjectRemoteSourceLabel,
@@ -40,21 +41,19 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  CommandId,
-  type EnvironmentId,
-  ProjectId,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { CommandId, ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { type Ref, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
@@ -63,16 +62,22 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { Note, SettingsPage, Switch } from "../settings/controls.tsx";
+import { Note, SettingsPage } from "../settings/controls.tsx";
 import {
   type AddProjectEnvironment,
   addProjectEnvironmentsAtom,
@@ -101,6 +106,7 @@ function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
 function Field(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
+  readonly disabled?: boolean;
   readonly onChange: (text: string) => void;
   readonly inputRef?: Ref<TextInputRef>;
 }) {
@@ -111,6 +117,7 @@ function Field(props: {
           {...(props.inputRef === undefined ? {} : { ref: props.inputRef })}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
+          onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
           onTextChanged={(change) => props.onChange(change.text)}
           layout={{ height: 44 }}
         />
@@ -198,7 +205,7 @@ export function AddProjectScreen() {
         ];
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {selected === null ? <EmptyEnvironmentState key="empty" /> : null}
       {environments.length > 1 || (selected !== null && !connected) ? (
         <EnvironmentChoices
@@ -287,6 +294,11 @@ export function AddProjectRepositoryScreen() {
   const params = useRoute().params as AddProjectRoutes["AddProjectRepository"];
   const environment = useEnvironmentFromParam(params.environmentId);
   const source = parseAddProjectRemoteSource(params.source);
+  const discovery = useAtomValue(
+    environment === null || source !== "url"
+      ? NO_RESULT
+      : sourceControlEnvironment.discovery({ environmentId: environment.environmentId, input: {} }),
+  );
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +315,12 @@ export function AddProjectRepositoryScreen() {
     setError(null);
     const provider = addProjectRemoteSourceProvider(source);
     if (!provider) {
-      const remoteUrl = normalizePastedCloneUrl(input);
+      const remoteUrl = normalizePastedCloneUrl(input, {
+        discovery: AsyncResult.getOrElse(discovery, () => null),
+        settings: appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId))
+          ?.settings,
+        projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+      });
       navigation.push("AddProjectDestination", {
         environmentId: environment.environmentId,
         remoteUrl,
@@ -335,7 +352,7 @@ export function AddProjectRepositoryScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -423,6 +440,7 @@ function FolderBrowser(props: {
   readonly onNavigate: (path: string) => void;
   /** A clone's folder name: browsing keeps it on the end of the path. */
   readonly pinnedDirectoryName?: string;
+  readonly disabled?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -499,7 +517,13 @@ function FolderBrowser(props: {
         </View>
       ) : null}
       {browsePath.canBrowseUp ? (
-        <GroupedRow key="up" icon="arrow.turn.left.up" title=".." onPress={up} />
+        <GroupedRow
+          key="up"
+          icon="arrow.turn.left.up"
+          title=".."
+          disabled={props.disabled === true}
+          onPress={up}
+        />
       ) : null}
       {visibleEntries.map((entry) => (
         <GroupedRow
@@ -507,6 +531,7 @@ function FolderBrowser(props: {
           icon="folder"
           iconColor={theme.iconMuted}
           title={entry.name}
+          disabled={props.disabled === true}
           onPress={() => open(entry.name)}
         />
       ))}
@@ -524,7 +549,6 @@ function LocalFolderScreen(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
-  const focused = useIsFocused();
   const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreate = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -581,7 +605,7 @@ function LocalFolderScreen(props: {
       setSubmitting(false);
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else if (focused) {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
       }
       return;
@@ -620,7 +644,7 @@ function LocalFolderScreen(props: {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -748,7 +772,7 @@ export function AddProjectDestinationScreen() {
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
         if (handoff.turnItemId === undefined) navigation.goBack();
       }
@@ -835,7 +859,7 @@ export function AddProjectDestinationScreen() {
   };
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -867,6 +891,7 @@ export function AddProjectDestinationScreen() {
             inputRef={inputRef}
             placeholder="~/projects/my-app"
             defaultValue={seed}
+            disabled={submitting}
             onChange={onTextChanged}
           />
           <Button
@@ -885,6 +910,7 @@ export function AddProjectDestinationScreen() {
           environment={environment}
           path={path}
           pinnedDirectoryName={cloneDirectoryName}
+          disabled={submitting}
           onNavigate={browseTo}
         />
       )}
@@ -970,7 +996,7 @@ export function AddProjectNewScreen() {
         if (published._tag === "Failure") {
           alert(
             mNow(
-              msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`,
+              msg`Could not create the ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }} repository`,
             ),
             failureMessage(published) ?? mNow(msg("An error occurred.")),
           );
@@ -1000,7 +1026,7 @@ export function AddProjectNewScreen() {
   ) : null;
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -1040,14 +1066,24 @@ export function AddProjectNewScreen() {
                 key="toggle"
                 icon={`sourcecontrol.${publishTarget.definition.kind}`}
                 title={m(
-                  msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                  msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
                 )}
                 subtitle={
                   trimmed.length > 0 && pathPreview !== null
                     ? getNewProjectRepository(publishTarget, pathPreview)
-                    : (publishTarget.owner ?? publishTarget.definition.label)
+                    : (publishTarget.owner ??
+                      sourceControlProviderName(publishTarget.definition.kind))
                 }
-                accessory={<Switch value={publishes} onChange={setPublishes} />}
+                accessory={
+                  <Switch
+                    inRow
+                    value={publishes}
+                    accessibilityTitle={m(
+                      msg`Create private repository on ${{ provider: sourceControlProviderName(publishTarget.definition.kind) }}`,
+                    )}
+                    onChange={setPublishes}
+                  />
+                }
                 onPress={() => setPublishes((current) => !current)}
               />
               {publishes && publishTargets.length > 1
@@ -1055,7 +1091,7 @@ export function AddProjectNewScreen() {
                     <GroupedRow
                       key={target.definition.kind}
                       icon={`sourcecontrol.${target.definition.kind}`}
-                      title={target.definition.label}
+                      title={sourceControlProviderName(target.definition.kind)}
                       disabled={submitting}
                       accessory={
                         target.definition.kind === publishTarget.definition.kind ? (

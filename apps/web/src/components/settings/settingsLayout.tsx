@@ -1,13 +1,22 @@
-import { SettingsGroup } from "./SettingsGroup";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { SETTINGS_ROW_DIVIDERS, SettingsGroup } from "./SettingsGroup";
+import { textDirection } from "../../textDirection";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+  useId,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -16,6 +25,7 @@ import {
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -26,7 +36,6 @@ import {
   overrideChangesField,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   type SettingField,
 } from "./scopedSettings";
@@ -221,8 +230,8 @@ export function SettingsSection({
   children,
   className,
   ...sectionProps
-}: ComponentPropsWithoutRef<"section"> & {
-  title: string;
+}: Omit<ComponentPropsWithoutRef<"section">, "title"> & {
+  title: ReactNode;
   hideTitle?: boolean;
   icon?: ReactNode;
   titleAction?: ReactNode;
@@ -251,7 +260,9 @@ export function SettingsSection({
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
               {icon}
-              {title}
+              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
+                {title}
+              </span>
             </h2>
             {titleAction}
           </div>
@@ -259,7 +270,7 @@ export function SettingsSection({
             <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="w-full text-xs text-muted-foreground empty:hidden">{description}</p>
           ) : null}
         </div>
       )}
@@ -285,7 +296,9 @@ export function SettingsUnavailableGroup({
         <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
-      <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
+      <div className={cn(SETTINGS_ROW_DIVIDERS, "[&_h3]:opacity-64 [&_p]:opacity-64")}>
+        {children}
+      </div>
     </div>
   );
 }
@@ -356,6 +369,7 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
   const {
     reason: inertReason,
     unavailable,
@@ -434,6 +448,7 @@ export function SettingsRow({
     inertReason !== undefined && control ? (
       <SettingsInertControl
         reason={inertReason}
+        labelledBy={titleId}
         className="w-full @min-[32rem]/settings-row:w-auto"
       >
         {control}
@@ -478,6 +493,8 @@ export function SettingsRow({
         environments={context.connectedEnvironments}
         keys={settingKeys}
         field={settingField}
+        // Actions save together with their shortcuts, on their own page.
+        canApplyToAll={writable && !settingKeys.includes("defaultProjectScripts")}
         overridingProjects={overridingProjects}
         {...(canWriteSettings
           ? {
@@ -504,7 +521,9 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="min-w-0 text-sm font-medium text-foreground">{title}</h3>
+            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
+              {title}
+            </h3>
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -598,7 +617,7 @@ export function useSettingsControlLock({
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-  const deviceReadOnly = isProjectScope && devicePreference;
+  const deviceReadOnly = isProjectScope && devicePreference && !context.deviceOnly;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
@@ -621,13 +640,15 @@ export function useSettingsControlLock({
     (managedBy !== undefined
       ? gt`Managed by ${{ organization: managedBy }}.`
       : unavailable
-        ? !canWriteSettings
-          ? lackingPermissionMessage()
-          : context
-            ? gt`Reconnect the selected environment to change this setting.`
-            : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+          ? context?.configPending
+            ? gt`Loading…`
+            : context && (context.environments.length > 0 || primarySettingsAvailable)
+              ? gt`Reconnect the selected environment to change this setting.`
+              : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
+          : lackingPermissionMessage()
         : environmentWide
-          ? gt`Environment-wide setting. Select an environment to change it.`
+          ? gt`Environment-wide setting. Select All projects to change it.`
           : deviceReadOnly
             ? gt`Saved on this device. Select All projects to change it.`
             : undefined);
@@ -650,10 +671,12 @@ export function useSettingsControlLock({
 /** Makes a locked settings control inert and shows why on hover and keyboard focus. */
 export function SettingsInertControl({
   reason,
+  labelledBy,
   className,
   children,
 }: {
   reason: string;
+  labelledBy?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -662,8 +685,12 @@ export function SettingsInertControl({
       render={
         <span
           tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={labelledBy}
+          aria-description={reason}
           className={cn(
-            "flex items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             className,
           )}
         />
@@ -717,12 +744,25 @@ export function SettingResetButton({
   );
 }
 
+/** Shown while the selected environment is connecting or its server config is still arriving. */
+export function SettingsLoadingNotice() {
+  return (
+    <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+      <Spinner size="sm" tone="muted" aria-hidden />
+      <T>Loading…</T>
+    </p>
+  );
+}
+
 export function SettingsPageContainer({
+  banner,
   children,
   className,
   width = "readable",
   searchTargetFallbacks,
 }: {
+  /** Goes above the scope sentence. */
+  banner?: ReactNode;
   children: ReactNode;
   className?: string;
   width?: WorkspacePageWidth;
@@ -755,6 +795,7 @@ export function SettingsPageContainer({
         data-settings-page-scroll
       >
         <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+          {banner}
           <SettingsScopeSentence />
           {children}
         </WorkspacePageContainer>

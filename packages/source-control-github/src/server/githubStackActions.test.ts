@@ -4,8 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -65,8 +66,16 @@ const graphQlHttp = (send: Send) =>
     }),
   );
 
-const runGitHubStackAction = (send: Send, input: Parameters<typeof runStackAction>[0]) =>
-  runStackAction(input).pipe(
+const runGitHubStackAction = (
+  send: Send,
+  input: Omit<Parameters<typeof runStackAction>[0], "resolveMergeMethod"> & {
+    mergeMethod?: "squash";
+  },
+) =>
+  runStackAction({
+    ...input,
+    resolveMergeMethod: () => Effect.succeed(input.mergeMethod ?? "merge"),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         fakeGit,

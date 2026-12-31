@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const metadata = vi.hoisted(() => ({
@@ -7,7 +7,7 @@ const metadata = vi.hoisted(() => ({
 }));
 
 vi.mock("~/state/entities", () => ({
-  useQuietThreadShell: () => null,
+  useThreadWorkspace: () => null,
   readThreadShell: () => (metadata.projectId ? { projectId: metadata.projectId } : null),
 }));
 vi.mock("~/state/session", () => ({

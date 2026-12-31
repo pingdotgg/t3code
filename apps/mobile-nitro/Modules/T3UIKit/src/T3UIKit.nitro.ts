@@ -19,7 +19,7 @@ export interface AlertButton {
 export interface AttachmentPickerOptions {
   /** At most this many picks; the photo picker stops selection there. */
   readonly selectionLimit: number;
-  /** Lets the photo picker offer videos too. */
+  /** Allows library videos and hold-to-record in the camera. */
   readonly includeVideos: boolean;
   /** Images over this, or of another format, are rendered again as JPEG until they fit. */
   readonly maxImageBytes: number;
@@ -27,6 +27,15 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  /**
+   * Caps a recorded video. Android also stops copying a picked file one byte past it, so a
+   * `sizeBytes` above it means the file is too large and its copy is cut short.
+   */
+  readonly maxVideoBytes: number;
+  readonly shutterLabel: string;
+  readonly recordingLabel: string;
+  readonly startVideoLabel: string;
+  readonly stopVideoLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -99,15 +108,17 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (its rendered React root) as a page sheet. An empty title drops the bar,
-   * an empty placeholder the search field. `onConfirm` puts a checkmark in the bar (so it needs a
-   * title) that calls it and closes the sheet; close then cancels. A sheet over another stacks on
-   * iOS and replaces it on Android.
+   * Presents the rendered React root as a page sheet. An empty title hides the title and
+   * close button. iOS can still use the bar for search. An empty placeholder hides search.
+   * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
+   * then cancels. A sheet over another stacks on iOS and replaces it on Android.
+   * `fitsContent` makes it as tall as the page it scrolls on Android; iOS keeps its page sheet.
    */
   presentSheet(
     content: ViewController,
     title: string,
     searchPlaceholder: string,
+    fitsContent: boolean,
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
     onConfirm?: () => void,
@@ -133,6 +144,12 @@ export declare class T3UIKit extends HybridObject {
 
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;
+
+  /**
+   * Android's compose FAB above the docked tab bar belongs to the Chats tab, so it shows only while
+   * that tab is selected. iOS keeps its compose button beside the tab bar and ignores this.
+   */
+  setComposeFabShown(shown: boolean): void;
 
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
@@ -177,8 +194,17 @@ export declare class T3UIKit extends HybridObject {
     toastMessage: string,
   ): Promise<void>;
 
-  /** An alert with a text field; resolves the text, or undefined when cancelled. */
-  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+  /**
+   * An alert with a text field; resolves the text, or undefined when cancelled. An empty `message`
+   * or `placeholder` shows none.
+   */
+  prompt(
+    title: string,
+    message: string,
+    placeholder: string,
+    initialValue: string,
+    confirmTitle: string,
+  ): Promise<string | undefined>;
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
@@ -204,6 +230,17 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
+   * The system color picker (iOS only), without opacity, starting at `color` or at none when that is
+   * empty. Reports each color as `#rrggbb` while the user tries them, then once that it closed.
+   */
+  pickColor(
+    title: string,
+    color: string,
+    onChange: (color: string) => void,
+    onClose: () => void,
+  ): void;
+
+  /**
    * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
    * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
@@ -225,7 +262,7 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
-   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * Takes a photo or records a video with audio. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
   takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
@@ -238,7 +275,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],
@@ -302,6 +340,9 @@ export declare class T3UIKit extends HybridObject {
    */
   setFocusedTextSelection(start: number, end: number): void;
 
+  /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
+  reducesMotion(): boolean;
+
   /** Whether any native List is currently being dragged or decelerating. */
   isListScrolling(): boolean;
 
@@ -310,7 +351,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
-   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
+   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`, `arrangeThreads`,
    * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
    */
   setHardwareKeyboardCommands(
@@ -337,10 +378,17 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
+   */
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

@@ -1,8 +1,8 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { IssueRef } from "@t3tools/contracts/issue";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
-  type IssueRef,
-  type PullRequestRef,
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
   WorkflowReferenceKind,
@@ -10,17 +10,19 @@ import {
   type WorkflowRun,
   type WorkflowRunDetail,
   type WorkflowRunReference,
+  type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { isTableDelimiter, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { graphemeCutIndex } from "@t3tools/shared/String";
-import { parseUrl } from "@t3tools/shared/url";
+import { isWebUrl, parseUrl } from "@t3tools/shared/url";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;
@@ -50,11 +52,6 @@ function field(value: unknown, key: string): unknown {
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
-
-const isWebUrl = (url: string) => {
-  const protocol = parseUrl(url)?.protocol;
-  return protocol === "https:" || protocol === "http:";
-};
 
 /**
  * What a question shows. `request` is whatever the workflow handed `ask`, so a part that is
@@ -142,12 +139,8 @@ export interface WorkflowRunNode {
 /** One workflow and the runs of it that nobody has to act on. */
 export interface WorkflowSection {
   readonly name: string;
-  /** What starts it, in words. Null for a workflow this server no longer has registered. */
-  readonly triggers: ReadonlyArray<string> | null;
   readonly active: ReadonlyArray<WorkflowRunNode>;
   readonly finished: ReadonlyArray<WorkflowRunNode>;
-  /** It has runs, and every one was invoked by a run of another workflow. */
-  readonly invokedOnly: boolean;
   /** It has never run here, as far as the list goes back. */
   readonly neverRan: boolean;
 }
@@ -220,10 +213,10 @@ export function groupWorkflowRuns(
     else if (root.run.endedAt === null) sectionOf(root.run.workflow).active.push(root);
     else sectionOf(root.run.workflow).finished.push(root);
   }
-  const registered = new Map(workflows.map((workflow) => [workflow.name, workflow] as const));
   const hasRuns = new Set(runs.map((run) => run.workflow));
-  const hasRootRuns = new Set(roots.map((run) => run.workflow));
-  const names = [...new Set([...sections.keys(), ...registered.keys(), ...hasRuns])];
+  const names = [
+    ...new Set([...sections.keys(), ...workflows.map((workflow) => workflow.name), ...hasRuns]),
+  ];
   const rank = (name: string) => {
     const section = sections.get(name);
     if (section !== undefined && section.active.length > 0) return 0;
@@ -234,10 +227,8 @@ export function groupWorkflowRuns(
     workflows: names
       .map((name) => ({
         name,
-        triggers: registered.get(name)?.triggers ?? null,
         active: sections.get(name)?.active ?? [],
         finished: sections.get(name)?.finished ?? [],
-        invokedOnly: hasRuns.has(name) && !hasRootRuns.has(name),
         neverRan: !hasRuns.has(name),
       }))
       .slice()
@@ -260,32 +251,6 @@ export function allWorkflowRunNodes(groups: WorkflowRunGroups): ReadonlyArray<Wo
     ...groups.needsYou,
     ...groups.workflows.flatMap((section) => [...section.active, ...section.finished]),
   ]);
-}
-
-/** The run to show when none was picked: the first that waits on a person, else one under way. */
-export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
-  const waiting = flattenWorkflowRunNodes(groups.needsYou).find(
-    (node) => node.questions.length > 0 || node.run.status === "paused",
-  );
-  const rest = groups.workflows;
-  return (
-    waiting?.run.runId ??
-    rest.find((section) => section.active.length > 0)?.active[0]?.run.runId ??
-    rest
-      .flatMap((section) => section.finished)
-      .slice()
-      .sort((left, right) => right.run.updatedAt.localeCompare(left.run.updatedAt))[0]?.run.runId ??
-    null
-  );
-}
-
-/** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
-  if (section.triggers === null) return resolve(msg("No longer registered on this server"));
-  if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
-  return section.triggers.length === 0
-    ? resolve(msg("Started by hand"))
-    : resolve(msg`Starts on ${{ triggers: section.triggers.join(", ") }}`);
 }
 
 export type WorkflowListTab = "needs-you" | "running" | "all";
@@ -451,7 +416,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -510,7 +475,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -547,7 +512,15 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
         const open = below.filter((child) => child.run.endedAt === null);
         return open.length === 1
           ? resolve(msg`Runs ${{ run: open[0]!.run.title }}`)
-          : resolve(msg`${{ count: open.length }} runs under way`);
+          : resolve(
+              msg`${plural(
+                { count: open.length },
+                {
+                  one: part`${{ count: open.length }} run under way`,
+                  other: part`${{ count: open.length }} runs under way`,
+                },
+              )}`,
+            );
       }
       return detail === ""
         ? resolve(msg({ context: "what a workflow run is doing now" })`Waiting`)
@@ -952,7 +925,7 @@ export function workflowSaidStart(said: string, limit: number): string | null {
     if (space > 0) {
       kept = `${kept.slice(0, space)}…`;
     } else {
-      const characters = Array.from(kept);
+      const characters = Array.from(kept.slice(0, Math.max(0, Math.ceil(limit)) + 2));
       let end = 0;
       for (let units = 0; units + characters[end]!.length <= limit; end++) {
         units += characters[end]!.length;
@@ -1018,7 +991,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
@@ -1089,19 +1062,25 @@ function stripMarkdownLinks(text: string): string {
   return out + text.slice(cursor);
 }
 
+// An indented line, an HTML block, a footnote, a heading, or a list item ends a table, even with a
+// pipe in it.
+const NOT_TABLE_ROW_PATTERN = /^(?: {4}| {0,3}(?:<|\[\^|\t|(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]))/;
+
 /**
- * The first prose sentence of a reply, as one line of plain text: headings, tables, and fenced
- * code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links read as words.
- * Code keeps its text, and an underscore inside a word, as in snake_case, is not emphasis.
+ * The first prose sentence of a reply, as one line of plain text: headings, dividers, tables, and
+ * fenced code blocks are skipped; indented text is a fallback. List marks, code, emphasis, and links
+ * read as words. Code keeps its text, and an underscore inside a word, as in snake_case, is not
+ * emphasis.
  */
 export function workflowOneLine(text: string): string {
   let fence: string | null = null;
   let fenceQuoteDepth = 0;
+  let tableQuoteDepth: number | null = null;
   let indented: string | undefined;
   const line =
     text
       .split(/\r\n?|\n/)
-      .find((candidate) => {
+      .find((candidate, index, lines) => {
         const quote = /^(?: {0,3}>[ \t]?)+/.exec(candidate)?.[0] ?? "";
         const quoteDepth = quote.replace(/[^>]/g, "").length;
         const content = candidate.slice(quote.length);
@@ -1120,15 +1099,36 @@ export function workflowOneLine(text: string): string {
         if (marker !== undefined && !(marker[0] === "`" && rest?.includes("`"))) {
           fence = marker;
           fenceQuoteDepth = quoteDepth;
+          tableQuoteDepth = null;
           return false;
         }
+        // A table can omit its outer pipes. A pipe in prose alone does not start a table.
+        const next = lines[index + 1];
+        const delimiter = next?.startsWith(quote) ? next.slice(quote.length) : "";
+        const inTable =
+          content.includes("|") &&
+          !NOT_TABLE_ROW_PATTERN.test(content) &&
+          (tableQuoteDepth === quoteDepth ||
+            (delimiter.includes("|") &&
+              !NOT_TABLE_ROW_PATTERN.test(delimiter) &&
+              isTableDelimiter(content.trimStart(), delimiter.trimStart().replaceAll("\t", " "))));
+        tableQuoteDepth = inTable ? quoteDepth : null;
         if (
+          inTable ||
           /^\s*$/.test(content) ||
           /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ||
+          /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(content) ||
           /^[ \t]*\|/.test(candidate)
         )
           return false;
-        if (!/^(?: {4}| {0,3}\t)/.test(content)) return true;
+        if (!/^(?: {4}| {0,3}\t)/.test(content)) {
+          const opensAlert =
+            quoteDepth > 0 &&
+            GITHUB_ALERT_MARKER.test(content.replace(/^ +|(?<=\])[ \t]+$/g, "")) &&
+            !/^ {0,3}>/.test(lines[index - 1] ?? "") &&
+            /^ {0,3}>/.test(lines[index + 1] ?? "");
+          return !opensAlert;
+        }
         indented ??= candidate;
         return false;
       })
@@ -1153,4 +1153,49 @@ export function workflowOneLine(text: string): string {
   const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
   const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
   return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
+}
+
+/**
+ * What asks a server for the runs about a pull request: its web address and its reference, with
+ * the host that address names when the reference has none, as the server keeps subjects by host.
+ */
+export function workflowRunsAboutPullRequest(
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & {
+    readonly host?: string | undefined;
+  },
+  url: string,
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? parseUrl(url)?.hostname : ref.host;
+  return {
+    subject: url,
+    pullRequest: {
+      projectId: ref.projectId,
+      repository: ref.repository,
+      number: ref.number,
+      ...(host === undefined || host === "" ? {} : { host }),
+    },
+  };
+}
+
+/**
+ * What asks a server for the runs about an issue: its web address and its reference, with the
+ * host the issue was read from when the reference has none.
+ */
+export function workflowRunsAboutIssue(
+  ref: Pick<IssueRef, "projectId" | "tracker" | "scope" | "key"> & {
+    readonly host?: string | undefined;
+  },
+  detail: { readonly url: string; readonly host: string },
+): WorkflowRunsAboutInput {
+  const host = ref.host === undefined || ref.host === "" ? detail.host : ref.host;
+  return {
+    subject: detail.url,
+    issue: {
+      projectId: ref.projectId,
+      tracker: ref.tracker,
+      scope: ref.scope,
+      key: ref.key,
+      ...(host === "" ? {} : { host }),
+    },
+  };
 }

@@ -59,6 +59,13 @@ export class ResourceMap<K, A, E> {
     )
   })
 
+  /** The resolved value, while its entry is attached and the map is open. */
+  getUnsafe(key: K): A | undefined {
+    if (MutableRef.get(this.isClosed)) return undefined
+    const entry = backingGet(this.entries, key)
+    return entry && resolved(entry)?.value
+  }
+
   hasUnsafe(key: K): boolean {
     return backingGet(this.entries, key) !== undefined
   }
@@ -88,7 +95,10 @@ export class ResourceMap<K, A, E> {
       entry.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(
         Effect.onExit(this.lookup(key, entry.scope), (exit) => {
           if (exit._tag === "Success") {
-            return Deferred.done(entry.deferred, exit)
+            // Complete synchronously, so a waiter abandoning the entry never
+            // detaches a value `getUnsafe` already returned.
+            Deferred.doneUnsafe(entry.deferred, exit)
+            return Effect.void
           }
           this.deleteEntry(key, entry)
           return Effect.andThen(
@@ -126,19 +136,21 @@ export class ResourceMap<K, A, E> {
     }
   }
 
-  remove(key: K): Effect.Effect<void> {
-    return Effect.suspend(() => {
+  remove(key: K, when?: (value: A) => boolean): Effect.Effect<void> {
+    return Effect.uninterruptible(Effect.suspend(() => {
       const entry = backingGet(this.entries, key)
-      if (!entry) {
-        return Effect.void
+      if (!entry) return Effect.void
+      if (when) {
+        const exit = resolved(entry)
+        if (!exit || !when(exit.value)) return Effect.void
       }
       backingDelete(this.entries, key)
       return Scope.close(entry.scope, Exit.void)
-    })
+    }))
   }
 
-  removeIgnore(key: K): Effect.Effect<void> {
-    return Effect.catchCause(this.remove(key), (cause) =>
+  removeIgnore(key: K, when?: (value: A) => boolean): Effect.Effect<void> {
+    return Effect.catchCause(this.remove(key, when), (cause) =>
       Effect.annotateLogs(Effect.logDebug(cause), {
         module: "ResourceMap",
         method: "removeIgnore",
@@ -161,6 +173,11 @@ type Entry<A, E> = {
   // Assigned as soon as the lookup is forked.
   fiber: Fiber.Fiber<unknown, unknown>
   awaiters: number
+}
+
+const resolved = <A, E>(entry: Entry<A, E>): Exit.Success<A, E> | undefined => {
+  const exit = entry.deferred.effect as Exit.Exit<A, E> | undefined
+  return exit && Exit.isSuccess(exit) ? exit : undefined
 }
 
 const backingGet = <K, A, E>(map: BackingMap<K, A, E>, key: K): Entry<A, E> | undefined => {

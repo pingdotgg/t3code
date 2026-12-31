@@ -123,10 +123,18 @@ export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
 export const PeerLinkSubscribeThreadInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
+  /** Omit for legacy clients, send null for a first read or the hash of a retained snapshot. */
+  ifSnapshotMatches: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  ),
   /** Opt in to compact snapshots where local turn items appear once in `visibleTurnItems`. */
   acceptCompactTurnItems: Schema.optional(Schema.Boolean),
   /** Opt in to body deduplication within the initial bounded snapshot. */
   acceptDedupedBodies: Schema.optional(Schema.Boolean),
+  /** Opt in to incremental `text-delta` items instead of the full text on each streaming tick. */
+  acceptTextDeltas: Schema.optional(Schema.Boolean),
+  /** Opt in to preview-only settled reasoning, subagent, and checkpoint bodies. */
+  acceptCompactItemBodies: Schema.optional(Schema.Boolean),
 });
 export type PeerLinkSubscribeThreadInput = typeof PeerLinkSubscribeThreadInput.Type;
 

@@ -22,9 +22,16 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
+const DialogOpenerContext = createContext<HTMLElement | null>(null);
+
+function captureDialogOpener(doc: Document | undefined): HTMLElement | null {
+  const active = doc?.activeElement;
+  return active instanceof HTMLElement && active !== doc?.body ? active : null;
+}
 
 function RetainedWhileClosed({ open, children }: { open: boolean; children: ReactNode }) {
   const controlledOpen = use(ControlledOpenContext);
@@ -39,15 +46,53 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
   return (
     <div {...props}>
+      <CloseOnBack open={state.open} />
       <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
     </div>
   );
 }
 
+function ignoreHeldEscape(
+  onOpenChange: DialogPrimitive.Root.Props["onOpenChange"],
+): NonNullable<DialogPrimitive.Root.Props["onOpenChange"]> {
+  return (open, details) => {
+    // A nested popup may have closed on the first keydown of this same press.
+    if (!open && details.reason === "escape-key" && details.event.repeat) {
+      details.cancel();
+      return;
+    }
+    onOpenChange?.(open, details);
+  };
+}
+
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  const portalContainer = usePortalContainer();
+  const ownerDoc =
+    portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
+  const isOpen = props.open === true;
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  // Capture before commit so child autoFocus doesn't overwrite Base UI's return-focus target.
+  const [opener, setOpener] = useState<HTMLElement | null>(() =>
+    isOpen ? captureDialogOpener(ownerDoc) : null,
+  );
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setOpener(captureDialogOpener(ownerDoc));
+    }
+  }
   return (
     <ControlledOpenContext value={props.open}>
-      <DialogPrimitive.Root {...props} />
+      <DialogOpenerContext value={opener}>
+        <PopupActionsProvider value={actionsRef}>
+          <DialogPrimitive.Root
+            {...props}
+            actionsRef={actionsRef}
+            onOpenChange={ignoreHeldEscape(props.onOpenChange)}
+          />
+        </PopupActionsProvider>
+      </DialogOpenerContext>
     </ControlledOpenContext>
   );
 }
@@ -127,7 +172,19 @@ function DialogPopup({
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
+  const opener = use(DialogOpenerContext);
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
+  const fallbackFinalFocus: DialogPrimitive.Popup.Props["finalFocus"] = () => {
+    const popup = popupRef.current;
+    const ownerDoc = popup?.ownerDocument ?? document;
+    const active = ownerDoc.activeElement;
+    // A function makes finalFocus explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; preserve that check for the default fallback.
+    if (active && active !== ownerDoc.body && !popup?.contains(active)) {
+      return false;
+    }
+    return opener?.isConnected && !popup?.contains(opener) ? opener : null;
+  };
   const popup = useRender({
     ref: popupRef,
     render: (
@@ -139,8 +196,9 @@ function DialogPopup({
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
+        finalFocus={fallbackFinalFocus}
         render={renderRetainedPopup}
         {...props}
       >
@@ -161,13 +219,12 @@ function DialogPopup({
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   return (
     <DialogPortal>
-      {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
-      <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
+      <DialogBackdrop variant={variant} />
       <DialogViewport
         className={cn(
           bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
           variant === "media" &&
-            "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
+            "grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
           variant === "media" &&
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
@@ -178,6 +235,12 @@ function DialogPopup({
             : undefined
         }
       >
+        {variant === "media" && mediaControlsPlacement === "inside" && nativeTitlebarHeight > 0 && (
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) max-h-[50dvh] [-webkit-app-region:drag]"
+          />
+        )}
         {popup}
       </DialogViewport>
     </DialogPortal>
@@ -267,6 +330,7 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  ignoreHeldEscape,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,

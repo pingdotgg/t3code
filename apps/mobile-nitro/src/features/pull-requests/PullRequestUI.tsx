@@ -1,10 +1,11 @@
-import type { PullRequestActor } from "@t3tools/contracts";
+import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
+import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 /** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
@@ -25,9 +26,8 @@ export function PrimaryButton(props: {
   const foreground = props.enabled ? enabledForeground : theme.tertiary;
   return (
     <Pressable
-      onPress={() => {
-        if (props.enabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={!props.enabled}
       layout={{
         height: 50,
         flexDirection: "row",
@@ -208,13 +208,13 @@ export const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
   readonly deletions: number;
 }) {
-  const theme = useTheme();
+  const diffColors = useDiffCountColors();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.online}>
+      <Text fontSize={12} fontWeight="medium" color={diffColors.added}>
         {`+${formatCount(props.additions)}`}
       </Text>
-      <Text fontSize={12} fontWeight="medium" color={theme.danger}>
+      <Text fontSize={12} fontWeight="medium" color={diffColors.removed}>
         {`−${formatCount(props.deletions)}`}
       </Text>
     </View>

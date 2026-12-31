@@ -1,14 +1,12 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
-  ProjectId,
-  ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +17,10 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -32,6 +33,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
@@ -318,6 +320,30 @@ const shellSnapshot = (input: {
     },
   } as unknown as OrchestrationV2ShellSnapshot);
 
+// A live shell over `threads`, cut at day 50 with the snapshot's count of 30.
+const liveSnapshot = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, sequence = 3) =>
+  ({
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects: [],
+    threads,
+    archivedThreads: [],
+    olderSettled: { before, asOfSequence: 3, counts: [{ projectId: project, count: 30 }] },
+  }) as unknown as OrchestrationV2ShellSnapshot;
+
+const patched = (
+  threadId: string,
+  sequence: number,
+  patch: Record<string, unknown>,
+): ShellStreamEvent =>
+  ({
+    kind: "thread.patched",
+    sequence,
+    location: "active",
+    threadId: ThreadId.make(threadId),
+    patch,
+  }) as unknown as ShellStreamEvent;
+
 describe("createOlderSettledThreadAtoms", () => {
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
     Effect.gen(function* () {
@@ -416,6 +442,34 @@ describe("createOlderSettledThreadAtoms", () => {
         (result) => AsyncResult.getOrElse(result, () => null)?.snapshotSequence === 8,
       );
       expect(requests).toEqual([input, input]);
+    }),
+  );
+
+  it.effect("re-reads counts when a single-row patch moves a thread into the older set", () =>
+    Effect.gen(function* () {
+      const { atoms, registry, setShell, requests } = yield* makeAtoms();
+      let snapshot = liveSnapshot([
+        row("running", { createdDay: 60 }),
+        row("pre-cut", { createdDay: 10 }),
+      ]);
+      const patch = (threadId: string, sequence: number, fields: Record<string, unknown>) => {
+        snapshot = applyShellStreamEvent(snapshot, patched(threadId, sequence, fields));
+        setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      };
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      const olderSettled = atoms.olderSettledAtom(environmentId);
+      registry.mount(olderSettled);
+      const fromSnapshot = registry.get(olderSettled);
+
+      patch("running", 4, { itemCount: 1 });
+      patch("pre-cut", 5, { itemCount: 1 });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(olderSettled)).toBe(fromSnapshot);
+      expect(requests).toHaveLength(0);
+
+      patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
+      yield* TestClock.adjust("500 millis");
+      expect(requests).toHaveLength(1);
     }),
   );
 });

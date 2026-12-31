@@ -5,6 +5,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  trimTrailingPathSeparators,
 } from "@t3tools/shared/path";
 
 export { normalizeProjectPathForComparison };
@@ -97,7 +98,28 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+/** Unlike a project root, the folder a native picker opens in keeps whitespace at the end of its name. */
+export function resolveFolderPickerInitialPath(input: {
+  readonly browseDirectoryPath: string;
+  readonly browseParentPath: string | undefined;
+  readonly currentProjectCwd: string | null;
+  readonly platform: string;
+}): string {
+  return trimTrailingPathSeparators(
+    input.browseParentPath ??
+      resolveProjectPath(input.browseDirectoryPath, input.currentProjectCwd, input.platform),
+  );
+}
+
 export function resolveProjectPathForDispatch(
+  value: string,
+  cwd: string | null | undefined,
+  platform: string,
+): string {
+  return normalizeProjectPathForDispatch(resolveProjectPath(value, cwd, platform));
+}
+
+function resolveProjectPath(
   value: string,
   cwd: string | null | undefined,
   platform: string,
@@ -114,13 +136,13 @@ export function resolveProjectPathForDispatch(
         }
       : splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
   if (!base) {
-    return normalizeProjectPathForDispatch(trimmedValue);
+    return trimmedValue;
   }
   const segments = relativeTo
     ? [...base.segments, ...splitPathSegments(trimmedValue, base.separator)]
     : base.segments;
   if (!relativeTo && !segments.some((segment) => segment === "." || segment === "..")) {
-    return normalizeProjectPathForDispatch(trimmedValue);
+    return trimmedValue;
   }
 
   const nextSegments: string[] = [];
@@ -136,7 +158,29 @@ export function resolveProjectPathForDispatch(
     nextSegments.push(segment);
   }
 
-  return normalizeProjectPathForDispatch(`${base.root}${nextSegments.join(base.separator)}`);
+  return `${base.root}${nextSegments.join(base.separator)}`;
+}
+
+/**
+ * Project roots are stored trimmed, and trimming a path can name its sibling, on Windows too:
+ * Explorer drops a trailing space, but Node and other programs keep it, and all keep U+3000.
+ * Trim typed text first: a space after the whole path is a typing slip, while in a picked path it
+ * belongs to the folder's name.
+ */
+export function hasUnrepresentableProjectPathWhitespace(
+  value: string,
+  platform: string,
+  cwd?: string | null,
+): boolean {
+  const isWindows = isWindowsPlatform(platform);
+  // A separator or a dot segment can follow the whitespace in the final folder name.
+  const endsInWhitespace = (path: string) => (isWindows ? /\s[\\/]*$/ : /\s\/*$/).test(path);
+  // The server resolves `demo` like `./demo`; without a cwd any base shows the last name.
+  const resolved =
+    /^~?\//.test(value) || (isWindows && isWindowsAbsolutePath(value))
+      ? resolveProjectPath(value, null, platform)
+      : resolveProjectPath(`./${value}`, cwd || (isWindows ? "C:\\" : "/"), platform);
+  return endsInWhitespace(value) || endsInWhitespace(resolved);
 }
 
 export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(

@@ -230,7 +230,8 @@ export const make = Effect.fnUntraced(function*<
     (registration) => Effect.sync(registration.remove)
   )
 
-  const serverCloseLatches = new Map<EntityAddress, {
+  const serverCloseLatches = new Set<{
+    readonly address: EntityAddress
     readonly closed: Latch.Latch
     readonly force: Latch.Latch
     closing: boolean
@@ -259,6 +260,7 @@ export const make = Effect.fnUntraced(function*<
     const endLatch = Latch.makeUnsafe()
     const keepAliveLatch = Latch.makeUnsafe()
     const closeLatches = {
+      address,
       closed: Latch.makeUnsafe(),
       force: Latch.makeUnsafe(),
       closing: false
@@ -289,8 +291,8 @@ export const make = Effect.fnUntraced(function*<
     yield* Scope.addFinalizerExit(
       scope,
       () => {
-        serverCloseLatches.get(address)?.closed.openUnsafe()
-        serverCloseLatches.delete(address)
+        closeLatches.closed.openUnsafe()
+        serverCloseLatches.delete(closeLatches)
         return Effect.void
       }
     )
@@ -643,7 +645,9 @@ export const make = Effect.fnUntraced(function*<
     yield* Scope.addFinalizer(
       scope,
       Effect.suspend(() => {
-        activeServers.delete(address.entityId)
+        if (activeServers.get(address.entityId) === state) {
+          activeServers.delete(address.entityId)
+        }
         closeLatches.closing = true
         acquireEntity(address)
         retired.openUnsafe()
@@ -687,7 +691,7 @@ export const make = Effect.fnUntraced(function*<
       return yield* new EntityNotAssignedToRunner({ address })
     }
     // Do not make shard interruption wait for an entity that is still building.
-    serverCloseLatches.set(address, closeLatches)
+    serverCloseLatches.add(closeLatches)
     activeServers.set(address.entityId, state)
     residentMailboxes.add(activeRequests)
     if (mailboxMetrics) {
@@ -755,111 +759,117 @@ export const make = Effect.fnUntraced(function*<
       }
     }
     return Effect.provideService(
-      Effect.flatMap(
-        entities.get(message.envelope.address),
-        (server): Effect.Effect<void, EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage> => {
-          switch (message._tag) {
-            case "IncomingRequestLocal": {
-              // If the request is already running, then we might have more than
-              // one sender for the same request. In this case, the other senders
-              // should resume from storage only.
-              let entry = server.activeRequests.get(message.envelope.requestId)
-              if (entry || processedRequestIds.has(message.envelope.requestId)) {
-                return Effect.fail(
-                  new AlreadyProcessingMessage({
-                    envelopeId: message.envelope.requestId,
-                    address: message.envelope.address
-                  })
-                )
-              }
+      Effect.suspend(function loop(): Effect.Effect<
+        void,
+        EntityNotAssignedToRunner | MailboxFull | AlreadyProcessingMessage
+      > {
+        // Admit in the same step that finds the attached instance, so the
+        // reaper cannot detach it in between.
+        const server = entities.getUnsafe(message.envelope.address)
+        if (server === undefined) {
+          return Effect.flatMap(entities.get(message.envelope.address), loop)
+        }
+        switch (message._tag) {
+          case "IncomingRequestLocal": {
+            // If the request is already running, then we might have more than
+            // one sender for the same request. In this case, the other senders
+            // should resume from storage only.
+            let entry = server.activeRequests.get(message.envelope.requestId)
+            if (entry || processedRequestIds.has(message.envelope.requestId)) {
+              return Effect.fail(
+                new AlreadyProcessingMessage({
+                  envelopeId: message.envelope.requestId,
+                  address: message.envelope.address
+                })
+              )
+            }
 
-              const rpc = entityRpcs.get(message.envelope.tag)! as any as Rpc.AnyWithProps
-              if (!storageEnabled && Context.get(message.annotations, Persisted)) {
-                return Effect.die(
-                  "EntityManager.sendLocal: Cannot process a persisted message without MessageStorage"
-                )
-              }
+            const rpc = entityRpcs.get(message.envelope.tag)! as any as Rpc.AnyWithProps
+            if (!storageEnabled && Context.get(message.annotations, Persisted)) {
+              return Effect.die(
+                "EntityManager.sendLocal: Cannot process a persisted message without MessageStorage"
+              )
+            }
 
-              // Cluster internal RPCs
+            // Cluster internal RPCs
 
-              // keep-alive RPC
-              if (rpc._tag === KeepAliveRpc._tag) {
-                const msg = message as unknown as Message.IncomingRequestLocal<typeof KeepAliveRpc>
-                const reply = Effect.suspend(() =>
-                  Effect.orDie(retryRespond(
-                    4,
-                    msg.respond(
-                      new Reply.WithExit<typeof KeepAliveRpc>({
-                        requestId: message.envelope.requestId,
-                        id: snowflakeGen.nextUnsafe(),
-                        exit: Exit.void
-                      })
-                    )
-                  ))
-                )
+            // keep-alive RPC
+            if (rpc._tag === KeepAliveRpc._tag) {
+              const msg = message as unknown as Message.IncomingRequestLocal<typeof KeepAliveRpc>
+              const reply = Effect.suspend(() =>
+                Effect.orDie(retryRespond(
+                  4,
+                  msg.respond(
+                    new Reply.WithExit<typeof KeepAliveRpc>({
+                      requestId: message.envelope.requestId,
+                      id: snowflakeGen.nextUnsafe(),
+                      exit: Exit.void
+                    })
+                  )
+                ))
+              )
 
-                // Redelivery must not acknowledge the request held until the latch opens.
-                if (server.keepAliveRequestId === message.envelope.requestId) return Effect.void
-                if (server.keepAliveRequestId !== undefined) return reply
-                server.keepAliveRequestId = message.envelope.requestId
-                // Re-check: the latch may close again before this fiber runs.
-                const release: Effect.Effect<void> = server.keepAliveLatch.whenOpen(Effect.suspend(() => {
-                  if (!server.keepAliveLatch.isOpen()) return release
-                  server.keepAliveRequestId = undefined
-                  return reply
+              // Redelivery must not acknowledge the request held until the latch opens.
+              if (server.keepAliveRequestId === message.envelope.requestId) return Effect.void
+              if (server.keepAliveRequestId !== undefined) return reply
+              server.keepAliveRequestId = message.envelope.requestId
+              // Re-check: the latch may close again before this fiber runs.
+              const release: Effect.Effect<void> = server.keepAliveLatch.whenOpen(Effect.suspend(() => {
+                if (!server.keepAliveLatch.isOpen()) return release
+                server.keepAliveRequestId = undefined
+                return reply
+              }))
+              return release.pipe(
+                Effect.forkIn(server.scope, { startImmediately: true }),
+                Effect.asVoid
+              )
+            }
+
+            if (mailboxCapacity !== "unbounded" && server.activeRequests.size >= mailboxCapacity) {
+              return Effect.fail(new MailboxFull({ address: message.envelope.address }))
+            }
+
+            const callerScope = message.callerScope !== undefined &&
+                !Context.get(message.annotations, Persisted) &&
+                Context.get(message.annotations, ClusterSchema.Uninterruptible) === false
+              ? message.callerScope
+              : undefined
+            if (callerScope?.state._tag === "Closed") {
+              return Effect.void
+            }
+            entry = {
+              rpc,
+              message,
+              sentReply: false,
+              delivered: false,
+              sentExit: false,
+              lastSentChunk: Option.filter(
+                message.lastSentReply,
+                (reply): reply is Reply.Chunk<Rpc.Any> => reply._tag === "Chunk"
+              ),
+              sequence: Option.match(message.lastSentReply, {
+                onNone: () => 0,
+                onSome: (reply) => reply._tag === "Chunk" ? reply.sequence + 1 : 0
+              }),
+              callerScope
+            }
+            server.activeRequests.set(message.envelope.requestId, entry)
+            if (callerScope !== undefined) {
+              // Register cleanup atomically with admission, including requests awaiting delivery.
+              scopeAddFinalizerUnsafe(callerScope, {}, () =>
+                Effect.sync(() => {
+                  if (server.activeRequests.delete(message.envelope.requestId) && server.activeRequests.size === 0) {
+                    server.lastActiveCheck = clock.currentTimeMillisUnsafe()
+                  }
                 }))
-                return release.pipe(
-                  Effect.forkIn(server.scope, { startImmediately: true }),
-                  Effect.asVoid
-                )
-              }
-
-              if (mailboxCapacity !== "unbounded" && server.activeRequests.size >= mailboxCapacity) {
-                return Effect.fail(new MailboxFull({ address: message.envelope.address }))
-              }
-
-              const callerScope = message.callerScope !== undefined &&
-                  !Context.get(message.annotations, Persisted) &&
-                  Context.get(message.annotations, ClusterSchema.Uninterruptible) === false
-                ? message.callerScope
-                : undefined
-              if (callerScope?.state._tag === "Closed") {
-                return Effect.void
-              }
-              entry = {
-                rpc,
-                message,
-                sentReply: false,
-                delivered: false,
-                sentExit: false,
-                lastSentChunk: Option.filter(
-                  message.lastSentReply,
-                  (reply): reply is Reply.Chunk<Rpc.Any> => reply._tag === "Chunk"
-                ),
-                sequence: Option.match(message.lastSentReply, {
-                  onNone: () => 0,
-                  onSome: (reply) => reply._tag === "Chunk" ? reply.sequence + 1 : 0
-                }),
-                callerScope
-              }
-              server.activeRequests.set(message.envelope.requestId, entry)
-              if (callerScope !== undefined) {
-                // Register cleanup atomically with admission, including requests awaiting delivery.
-                scopeAddFinalizerUnsafe(callerScope, {}, () =>
-                  Effect.sync(() => {
-                    if (server.activeRequests.delete(message.envelope.requestId) && server.activeRequests.size === 0) {
-                      server.lastActiveCheck = clock.currentTimeMillisUnsafe()
-                    }
-                  }))
-              }
-              return server.write(0, requestEnvelope(entry), requestWriteOptions(entry))
             }
-            case "IncomingEnvelope": {
-              return sendEnvelope(server, message)
-            }
+            return server.write(0, requestEnvelope(entry), requestWriteOptions(entry))
+          }
+          case "IncomingEnvelope": {
+            return sendEnvelope(server, message)
           }
         }
-      ),
+      }),
       CurrentLogAnnotations,
       {}
     )
@@ -907,18 +917,18 @@ export const make = Effect.fnUntraced(function*<
       Effect.suspend(function loop(): Effect.Effect<void> {
         const fibers = Arr.empty<Fiber.Fiber<void>>()
         if (options?.force === true) {
-          serverCloseLatches.forEach((latches, address) => {
-            if (shardId[Equal.symbol](address.shardId)) {
+          serverCloseLatches.forEach((latches) => {
+            if (shardId[Equal.symbol](latches.address.shardId)) {
               latches.force.openUnsafe()
             }
           })
         }
         // Look entities up by address: `activeServers` is keyed by entity id,
         // so an entity with the same id on another shard can hide this one.
-        serverCloseLatches.forEach((latches, address) => {
-          if (shardId[Equal.symbol](address.shardId)) {
+        serverCloseLatches.forEach((latches) => {
+          if (shardId[Equal.symbol](latches.address.shardId)) {
             if (!latches.closing) {
-              fibers.push(runFork(entities.removeIgnore(address)))
+              fibers.push(runFork(entities.removeIgnore(latches.address)))
             }
             fibers.push(runFork(latches.closed.await))
           }
@@ -949,7 +959,7 @@ export const make = Effect.fnUntraced(function*<
       processedRequestIds.clear()
     },
     hasServersUnsafe(shardId) {
-      for (const address of serverCloseLatches.keys()) {
+      for (const { address } of serverCloseLatches) {
         if (shardId[Equal.symbol](address.shardId)) return true
       }
       return false

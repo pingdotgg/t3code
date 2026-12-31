@@ -1,5 +1,6 @@
-import { type DeviceToolVersions, WS_METHODS } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { DeviceSummary, DeviceToolVersions } from "@t3tools/contracts/device";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -7,7 +8,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function createDeviceEnvironmentAtoms<R, E>(
@@ -96,9 +97,20 @@ export function createDeviceEnvironmentAtoms<R, E>(
   };
 }
 
+/** Running devices lead, whatever their platform, so a long stopped list never buries them. */
+export function groupDevices(devices: ReadonlyArray<DeviceSummary>) {
+  const byName = [...devices].sort((a, b) => a.name.localeCompare(b.name));
+  return (["running", "ios", "android"] as const)
+    .map((kind) => ({
+      kind,
+      devices: byName.filter((device) => (device.booted ? "running" : device.platform) === kind),
+    }))
+    .filter((group) => group.devices.length > 0);
+}
+
 export function deviceToolVersionLabels(
   tools: DeviceToolVersions | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (!tools) return [resolve(msg("Device tool versions have not been checked."))];
   return (
@@ -122,7 +134,7 @@ export function deviceToolVersionLabels(
 
 export function deviceToolUpdatePolicy(
   tools: DeviceToolVersions | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (!tools)
     return resolve(msg("Versions have not been checked. Reconnect the host and check versions."));

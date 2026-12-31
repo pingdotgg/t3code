@@ -1,20 +1,26 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   IssueTrackerKind,
-  ProjectId,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
   type IssueListResult,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/issue";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
   createMergedIssueListAtoms,
+  issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -142,10 +148,10 @@ describe("createMergedIssueListAtoms", () => {
       lists.set(key, atom);
       return atom;
     };
-    const listings = createMergedIssueListAtoms(
-      { list, refreshList: (registry, target) => registry.refresh(list(target)) },
-      String,
-    );
+    const listings = createMergedIssueListAtoms({
+      list,
+      refreshList: (registry, target) => registry.refresh(list(target)),
+    });
     const registry = AtomRegistry.make();
     const written = EnvironmentId.make("written");
     const other = EnvironmentId.make("other");
@@ -162,5 +168,60 @@ describe("createMergedIssueListAtoms", () => {
     } finally {
       registry.dispose();
     }
+  });
+
+  it("does not count a retry after a failure as a first load, unless another list is on its first", () => {
+    const initial = (): AsyncResult.AsyncResult<IssueListResult, string> =>
+      AsyncResult.initial(true);
+    const results = { retried: Atom.make(initial()), other: Atom.make(initial()) };
+    const listings = createMergedIssueListAtoms({
+      list: (target) => (target.environmentId === "retried" ? results.retried : results.other),
+      refreshList: () => {},
+    });
+    const registry = AtomRegistry.make();
+    try {
+      const listing = listings.atom(
+        ["retried", "other"].map((id) => ({
+          environmentId: EnvironmentId.make(id),
+          input: { state: "open" },
+        })),
+      );
+      registry.mount(listing);
+      const retrying = AsyncResult.failure<IssueListResult, string>(Cause.fail("offline"), {
+        waiting: true,
+      });
+      registry.set(results.retried, retrying);
+      expect(registry.get(listing)).toMatchObject({ isPending: true, awaitingFirstAnswer: true });
+
+      registry.set(results.other, retrying);
+      expect(registry.get(listing)).toMatchObject({ isPending: true, awaitingFirstAnswer: false });
+    } finally {
+      registry.dispose();
+    }
+  });
+});
+
+describe("issueListPersistence", () => {
+  it.effect("keeps the rows, marked as saved, but no cursor to continue from", () => {
+    const records = new Map<string, string>();
+    const environmentId = EnvironmentId.make("one");
+    const list: IssueListResult = {
+      viewers: {},
+      trackers: [],
+      entries: [entry({ key: "1" })],
+      errors: [{ projectId: ProjectId.make("p"), projectTitle: "App", message: "Rate limited" }],
+      nextCursors: { "github.com acme/app": "cursor" },
+    };
+    return Effect.gen(function* () {
+      yield* issueListPersistence.save(environmentId, "list", list);
+      expect(yield* issueListPersistence.load(environmentId, "list")).toEqual(
+        Option.some({ ...list, errors: [], nextCursors: {}, saved: true }),
+      );
+    }).pipe(
+      Effect.provideService(EnvironmentQueryStore, {
+        load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
+        save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
+      }),
+    );
   });
 });

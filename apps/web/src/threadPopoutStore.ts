@@ -1,10 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -71,6 +73,12 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   );
 }
 
+/** `useWorkingThreadPopout` for code outside render. */
+export function workingThreadPopout(): ThreadPopout | undefined {
+  const { popouts, workingKey } = useThreadPopoutStore.getState();
+  return popouts.find((popout) => popout.key === workingKey);
+}
+
 let watchingMainWindowFocus = false;
 function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
@@ -107,6 +115,39 @@ export function focusedThreadPopout(): ThreadPopout | undefined {
   return useThreadPopoutStore
     .getState()
     .popouts.find((popout) => popout.window.document.hasFocus());
+}
+
+let inputWindow: Window | null = typeof window === "undefined" ? null : window;
+const inputWindowListeners = new Set<() => void>();
+
+/** Records presses and keys in a window; a thread pop-out's must be tracked as well as this page's. */
+function trackInputWindow(view: Window): void {
+  const record = () => {
+    if (inputWindow === view) return;
+    inputWindow = view;
+    for (const listener of inputWindowListeners) listener();
+  };
+  // Assistive technology can click or open a menu without a press or key before it.
+  for (const type of ["pointerdown", "keydown", "click", "contextmenu"]) {
+    view.addEventListener(type, record, { capture: true });
+  }
+}
+
+if (typeof window !== "undefined") trackInputWindow(window);
+
+/** Runs `listener` when the user presses or types in another window than the last time. */
+export function onInputWindowChange(listener: () => void): () => void {
+  inputWindowListeners.add(listener);
+  return () => inputWindowListeners.delete(listener);
+}
+
+/**
+ * The pop-out the user last pressed or typed in, if that was not the main window. On macOS a
+ * right-click in an inactive window leaves the keyboard in the active one, so focus can name a
+ * window the user did not click.
+ */
+export function lastInputThreadPopout(): ThreadPopout | undefined {
+  return useThreadPopoutStore.getState().popouts.find((popout) => popout.window === inputWindow);
 }
 
 /**
@@ -206,6 +247,7 @@ function trackWindowButtons(child: Document, name: string): () => void {
   if (typeof onChange !== "function") return () => {};
   return onChange((fullscreen) => {
     child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
+    child.body.toggleAttribute("data-window-fullscreen", fullscreen);
   }, name);
 }
 
@@ -223,6 +265,11 @@ function makeNodesWithThisDocument(child: Document): void {
     createComment: { value: document.createComment.bind(document) },
     createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
   });
+}
+
+// Preload only guards the main window; Blink pastes PRIMARY on an uncancelled middle mouseup.
+function suppressPrimaryPaste(event: MouseEvent): void {
+  if (event.button === 1) event.preventDefault();
 }
 
 function createPopoutContainer(child: Document): HTMLElement {
@@ -259,7 +306,12 @@ const cancelPendingOpens = new Set<() => void>();
  * could not be made; a request that another one overtakes is not a failure. `popOutThread`
  * reports a failure to the user.
  */
-export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<boolean> {
+export async function openThreadPopout(
+  threadRef: ScopedThreadRef,
+  // The caller imports the chat. The EPUB preview page bundles this store too, and an import()
+  // here makes Rolldown move the main page's modules into extra eagerly loaded chunks.
+  loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+): Promise<boolean> {
   if (revealThreadPopout(threadRef)) return true;
   const key = scopedThreadKey(threadRef);
   // A second request for the same thread can arrive while the first one waits.
@@ -282,6 +334,11 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     const child = window.open("about:blank", name, "popup");
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
+    trackPenPresses(child.document);
+    trackInputWindow(child);
+    if (window.desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+      child.addEventListener("mouseup", suppressPrimaryPaste, true);
+    }
     const stopMirroringDocument = mirrorDocumentStyles(child.document);
     const stopTrackingWindowButtons = trackWindowButtons(child.document, name);
     const stopMirroringStyles = () => {
@@ -298,16 +355,12 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
     // it shows it, and the composer's editor is destroyed when its first render is not shown at
     // once.
     const ready = await Promise.race([
-      Promise.all([
-        import("./components/ChatView"),
-        import("./pierre-icons"),
-        stylesLoaded(child.document),
-      ]),
+      Promise.all([loadChat(), stylesLoaded(child.document)]),
       closed,
     ]);
     if (ready === "closed" || cancelled || child.closed) return true;
     // The chat's file icons point at a sprite, which they find only in their own document.
-    ready[1].ensurePierreIconSprite(child.document);
+    ready[0].ensurePierreIconSprite(child.document);
     const popout: ThreadPopout = {
       key,
       name,
@@ -315,7 +368,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
       window: child,
       chat: createPopoutContainer(child.document),
       popups: createPopoutContainer(child.document),
-      ChatView: ready[0].default,
+      ChatView: ready[0].ChatView,
       stopMirroringStyles,
     };
     // The user closing the window returns the thread to the main window.

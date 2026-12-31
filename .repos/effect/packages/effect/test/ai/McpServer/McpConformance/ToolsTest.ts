@@ -54,12 +54,6 @@ const callToolWire = Effect.fnUntraced(function*(name: string) {
   return yield* test.decodeResult(response)
 })
 
-// String results are mirrored as serialized JSON only where they are also returned as structured content.
-const stringResultContent = (protocol: McpProtocol.ProtocolAdapter, text: string) => [{
-  type: "text" as const,
-  text: protocol.protocolVersion === "2026-07-28" ? JSON.stringify(text) : text
-}]
-
 // Tests that count invocations must not observe calls made by concurrent siblings.
 const withIsolatedObservations = (layer: McpConformanceLayer) => Effect.provide(layer, { local: true })
 
@@ -174,7 +168,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             )
 
             assert.strictEqual(result.isError, false)
-            assert.deepStrictEqual(result.content, stringResultContent(protocol, "called"))
+            assert.deepStrictEqual(result.content, [{ type: "text", text: "called" }])
           }))
 
         it.effect("MUST reject an unknown tool name with a protocol error", () =>
@@ -216,7 +210,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeCallTool(message.result))
             )
 
-            assert.deepStrictEqual(result.content, stringResultContent(protocol, "text"))
+            assert.deepStrictEqual(result.content, [{ type: "text", text: "text" }])
           }))
         it.effect("SCHEMA returns image content", () =>
           Effect.gen(function*() {
@@ -252,6 +246,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const result = yield* callTool("ErrorTool")
             assert.strictEqual(result.isError, true)
             assert.deepStrictEqual(result.content, [{ type: "text", text: "expected failure" }])
+            assert.isUndefined(result._meta?.["website.effect/toolError"])
           }))
         it.effect("MUST keep tool execution errors distinct from protocol errors", () =>
           Effect.gen(function*() {
@@ -410,6 +405,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               )
               assert.isTrue(result.isError)
               assert.isUndefined(result.structuredContent)
+              assert.deepStrictEqual(result._meta?.["website.effect/toolError"], { kind: "invalidInput" })
+              if (protocol.protocolVersion === "2026-07-28") {
+                assert.isDefined(result._meta?.["io.modelcontextprotocol/serverInfo"])
+              }
               assert.lengthOf(result.content, 1)
               const content = result.content[0]
               assertTrue(content.type === "text")
@@ -459,7 +458,7 @@ export const statelessModernSuite = (
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/tools#output-schema
-      it.effect("should list a non-object output schema when the tool declares one", () =>
+      it.effect("should list a non-object output schema except for string results", () =>
         Effect.gen(function*() {
           const test = yield* McpConformance
           const initialized = yield* test.initialize({ server: "features" })
@@ -472,18 +471,20 @@ export const statelessModernSuite = (
           const result = yield* test.decodeResult(response).pipe(
             Effect.flatMap((message) => decodeJsonSchema2020Tools(message.result))
           )
-          const tool = result.tools.find((tool) => tool.name === "TestTool")
+          const outputSchema = (name: string) => result.tools.find((tool) => tool.name === name)?.outputSchema
 
-          assert.isDefined(tool)
-          assert.deepStrictEqual(tool.outputSchema, { type: "string" })
+          assert.deepStrictEqual(outputSchema("BooleanTool"), { type: "boolean" })
+          assert.isUndefined(outputSchema("TestTool"))
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content
-      it.effect("should return primitive structured content when declared by the tool", () =>
+      it.effect("should return primitive structured content except for string results", () =>
         Effect.gen(function*() {
-          const result = yield* callTool("TestTool", { value: "called" })
+          assert.strictEqual((yield* callTool("BooleanTool")).structuredContent, true)
 
-          assert.strictEqual(result.structuredContent, "called")
+          const result = yield* callTool("TestTool", { value: "# Report\n\n- item" })
+          assert.isUndefined(result.structuredContent)
+          assert.deepStrictEqual(result.content, [{ type: "text", text: "# Report\n\n- item" }])
         }))
     })
 

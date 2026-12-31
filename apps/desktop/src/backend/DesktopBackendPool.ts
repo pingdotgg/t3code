@@ -1,7 +1,7 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
 import * as NetService from "@t3tools/shared/Net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,14 +21,15 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -38,6 +39,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
@@ -152,6 +154,8 @@ export const layer = Layer.effect(
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
@@ -161,6 +165,8 @@ export const layer = Layer.effect(
     const homeOwnerContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
     >();
+    const lifecycleContext =
+      yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
 
     const updateMarkerPath = environment.path.join(
       environment.baseDir,
@@ -222,7 +228,7 @@ export const layer = Layer.effect(
             m(msg("WSL backend is still unavailable")),
             `${reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
-          yield* appSettings.applyWslWindowsFallbackInMemory;
+          yield* appSettings.useWindowsForLaunch;
           return true;
         }
 
@@ -234,7 +240,7 @@ export const layer = Layer.effect(
           `${reason}\n\n${m(msg("Falling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed."))}`,
         );
         // Clear wslOnly too so enabling WSL cannot restore a failed mode.
-        // Keep the in-memory fallback if persistence fails.
+        // If this write fails, include the permanent fallback in the next settings save.
         yield* appSettings.applyWslWindowsFallback.pipe(
           Effect.catch((error) =>
             logBackendPoolWarning(
@@ -247,6 +253,59 @@ export const layer = Layer.effect(
         );
         return true;
       },
+    );
+
+    const offerTurnOffLocalEnvironment = Effect.fn("desktop.backendPool.offerTurnOff")(
+      function* () {
+        const mainWindow = Option.getOrUndefined(yield* electronWindow.main);
+        if (mainWindow !== undefined) yield* electronWindow.reveal(mainWindow);
+        const { response } = yield* electronDialog.showMessageBox(
+          DesktopHomeOwner.serviceOwnedHomePrompt(),
+          mainWindow,
+        );
+        if (response !== DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+          yield* electronApp.quit;
+          return;
+        }
+        yield* appSettings.setLocalEnvironmentEnabled(false);
+        yield* lifecycle
+          .relaunch("localEnvironmentEnabled=false")
+          .pipe(Effect.provideContext(lifecycleContext));
+      },
+    );
+
+    const handlePrimaryStateDirOwned = Effect.fn("desktop.backendPool.primaryStateDirOwned")(
+      function* (
+        run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+      ) {
+        let message: string;
+        if (run.runningDistro === undefined) {
+          const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
+          // Services older than 0.1.0 do not hold the lock, and only uninstalling them helps.
+          if (
+            Option.isSome(owner) &&
+            owner.value.serviceManaged === true &&
+            (yield* DesktopHomeOwner.isHomeOwnershipLocked())
+          ) {
+            const answered = yield* offerTurnOffLocalEnvironment().pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                logBackendPoolWarning("failed to turn off local environment for running service", {
+                  error: error.message,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            if (answered) return;
+          }
+          message = DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir);
+        } else {
+          // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+          message = DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null);
+        }
+        yield* electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message);
+        yield* electronApp.quit;
+      },
+      Effect.provideContext(homeOwnerContext),
     );
 
     const primary = yield* DesktopBackendManager.makeBackendInstance({
@@ -285,17 +344,7 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
-            ),
-          ),
-          Effect.provideContext(homeOwnerContext),
-          Effect.andThen(electronApp.quit),
-        ),
+      onStateDirOwned: handlePrimaryStateDirOwned,
     });
 
     const instancesRef = yield* SynchronizedRef.make<

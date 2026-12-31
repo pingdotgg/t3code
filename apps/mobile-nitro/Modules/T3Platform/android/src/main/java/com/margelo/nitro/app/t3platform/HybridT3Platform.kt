@@ -2,9 +2,13 @@ package com.margelo.nitro.app.t3platform
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Application
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import android.provider.Settings
@@ -27,10 +32,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Task
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
@@ -39,6 +50,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
@@ -61,6 +73,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -76,6 +90,27 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
+
+/** Whether Android accepts clipboard writes from this app. A blocked write is dropped without an error. */
+@Suppress("DEPRECATION")
+fun canWriteClipboard(context: Context): Boolean {
+  val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+  val uid = Process.myUid()
+  val mode =
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          appOps.checkOpNoThrow("android:write_clipboard", uid, context.packageName)
+        } else {
+          // Android 8 enforces this op but has no name for it, only the hidden number 30.
+          AppOpsManager::class
+            .java
+            .getMethod("checkOpNoThrow", Int::class.java, Int::class.java, String::class.java)
+            .invoke(appOps, 30, uid, context.packageName) as Int
+        }
+      }
+      .getOrDefault(AppOpsManager.MODE_ALLOWED)
+  return mode == AppOpsManager.MODE_ALLOWED
+}
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
@@ -160,16 +195,56 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun readCacheFile(path: String): Promise<String?> =
     Promise.async {
       val file = cacheFile(path)
-      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+      if (!file.isFile) null else readText(file)
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun writeCompressedCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { file ->
+      GZIPOutputStream(file.outputStream()).use { it.write(contents.toByteArray()) }
+    }
+
+  override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
+    val bytes = contents.toByteArray()
+    return writeCacheData(path) { it.writeBytes(bytes) }
+  }
+
+  override fun readDocumentFile(name: String): Promise<String?> =
     Promise.async {
-      val file = cacheFile(path)
+      val file = documentFile(name)
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+    }
+
+  override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
+    writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun keepCacheFiles(paths: Array<String>): Promise<Unit> =
+    Promise.async {
+      var failure: Throwable? = null
+      for (path in paths) {
+        // One file that cannot be copied does not hold up the rest.
+        try {
+          keepCacheFile(path)
+        } catch (error: Throwable) {
+          failure = error
+        }
+      }
+      failure?.let { throw it }
+      Unit
+    }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+    writeFileAtomically({ cacheFile(path) }, write)
+
+  private fun writeFileAtomically(target: () -> File, write: (File) -> Unit): Promise<Unit> =
+    Promise.async {
+      val file = target()
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
-        temp.writeText(contents, Charsets.UTF_8)
+        write(temp)
         if (!temp.renameTo(file)) {
           temp.copyTo(file, overwrite = true)
           temp.delete()
@@ -182,12 +257,20 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun removeCacheFiles(path: String): Promise<Unit> =
     Promise.async {
-      val file = cacheFile(path)
-      if (file.exists()) file.deleteRecursively()
+      val files = listOfNotNull(cachedFile(path), keptFile(path))
+      synchronized(keptFilesLock) {
+        for (file in files) if (file.exists()) file.deleteRecursively()
+      }
     }
 
   override fun readCacheFileSync(path: String): String? =
     runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+
+  override fun copyCacheFile(path: String, destination: String): Promise<String> =
+    Promise.async {
+      val copy = cacheFile(path).copyTo(cacheFile(destination))
+      Uri.fromFile(copy).toString()
+    }
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
@@ -292,10 +375,35 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  override fun requestReview(): Promise<Unit> =
+    Promise.async {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@async
+      val manager = ReviewManagerFactory.create(activity)
+      val review = manager.requestReviewFlow().await()
+      manager.launchReviewFlow(activity, review).await()
+      Unit
+    }
+
+  override fun readPlayStoreUpdate(): Promise<Double?> =
+    Promise.async {
+      val info = AppUpdateManagerFactory.create(AndroidHost.context).appUpdateInfo.await()
+      if (info.updateAvailability() != UpdateAvailability.UPDATE_AVAILABLE) return@async null
+      info.availableVersionCode().toDouble()
+    }
+
+  private suspend fun <T> Task<T>.await(): T =
+    suspendCancellableCoroutine { cont ->
+      addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+      addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+    }
+
   override fun copyText(text: String) {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      if (!canWriteClipboard(AndroidHost.context)) return@post
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
   }
 
@@ -561,12 +669,61 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AndroidAppShortcutsStore.setListener(listener)
   }
 
+  // Android has no App Intents catalog; widget actions still reach JS through the listener.
+  override fun setIntentCatalog(json: String) {}
+
+  override fun setIntentListener(listener: Callback<(envelopeJson: String) -> Unit>?) {
+    T3AndroidIntentStore.setListener(listener)
+  }
+
+  // Widget actions open the app and nothing waits for a reply, but a failure still needs a word.
+  override fun resolveIntent(id: String, replyJson: String) {
+    val reply = runCatching { JSONObject(replyJson) }.getOrNull() ?: return
+    if (reply.optBoolean("ok", true)) return
+    val message = reply.optString("message").takeIf { it.isNotBlank() } ?: return
+    mainHandler.post { Toast.makeText(AndroidHost.context, message, Toast.LENGTH_LONG).show() }
+  }
+
+  override fun readHomeWidgetEdits(): String =
+    T3AndroidHomeWidgetEdits.read(AndroidHost.context).toString()
+
+  override fun removeHomeWidgetEdits(keys: Array<String>, revs: DoubleArray) {
+    T3AndroidHomeWidgetEdits.update(AndroidHost.context) { edits ->
+      keys.forEachIndexed { index, key ->
+        val stored = edits.optJSONObject(key)?.optDouble("rev", 0.0) ?: return@forEachIndexed
+        if (stored == revs.getOrNull(index)) edits.remove(key)
+      }
+    }
+  }
+
+  override fun requestPinHomeWidget(key: String): Boolean {
+    val context = AndroidHost.context
+    val manager = AppWidgetManager.getInstance(context)
+    if (!manager.isRequestPinAppWidgetSupported) return false
+    // The app module owns the provider and receiver; this module only knows their names.
+    val provider = ComponentName(context.packageName, "com.t3tools.nitrotrial.HomeWidgetProvider")
+    val pinned = Intent()
+      .setClassName(context, "com.t3tools.nitrotrial.HomeWidgetPinnedReceiver")
+      .putExtra(EXTRA_PINNED_WIDGET_KEY, key)
+    // Mutable so the launcher can add the new widget's id; explicit, so only our receiver gets it.
+    val callback = PendingIntent.getBroadcast(
+      context,
+      // Unique per request, so a second pin can't replace the first one's widget key.
+      requestSeq.incrementAndGet(),
+      pinned,
+      PendingIntent.FLAG_UPDATE_CURRENT or
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
+    )
+    return manager.requestPinAppWidget(provider, null, callback)
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT3PlatformSpec.Companion {
     const val EXTRA_NOTIFICATION_BODY = "com.t3tools.nitrotrial.NOTIFICATION_BODY"
     const val EXTRA_SHORTCUT_HREF = T3AndroidAppShortcutsStore.EXTRA_SHORTCUT_HREF
+    const val EXTRA_PINNED_WIDGET_KEY = "com.t3tools.nitrotrial.PINNED_WIDGET_KEY"
     private const val STARTUP_TAG = "T3Startup"
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"
@@ -602,6 +759,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       T3AndroidAppShortcutsStore.emitShortcut(href)
     }
 
+    /** A Home Screen widget action for JS, such as `{ action: "sendMessage", … }`. */
+    fun handleWidgetAction(requestJson: String) {
+      T3AndroidIntentStore.emit(requestJson)
+    }
+
     fun handlePushToken(token: String) {
       if (token.isNotEmpty()) cachedPushToken = token
     }
@@ -612,13 +774,70 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       return AndroidAppEvents.suppressedDeepLink == deepLink
     }
 
+    private fun documentFile(name: String): File {
+      if (name.isEmpty() || name.contains('/') || name == "." || name == "..") {
+        throw IllegalArgumentException("Invalid document name $name")
+      }
+      return File(AndroidHost.context.filesDir, name)
+    }
+
+    /** Holds a removal until a running copy is done, so the copy cannot outlive the removed file. */
+    private val keptFilesLock = Any()
+
+    /**
+     * Where [keepCacheFiles] puts the attachment at [path]; null for every other cache path.
+     * T3UIKit's CacheFilePreviewer resolves the same two locations.
+     */
+    private fun keptFile(path: String): File? {
+      val parts = path.split('/').filter { it.isNotEmpty() }
+      if (parts.size != 2 || parts[0] != "composer-attachments") return null
+      return File(documentFile(parts[0]), parts[1])
+    }
+
+    private fun keepCacheFile(path: String) {
+      val cached = cachedFile(path)
+      val kept = keptFile(path) ?: throw IllegalArgumentException("Cannot keep $path")
+      synchronized(keptFilesLock) {
+        if (kept.exists() || !cached.isFile) return
+        // Copied inside the cache, then renamed into place, so a kill during the copy leaves nothing
+        // in filesDir.
+        val partial = File(cached.parentFile, "${cached.name}.partial")
+        try {
+          kept.parentFile?.mkdirs()
+          cached.copyTo(partial, overwrite = true)
+          if (!partial.renameTo(kept)) throw IOException("Could not keep $path")
+        } catch (error: Throwable) {
+          partial.delete()
+          throw error
+        }
+      }
+    }
+
+    /** The kept copy of an attachment, or the cache file. */
     private fun cacheFile(path: String): File {
+      val cached = cachedFile(path)
+      return keptFile(path)?.takeIf(File::isFile) ?: cached
+    }
+
+    private fun cachedFile(path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
       if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
         throw IllegalArgumentException("Invalid cache path $path")
       }
       val base = File(AndroidHost.context.cacheDir, "t3code")
       return parts.fold(base) { acc, segment -> File(acc, segment) }
+    }
+
+    private fun readText(file: File): String? {
+      val bytes = file.readBytes()
+      // Gzip data starts with 1f 8b, which is not valid UTF-8. A damaged copy counts as missing.
+      val packed = bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
+      if (!packed) return bytes.toString(Charsets.UTF_8)
+      return try {
+        GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
+      } catch (_: IOException) {
+        null
+      }
     }
 
     private fun totalSize(file: File): Long {
@@ -967,10 +1186,10 @@ private object AndroidDeviceSignals {
         }
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {
-          if (activity.isChangingConfigurations) return
+          // The recreated activity's onActivityStarted re-increments, so always decrement here.
           val wentBackground = synchronized(lock) {
             startedActivities = (startedActivities - 1).coerceAtLeast(0)
-            startedActivities == 0
+            startedActivities == 0 && !activity.isChangingConfigurations
           }
           if (wentBackground) updateState("background")
         }

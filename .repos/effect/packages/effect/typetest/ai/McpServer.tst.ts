@@ -224,6 +224,17 @@ describe("McpServer", () => {
     >()
   })
 
+  it("should accept InputRequired as a declared toolkit failure", () => {
+    const toolkit = Toolkit.make(Tool.make("Confirm", { failure: McpSchema.InputRequired }))
+    const layer = McpServer.toolkit(toolkit).pipe(
+      Layer.provide(toolkit.toLayer({
+        Confirm: () => Effect.fail(new McpSchema.InputRequired({ requestState: "state" }))
+      }))
+    )
+
+    expect<Layer.Services<typeof layer>>().type.toBe<McpServer.McpServer>()
+  })
+
   describe("resource templates", () => {
     class Lookup extends Context.Service<Lookup, { readonly values: Array<string> }>()("Lookup") {}
     class IdCodec extends Context.Service<IdCodec, { readonly n: number }>()("IdCodec") {}
@@ -498,6 +509,31 @@ describe("McpServer", () => {
         >()
       expect<Parameters<typeof McpServer.registerSkill>>().type.toBe<[options: McpServer.SkillOptions]>()
       expect<Parameters<typeof McpServer.skill>>().type.toBe<[options: McpServer.SkillOptions]>()
+    })
+  })
+
+  describe("toolSource", () => {
+    class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()("CurrentUser") {}
+    class AuditLog extends Context.Service<AuditLog, { readonly write: (entry: string) => void }>()("AuditLog") {}
+
+    it("should lift list and call services to McpRequest requirements", () => {
+      const options = {
+        list: Effect.gen(function*() {
+          yield* CurrentUser
+          yield* McpSchema.McpRequestContext
+          return [] as ReadonlyArray<McpSchema.Tool>
+        }),
+        call: Effect.fnUntraced(function*(_name: string) {
+          yield* AuditLog
+          return hole<McpSchema.CallToolResult>()
+        })
+      }
+      const registered = McpServer.registerToolSource(options)
+      const layer = McpServer.toolSource(options)
+      type Requirements = McpServer.McpServer | Requires<CurrentUser> | Requires<AuditLog>
+
+      expect<Effect.Services<typeof registered>>().type.toBe<Requirements>()
+      expect<Layer.Services<typeof layer>>().type.toBe<Requirements>()
     })
   })
 })

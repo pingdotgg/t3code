@@ -16,6 +16,8 @@ export interface MenuItem {
   readonly destructive: boolean;
   readonly disabled: boolean;
   readonly on: boolean;
+  /** Toggles in place and leaves the menu open, so several choices can be made at once. */
+  readonly keepsMenuOpen?: boolean;
 }
 
 /**

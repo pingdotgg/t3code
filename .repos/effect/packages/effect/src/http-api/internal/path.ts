@@ -3,6 +3,43 @@ import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 
 const emptyParamNames: ReadonlySet<string> = new Set()
+/**
+ * Throws when a closed `params` schema omits a segment-leading `:name`, which
+ * `toRouterPath` would otherwise turn into literal text.
+ *
+ * @internal
+ */
+export function assertPathParams(
+  identifier: string,
+  method: string,
+  path: string,
+  schema: Schema.Constraint | undefined
+): void {
+  if (schema === undefined || !path.includes(":")) return
+  const paramNames = getParamNames(schema)
+  if (paramNames === undefined) return
+
+  const missing = new Set<string>()
+  const params = /::|:(\w+)/g
+  for (let param = params.exec(path); param !== null; param = params.exec(path)) {
+    const name = param[1]
+    if (name === undefined) continue
+    const next = path[params.lastIndex]
+    if (!paramNames.has(name)) {
+      const leading = param.index === 0 || path[param.index - 1] === "/"
+      if (!leading || (next !== undefined && !"/?(.:-".includes(next))) continue
+      missing.add(name)
+    }
+    if (next === "(") params.lastIndex = getClosingParenthensePosition(path, params.lastIndex) + 1
+  }
+  if (missing.size > 0) {
+    const label = missing.size === 1 ? "parameter" : "parameters"
+    const names = Array.from(missing, (name) => `":${name}"`).join(", ")
+    throw new Error(
+      `HttpApiEndpoint "${identifier}" (${method} ${path}): missing path ${label} ${names} in params schema`
+    )
+  }
+}
 
 /**
  * @internal

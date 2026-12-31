@@ -30,11 +30,12 @@ import { hasProperty } from "../Predicate.ts"
 import type * as Schema from "../Schema.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
 import { Scope } from "../Scope.ts"
-import type { unhandled } from "../Types.ts"
+import type { unhandled, UnionToIntersection } from "../Types.ts"
 import type * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import { BadRequestProblem, HttpApiSchemaError, InternalServerErrorProblem } from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
+import { securityEncode } from "./internal/securityEncode.ts"
 
 const TypeId = "~effect/http-api/HttpApiMiddleware"
 
@@ -645,3 +646,64 @@ export const layerClient = <Id extends AnyId, S, R, EX = never, RX = never>(
       ]])
     )
   }))
+
+/**
+ * Creates a client middleware layer that runs a credential effect for each request
+ * and encodes its result using the declared security scheme selected by `key`.
+ *
+ * **When to use**
+ *
+ * Use to authenticate requests without repeating the scheme's encoding or API-key
+ * name and location in the client.
+ *
+ * **Details**
+ *
+ * The credential effect may fail only with the middleware's `clientError`;
+ * its service requirements become requirements of the layer. When `key` is a
+ * union, the credential must fit every candidate scheme.
+ *
+ * See `HttpApiClient.securityEncode` for cookie handling and custom-header
+ * redaction guidance.
+ *
+ * **Example** (Sending an API key from the declaration)
+ *
+ * ```ts
+ * import { Effect, Redacted } from "effect"
+ * import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
+ *
+ * class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+ *   security: { apiKey: HttpApiSecurity.apiKey({ key: "x-api-key" }) }
+ * }) {}
+ *
+ * const AuthClient = HttpApiMiddleware.layerClientSecurity(
+ *   Auth,
+ *   "apiKey",
+ *   Effect.succeed(Redacted.make("secret"))
+ * )
+ * ```
+ *
+ * @see {@link layerClient} to send no credential or customize the request further, together with `HttpApiClient.securityEncode`
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerClientSecurity = <
+  Id extends AnyId,
+  Security extends Record<string, HttpApiSecurity.HttpApiSecurity>,
+  const Key extends keyof Security & string,
+  R
+>(
+  tag: Context.Key<Id, any> & { readonly security: Security },
+  key: Key,
+  credential: Effect.Effect<
+    UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<Security[Key]>>,
+    Id[typeof TypeId]["clientError"],
+    R
+  >
+): Layer.Layer<ForClient<Id>, never, R> => {
+  const security = tag.security[key]
+  return layerClient(
+    tag,
+    ({ next, request }) => Effect.flatMap(credential, (value) => next(securityEncode(request, security, value)))
+  )
+}

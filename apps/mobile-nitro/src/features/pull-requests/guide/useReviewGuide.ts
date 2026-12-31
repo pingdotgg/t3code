@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -52,7 +53,11 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
     if (!enabled || !visible) return;
     appAtomRegistry.refresh(guideAtom);
     if (!running) return;
-    const timer = setInterval(() => appAtomRegistry.refresh(guideAtom), POLL_MS);
+    const timer = setInterval(() => {
+      // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
+      if (appAtomRegistry.get(guideAtom).waiting) return;
+      appAtomRegistry.refresh(guideAtom);
+    }, POLL_MS);
     return () => clearInterval(timer);
   }, [enabled, visible, running, guideAtom]);
 

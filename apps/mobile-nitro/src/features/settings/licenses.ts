@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -57,9 +58,9 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
-    key: "nitro-ui@0.4.0",
+    key: "nitro-ui@0.6.1",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
-    version: "0.4.0",
+    version: "0.6.1",
     license: "MIT",
     source: "https://github.com/margelo/nitro-ui",
     noticeText: mitNotice("Copyright (c) Margelo GmbH"),
@@ -89,9 +90,9 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Effectful Technologies, Inc."),
   },
   {
-    key: "clerk-ios@1.8.0",
+    key: "clerk-ios@1.8.1",
     name: "clerk-ios",
-    version: "1.8.0",
+    version: "1.8.1",
     license: "MIT",
     source: "https://github.com/clerk/clerk-ios",
     noticeText: mitNotice("Copyright (c) Clerk, Inc."),
@@ -103,6 +104,22 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     license: "MIT",
     source: "https://github.com/juliusmarminge/enriched-markdown",
     noticeText: mitNotice("Copyright (c) Software Mansion and T3 Code contributors"),
+  },
+  {
+    key: "ratex@0.1.15",
+    name: "RaTeX",
+    version: "0.1.15",
+    license: "MIT",
+    source: "https://github.com/erweixin/RaTeX",
+    noticeText: mitNotice("Copyright (c) erweixin"),
+  },
+  {
+    key: "katex-fonts",
+    name: "KaTeX mathematical fonts",
+    version: "RaTeX 0.1.15",
+    license: "OFL-1.1",
+    source: "https://github.com/KaTeX/KaTeX",
+    noticeText: oflNotice("Copyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>)"),
   },
   {
     key: "tree-sitter",
@@ -194,13 +211,13 @@ export function filterNitroLicenses(
   query: string,
   resolve: MessageResolver,
 ): ReadonlyArray<LicenseEntry> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return entries;
+  const terms = foldSearchText(query.trim()).split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return entries;
   return entries.filter((entry) => {
-    const haystack = [entry.name, resolve(entry.version), entry.license, entry.source]
-      .join(" ")
-      .toLocaleLowerCase();
-    return haystack.includes(needle);
+    const haystack = foldSearchText(
+      [entry.name, resolve(entry.version), entry.license, entry.source].join(" "),
+    );
+    return terms.every((term) => haystack.includes(term));
   });
 }
 

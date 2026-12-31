@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 
 import {
+  contextCompactionTokenCounts,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -14,6 +20,17 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
+
+describe("contextCompactionTokenCounts", () => {
+  it("formats both counts in the given locale", () => {
+    expect(
+      contextCompactionTokenCounts(
+        { status: "completed", beforeTokenCount: 45_600, afterTokenCount: 12_500 },
+        "de",
+      ),
+    ).toEqual({ before: "45,6K", after: "12,5K" });
+  });
+});
 
 describe("liveThoughtLine", () => {
   it.each([
@@ -57,6 +74,49 @@ describe("liveThoughtLine", () => {
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["**First**\n\nBody.\n\n**Second**\n\nMore.\n\n**Third**\n", "Third"],
+    ["**First**\r\n\r\nBody.\r\n\r\n**Second**\r\n", "Second"],
+    ["**First**\n\n**Note:**", "First"],
+    ["**First**\n\n```md\n**Not a heading**\n```\n", "First"],
+    ["**First**\n\n````\n```\n**Still code**\n````\n\n**Second**\n", "Second"],
+    ["**First**\n\n```inline```\n\n**Second**\n", "Second"],
+  ])("follows the latest completed heading outside fenced code in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it("tracks completed headings across streamed fences and corrections to earlier lines", () => {
+    const start = "**First**\n" + "Still working.\n".repeat(700);
+    const fenced = start + "```md\n**Example**\n";
+    expect(liveThoughtLine(fenced)).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**")).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**\n")).toBe("Next");
+    expect(liveThoughtLine(start + "Intro\n**Example**\n```\n**Next**\nMore")).toBe("Example");
+  });
+
+  it("extends a long unfinished sentence and drops it when an earlier line is rewritten", () => {
+    const lines = "still working\n".repeat(700);
+    const text = "still working ".repeat(700);
+    expect(liveThoughtLine(lines + "on it")).toBe(text + "on it");
+    expect(liveThoughtLine(lines + "on it\n- now. Later")).toBe(text + "on it now.");
+    expect(liveThoughtLine("Now " + lines + "on it")).toBe("Now " + text + "on it");
+  });
+
+  it.each([
+    ["an early one with an identifier", "I checked user_id.\n"],
+    ["a late one", "still working\n".repeat(200) + "I checked user_id.\n"],
+  ])("does not rescan a growing thought after its first sentence: %s", (_name, start) => {
+    const thought = start + "Checking [field] references\n".repeat(2000);
+    const expected = start.trim().replaceAll("\n", " ");
+    using replace = vi.spyOn(String.prototype, "replace");
+    for (let end = 200; end < thought.length; end += 200) {
+      const line = liveThoughtLine(thought.slice(0, end));
+      if (end >= start.length) expect(line).toBe(expected);
+    }
+    const scanned = replace.mock.contexts.map((text) => String(text).length);
+    expect(Math.max(...scanned)).toBeLessThanOrEqual(4096);
   });
 
   it.each([
@@ -133,6 +193,23 @@ describe("workEntryIndicatesToolFailure", () => {
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
     },
   );
+
+  it.each([
+    ["file_search", "ENOENT"],
+    ["subagent", "Fixed the bug where process exited with exit code 1"],
+  ] as const)("reads %s failure from its status, not from its detail", (itemType, detail) => {
+    const completed: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType,
+      detail,
+      toolLifecycleStatus: "completed",
+    };
+    expect(workEntryDisplayIndicatesToolFailure(completed)).toBe(false);
+    expect(
+      workEntryDisplayIndicatesToolFailure({ ...completed, toolLifecycleStatus: "failed" }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
@@ -157,6 +234,29 @@ describe("resolveWorkEntryToolPresentation", () => {
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
+  });
+  it.each(["merged", "closed"])("does not claim a watch on a pull request already %s", (state) => {
+    const input = { url: "https://github.com/pingdotgg/t3code/pull/12" };
+    // Clients only receive the compact form of a tool's output.
+    const watchCall = (output: Record<string, unknown>) =>
+      resolveWorkEntryToolPresentation({
+        label: "mcp__t3-code__watch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput(output) },
+      })?.displayName;
+    expect(watchCall({ watching: true })).toBe("Watching PR #12");
+    expect(watchCall({ watching: false, state })).not.toMatch(/^Watching/);
+    const group = summarizeToolGroup([
+      {
+        id: "watch",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "mcp__t3-code__watch_pull_request",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput({ watching: false, state }) },
+      },
+    ]);
+    expect(group.summary).toBe("Did not watch 1 pull request");
   });
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
@@ -246,6 +346,52 @@ describe("summarizeToolGroup read counts", () => {
   });
 });
 
+describe("summarizeToolGroup steps that did not happen", () => {
+  type Status = NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>;
+  const step = (
+    itemType: "file_change" | "command_execution",
+    toolLifecycleStatus: Status | undefined,
+    extra: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: "step",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    label: "Step",
+    tone: "tool",
+    itemType,
+    ...(toolLifecycleStatus && { toolLifecycleStatus }),
+    ...extra,
+  });
+  const edit = (file: string, status?: Status) =>
+    step("file_change", status, { changedFiles: [file] });
+  const awaitingApproval = { toolNonExecutionKind: TOOL_STOPPED_AWAITING_APPROVAL };
+  // Only the kind of the payload is read, so a command item stands in for the edit's own.
+  const unapprovedEdit = (file: string) =>
+    step("file_change", "stopped", {
+      changedFiles: [file],
+      structuredPayload: commandItem(awaitingApproval),
+    });
+  const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
+    step("command_execution", status, { structuredPayload: commandItem(fields) });
+
+  it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
+    ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
+    ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
+    ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
+    ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
+    ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
+    ["Tried to change 1 file", [unapprovedEdit("a")]],
+    ["Changed 1 file", [unapprovedEdit("a"), edit("b")]],
+    ["Tried to run 1 command", [command("stopped", awaitingApproval)]],
+    // Claude also says "user-rejected" for a command that Stop cut off while it ran.
+    [
+      "Ran 2 commands",
+      [command("stopped", { toolNonExecutionKind: "user-rejected" }), command("failed")],
+    ],
+  ])("says %s", (summary, entries) => {
+    expect(summarizeToolGroup(entries).summary).toBe(summary);
+  });
+});
+
 describe("summarizeToolGroup follow-on clauses", () => {
   const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
     ({
@@ -262,7 +408,7 @@ describe("summarizeToolGroup follow-on clauses", () => {
     "Searched code 1 time": "Code 1-mal durchsucht",
   };
   const resolve: M = (message, options) => {
-    const english = mFallback(message, options);
+    const english = mSource(message, options);
     return (german[String(english)] ?? english) as typeof english;
   };
   const entries = [

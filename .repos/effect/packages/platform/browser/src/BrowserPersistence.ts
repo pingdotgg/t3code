@@ -20,11 +20,6 @@ import * as Persistence from "effect/persistence/Persistence"
 /**
  * Creates a `BackingPersistence` layer backed by IndexedDB, optionally using the provided database name.
  *
- * **When to use**
- *
- * Use when composing persistence manually and the lower-level
- * `BackingPersistence` service should be backed by browser IndexedDB.
- *
  * **Details**
  *
  * The database name defaults to `"effect_persistence"`. Entries are stored by
@@ -33,9 +28,11 @@ import * as Persistence from "effect/persistence/Persistence"
  *
  * **Gotchas**
  *
- * Opening the database is defected during layer acquisition if IndexedDB is
- * unavailable or cannot be opened. Store operations report `PersistenceError`
- * for IndexedDB request, transaction, quota, and structured-clone failures.
+ * Building the layer can fail with `PersistenceError` if IndexedDB cannot be opened.
+ * Acquisition can be interrupted while waiting for an open request.
+ * Connections close on `versionchange` so other tabs can upgrade or delete the
+ * database. Store operations report `PersistenceError` for IndexedDB request,
+ * transaction, quota, and structured-clone failures.
  *
  * @see {@link layerIndexedDb} for providing the higher-level `Persistence` service
  *
@@ -45,12 +42,13 @@ import * as Persistence from "effect/persistence/Persistence"
  */
 export const layerBackingIndexedDb = (options?: {
   readonly database?: string | undefined
-}): Layer.Layer<Persistence.BackingPersistence> =>
+}): Layer.Layer<Persistence.BackingPersistence, Persistence.PersistenceError> =>
   Layer.effect(Persistence.BackingPersistence)(Effect.gen(function*() {
     const db = yield* Effect.acquireRelease(
       openDatabase(options?.database ?? defaultDatabase),
-      (db) => Effect.sync(() => db.close())
-    ).pipe(Effect.orDie)
+      (db) => Effect.sync(() => db.close()),
+      { interruptible: true }
+    )
 
     return Persistence.BackingPersistence.of({
       make: Effect.fnUntraced(function*(storeId) {
@@ -75,39 +73,67 @@ const storeIdIndexName = "storeId"
 /**
  * Creates a `Persistence` layer backed by IndexedDB, optionally using the provided database name.
  *
+ * **Details**
+ *
+ * Building the layer can fail with `PersistenceError` if IndexedDB cannot be opened.
+ * The database name defaults to `"effect_persistence"`.
+ *
+ * @see {@link layerBackingIndexedDb} for connection lifecycle and store failure behavior
+ *
  * @stability unstable
  * @category layers
  * @since 4.0.0
  */
 export const layerIndexedDb = (options?: {
   readonly database?: string | undefined
-}): Layer.Layer<Persistence.Persistence> =>
+}): Layer.Layer<Persistence.Persistence, Persistence.PersistenceError> =>
   Persistence.layer.pipe(
     Layer.provide(layerBackingIndexedDb(options))
   )
 
 const openDatabase = (database: string): Effect.Effect<IDBDatabase, Persistence.PersistenceError> =>
-  Effect.gen(function*() {
-    const openRequest = yield* Effect.try({
-      try: () => globalThis.indexedDB.open(database, databaseVersion),
-      catch: (cause) =>
-        new Persistence.PersistenceError({
-          message: "Failed to open backing store database",
-          cause
-        })
-    })
+  Effect.callback((resume) => {
+    const fail = (cause: unknown) =>
+      resume(Effect.fail(new Persistence.PersistenceError({ message: "Failed to open backing store database", cause })))
 
-    openRequest.onupgradeneeded = () => {
-      const db = openRequest.result
-      const entries = db.objectStoreNames.contains(entriesStoreName)
-        ? openRequest.transaction?.objectStore(entriesStoreName)
-        : db.createObjectStore(entriesStoreName, { keyPath: ["storeId", "id"] })
-      if (entries && !entries.indexNames.contains(storeIdIndexName)) {
-        entries.createIndex(storeIdIndexName, storeIdIndexName, { unique: false })
-      }
+    let request: IDBOpenDBRequest
+    try {
+      request = globalThis.indexedDB.open(database, databaseVersion)
+    } catch (cause) {
+      return fail(cause)
     }
 
-    return yield* idbRequest("Failed to open backing store database", () => openRequest)
+    let interrupted = false
+    let db: IDBDatabase | undefined
+    request.onerror = () => fail(request.error)
+    request.onupgradeneeded = () => {
+      const upgradeDb = request.result
+      const transaction = request.transaction!
+      try {
+        const entries = upgradeDb.objectStoreNames.contains(entriesStoreName)
+          ? transaction.objectStore(entriesStoreName)
+          : upgradeDb.createObjectStore(entriesStoreName, { keyPath: ["storeId", "id"] })
+        if (!entries.indexNames.contains(storeIdIndexName)) {
+          entries.createIndex(storeIdIndexName, storeIdIndexName, { unique: false })
+        }
+      } catch (cause) {
+        fail(cause)
+        abortTransaction(transaction)
+      }
+    }
+    request.onsuccess = () => {
+      const opened = request.result
+      if (interrupted) return opened.close()
+      db = opened
+      opened.onversionchange = () => opened.close()
+      resume(Effect.succeed(opened))
+    }
+
+    return Effect.sync(() => {
+      interrupted = true
+      // Interruption can occur after `onsuccess` but before the scope finalizer is registered.
+      db?.close()
+    })
   })
 
 interface EntryRow {
@@ -129,25 +155,15 @@ const get = (
     db,
     "readwrite",
     `Failed to get key ${key} from backing store`,
-    (
-      entries,
-      setResult,
-      fail
-    ) => {
+    (entries, setResult) => {
       const now = clock.currentTimeMillisUnsafe()
       const id: [string, string] = [storeId, key]
       const request = entries.get(id)
-      request.onerror = () => fail(request.error)
       request.onsuccess = () => {
         const row = request.result as EntryRow | undefined
-        if (!row || !isExpired(row, now)) {
-          setResult(row?.value)
-          return
-        }
-
-        const deleteRequest = entries.delete(id)
-        deleteRequest.onerror = () => fail(deleteRequest.error)
-        deleteRequest.onsuccess = () => setResult(undefined)
+        if (!row) return
+        if (isExpired(row, now)) entries.delete(id)
+        else setResult(row.value)
       }
     }
   )
@@ -162,7 +178,7 @@ const getMany = (
     db,
     "readwrite",
     "Failed to getMany from backing store",
-    (entries, setResult, fail) => {
+    (entries, setResult) => {
       const now = clock.currentTimeMillisUnsafe()
       const results = new Array<object | undefined>(keys.length)
       setResult(results as any)
@@ -171,7 +187,6 @@ const getMany = (
         const key = keys[i]
         const keyPath = [storeId, key]
         const request = entries.get(keyPath)
-        request.onerror = () => fail(request.error)
         request.onsuccess = () => {
           const row = request.result as EntryRow | undefined
           if (!row) return
@@ -179,8 +194,7 @@ const getMany = (
             results[i] = row.value
             return
           }
-          const deleteRequest = entries.delete(keyPath)
-          deleteRequest.onerror = () => fail(deleteRequest.error)
+          entries.delete(keyPath)
         }
       }
     }
@@ -198,8 +212,8 @@ const set = (
     db,
     "readwrite",
     `Failed to set key ${key} in backing store`,
-    (entries, setResult, fail) => {
-      const request = entries.put(
+    (entries) => {
+      entries.put(
         {
           storeId,
           id: key,
@@ -207,8 +221,6 @@ const set = (
           expires: Persistence.unsafeTtlToExpires(clock, ttl)
         } satisfies EntryRow
       )
-      request.onerror = () => fail(request.error)
-      request.onsuccess = () => setResult(undefined)
     }
   )
 
@@ -222,9 +234,9 @@ const setMany = (
     db,
     "readwrite",
     "Failed to setMany in backing store",
-    (store, setResult, fail) => {
+    (store) => {
       for (const [key, value, ttl] of entries) {
-        const request = store.put(
+        store.put(
           {
             storeId,
             id: key,
@@ -232,8 +244,6 @@ const setMany = (
             expires: Persistence.unsafeTtlToExpires(clock, ttl)
           } satisfies EntryRow
         )
-        request.onerror = () => fail(request.error)
-        request.onsuccess = () => setResult(undefined)
       }
     }
   )
@@ -247,91 +257,60 @@ const remove = (
     db,
     "readwrite",
     `Failed to remove key ${key} from backing store`,
-    (entries, setResult, fail) => {
-      const request = entries.delete([storeId, key])
-      request.onerror = () => fail(request.error)
-      request.onsuccess = () => setResult(undefined)
+    (entries) => {
+      entries.delete([storeId, key])
     }
   )
 
 const clear = (db: IDBDatabase, storeId: string): Effect.Effect<void, Persistence.PersistenceError> =>
-  withEntriesTransaction(db, "readwrite", "Failed to clear backing store", (entries, setResult, fail) => {
+  withEntriesTransaction(db, "readwrite", "Failed to clear backing store", (entries) => {
     const index = entries.index(storeIdIndexName)
     const cursorRequest = index.openCursor(storeId)
-    cursorRequest.onerror = () => fail(cursorRequest.error)
     cursorRequest.onsuccess = () => {
       const cursor = cursorRequest.result
-      if (!cursor) {
-        setResult(undefined)
-        return
-      }
+      if (!cursor) return
       const deleteRequest = cursor.delete()
-      deleteRequest.onerror = () => fail(deleteRequest.error)
       deleteRequest.onsuccess = () => cursor.continue()
     }
   })
 
-const withEntriesTransaction = <A>(
+const abortTransaction = (transaction: IDBTransaction): void => {
+  try {
+    transaction.abort()
+  } catch {
+    // The transaction may have already committed or aborted.
+  }
+}
+
+// Request errors abort the transaction, so `onabort` also reports request failures.
+const withEntriesTransaction = <A = void>(
   db: IDBDatabase,
   mode: IDBTransactionMode,
   message: string,
-  run: (
-    entries: IDBObjectStore,
-    onResult: (result: A) => void,
-    fail: (cause: unknown) => void
-  ) => void
+  run: (entries: IDBObjectStore, setResult: (result: A) => void) => void
 ): Effect.Effect<A, Persistence.PersistenceError> =>
   Effect.callback<A, Persistence.PersistenceError>((resume) => {
-    const tx = db.transaction(entriesStoreName, mode)
-    const entries = tx.objectStore(entriesStoreName)
+    const fail = (cause: unknown) => resume(Effect.fail(new Persistence.PersistenceError({ message, cause })))
+
+    let tx: IDBTransaction
+    try {
+      tx = db.transaction(entriesStoreName, mode)
+    } catch (cause) {
+      return fail(cause)
+    }
 
     let result: A | undefined
-    let setResult = false
-    let done = false
+    tx.oncomplete = () => resume(Effect.succeed(result!))
+    tx.onabort = () => fail(tx.error)
 
-    const fail = (cause: unknown) => {
-      done = true
-      resume(Effect.fail(new Persistence.PersistenceError({ message, cause })))
-    }
-
-    tx.oncomplete = () => {
-      done = true
-      if (setResult) resume(Effect.succeed(result!))
-    }
-    tx.onerror = () => {
-      done = true
-      fail(tx.error)
-    }
-    tx.onabort = () => {
-      done = true
-      fail(tx.error)
+    try {
+      run(tx.objectStore(entriesStoreName), (next) => {
+        result = next
+      })
+    } catch (cause) {
+      fail(cause)
+      abortTransaction(tx)
     }
 
-    run(entries, (next) => {
-      if (done) return resume(Effect.succeed(next))
-      setResult = true
-      result = next
-    }, fail)
-
-    return Effect.sync(() => {
-      tx.abort()
-    })
-  })
-
-const idbRequest = <A>(
-  message: string,
-  evaluate: () => IDBRequest<A>
-): Effect.Effect<A, Persistence.PersistenceError> =>
-  Effect.callback<A, Persistence.PersistenceError>((resume) => {
-    const request = evaluate()
-    const fail = (cause: unknown) => {
-      resume(Effect.fail(new Persistence.PersistenceError({ message, cause })))
-    }
-    if (request.readyState === "done") {
-      resume(Effect.succeed(request.result))
-    }
-    request.onsuccess = () => {
-      resume(Effect.succeed(request.result))
-    }
-    request.onerror = () => fail(request.error)
+    return Effect.sync(() => abortTransaction(tx))
   })

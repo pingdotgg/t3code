@@ -11,16 +11,17 @@ import {
   issueProjectChoices,
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
+import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueInvolvement,
   IssueListInput,
   IssueListSort,
   IssueListState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { msg, type Msg } from "gt-i18n";
 import {
   createContext,
@@ -32,9 +33,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -45,13 +45,14 @@ import {
   type ForgeEnvironment,
   forgeEnvironmentsAtom,
   issues,
+  formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
-import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterGroup, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -67,13 +68,13 @@ import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   filters: { readonly node: ReactNode };
   issue: {
     readonly entry: EnvironmentIssueEntry;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   skeleton: { readonly index: number };
@@ -110,8 +111,7 @@ function IssueRow(props: Rows["issue"]) {
   const splitRole = useSplitRole();
   const { entry } = props;
   const status = issueStatus(entry.state);
-  // A Linear key already names its team; a git host's number needs the repository.
-  const keyNamesScope = entry.displayKey.startsWith(`${entry.scope}-`);
+  const keyNamesScope = issueKeyIncludesScope(entry);
   return (
     <ForgeListRow
       icon={status.icon}
@@ -120,7 +120,6 @@ function IssueRow(props: Rows["issue"]) {
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
       updatedAt={entry.updatedAt}
-      nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
       selected={props.selected}
@@ -151,6 +150,8 @@ function IssueRow(props: Rows["issue"]) {
           scope: entry.scope,
           issueKey: entry.key,
           title: entry.displayKey,
+          url: entry.url,
+          initialSummary: entry,
         })
       }
     />
@@ -173,9 +174,7 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => item.data.node,
-  issue: ({ item }) => (
-    <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
-  ),
+  issue: ({ item }) => <IssueRow entry={item.data.entry} selected={item.data.selected} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -193,6 +192,8 @@ function issueListModel(input: {
   readonly project: IssueProjectFilter | null;
   readonly query: string;
   readonly sort: IssueListSort;
+  /** The app was just opened, so a machine without a connection is probably connecting. */
+  readonly returning: boolean;
   readonly resolve: MessageResolver;
 }) {
   const { held, list, environments, project, query, sort, resolve: m } = input;
@@ -209,9 +210,10 @@ function issueListModel(input: {
   const moreFailure = [...held.values()].find((page) => page.moreFailure)?.moreFailure ?? null;
   const groups = groupIssues(held, query, input.projects, sort);
   const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const error = list.failure === null ? null : formatQueryError(list.failure, m);
   const notices = [
     // An environment that failed while another answered: its issues are missing from the rows.
-    ...(entries.length > 0 && list.error ? [list.error] : []),
+    ...(entries.length > 0 && error ? [error] : []),
     ...groups.flatMap((group) => [
       ...(group.tracker.configured
         ? []
@@ -221,11 +223,11 @@ function issueListModel(input: {
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
   ];
-  const emptyMessage = list.error
+  const emptyMessage = error
     ? {
         icon: "exclamationmark.triangle",
         title: m(msg("Couldn't load issues")),
-        detail: list.error,
+        detail: error,
       }
     : scopedReachable.length > 0
       ? {
@@ -266,7 +268,9 @@ function issueListModel(input: {
     entries,
     notices,
     emptyMessage,
-    loadingFirst: list.isPending && list.answers.length === 0,
+    loadingFirst:
+      (list.awaitingFirstAnswer && list.answers.length === 0) ||
+      (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
   };
@@ -285,7 +289,8 @@ const label = <Value extends string>(
 export function IssuesScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
@@ -293,7 +298,8 @@ export function IssuesScreen() {
   const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
-  const [pulled, setPulled] = useState(false);
+  const searchField = useSearchField();
+  const [pulledKey, setPulledKey] = useState<string | null>(null);
 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
@@ -316,15 +322,16 @@ export function IssuesScreen() {
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));
-  // The pull-to-refresh spinner follows the reads it started.
-  if (pulled && !list.isPending) setPulled(false);
+  const returning = useAtomValue(appReturningAtom);
+  const listKey = JSON.stringify(targets);
+  // The pull-to-refresh spinner follows the reads it started, on the list it started on.
+  if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
 
   const [pagesState, setPagesState] = useState<{
     readonly generation: number;
     readonly map: ReadonlyMap<EnvironmentId, HeldIssuePage>;
     readonly loadingMore: boolean;
   }>({ generation: 0, map: new Map(), loadingMore: false });
-  const listKey = JSON.stringify(targets);
   // The label and assignee filters change on their picker screen; pages past the head go with them.
   const filtersKey = JSON.stringify([labels, assignee?.login ?? null]);
   const [pagesScope, setPagesScope] = useState({ filtersKey, listKey });
@@ -412,9 +419,10 @@ export function IssuesScreen() {
         project,
         query,
         sort,
+        returning,
         resolve: m,
       }),
-    [environments, held, list, m, project, query, scopedProjects, sort],
+    [environments, held, list, m, project, query, returning, scopedProjects, sort],
   );
 
   const resetPages = () =>
@@ -518,8 +526,9 @@ export function IssuesScreen() {
           );
           setSort(view.sort);
           setFilters({ labels: view.labels, assignee: view.assignee });
-          // The native search field keeps its text; the list follows the view's query.
-          setQuery(view.query.trim());
+          const viewQuery = view.query.trim();
+          searchField.setText(viewQuery);
+          setQuery(viewQuery);
           resetPages();
         }}
       />
@@ -577,20 +586,20 @@ export function IssuesScreen() {
     </ChipRow>
   );
 
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        issue: (left, right) =>
-          left.data.selected === right.data.selected &&
-          left.data.entry.url === right.data.entry.url &&
-          left.data.entry.updatedAt === right.data.entry.updatedAt &&
-          left.data.entry.state.name === right.data.entry.state.name &&
-          left.data.entry.title === right.data.entry.title &&
-          left.data.entry.commentCount === right.data.entry.commentCount &&
-          left.data.entry.labels.length === right.data.entry.labels.length &&
-          Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          issue: (left, right) =>
+            left.data.selected === right.data.selected &&
+            left.data.entry.url === right.data.entry.url &&
+            left.data.entry.updatedAt === right.data.entry.updatedAt &&
+            left.data.entry.state.name === right.data.entry.state.name &&
+            left.data.entry.title === right.data.entry.title &&
+            left.data.entry.commentCount === right.data.entry.commentCount &&
+            left.data.entry.labels.length === right.data.entry.labels.length,
+        },
+      }),
   );
 
   const splitRole = useSplitRole();
@@ -609,7 +618,6 @@ export function IssuesScreen() {
 
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
     rows.replaceData([
       { type: "filters" as const, key: "filters", data: { node: filtersNode } },
       ...model.notices.map((message) => ({
@@ -623,7 +631,6 @@ export function IssuesScreen() {
             key: rowKey(entry),
             data: {
               entry,
-              nowMs,
               selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
             },
           }))
@@ -644,8 +651,8 @@ export function IssuesScreen() {
   });
 
   const refresh = () => {
-    if (pulled || targets.length === 0) return;
-    setPulled(true);
+    if (pulledKey !== null || targets.length === 0) return;
+    setPulledKey(listKey);
     resetPages();
     mergedIssueLists.refresh(appAtomRegistry, targets, "manual");
   };
@@ -662,6 +669,7 @@ export function IssuesScreen() {
           search={{
             debounceMs: 300,
             placeholder: m(msg("Search issues")),
+            field: searchField,
             onChange: (text) => {
               setQuery(text.trim());
               resetPages();
@@ -676,9 +684,9 @@ export function IssuesScreen() {
             left: insets.left,
             right: insets.right,
             top: 0,
-            bottom: Platform.OS === "android" ? insets.bottom + 88 : 16,
+            bottom: listBottomPadding,
           }}
-          refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+          refreshControl={{ refreshing: pulledKey !== null, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />
       </View>

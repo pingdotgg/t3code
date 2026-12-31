@@ -13,7 +13,7 @@
     "arrowFunction.useParentheses": "force"
   },
   "excludes": [
-    "LLMS.md",
+    "**/LLMS.md",
     "**/dist",
     "**/build",
     "**/docs",

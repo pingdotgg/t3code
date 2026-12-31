@@ -1,6 +1,6 @@
 {
   "name": "@effect/sql-libsql",
-  "version": "4.1.6",
+  "version": "4.2.0",
   "type": "module",
   "license": "MIT",
   "description": "A libSQL toolkit for Effect",

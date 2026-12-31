@@ -1,0 +1,25 @@
+{
+  "name": "js-framework-benchmark-effect-ui",
+  "version": "1.0.0",
+  "description": "Effect UI demo",
+  "private": true,
+  "type": "module",
+  "js-framework-benchmark": {
+    "frameworkVersion": "0.0.0",
+    "frameworkHomeURL": "https://github.com/Effect-TS/ui",
+    "language": "TypeScript",
+    "repoURL": "https://github.com/Effect-TS/ui"
+  },
+  "scripts": {
+    "dev": "vite build --watch",
+    "build-prod": "vite build"
+  },
+  "license": "Apache-2.0",
+  "dependencies": {
+    "effect/ui": "file:effect-ui-0.0.0.tgz",
+    "effect": "4.1.6"
+  },
+  "devDependencies": {
+    "vite": "8.3.5"
+  }
+}

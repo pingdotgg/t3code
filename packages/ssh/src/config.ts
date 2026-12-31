@@ -1,4 +1,5 @@
-import type { DesktopDiscoveredSshHost } from "@t3tools/contracts";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -6,10 +7,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { SshHostDiscoveryError } from "./errors.ts";
-
-const NO_HOSTS: ReadonlyArray<string> = [] as const;
 
 // Mirrors OpenSSH readconf: the keyword may be followed by one optional "=",
 // then the arguments are split like misc.c argv_split() with quotes, the
@@ -109,48 +109,62 @@ function hasGlobWildcard(value: string): boolean {
   return value.includes("*") || value.includes("?");
 }
 
+interface IncludePath {
+  readonly path: string;
+  readonly type: FileSystem.File.Type;
+}
+
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
+function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
+  const { reason } = error;
+  return (
+    reason._tag === "NotFound" ||
+    reason._tag === "PermissionDenied" ||
+    (Predicate.hasProperty(reason.cause, "code") && reason.cause.code === "ELOOP")
+  );
+}
+
 const expandGlob = Effect.fnUntraced(function* (
   pattern: string,
 ): Effect.fn.Return<
-  ReadonlyArray<string>,
+  ReadonlyArray<IncludePath>,
   PlatformError.PlatformError,
   FileSystem.FileSystem | Path.Path
 > {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (!hasGlobWildcard(pattern)) {
-    return (yield* fs.exists(pattern)) ? [pattern] : NO_HOSTS;
+    return [{ path: pattern, type: "Unknown" }];
   }
 
   const directoryPattern = path.dirname(pattern);
   const basePattern = path.basename(pattern);
   const directoryIsGlob = hasGlobWildcard(directoryPattern);
-  const directories = directoryIsGlob ? yield* expandGlob(directoryPattern) : [directoryPattern];
+  const directories = yield* expandGlob(directoryPattern);
 
   const matches = globMatcher(basePattern);
-  const matchedPaths: string[] = [];
-  for (const directory of directories) {
-    if (!(yield* fs.exists(directory))) continue;
-    if ((yield* fs.stat(directory)).type !== "Directory") continue;
-    // Like OpenSSH's glob, a wildcard-matched directory we cannot read matches nothing.
+  const matchedPaths: IncludePath[] = [];
+  for (const { path: directory, type } of directories) {
+    const kind = yield* resolveEntryType(fs, directory, type).pipe(
+      Effect.catchIf(isMissingOrUnreadable, () => Effect.undefined),
+    );
+    if (kind !== "Directory") continue;
+    // Like OpenSSH's glob, a directory we cannot read matches nothing.
     const entries = directoryIsGlob
-      ? yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => NO_HOSTS))
-      : yield* fs.readDirectory(directory);
-    for (const entry of entries) {
-      if (entry.startsWith(".") && !basePattern.startsWith(".")) continue;
-      if (!matches(entry)) {
-        continue;
-      }
-      const entryPath = path.join(directory, entry);
-      if (yield* fs.exists(entryPath)) {
-        matchedPaths.push(entryPath);
-      }
+      ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
+      : yield* fs
+          .readDirectoryEntries(directory)
+          .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
+    for (const { name, type } of entries) {
+      if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
+      if (!matches(name)) continue;
+      matchedPaths.push({ path: path.join(directory, name), type });
     }
   }
   // OpenSSH's glob sorts matches by UTF-8 bytes, not UTF-16 code units.
   return matchedPaths.toSorted((left, right) => {
-    const leftBytes = globBytes(left);
-    const rightBytes = globBytes(right);
+    const leftBytes = globBytes(left.path);
+    const rightBytes = globBytes(right.path);
     return leftBytes < rightBytes ? -1 : leftBytes > rightBytes ? 1 : 0;
   });
 });
@@ -213,7 +227,7 @@ function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
 }
 
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
-  filePath: string,
+  file: IncludePath,
   visited: Set<string>,
   homeDir: string,
   aliases: Set<string>,
@@ -222,14 +236,16 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const resolvedPath = path.resolve(filePath);
+  const resolvedPath = path.resolve(file.path);
   if (visited.has(resolvedPath)) {
     // Read each file once, but never reuse its rules under a different Include context.
     hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
   }
-  if (!(yield* fs.exists(resolvedPath))) return;
-  if ((yield* fs.stat(resolvedPath)).type === "Directory") return;
+  const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+  );
+  if (kind === undefined || kind === "Directory") return;
   visited.add(resolvedPath);
 
   const directory = path.dirname(resolvedPath);
@@ -380,7 +396,7 @@ export const discoverSshHosts = Effect.fnUntraced(
     const configAliases = new Set<string>();
     const hostNameRules: Array<HostRule> = [];
     yield* collectSshConfigAliasesFromFile(
-      path.join(sshDirectory, "config"),
+      { path: path.join(sshDirectory, "config"), type: "Unknown" },
       new Set<string>(),
       homeDir,
       configAliases,

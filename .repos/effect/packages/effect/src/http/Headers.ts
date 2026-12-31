@@ -462,18 +462,29 @@ export const isRedactedName = (
   name: string,
   patterns: ReadonlyArray<string | RegExp>
 ): boolean => {
-  const lowerName = name.toLowerCase()
   for (let i = 0; i < patterns.length; i++) {
     const pattern = patterns[i]
-    if (typeof pattern === "string") {
-      if (pattern.toLowerCase() === lowerName) {
-        return true
-      }
-    } else if (name.search(pattern) !== -1) {
+    if (typeof pattern === "string" ? equalsIgnoreCase(pattern, name) : name.search(pattern) !== -1) {
       return true
     }
   }
   return false
+}
+
+// Equivalent to `a.toLowerCase() === b.toLowerCase()`; allocates only when a differing character is non-ASCII.
+const equalsIgnoreCase = (a: string, b: string): boolean => {
+  const length = Math.min(a.length, b.length)
+  for (let i = 0; i < length; i++) {
+    const x = a.charCodeAt(i)
+    const y = b.charCodeAt(i)
+    if (x !== y) {
+      if ((x | y) > 127) return a.toLowerCase() === b.toLowerCase()
+      const lower = x | 32
+      if (lower !== (y | 32) || lower < 97 || lower > 122) return false
+    }
+  }
+  // Equal prefixes lower-case to equal lengths, and no character lower-cases to nothing.
+  return a.length === b.length
 }
 
 /**

@@ -1,21 +1,23 @@
 import {
-  managedNightlyDeniedMessage,
-  managedUpdatesDenial,
-} from "@t3tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import {
-  type DesktopUpdateChannel,
-  type EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
-  type ProviderDriverKind,
-  type ServerConfig,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+  machineUnavailableReason,
+  managedMachineUpdateDenial,
+  serverUpdateSkipReason,
+  UPDATE_ON_THAT_MACHINE,
+  type UpdatableMachine,
+} from "@t3tools/client-runtime/update-servers";
+import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import { msg, plural, part } from "gt-react";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
@@ -24,25 +26,17 @@ import {
 import {
   countUpdatedProviders,
   type ProviderUpdateRunOutcome,
-} from "../ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
-export interface UpdateEverythingMachine {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
+export interface UpdateEverythingMachine extends UpdatableMachine {
   readonly serverConfig: {
     readonly environment: ServerConfig["environment"];
     readonly settings: Pick<ServerConfig["settings"], "continueThreadsAfterServerUpdate">;
     readonly managedPolicy?: ServerConfig["managedPolicy"];
+    readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
   } | null;
-  readonly connected: boolean;
-  /** Why the connection is down, when it says, in the active language. */
-  readonly connectionError?: string | null;
-  /** The saved connection is switched off in Settings, so it never connects. */
-  readonly turnedOff?: boolean;
   readonly hostedByThisApp: boolean;
-  readonly canMaintain: boolean;
-  readonly updateState: ServerUpdateState;
 }
 
 export interface RestartingMachine {
@@ -80,10 +74,6 @@ export interface SkippedMachine {
   readonly reason: string;
 }
 
-// Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
-// fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
-const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
-
 /** The registry can know a release this app's own check has not found yet. Only a newer release on
  * the app's track raises the version servers move to. */
 export function resolveFleetTargetVersion(
@@ -103,13 +93,16 @@ export function resolveFleetTargetVersion(
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
+  /** A server refused this release itself, so nothing else tells the user it is behind. */
+  readonly hasRefusal: boolean;
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  let hasRefusal = false;
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
@@ -121,28 +114,10 @@ export function collectServerUpdateTargets(
     }
     const skip = (reason: string) =>
       skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
-    const unavailable = unavailableReason(machine, resolve);
-    if (config === null || unavailable !== null) {
-      skip(unavailable ?? resolve(msg("not connected")));
-      continue;
-    }
+    const reason = serverUpdateSkipReason(machine, targetVersion, resolve);
     const selfUpdate = resolveServerSelfUpdateCapability(config);
-    const managedDenial = managedMachineUpdateDenial(
-      config,
-      selfUpdate === "desktop-managed" ? undefined : targetVersion,
-      resolve,
-    );
-    if (managedDenial !== undefined) {
-      skip(managedDenial);
-      continue;
-    }
-    const desktopAppUpdate = supportsDesktopAppUpdate(config);
-    if (selfUpdate === null) {
-      skip(resolve(msg("needs a manual update")));
-      continue;
-    }
-    if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
-      skip(resolve(UPDATE_ON_THAT_MACHINE));
+    if (config === null || selfUpdate === null || reason !== null) {
+      skip(reason ?? resolve(msg("not connected")));
       continue;
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);
@@ -155,38 +130,23 @@ export function collectServerUpdateTargets(
       skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
       continue;
     }
+    const refusal = refusedUpdateReason(config, targetVersion);
+    if (refusal !== null) {
+      skip(refusal);
+      hasRefusal = true;
+      continue;
+    }
     const target: ServerUpdateTarget = {
       environmentId: machine.environmentId,
       serverLabel: machine.label,
       selfUpdate,
       installation: config.environment.capabilities.serverInstallation,
-      desktopAppUpdate,
+      desktopAppUpdate: supportsDesktopAppUpdate(config),
       targetVersion,
     };
     targets.push(target);
   }
-  return { targets, skipped };
-}
-
-function unavailableReason(
-  machine: UpdateEverythingMachine,
-  resolve: MessageResolver,
-): string | null {
-  if (machine.turnedOff === true) {
-    return resolve(
-      msg({ context: "why a server update was skipped: its saved connection is off" })`turned off`,
-    );
-  }
-  if (!machine.connected) return machine.connectionError ?? resolve(msg("not connected"));
-  if (machine.serverConfig === null)
-    return resolve(
-      msg({
-        context: "why a server update was skipped: its settings have not arrived yet",
-      })`still loading`,
-    );
-  if (!machine.canMaintain) return resolve(msg("no permission"));
-  if (machine.updateState.status === "running") return resolve(msg("already updating"));
-  return null;
+  return { targets, skipped, hasRefusal };
 }
 
 /** The latest release on the track a fleet switches to, as npm reports it. */
@@ -197,7 +157,10 @@ export interface ChannelSwitchRelease {
 }
 
 /** Components pass `useMessages()` so labels follow a language switch. */
-export const channelSwitchLabel = (channel: DesktopUpdateChannel, resolve: MessageResolver = m) =>
+export const channelSwitchLabel = (
+  channel: DesktopUpdateChannel,
+  resolve: MessageResolver = mSource,
+) =>
   channel === "nightly"
     ? resolve(msg({ context: "release track" })`Nightly`)
     : resolve(msg({ context: "release track" })`Stable`);
@@ -284,7 +247,7 @@ export function localSwitchBlockReason(
   }>,
   backendCount: number,
   localEnvironmentEnabled: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
   if (
@@ -306,33 +269,12 @@ export function localSwitchBlockReason(
     : localChannelSwitchBlockReason(appVersion, release, block, resolve);
 }
 
-/**
- * The server refuses these with the same message; say so before the run instead of after.
- * `targetVersion` is undefined when the server picks its own version, as desktop apps do.
- */
-function managedMachineUpdateDenial(
-  config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
-  targetVersion: string | undefined,
-  resolve: MessageResolver,
-): string | undefined {
-  const policy = config.managedPolicy;
-  return (
-    managedUpdatesDenial(policy, resolve) ??
-    (policy !== undefined &&
-    policy.limits?.updates?.allowNightly === false &&
-    targetVersion !== undefined &&
-    cliReleaseChannelOf(targetVersion) !== "stable"
-      ? managedNightlyDeniedMessage(policy.organization, resolve)
-      : undefined)
-  );
-}
-
 /** Servers move to the release; desktop-managed hosts reinstall their app on its track. A desktop
  * host already current gets a track-only request, since its saved track may still differ. */
 export function collectChannelSwitchTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   release: ChannelSwitchRelease,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
@@ -367,14 +309,14 @@ export function collectChannelSwitchTargets(
       if (
         !("skip" in move) &&
         move.selfUpdate === "desktop-managed" &&
-        unavailableReason(machine, resolve) === null &&
+        machineUnavailableReason(machine, resolve) === null &&
         managedMachineUpdateDenial(config, release.version, resolve) === undefined
       ) {
         targets.push({ ...target(move.selfUpdate, serverVersion), trackOnly: true });
       }
       continue;
     }
-    const unavailable = unavailableReason(machine, resolve);
+    const unavailable = machineUnavailableReason(machine, resolve);
     if (config === null || serverVersion === undefined || unavailable !== null) {
       skip(unavailable ?? resolve(msg("not connected")));
       continue;
@@ -411,6 +353,11 @@ export function collectChannelSwitchTargets(
       );
       continue;
     }
+    const refusal = refusedUpdateReason(config, release.version);
+    if (refusal !== null) {
+      skip(refusal);
+      continue;
+    }
     targets.push(target(move.selfUpdate, release.version));
   }
   return { targets, skipped };
@@ -420,6 +367,7 @@ export function collectChannelSwitchTargets(
 export function awaitsTrackSwitch(
   machine: Pick<UpdateEverythingMachine, "serverConfig" | "hostedByThisApp">,
   channel: DesktopUpdateChannel,
+  m: M,
 ): boolean {
   const config = machine.serverConfig;
   return (
@@ -460,35 +408,100 @@ function trackSwitchMove(
   return { selfUpdate };
 }
 
-export interface UpdateEverythingSteps<Providers, Servers> {
-  readonly downloadLocal?: () => Promise<boolean>;
-  readonly updateProviders: () => Promise<Providers>;
+export interface UpdateEverythingSteps<
+  Providers,
+  Server extends { readonly environmentId: EnvironmentId },
+  ServerResult,
+> {
+  readonly prepareLocal: () => Promise<string | null>;
+  readonly providerMachineIds: ReadonlyArray<EnvironmentId>;
+  readonly updateProviders: (
+    onMachineFinished: (environmentId: EnvironmentId) => void,
+  ) => Promise<Providers>;
   readonly stageServers?: () => ReadonlyMap<EnvironmentId, Promise<unknown>>;
-  readonly updateServers: (
-    staged: ReadonlyMap<EnvironmentId, Promise<unknown>>,
-  ) => Promise<Servers>;
+  readonly servers: ReadonlyArray<Server>;
+  readonly updateServer: (server: Server) => Promise<ServerResult>;
+  readonly waitForServerHandoff?: (
+    server: Server,
+    finished: Promise<ServerResult>,
+  ) => Promise<void>;
 }
 
-/** Finish provider installs before server restarts; servers stage meanwhile and each server's
- * update waits only on its own stage. Install this app last when localReady; failed downloads skip
- * only that install. */
-export async function runUpdateEverything<Providers, Servers>(
-  steps: UpdateEverythingSteps<Providers, Servers>,
+/** Each server starts as soon as its own machine's providers (and any staged download) finish.
+ * Keep the prepared desktop version through server handoff so a later poll cannot substitute
+ * another build during the countdown. */
+export async function runUpdateEverything<
+  Providers,
+  Server extends { readonly environmentId: EnvironmentId },
+  ServerResult,
+>(
+  steps: UpdateEverythingSteps<Providers, Server, ServerResult>,
 ): Promise<{
-  readonly localReady: boolean;
+  readonly localVersion: string | null;
   readonly providers: Providers;
-  readonly servers: Servers;
+  readonly servers: ReadonlyArray<Promise<ServerResult>>;
 }> {
   const staged = new Map(
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
-  const [localReady, remote] = await Promise.all([
-    steps.downloadLocal?.() ?? Promise.resolve(true),
-    steps
-      .updateProviders()
-      .then(async (providers) => ({ providers, servers: await steps.updateServers(staged) })),
+  const providerGates = new Map(
+    steps.providerMachineIds.map((id) => [id, Promise.withResolvers<boolean>()] as const),
+  );
+  const serverRuns = steps.servers.map((server) => {
+    const gate = providerGates.get(server.environmentId);
+    const started = (async (): Promise<{ readonly finished: Promise<ServerResult> } | null> => {
+      if (gate !== undefined && !(await gate.promise)) return null;
+      await staged.get(server.environmentId);
+      return { finished: Promise.resolve().then(() => steps.updateServer(server)) };
+    })();
+    const handoff = started.then(async (run) => {
+      if (run === null) return;
+      if (steps.waitForServerHandoff) {
+        await steps.waitForServerHandoff(server, run.finished);
+      } else {
+        await run.finished;
+      }
+    });
+    return { started, handoff };
+  });
+  const providersPromise = Promise.resolve()
+    .then(() =>
+      steps.updateProviders((environmentId) => {
+        providerGates.get(environmentId)?.resolve(true);
+      }),
+    )
+    .then(
+      (providers) => {
+        for (const gate of providerGates.values()) gate.resolve(true);
+        return providers;
+      },
+      (error: unknown) => {
+        for (const gate of providerGates.values()) gate.resolve(false);
+        throw error;
+      },
+    );
+  const localPromise = Promise.resolve().then(() => steps.prepareLocal());
+  const [localOutcome, providersOutcome, handoffsOutcome] = await Promise.allSettled([
+    localPromise,
+    providersPromise,
+    Promise.all(serverRuns.map(({ handoff }) => handoff)),
   ]);
-  return { localReady, ...remote };
+  if (
+    localOutcome.status === "rejected" ||
+    providersOutcome.status === "rejected" ||
+    handoffsOutcome.status === "rejected"
+  ) {
+    await Promise.allSettled(serverRuns.map(({ started }) => started.then((run) => run?.finished)));
+    if (localOutcome.status === "rejected") throw localOutcome.reason;
+    if (providersOutcome.status === "rejected") throw providersOutcome.reason;
+    if (handoffsOutcome.status === "rejected") throw handoffsOutcome.reason;
+  }
+  const startedServers = await Promise.all(serverRuns.map(({ started }) => started));
+  return {
+    localVersion: localOutcome.value,
+    providers: providersOutcome.value,
+    servers: startedServers.flatMap((run) => (run === null ? [] : [run.finished])),
+  };
 }
 
 export type UpdateRunMachineStatus =
@@ -515,19 +528,44 @@ export interface UpdateEverythingRun {
   /** Track switches retry through their planner, which re-checks each database. */
   readonly trackSwitch?: boolean;
   readonly localVersion: string | null;
-  readonly phase: "providers" | "servers" | "countdown" | "installing";
+  readonly phase: "updating" | "countdown" | "installing";
   readonly restartAt: number | null;
   readonly machines: ReadonlyArray<UpdateRunMachine>;
 }
 
+export function machineProviderFailure(
+  outcomes: readonly ProviderUpdateRunOutcome[],
+  resolve: MessageResolver = mSource,
+): string | null {
+  const failed = outcomes.find((outcome) => outcome.status === "failed");
+  if (failed) return failed.line;
+  return outcomes.some((outcome) => outcome.status === "interrupted")
+    ? resolve(msg("Provider update interrupted"))
+    : null;
+}
+
+export function finishMachineProviders(
+  machine: UpdateRunMachine,
+  failure: string | null,
+): UpdateRunMachine {
+  if (machine.server !== null) {
+    return { ...machine, updatesProviders: false, providerFailure: failure };
+  }
+  return {
+    ...machine,
+    updatesProviders: false,
+    result: failure === null ? "done" : "failed",
+    failure,
+  };
+}
+
 export function resolveUpdateRunMachineStatus(
   machine: UpdateRunMachine,
-  phase: UpdateEverythingRun["phase"],
   serverState: ServerUpdateState,
 ): UpdateRunMachineStatus {
   if (machine.result !== null) return machine.result;
   if (machine.handedOffVersion !== null) return "restarting";
-  if (phase === "providers" && machine.updatesProviders) return "providers";
+  if (machine.updatesProviders) return "providers";
   if (machine.server !== null && serverState.status === "running") {
     return serverState.stage === "resuming" ? "restarting" : "downloading";
   }
@@ -542,6 +580,7 @@ export type RestoredRetry = ServerUpdateTarget | "current";
 export function resolveRestoredRetry(
   machine: UpdateRunMachine,
   machines: ReadonlyArray<UpdateEverythingMachine>,
+  m: M = mSource,
 ): RestoredRetry | null {
   const targetVersion = machine.handedOffVersion;
   if (machine.result !== "failed" || machine.server !== null || targetVersion === null) return null;
@@ -555,7 +594,7 @@ export function resolveRestoredRetry(
   ) {
     return "current";
   }
-  return collectServerUpdateTargets([current], targetVersion).targets[0] ?? null;
+  return collectServerUpdateTargets([current], targetVersion, m).targets[0] ?? null;
 }
 
 export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
@@ -563,7 +602,7 @@ export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
 }
 
 export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythingRun | null {
-  return run.phase === "servers" &&
+  return run.phase === "updating" &&
     run.localVersion === null &&
     run.machines.every((machine) => machine.result === "done")
     ? null
@@ -572,7 +611,7 @@ export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythi
 
 const UPDATE_SLOW_AFTER_MS = 3 * 60 * 1000;
 
-export function formatUpdateElapsed(ms: number, resolve: MessageResolver = m): string {
+export function formatUpdateElapsed(ms: number, resolve: MessageResolver = mSource): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return resolve(msg("<1m"));
   if (minutes < 60) return resolve(msg`${{ minutes }}m`);
@@ -604,7 +643,7 @@ export function describeUpdateCapsule(
   machines: ReadonlyArray<UpdateRunMachineView>,
   local: UpdateRunLocalState,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): UpdateCapsuleView {
   if (run.phase === "countdown" && run.restartAt !== null) {
     const seconds = Math.max(0, Math.ceil((run.restartAt - now) / 1000));
@@ -698,15 +737,18 @@ export interface UpdateEverythingResult {
   readonly restarting: ReadonlyArray<string>;
 }
 
-export function collectUpdateEverythingResult(input: {
-  readonly localVersion: string | null;
-  readonly localFailures: ReadonlyArray<string>;
-  readonly servers: ReadonlyArray<{
-    readonly label: string;
-    readonly outcome: ServerUpdateOutcome;
-  }>;
-  readonly providers: ReadonlyArray<ProviderUpdateRunOutcome>;
-}): UpdateEverythingResult {
+export function collectUpdateEverythingResult(
+  input: {
+    readonly localVersion: string | null;
+    readonly localFailures: ReadonlyArray<string>;
+    readonly servers: ReadonlyArray<{
+      readonly label: string;
+      readonly outcome: ServerUpdateOutcome;
+    }>;
+    readonly providers: ReadonlyArray<ProviderUpdateRunOutcome>;
+  },
+  m: M,
+): UpdateEverythingResult {
   return {
     localVersion: input.localVersion,
     updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
@@ -725,6 +767,7 @@ export function collectUpdateEverythingResult(input: {
 export function getUpdateEverythingToastView(
   result: UpdateEverythingResult,
   appVersion: string,
+  m: MessageResolver,
 ): {
   readonly type: "success" | "error";
   readonly title: string;
@@ -739,7 +782,7 @@ export function getUpdateEverythingToastView(
     },
     m,
   );
-  const machines = result.restarting.length === 0 ? "" : joinList(result.restarting, m);
+  const machines = formatConjunctionList(result.restarting, getLocale(), m);
   const restarting =
     result.restarting.length === 0
       ? []
@@ -980,18 +1023,10 @@ function updateTargetsSentence(
   return null;
 }
 
-function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): string {
-  if (parts.length <= 1) return parts.join("");
-  if (parts.length === 2) {
-    return resolve(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
-  }
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
-}
-
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
 export function describeUpdateEverything(
   plan: UpdateEverythingPlan,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly summary: string;
   readonly version: string | null;

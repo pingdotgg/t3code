@@ -2,7 +2,7 @@
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -603,7 +603,7 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
     // A finished row can stay folded in the Working shelf; open it once if it is collapsed.
     const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
     const collapsed = (yield* ctx.device.state).homeList?.some(
-      (entry) => entry.type === "v2-working-shelf" && entry.expanded === false,
+      (entry) => entry.type === "list-working-shelf" && entry.expanded === false,
     );
     if (attempt === 10 && collapsed && shelf?.label)
       yield* ctx.device.press(`label="${shelf.label}"`);
@@ -613,5 +613,5 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
 });
 
 function shelfCount(state: ProbeState) {
-  return state.homeList?.find((entry) => entry.type === "v2-working-shelf")?.count ?? 0;
+  return state.homeList?.find((entry) => entry.type === "list-working-shelf")?.count ?? 0;
 }

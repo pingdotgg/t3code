@@ -1,9 +1,7 @@
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
@@ -14,13 +12,14 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
-import { terminalContextDisplayLabels } from "~/lib/terminalContext";
+import { composerDraftPreview } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
-import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
+import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
+import { usePendingKeyOwners } from "../chat/pendingKeys";
+import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
   composerDraftHasUserContent,
@@ -125,7 +124,7 @@ export function draftTerminalLabel(
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   composer: ComposerThreadDraftState | null;
-  terminalLabel: string | null;
+  fallbackLabel: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
@@ -139,26 +138,13 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onFileDrop: (draftId: DraftId, files: File[]) => void;
 }) {
-  const { draftId, onContextMenu, onDiscard, onNavigate } = props;
+  const { draftId, onContextMenu, onDiscard, onFileDrop, onNavigate } = props;
   const composer = props.composer ?? EMPTY_COMPOSER_PARTS;
   const gt = useGT();
   const resolve = useMessages();
-  const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
-  const promptPreview =
-    assistantCitationsToPlainText(
-      composerFileLinksToPlainText(
-        replaceComposerContextReferences(
-          composer.prompt,
-          (occurrence) =>
-            (occurrence.kind === "terminal"
-              ? terminalLabels.get(occurrence.contextId)
-              : undefined) ?? occurrence.label,
-        ),
-      ),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? "";
+  const promptPreview = composerDraftPreview(composer, resolve);
   // images mirrors persistedAttachments once rehydration finishes; before
   // that only the persisted list is populated, hence max not sum.
   const attachmentCount =
@@ -170,8 +156,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const preview =
     promptPreview.length > 0
       ? promptPreview
-      : attachmentCount === 0 && props.terminalLabel !== null
-        ? props.terminalLabel
+      : attachmentCount === 0 && props.fallbackLabel !== null
+        ? props.fallbackLabel
         : gt`${plural(
             { count: attachmentCount },
             {
@@ -191,11 +177,20 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     // preventDefault here would swallow Space's synthesized click and
     // navigate instead of discarding.
     if ((event.target as HTMLElement).closest("button")) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    ) {
+      return;
+    }
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
       const rect = event.currentTarget.getBoundingClientRect();
       onContextMenu(draftId, { x: rect.left, y: rect.bottom }, "keyboard");
-    } else if (event.key === "Enter" || event.key === " ") {
+    } else if (!event.shiftKey && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       onNavigate(draftId);
     }
@@ -204,6 +199,12 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     event.preventDefault();
     onContextMenu(draftId, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const fileDropHandlers = makeWorkspaceFileDropHandlers({
+    setDragActive: (active) => setFileDragActive(setIsFileDragOver, active),
+    addFiles: (files) => onFileDrop(draftId, files),
+    addFolders: () => {},
+  });
   const handleDiscard = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -223,7 +224,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           props.isActive
             ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : draftSurfaceClassName,
+          isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
+        {...fileDropHandlers}
         onClick={handleActivate}
         onContextMenu={handleContextMenu}
         onKeyDown={handleKeyDown}
@@ -303,6 +306,7 @@ export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
+  excludedEnvironmentIds?: ReadonlySet<string>,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
@@ -313,19 +317,22 @@ export function useSidebarDrafts(
   }
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
+  const pendingOwners = usePendingKeyOwners();
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
-        if (session.promotedTo != null) continue;
+        if (session.promotedTo != null || excludedEnvironmentIds?.has(session.environmentId))
+          continue;
         if (
           scopedProjectKeys !== null &&
           !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
         ) {
           continue;
         }
-        // Composer edits stay frozen while open; terminals come and go live.
+        // Composer edits stay frozen while open; terminals and pending keys come and go live.
         const isListed =
+          pendingOwners.has(draftKey) ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null
@@ -355,12 +362,20 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onFileDropDraft: (draftId: DraftId, files: File[]) => void;
 }) {
+  const pendingOwners = usePendingKeyOwners();
+  const gt = useGT();
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
       Object.fromEntries(
-        props.draftIds.map((draftId) => [draftId, store.draftsByThreadKey[draftId]] as const),
+        // The open draft shows its frozen composer, so its keystrokes need no render here.
+        props.draftIds.flatMap((draftId) =>
+          draftId === props.routeDraftId && props.routeDraftComposer !== null
+            ? []
+            : [[draftId, store.draftsByThreadKey[draftId]] as const],
+        ),
       ),
     ),
   );
@@ -385,7 +400,10 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             key={draftId}
             draftId={draftId}
             composer={composer}
-            terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
+            fallbackLabel={
+              draftTerminalLabel(session, props.terminalLabels) ??
+              (pendingOwners.has(draftId) ? gt`API key` : null)
+            }
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={
               props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
@@ -397,6 +415,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             onNavigate={props.onNavigateToDraft}
             onDiscard={discardComposerDraft}
             onContextMenu={props.onDraftContextMenu}
+            onFileDrop={props.onFileDropDraft}
           />
         );
       })}

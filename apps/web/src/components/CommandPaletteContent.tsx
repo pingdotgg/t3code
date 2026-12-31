@@ -1,20 +1,22 @@
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
+import { COPY_SHORTCUT, formatShortcutLabel } from "../keybindings";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
 
 /**
- * A view replacing another inside an open dialog mounts with focus on the body,
- * left there by the removed input. Claim it so typing cannot reach the composer
- * behind the modal. On first open the dialog's own initial focus handles it.
+ * Keeps typing out of the composer behind the modal: a view that replaces another
+ * mounts with focus on the body, and enabling or disabling the input moves focus
+ * between it and the dialog. Focus the user put on another control stays there.
  */
-function claimFocusInOpenDialog(input: HTMLInputElement) {
+function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMount: boolean) {
   const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
-  if (active === null || active === input.ownerDocument.body || dialog?.contains(active)) {
-    (input.disabled ? dialog : input)?.focus();
+  const onShell = !active || active === input.ownerDocument.body || active === dialog;
+  if (onShell || active === input || (isMount && dialog?.contains(active))) {
+    (disabled ? dialog : input)?.focus();
   }
 }
 
@@ -46,6 +48,7 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
   readonly panelSize?: "list" | "tall-list" | "fill";
   readonly showBackHint?: boolean;
+  readonly showCopyThreadHint?: boolean;
   readonly testId?: string;
 };
 
@@ -59,9 +62,13 @@ export function CommandPaletteContent({
   pendingSelectionRef,
   panelSize = "list",
   showBackHint,
+  showCopyThreadHint,
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const gt = useGT();
+  const inputDisabled = Boolean(inputProps.disabled);
+  const mountedInputRef = useRef<HTMLInputElement | null>(null);
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
@@ -71,8 +78,10 @@ export function CommandPaletteContent({
             {...inputProps}
             ref={(input) => {
               if (!input) return;
+              const isMount = mountedInputRef.current !== input;
+              mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
-              claimFocusInOpenDialog(input);
+              claimFocusInOpenDialog(input, inputDisabled || input.disabled, isMount);
             }}
           />
           {inputAccessory}
@@ -105,6 +114,13 @@ export function CommandPaletteContent({
               <KbdGroup>
                 <Kbd>Enter</Kbd>
                 <span>{footerActionLabel}</span>
+              </KbdGroup>
+            ) : null}
+            {showCopyThreadHint ? (
+              // Wraps on narrow screens, so the footer would change height between rows.
+              <KbdGroup className="max-sm:hidden">
+                <Kbd>{formatShortcutLabel(COPY_SHORTCUT)}</Kbd>
+                <span>{gt`Copy thread`}</span>
               </KbdGroup>
             ) : null}
             {showBackHint ? (

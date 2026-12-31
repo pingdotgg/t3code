@@ -1,0 +1,153 @@
+{
+  "name": "@alchemy.run/domain",
+  "version": "2.0.0-beta.88",
+  "description": "Domain-driven backends for Alchemy: aggregates, commands, events, projections, sagas and stories over Effect.",
+  "keywords": [
+    "alchemy",
+    "domain-driven-design",
+    "effect",
+    "event-sourcing"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/domain"
+  },
+  "files": [
+    "lib",
+    "src",
+    "skills"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./AWS": "./src/AWS/index.ts",
+    "./Cloudflare": "./src/Cloudflare/index.ts",
+    "./EffectCluster": "./src/EffectCluster/index.ts",
+    "./GCP": "./src/GCP/index.ts",
+    "./Rivet": "./src/Rivet/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./AWS": {
+        "types": "./lib/AWS/index.d.ts",
+        "bun": "./src/AWS/index.ts",
+        "default": "./lib/AWS/index.js"
+      },
+      "./Cloudflare": {
+        "types": "./lib/Cloudflare/index.d.ts",
+        "bun": "./src/Cloudflare/index.ts",
+        "default": "./lib/Cloudflare/index.js"
+      },
+      "./EffectCluster": {
+        "types": "./lib/EffectCluster/index.d.ts",
+        "bun": "./src/EffectCluster/index.ts",
+        "default": "./lib/EffectCluster/index.js"
+      },
+      "./GCP": {
+        "types": "./lib/GCP/index.d.ts",
+        "bun": "./src/GCP/index.ts",
+        "default": "./lib/GCP/index.js"
+      },
+      "./Rivet": {
+        "types": "./lib/Rivet/index.d.ts",
+        "bun": "./src/Rivet/index.ts",
+        "default": "./lib/Rivet/index.js"
+      },
+      "./Explore/internal/*": null,
+      "./Prove/internal/*": null,
+      "./Verify/internal/*": null,
+      "./internal": null,
+      "./*/internal": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts",
+    "test": "vitest run",
+    "test:coverage": "MISUSE=1 vitest run --coverage"
+  },
+  "dependencies": {
+    "oxc-parser": "catalog:",
+    "z3-solver": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
+    "@distilled.cloud/cloudflare": "workspace:*",
+    "@domain-test/rules": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-pg": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "5.0.4",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "foldkit": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@alchemy.run/effect-cluster": "workspace:*",
+    "@alchemy.run/gcp": "workspace:*",
+    "@alchemy.run/rivet": "workspace:*",
+    "@distilled.cloud/cloudflare": "workspace:*",
+    "@effect/sql-pg": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "foldkit": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/effect-cluster": {
+      "optional": true
+    },
+    "@alchemy.run/gcp": {
+      "optional": true
+    },
+    "@alchemy.run/rivet": {
+      "optional": true
+    },
+    "@distilled.cloud/cloudflare": {
+      "optional": true
+    },
+    "@effect/sql-pg": {
+      "optional": true
+    },
+    "foldkit": {
+      "optional": true
+    }
+  }
+}

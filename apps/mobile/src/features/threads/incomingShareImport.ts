@@ -1,7 +1,7 @@
-import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, plural, part } from "gt-react-native";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { type M, getMessages, msg, plural, part } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 import type {
@@ -97,6 +97,7 @@ export interface ShareImportDeps {
   readonly selectAttachments: (
     share: IncomingShareDraft,
     environmentId: string,
+    m: M,
   ) => ReturnType<typeof selectIncomingShareAttachmentsForServer>;
   /** Sweeps files no draft retained; the sweep re-checks ownership. */
   readonly releaseUnusedAttachments: (attachments: ReadonlyArray<DraftComposerAttachment>) => void;
@@ -194,6 +195,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
   }
 
   async function runImport(key: string, entry: Entry): Promise<void> {
+    const m = await getMessages();
     const { signal } = entry.controller;
     const { shareId, destination, draftKey } = entry.target;
     // A phase atom node of a superseded import may still be cached; rebuilding
@@ -213,7 +215,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       advance(entry, "reserved");
       const share = deps.getShare(shareId);
       if (!share) throw new Error(m(msg("The shared content is no longer in the inbox.")));
-      const selected = deps.selectAttachments(share, destination.environmentId);
+      const selected = deps.selectAttachments(share, destination.environmentId, m);
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
       }
@@ -342,8 +344,18 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
         // The sweep skips files a draft still holds.
         if (entry.consumed) deps.releaseUnusedAttachments(merged.attachments);
       }
-      if (entry.reservedFor) {
-        await deps.release(shareId, entry.reservedFor);
+      // A reservation an interrupted import left behind made this one fail; free it too,
+      // unless another import of this session holds it.
+      const heldByOther = Array.from(entries.values()).some(
+        (other) =>
+          other !== entry &&
+          other.target.shareId === shareId &&
+          (other.reservedFor !== null || isShareImportInFlight(other.phase)),
+      );
+      const reservedFor =
+        entry.reservedFor ?? (heldByOther ? undefined : deps.getShare(shareId)?.destination);
+      if (reservedFor) {
+        await deps.release(shareId, reservedFor);
         entry.reservedFor = null;
       }
       advance(entry, "cancelled");

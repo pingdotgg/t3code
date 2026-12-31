@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import type { HighlightNativeReviewDiffVisibleRowsInput } from "./nativeReviewDiffHighlighter";
 import type { NativeReviewDiffViewProps } from "./nativeReviewDiffSurface";
@@ -97,6 +97,7 @@ function RawView({
   );
 }
 
+vi.mock("./useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 vi.mock("expo", () => ({ requireNativeView: () => RawView }));
 vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },

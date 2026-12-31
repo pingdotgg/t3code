@@ -6,10 +6,10 @@ import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
 } from "@t3tools/client-runtime/state/device";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { msg, T, useGT } from "gt-react-native";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
@@ -27,7 +27,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { AppBar } from "../../components/ui/AppBar";
-import { m } from "../../i18n/messages";
+
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { useAppForeground } from "../../lib/appState";
@@ -89,6 +89,7 @@ export function DevicePreviewScreen({
   readonly onMaximize?: (deviceKey: string | null) => void;
   readonly initialDeviceKey?: string;
 }) {
+  const m = useMessages();
   const embedded = onMaximize !== undefined;
   const insets = useSafeAreaInsets();
   // In a pane the stream sits below the pane's bar, which content otherwise slides under.
@@ -147,7 +148,7 @@ export function DevicePreviewScreen({
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.alert(m(msg("Could not shut down device")), atomCommandFailureMessage(result, m));
     }
   };
 

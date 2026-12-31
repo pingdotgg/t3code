@@ -5,16 +5,18 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
+import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
+  PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
-  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
-import { loadMcpBridge } from "./mcpBridge.testkit.ts";
+import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
@@ -60,13 +62,7 @@ async function loadHooks(
   },
 ) {
   const handlers = new Map<string, unknown>();
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: {
       env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
       argv,
@@ -79,7 +75,8 @@ async function loadHooks(
     stripFrontmatter: (content: string) => content,
     pi: {
       on: (name: string, handler: unknown) => handlers.set(name, handler),
-      registerCommand: () => {},
+      registerCommand: (name: string, options: { handler: CommandHandler }) =>
+        handlers.set(`/${name}`, options.handler),
       getCommands: () => commands,
       getAllTools: () => toolPolicy?.tools,
     },
@@ -123,16 +120,21 @@ describe("Pi orchestration prompt section", () => {
     }
   });
 
-  it("sets the guidance section on Pi builds with prompt sections", async () => {
-    const bridge = await loadMcpBridge();
+  it("routes delegation according to the active Pi tools on each turn", async () => {
+    const bridge = await loadMcpBridge({ activatesOnRegistration: true });
     const sections: Record<string, string> = {};
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base", systemPromptOptions: { sections } },
-      { ui: { notify: assert.fail } },
-    );
-    assert.isUndefined(result);
-    assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
+    const start = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+    assert.isUndefined(await start());
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await start();
+    assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
   });
 });
 
@@ -206,15 +208,15 @@ describe("Pi MCP tool results", () => {
     });
   });
 
-  it.each([true])("preserves image-only results and error status, isError=%s", async (isError) => {
+  it("keeps an image and reports an error for an image-only error result", async () => {
     const image = { type: "image", data: "AAAA", mimeType: "image/png" };
-    const result = { content: [image], isError };
+    const result = { content: [image], isError: true };
     const bridge = await loadMcpBridge({ result });
     const output = await bridge.tools[0]!.execute("image", {});
     assert.deepEqual(output.content[0], image);
-    assert.equal(output.content.length, isError ? 2 : 1);
-    if (isError) assert.include(output.content[1]?.text ?? "", "returned an error");
-    assert.equal(output.isError, isError ? true : undefined);
+    assert.equal(output.content.length, 2);
+    assert.include(output.content[1]?.text ?? "", "returned an error");
+    assert.equal(output.isError, true);
     assert.deepEqual(output.structuredContent, result);
   });
 
@@ -296,10 +298,20 @@ describe("Pi MCP tool exposure", () => {
       activatesOnRegistration: true,
     });
     const event = { systemPrompt: "" };
-    await bridge.handlers.get("session_start")!(event, discoveryContext);
-    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
     const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    await bridge.handlers.get("session_start")!(event, gatewayContext);
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
+    assert.notInclude(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3_code__delegate_task");
+    const alias = "mcp__t3_code__preview_snapshot";
+    assert.include(bridge.getActiveTools(), alias);
     await bridge.handlers.get("model_select")!(event, gatewayContext);
+    assert.notInclude(bridge.getActiveTools(), alias);
+    // Pi projects historical additions and removals through the current loadout.
+    assert.deepEqual(bridge.projectDeclarations([alias, "mcp__t3-code__preview_snapshot"]), [
+      "mcp__t3-code__preview_snapshot",
+    ]);
     bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
     await bridge.handlers.get("session_tree")!(event, gatewayContext);
     assert.deepEqual(bridge.getActiveTools(), [
@@ -591,13 +603,7 @@ describe("Pi tool discovery permissions", () => {
     ) => Promise<{ block: true; reason: string } | undefined>;
     let toolCall: ToolCallHook | undefined;
     let searchPath = "builtin:tool-search";
-    const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-        "export default async function",
-        "async function",
-      ),
-    );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await mcpExtensionScript.runInNewContext({
       process: { env: { T3_PI_RUNTIME_MODE: "approval-required" } },
       pi: {
         on: (name: string, handler: ToolCallHook) => {
@@ -667,13 +673,7 @@ describe("Pi tool discovery permissions", () => {
 async function loadRequestHook() {
   const handlers = new Map<string, RequestHook>();
   const commands = new Map<string, CommandHandler>();
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: { env: {} },
     pi: {
       on: (name: string, handler: RequestHook) => handlers.set(name, handler),
@@ -730,13 +730,7 @@ describe("Pi background compaction", () => {
   const load = async (settings?: Record<string, unknown>) => {
     const handlers = new Map<string, Handler>();
     const commands = new Map<string, CommandHandler>();
-    const source = NodeModule.stripTypeScriptTypes(
-      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-        "export default async function",
-        "async function",
-      ),
-    );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await mcpExtensionScript.runInNewContext({
       process: { env: {} },
       Buffer,
       pi: {
@@ -808,10 +802,54 @@ describe("Pi background compaction", () => {
       ctx: unknown,
     ) => unknown;
     await command("", ctx);
+    // A foreground fallback must leave the full tool output for other extensions.
+    const text = "x".repeat(3000) + "last";
+    const messagesToSummarize = [{ role: "toolResult", content: [{ type: "text", text }] }];
+    const preparation = { messagesToSummarize, turnPrefixMessages: [] };
+    handlers.get("session_before_compact")!({ preparation, reason: "threshold" }, ctx);
+    assert.equal(preparation.messagesToSummarize[0]!.content[0]!.text, text);
     await command("off", ctx);
     handlers.get("agent_start")!({}, ctx);
     assert.deepEqual(statuses.at(-1), [PI_T3_COMPACTION_POINT_STATUS, undefined]);
     assert.equal(statuses.length, 2);
+  });
+
+  it("waits for a useful cut and shows both ends of long results to the summarizer", () => {
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_COMPACTION_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default function",
+        "function",
+      ),
+    );
+    const handlers = new Map<string, Handler>();
+    NodeVM.runInNewContext(`${source}\nt3Compaction(pi)`, {
+      pi: { on: (name: string, handler: Handler) => handlers.set(name, handler) },
+      Pi: {
+        estimateTokens: (message: { content: { text: string }[] }) =>
+          message.content[0]!.text.length / 4,
+      },
+    });
+    const hook = handlers.get("session_before_compact")!;
+    const result = (text: string) => ({ role: "toolResult", content: [{ type: "text", text }] });
+    const output = "start" + "x".repeat(1_500) + "required flag" + "y".repeat(11_000) + "done";
+    const original = result(output);
+    const preparation = {
+      settings: { keepRecentTokens: 3000 },
+      tokensBefore: 30_000,
+      messagesToSummarize: [result("short")],
+      turnPrefixMessages: [] as Array<typeof original>,
+    };
+    assert.deepEqual(hook({ preparation }, {}), { cancel: true });
+    preparation.turnPrefixMessages.push(original);
+    assert.isUndefined(hook({ preparation }, {}));
+    // Pi serializes only the first 2,000 characters of each tool result.
+    const visible = preparation.turnPrefixMessages
+      .map((message) => message.content[0]!.text.slice(0, 2000))
+      .join("\n");
+    assert.match(visible, /^start.*required flag.*done$/s);
+    assert.isAtMost(visible.length, 2800);
+    assert.equal(original.content[0]!.text, output);
+    assert.deepEqual(preparation.messagesToSummarize, [result("short")]);
   });
 
   it("uses a prepared compaction only while its cut is still current", async () => {
@@ -839,7 +877,7 @@ describe("Pi background compaction", () => {
         customInstructions?: string;
         sessionFile?: string;
         tokensBefore?: number;
-        settings?: { reserveTokens?: number };
+        settings?: { reserveTokens?: number; keepRecentTokens?: number };
         modelId?: string;
       } = {},
     ) =>
@@ -876,6 +914,8 @@ describe("Pi background compaction", () => {
       { modelId: "small" },
       // 20k after the copy's compaction plus 170k since its cut does not fit under 183,616.
       { tokensBefore: 270_000 },
+      // It would fit once, but leave less than one retained step for the next tool call.
+      { tokensBefore: 262_000, settings: { reserveTokens: 16_384, keepRecentTokens: 3000 } },
       // A size Pi could not compute never counts as fitting.
       { tokensBefore: Number.NaN },
       { settings: {} },
@@ -944,7 +984,9 @@ async function loadInputHook(commands: ReadonlyArray<SkillCommand>) {
   const handlers = await loadHooks(commands);
   const hook = handlers.get("input");
   assert.isDefined(hook);
-  return hook as InputHook;
+  return Object.assign(hook as InputHook, {
+    setInlineContext: handlers.get(`/${PI_T3_INLINE_CONTEXT_COMMAND}`) as CommandHandler,
+  });
 }
 
 describe("Pi skill references", () => {
@@ -973,6 +1015,43 @@ describe("Pi skill references", () => {
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
       const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("does not load a skill named only in handed-off history or code", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-handoff-"));
+    try {
+      const skills = ["deploy", "review"].map((name) => ({
+        name: `skill:${name}`,
+        source: "skill",
+        sourceInfo: { path: NodePath.join(directory, `${name}.md`) },
+      }));
+      for (const { name, sourceInfo } of skills)
+        await NodeFSP.writeFile(sourceInfo.path, `Instructions for ${name}`);
+      const hook = await loadInputHook(skills);
+      const ctx = { ui: { notify: assert.fail } };
+      const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
+      const text = history + "$review this";
+
+      await hook.setInlineContext(`${history.length} ${text.length}`);
+      const result = await hook({ text }, ctx);
+      assert.isTrue(result?.text.startsWith(text + "\n\n"));
+      assert.include(result?.text, "Instructions for skill:review");
+      assert.notInclude(result?.text, "Instructions for skill:deploy");
+
+      // Another extension changed the announced prompt, so its boundary applies to no message.
+      await hook.setInlineContext(`${history.length} ${text.length}`);
+      const changed = await hook({ text: `${text}!` }, ctx);
+      assert.include(changed?.text, "Instructions for skill:review");
+      const withCode = "$review `echo $deploy now`";
+      await hook.setInlineContext(`0 ${withCode.length} 8 26`);
+      const own = await hook({ text: withCode }, ctx);
+      assert.include(own?.text, "Instructions for skill:review");
+      assert.notInclude(own?.text, "Instructions for skill:deploy");
+      const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
+      assert.include(later?.text, "Instructions for skill:review");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

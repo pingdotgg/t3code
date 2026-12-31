@@ -2,17 +2,17 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  nextPullRequestStatsRows,
 } from "@t3tools/client-runtime/pull-request-list";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestActivity,
-  type PullRequestComment,
-  type PullRequestListEntry,
-  type PullRequestListResult,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActivity,
+  PullRequestComment,
+  PullRequestListEntry,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { mSource } from "gt-i18n";
 
 import {
   appendPullRequestListPage,
@@ -28,11 +28,8 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
-import {
-  canPerformPullRequestAction,
-  pullRequestReviewSummary,
-  resolveMergeMethod,
-} from "./pullRequestPresentation.ts";
+import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -202,6 +199,37 @@ describe("pull request list pagination and stats cache", () => {
     expect(moved.refresh).toEqual([statsInput]);
   });
 
+  it("requests counts past rows whose host never supplies them", () => {
+    const azure = [1, 2].map((number) => ({
+      ...entry(number, "2026-11-02T00:00:00Z", "org/repo"),
+      host: "dev.azure.com",
+    }));
+    const github = entry(3, "2026-11-01T00:00:00Z");
+    const rows = [...azure, github];
+    let cache = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, rows).cache;
+    const nextRows = () =>
+      nextPullRequestStatsRows(
+        rows.filter((row) => readPullRequestStat(cache.stats, row) === undefined),
+        (row) => readPullRequestStat(cache.answeredBy, row) !== undefined,
+        2,
+      );
+
+    expect(nextRows()).toEqual(azure);
+    const azureInput = { refs: azure };
+    cache = withAnsweredPullRequestStats(cache, azureInput, []);
+    expect(nextRows()).toEqual([github]);
+    cache = withAnsweredPullRequestStats(cache, { refs: [github] }, [
+      { ...github, additions: 5, deletions: 1 },
+    ]);
+    expect(nextRows()).toEqual(azure);
+    expect(withAnsweredPullRequestStats(cache, azureInput, [])).toBe(cache);
+
+    const moved = withListedPullRequests(cache, [
+      { ...azure[0]!, updatedAt: "2026-11-03T00:00:00Z" },
+    ]);
+    expect(moved.refresh).toEqual([azureInput]);
+  });
+
   it("keeps diff stats separate across hosts and falls back to hostless stats", () => {
     const githubEntry = { ...entry(7, "2026-11-01T00:00:00Z", "acme/web"), host: "github.com" };
     const gitlabEntry = { ...entry(7, "2026-11-01T00:00:00Z", "acme/web"), host: "gitlab.com" };
@@ -293,19 +321,19 @@ describe("pullRequestReviewSummary", () => {
     });
     const reviewers = [{ login: "reviewer", name: null, avatarUrl: null }];
     expect(
-      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mFallback).title,
+      pullRequestReviewSummary({ reviewers }, activity({ comments: [approval] }), mSource).title,
     ).toBe("Approved by reviewer");
     expect(
       pullRequestReviewSummary(
         { reviewers },
         activity({ comments: [approval], commits: [commit("late", "2026-11-01T02:00:00Z")] }),
-        mFallback,
+        mSource,
       ).title,
     ).toBe("Awaiting review");
   });
 });
 
-type ActionDetail = Parameters<typeof canPerformPullRequestAction>[0];
+type ActionDetail = PullRequestActionSubject;
 
 function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   return {
@@ -323,19 +351,7 @@ function actionDetail(overrides: Partial<ActionDetail> = {}): ActionDetail {
   };
 }
 
-describe("pull request actions", () => {
-  it("offers state actions only where they apply", () => {
-    const open = actionDetail();
-    expect(canPerformPullRequestAction(open, "merge")).toBe(true);
-    expect(canPerformPullRequestAction(open, "draft")).toBe(true);
-    expect(canPerformPullRequestAction(open, "ready")).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ isDraft: true }), "merge")).toBe(false);
-    expect(
-      canPerformPullRequestAction(actionDetail({ mergeability: "conflicting" }), "merge"),
-    ).toBe(false);
-    expect(canPerformPullRequestAction(actionDetail({ state: "merged" }), "close")).toBe(false);
-  });
-
+describe("pull request merge method", () => {
   it("resolves merge method from selection, project default, saved preference, then allowed fallback", () => {
     const detail = actionDetail();
     expect(resolveMergeMethod(detail, "rebase", "merge", "merge")).toBe("rebase");

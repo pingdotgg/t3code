@@ -24,6 +24,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     canSteer: true,
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
+    hasSoftwareKeyboard: false,
     isLiteralPendingAnswer: false,
     readPromptHistory: () => ({ entries: [], earlier: null }),
     canRecallPromptHistory: () => false,
@@ -36,9 +37,12 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focus: vi.fn(),
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
+        focusWhereLeft: vi.fn(),
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
+        waitForComposition: () => undefined,
+        requestSelectionRange: vi.fn(),
         requestCitationComment: vi.fn(),
         readSnapshot: () => ({
           value: prompt,
@@ -50,13 +54,13 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
       },
     },
     composerMenuItemsRef: { current: [] },
-    activeComposerMenuItemRef: { current: null },
+    readActiveComposerMenuItemId: () => null,
     setComposerDraftPrompt: vi.fn(),
     setComposerDraftThreadContexts: vi.fn(),
     setComposerDraftEnvironmentContexts: vi.fn(),
     setComposerCursor: vi.fn(),
     setComposerTrigger: vi.fn(),
-    setComposerHighlightedItemId: vi.fn(),
+    clearComposerHighlight: vi.fn(),
     dismissComposerTrigger: vi.fn(),
     nudgeComposerMenuHighlight: vi.fn(),
     onSelectComposerItem: vi.fn(),
@@ -133,6 +137,20 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
   );
 });
 
+it.each([
+  ["README.md", true],
+  ["README.md an", false],
+])("Escape for an @%s search without results is taken: %s", (query, taken) => {
+  const { input } = setup(`@${query}`, true);
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    resolveActiveComposerTrigger: () => ({
+      trigger: { kind: "path", query, rangeStart: 0, rangeEnd: query.length + 1 },
+    }),
+  });
+  expect(onKey("Escape", keyEvent("Escape", false))).toBe(taken);
+});
+
 describe("composer menu arrows", () => {
   function setupOpenMenu(overrides: Partial<Parameters<typeof composerCommandKeyHandler>[0]> = {}) {
     const { input, submitComposer } = setup("/\nSecond paragraph", true);
@@ -163,6 +181,23 @@ describe("composer menu arrows", () => {
       submitComposer,
     };
   }
+
+  it.each(["ctrlKey", "metaKey", "altKey"] as const)(
+    "leaves %s Tab shortcuts out of menu selection and list indentation",
+    (modifier) => {
+      const { onKey, onSelectComposerItem } = setupOpenMenu();
+      for (const shift of [false, true]) {
+        const event = { ...keyEvent("Tab", shift), [modifier]: true };
+        expect(onKey("Tab", event)).toBe(false);
+        const list = setup("  - item", true);
+        expect(list.onKey("Tab", event)).toBe(false);
+        expect(list.applyPromptReplacement).not.toHaveBeenCalled();
+      }
+      expect(onSelectComposerItem).not.toHaveBeenCalled();
+      expect(onKey("Tab", keyEvent("Tab", false))).toBe(true);
+      expect(onSelectComposerItem).toHaveBeenCalledOnce();
+    },
+  );
 
   it("moves the highlight on a plain arrow", () => {
     const { onKey, nudgeComposerMenuHighlight } = setupOpenMenu();

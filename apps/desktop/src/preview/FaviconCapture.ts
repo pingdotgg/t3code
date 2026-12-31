@@ -1,4 +1,5 @@
-import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
+import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts/ipc";
+import rasterizeScript from "./rasterizeFavicon.js?raw";
 
 export const MAX_FAVICON_RESPONSE_BYTES = 100_000;
 const MAX_FAVICON_CANDIDATES = 8;
@@ -203,6 +204,14 @@ function decodeInlineFaviconPayload(payload: string): Buffer | null {
   return decoded.subarray(0, outputOffset);
 }
 
+function trimAsciiSpaces(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function parseInlineFavicon(
   url: string,
 ): { readonly buffer: Buffer; readonly mime: string } | null {
@@ -213,7 +222,7 @@ function parseInlineFavicon(
   const parameters = match[2]
     ?.split(";")
     .filter(Boolean)
-    .map((parameter) => parameter.toLowerCase());
+    .map((parameter) => trimAsciiSpaces(parameter).toLowerCase());
   const payload = match[3];
   if (!mime || !parameters || !payload) return null;
   const base64 = parameters.at(-1) === "base64";
@@ -222,8 +231,15 @@ function parseInlineFavicon(
   let buffer: Buffer;
   try {
     if (base64) {
-      const encoded = decodeInlineFaviconPayload(payload)?.toString("latin1");
-      if (!encoded || !/^[a-z0-9+/]*={0,2}$/i.test(encoded) || encoded.length % 4 === 1) {
+      const encoded = decodeInlineFaviconPayload(payload.split("#", 1)[0] ?? "")
+        ?.toString("latin1")
+        .replace(/[\t\n\f\r ]+/g, "");
+      if (
+        !encoded ||
+        !/^[a-z0-9+/]*={0,2}$/i.test(encoded) ||
+        encoded.length % 4 === 1 ||
+        (encoded.endsWith("=") && encoded.length % 4 !== 0)
+      ) {
         return null;
       }
       buffer = Buffer.from(encoded, "base64");
@@ -264,7 +280,11 @@ function safeDimensions(
 }
 
 function pngDimensions(buffer: Buffer): ImageDimensions | null {
-  if (!buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) || buffer.byteLength < 24) {
+  if (
+    buffer.byteLength < 24 ||
+    !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+    buffer.subarray(12, 16).toString("ascii") !== "IHDR"
+  ) {
     return null;
   }
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
@@ -453,13 +473,14 @@ function jpegDimensions(buffer: Buffer): ImageDimensions | null {
 
 function webpDimensions(buffer: Buffer): ImageDimensions | null {
   if (
-    buffer.byteLength < 30 ||
+    buffer.byteLength < 25 ||
     buffer.subarray(0, 4).toString("ascii") !== "RIFF" ||
     buffer.subarray(8, 12).toString("ascii") !== "WEBP"
   ) {
     return null;
   }
   const kind = buffer.subarray(12, 16).toString("ascii");
+  if (kind !== "VP8L" && buffer.byteLength < 30) return null;
   if (kind === "VP8X") {
     return {
       width: 1 + buffer.readUIntLE(24, 3),
@@ -481,19 +502,20 @@ function webpDimensions(buffer: Buffer): ImageDimensions | null {
   return null;
 }
 
-function dibDimensions(buffer: Buffer): ImageDimensions | null {
+// An ICO stores the color bitmap and its mask in one DIB, so the header height covers both.
+function icoDibDimensions(buffer: Buffer): ImageDimensions | null {
   if (buffer.byteLength < 12) return null;
   const headerSize = buffer.readUInt32LE(0);
   if (headerSize === 12) {
     return {
       width: buffer.readUInt16LE(4),
-      height: buffer.readUInt16LE(6),
+      height: Math.floor(buffer.readUInt16LE(6) / 2),
     };
   }
-  if (headerSize < 40 || buffer.byteLength < 12) return null;
+  if (headerSize < 40 || buffer.byteLength < headerSize) return null;
   return {
-    width: Math.abs(buffer.readInt32LE(4)),
-    height: Math.abs(buffer.readInt32LE(8)),
+    width: buffer.readInt32LE(4),
+    height: Math.floor(Math.abs(buffer.readInt32LE(8)) / 2),
   };
 }
 
@@ -524,7 +546,7 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
     )
       return null;
     const embedded = buffer.subarray(imageOffset, imageOffset + byteLength);
-    const embeddedDimensions = pngDimensions(embedded) ?? dibDimensions(embedded);
+    const embeddedDimensions = pngDimensions(embedded) ?? icoDibDimensions(embedded);
     if (!safeDimensions(embeddedDimensions, maxPixels)) return null;
   }
   return { width, height };
@@ -599,46 +621,15 @@ async function rasterizeFavicon(
     return { kind: "completed", value: null };
   }
 
-  const payload = buffer.toString("base64");
-  const blobType = mime ?? "";
-  const scale = Math.min(32 / dimensions.width, 32 / dimensions.height);
-  const decodeWidth = Math.max(1, Math.round(dimensions.width * scale));
-  const decodeHeight = Math.max(1, Math.round(dimensions.height * scale));
-  const drawX = (32 - decodeWidth) / 2;
-  const drawY = (32 - decodeHeight) / 2;
-  const code = `
-    (() => {
-      const rasterize = async () => {
-        try {
-          const source = Uint8Array.from(atob("${payload}"), (char) => char.charCodeAt(0));
-          const bitmap = await createImageBitmap(new Blob([source], { type: "${blobType}" }), {
-            resizeWidth: ${decodeWidth},
-            resizeHeight: ${decodeHeight},
-            resizeQuality: "high",
-          });
-          try {
-            if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width * bitmap.height > ${MAX_FAVICON_SOURCE_PIXELS}) {
-              return null;
-            }
-            const canvas = new OffscreenCanvas(32, 32);
-            const context = canvas.getContext("2d");
-            if (!context) return null;
-            context.drawImage(bitmap, ${drawX}, ${drawY}, ${decodeWidth}, ${decodeHeight});
-            const blob = await canvas.convertToBlob({ type: "image/png" });
-            const output = new Uint8Array(await blob.arrayBuffer());
-            let binary = "";
-            for (const byte of output) binary += String.fromCharCode(byte);
-            return "data:image/png;base64," + btoa(binary);
-          } finally {
-            bitmap.close();
-          }
-        } catch {
-          return null;
-        }
-      };
-      return rasterize();
-    })()
-  `;
+  const code = rasterizeScript.replace("__options__", () =>
+    JSON.stringify({
+      payload: buffer.toString("base64"),
+      blobType: mime ?? "",
+      width: dimensions.width,
+      height: dimensions.height,
+      maxPixels: MAX_FAVICON_SOURCE_PIXELS,
+    }),
+  );
 
   const execution = webContents.executeJavaScriptInIsolatedWorld(FAVICON_RASTER_WORLD_ID, [
     { code },

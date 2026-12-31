@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
@@ -98,4 +98,57 @@ describe("sidebar toggle shortcut", () => {
       document.documentElement.style.fontSize = previousFontSize;
     }
   });
+});
+
+// regression: #19079
+it("disables macOS window dragging in native fullscreen and restores it on exit", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  let setFullscreen: (fullscreen: boolean) => void;
+  using _bridge = stubGlobal("desktopBridge", {
+    getWindowFullscreenState: () => true,
+    onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => {
+      setFullscreen = listener;
+      return () => {};
+    },
+    onMenuAction: () => () => {},
+  });
+  await using screen = await render(
+    <AppSidebarLayout>
+      <header className="drag-region" />
+    </AppSidebarLayout>,
+  );
+  const titlebar = screen.getByRole("banner").element();
+  const region = () => getComputedStyle(titlebar).getPropertyValue("-webkit-app-region");
+  expect(region()).not.toBe("drag");
+  await act(() => setFullscreen(false));
+  expect(region()).toBe("drag");
+});
+
+it("leaves Pull requests on plain Escape, not on Shift+Escape or a dialog's Escape", async () => {
+  await page.viewport(1280, 800);
+  const layout = (dialog: boolean) => (
+    <AppSidebarLayout>
+      <button type="button">Outside</button>
+      {dialog && (
+        <div role="dialog" aria-modal="true">
+          <button type="button">Inside</button>
+        </div>
+      )}
+    </AppSidebarLayout>
+  );
+  await using screen = await render(layout(true), { router: "/pull-requests" });
+  const router = screen.router!;
+  using navigate = vi.spyOn(router, "navigate");
+
+  await userEvent.click(screen.getByRole("button", { name: "Inside" }));
+  await userEvent.keyboard("{Escape}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await screen.rerender(layout(false));
+  await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
 });

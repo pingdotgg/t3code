@@ -8,9 +8,11 @@ import {
   stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
 
-const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
+// Agents also write a range with an en dash (`:42–64`), the way `fileLinkLabel` shows it.
+const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|[-\u2013](\d+))?$/;
 
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
+// GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
+const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:[-\u2013]L?(\d+)(?:C\d+)?)?$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -121,20 +123,45 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
-export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
+/**
+ * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
+ * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.
+ */
+export function expandHomePath(
+  path: string,
+  cwd: string,
+  homeDirectory?: string,
+): string | undefined {
+  const home = homeDirectory || inferHomeFromCwd(cwd);
+  if (!home) return undefined;
+  return joinPath(home, path.slice(2), isWindowsAbsolutePath(home) ? "\\" : "/");
+}
+
+const LEADING_POSIX_CURRENT_DIR_PATTERN = /^(?:\.\/+)+/;
+const LEADING_WINDOWS_CURRENT_DIR_PATTERN = /^(?:\.[\\/]+)+/;
+
+function stripLeadingCurrentDir(path: string, isWindows: boolean): string {
+  return path.replace(
+    isWindows ? LEADING_WINDOWS_CURRENT_DIR_PATTERN : LEADING_POSIX_CURRENT_DIR_PATTERN,
+    "",
+  );
+}
+
+export function resolvePathLinkTarget(
+  rawPath: string,
+  cwd: string,
+  homeDirectory?: string,
+): string {
   const position = splitFilePathPosition(rawPath);
   const { path } = position;
 
   let resolvedPath = path;
   if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
-    const home = inferHomeFromCwd(cwd);
-    if (home) {
-      const separator: "/" | "\\" = isWindowsAbsolutePath(home) ? "\\" : "/";
-      resolvedPath = joinPath(home, path.slice(2), separator);
-    }
+    resolvedPath = expandHomePath(path, cwd, homeDirectory) ?? path;
   } else if (!isAbsolutePath(path)) {
-    const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
-    resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
+    const isWindows = isWindowsAbsolutePath(cwd);
+    const separator: "/" | "\\" = isWindows ? "\\" : "/";
+    resolvedPath = joinPath(cwd, stripLeadingCurrentDir(path, isWindows), separator);
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });
@@ -154,7 +181,7 @@ export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
   if (isHostPath(path)) return path;
   const isWindows = isWindowsAbsolutePath(baseDir);
   const separator = isWindows ? "\\" : "/";
-  const joined = joinPath(baseDir, path.replace(/^(?:\.\/)+/, ""), separator);
+  const joined = joinPath(baseDir, stripLeadingCurrentDir(path, isWindows), separator);
   const root = LINK_BASE_ROOT_PATTERN.exec(baseDir)?.[0];
   if (root === undefined) return joined;
 

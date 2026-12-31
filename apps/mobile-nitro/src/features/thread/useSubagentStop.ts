@@ -4,15 +4,14 @@ import {
   resolveOverviewSubagentStopTarget,
   type OverviewSubagentStopTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -22,6 +21,15 @@ import { threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+
+// A row can be a list cell that unmounts as it scrolls away, so a Stop that has not settled is
+// kept here, by what it stops, and still disables the row when it comes back.
+const pendingStopsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(Atom.keepAlive);
+
+function setStopPending(key: string, pending: boolean) {
+  const { [key]: _, ...rest } = appAtomRegistry.get(pendingStopsAtom);
+  appAtomRegistry.set(pendingStopsAtom, pending ? { ...rest, [key]: true } : rest);
+}
 
 /** apps/mobile's useSubagentStop: Stop for a row, or null when nothing can be stopped by this viewer. */
 export function useSubagentStop(props: {
@@ -46,18 +54,27 @@ export function useSubagentStop(props: {
     orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
   );
   const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const [busy, setBusy] = useState(false);
+  const stopKey =
+    target === null
+      ? null
+      : `${props.environmentId}:${"subagentId" in target.input ? target.input.subagentId : target.input.threadId}`;
+  const busy = useAtomValue(
+    pendingStopsAtom,
+    (pending) => stopKey !== null && pending[stopKey] === true,
+  );
   const workflow = target?.kind === "workflow";
-  if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
+  if (target === null || stopKey === null || !(workflow ? canStopWorkflow : canInterrupt)) {
+    return null;
+  }
 
+  const label =
+    props.subagent?.workflow?.name ??
+    (props.subagent !== null
+      ? resolveSubagentRowPresentation(props.subagent, false, m).title
+      : props.childShell?.title?.trim() || m(msg("Subagent")));
   const stop = async () => {
-    setBusy(true);
+    setStopPending(stopKey, true);
     try {
-      const label =
-        props.subagent?.workflow?.name ??
-        (props.subagent !== null
-          ? resolveSubagentRowPresentation(props.subagent, false, m).title
-          : props.childShell?.title?.trim() || m(msg("Subagent")));
       const confirmed = await confirmAction({
         title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
         message: workflow
@@ -84,11 +101,14 @@ export function useSubagentStop(props: {
         );
       }
     } finally {
-      setBusy(false);
+      setStopPending(stopKey, false);
     }
   };
 
   return {
+    accessibilityTitle: workflow
+      ? m(msg`Stop workflow ${{ label }}`)
+      : m(msg`Stop agent ${{ label }}`),
     disabled: busy,
     onPress: () => {
       if (!busy) void stop();

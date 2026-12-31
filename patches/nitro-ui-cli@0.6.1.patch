@@ -1,0 +1,13 @@
+diff --git a/src/appPackage.ts b/src/appPackage.ts
+index f21f5d27de007479a52215c20628428458bcfed6..ed47d43587c49c7a57a22ee5f6c5d9f4ffe8fd1b 100644
+--- a/src/appPackage.ts
++++ b/src/appPackage.ts
+@@ -19,7 +19,7 @@ import PackageDescription
+ 
+ let package = Package(
+   name: "NitroUIApp",
+-  platforms: [.iOS(.v16)],
++  platforms: [.iOS(.v17)],
+   products: [.library(name: "NitroUIApp", targets: ["NitroUIApp"])],
+   dependencies: [
+ ${dependencies.join(',\n')}

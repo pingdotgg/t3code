@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -83,6 +83,7 @@ export function setNotificationBadge(count: number) {
 }
 
 let audioContext: AudioContext | undefined;
+let preloaded = false;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const playing = new Set<string>();
 let suspending: Promise<void> | undefined;
@@ -92,12 +93,12 @@ function suspendIfIdle(context: AudioContext) {
   if (isElectron && playing.size === 0) suspending = context.suspend().catch(() => undefined);
 }
 
-function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
+function loadNotificationBuffer(url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
   if (!buffer) {
     buffer = fetch(url)
       .then((response) => response.arrayBuffer())
-      .then((data) => context.decodeAudioData(data))
+      .then((data) => (audioContext ?? new OfflineAudioContext(1, 1, 48_000)).decodeAudioData(data))
       .catch((error: unknown) => {
         buffers.delete(url);
         throw error;
@@ -111,15 +112,17 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
 export function unlockNotificationAudio() {
   // Firefox's dom.webaudio.enabled=false removes AudioContext.
   if (typeof AudioContext === "undefined") return;
-  const firstUnlock = audioContext === undefined;
-  audioContext ??= new AudioContext();
-  // Electron can resume on demand. A click or keypress shouldn't reopen its audio device.
-  if (!isElectron) void audioContext.resume().catch(() => undefined);
-  if (!firstUnlock) return;
-  suspendIfIdle(audioContext);
+  // Chromium's audio process starts with the first AudioContext and stays until the app quits, so
+  // desktop, which needs no gesture, waits for the first alert.
+  if (!isElectron) {
+    audioContext ??= new AudioContext();
+    void audioContext.resume().catch(() => undefined);
+  }
+  if (preloaded) return;
+  preloaded = true;
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
   for (const url of [completionUrl, inputUrl]) {
-    void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+    void loadNotificationBuffer(url).catch(() => undefined);
   }
 }
 
@@ -127,19 +130,22 @@ export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext) return;
-  const context = audioContext;
+  if (typeof AudioContext === "undefined") return;
+  if (!isElectron && audioContext?.state !== "running") return;
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
-    const decoded = await loadNotificationBuffer(context, url);
+    const decoded = await loadNotificationBuffer(url);
     if (!shouldPlay()) return;
-    // A suspend still in flight would freeze a chime started now, and its slot would never free.
-    if (isElectron) await suspending;
-    if (isElectron && context.state === "suspended") {
-      await context.resume();
-      if (!shouldPlay()) {
-        suspendIfIdle(context);
-        return;
+    const context = (audioContext ??= new AudioContext());
+    if (isElectron) {
+      // A suspend still in flight would freeze a chime started now, and its slot would never free.
+      await suspending;
+      if (context.state === "suspended") {
+        await context.resume();
+        if (!shouldPlay()) {
+          suspendIfIdle(context);
+          return;
+        }
       }
     }
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.

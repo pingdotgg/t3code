@@ -75,6 +75,8 @@ export interface SheetSplitNavigationOptions extends SplitNavigationOptions {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
   readonly sheetDetents?: readonly number[];
+  /** On Android, the sheet is only as tall as its page when that is shorter. */
+  readonly sheetFitsContent?: boolean;
   readonly sharedElementId?: string;
 }
 
@@ -186,7 +188,7 @@ function SheetSplitNavigator({
   placeholder,
   ...props
 }: NavigatorProps) {
-  const { state, navigation, descriptors, render } = useNavigationBuilder<
+  const { state, navigation, describe, descriptors, render } = useNavigationBuilder<
     StackNavigationState<ParamListBase>,
     StackRouterOptions,
     StackActionHelpers<ParamListBase> & SplitActionHelpers<ParamListBase>,
@@ -221,6 +223,7 @@ function SheetSplitNavigator({
   const [mountedInspector, setMountedInspector] = useState<MountedInspectorState>(
     EMPTY_MOUNTED_INSPECTOR_STATE,
   );
+  const [popTargetKey, setPopTargetKey] = useState<string | null>(null);
 
   const [revealedInspectors, setRevealedInspectors] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
@@ -260,10 +263,21 @@ function SheetSplitNavigator({
   }, [split, navigation, state.key]);
 
   // React hears of a back action only once UIKit has finished it. Reconciling against the routes it
-  // leaves as it starts closes an inspector those routes opened together with the pop.
+  // leaves as it starts closes an inspector those routes opened together with the pop, and shows the
+  // revealed route's panes while it slides back in. A popped route that auto-reveals its inspector
+  // takes the inspector with it.
   useLayoutEffect(() => {
     const subscription = split.addOnPopStartListener((count) => {
-      const remaining = navigation.getState().routes.slice(0, -count);
+      const routes = navigation.getState().routes;
+      const remaining = routes.slice(0, -count);
+      setPopTargetKey(remaining.at(-1)?.key ?? null);
+      const configs = inspectorStore.getSnapshot();
+      if (routes.slice(-count).some((route) => configs.get(route.key)?.revealKey !== undefined)) {
+        // Set during the callback: UIKit only slides the column along with a back action that hasn't started yet.
+        split.inspectorVisible = false;
+        setInspectorVisibility(closeInspectorVisibility);
+        return;
+      }
       setInspectorVisibility((current) =>
         reconcileInspectorVisibility(current, {
           rootDetailKey: remaining[1]?.key ?? null,
@@ -275,7 +289,7 @@ function SheetSplitNavigator({
     return () => {
       subscription.remove();
     };
-  }, [split, navigation]);
+  }, [split, navigation, inspectorStore]);
 
   useLayoutEffect(() => {
     if (onDisplayModeChange === undefined) return;
@@ -306,7 +320,15 @@ function SheetSplitNavigator({
   const [base = [], ...presented] = groups;
 
   const rootDetailKey = base[1]?.key ?? null;
-  const focused = base[base.length - 1];
+  const top = base.at(-1);
+  if (
+    popTargetKey !== null &&
+    (top?.key === popTargetKey || !base.some((route) => route.key === popTargetKey))
+  ) {
+    setPopTargetKey(null);
+  }
+  const focused =
+    popTargetKey === null ? top : (base.find((route) => route.key === popTargetKey) ?? top);
   const focusedKey = focused?.key;
   const focusedDescriptor = focusedKey === undefined ? undefined : descriptors[focusedKey];
   const baseRouteKeys = new Set(base.map((route) => route.key));
@@ -451,6 +473,16 @@ function SheetSplitNavigator({
     setMountedInspector(nextMountedInspector);
   }
 
+  // Android's empty detail has no button for a hidden sidebar, and the tab bar hides with it.
+  const sidebarStranded =
+    Platform.OS === "android" &&
+    rootDetailKey === null &&
+    !splitLayout.isCollapsed &&
+    splitLayout.displayMode === "detailOnly";
+  useLayoutEffect(() => {
+    if (sidebarStranded) split.showSidebar();
+  }, [split, sidebarStranded]);
+
   const showSidebar = useCallback(() => split.showSidebar(), [split]);
   const hideSidebar = useCallback(() => split.hideSidebar(), [split]);
   const showInspector = useCallback(() => {
@@ -528,8 +560,14 @@ function SheetSplitNavigator({
     const current = navigation.getState();
     const index = current.routes.findIndex((route) => route.key === rootKey);
     if (index <= 0) return;
+    // A sheet opened while this one was closing stays.
+    const next = current.routes.findIndex(
+      (route, position) => position > index && isPresentedOptions(describe(route, true).options),
+    );
+    const pages = current.routes.slice(index, next < 0 ? undefined : next);
     navigation.dispatch({
-      ...StackActions.pop(current.routes.length - index),
+      ...StackActions.pop(pages.length),
+      source: pages.at(-1)?.key,
       target: current.key,
     });
   };
@@ -730,13 +768,13 @@ function SheetSplitNavigator({
               detents={Platform.OS === "ios" ? [0.6, 1] : [0.6, 0.95]}
               onDismiss={hideInspector}
             >
-              <InspectorSheetStack
+              <SingleScreenStack
                 title={inspectorTitle}
                 headerShown={inspectorHeaderShown}
                 headerTintColor={focusedDescriptor.options.headerTintColor}
               >
                 {inspectorSheetContent}
-              </InspectorSheetStack>
+              </SingleScreenStack>
             </PresentedGroup>
           ) : null}
           {presented.map((routes) => {
@@ -748,6 +786,7 @@ function SheetSplitNavigator({
                 key={root.key}
                 presentation={options.presentation ?? "formSheet"}
                 detents={options.sheetDetents ?? []}
+                fitsContent={options.sheetFitsContent === true}
                 onDismiss={() => dismissGroup(root.key)}
               >
                 {sheetStackOf(routes)}
@@ -760,8 +799,8 @@ function SheetSplitNavigator({
   );
 }
 
-/** Single-screen native navigation stack inside a presented inspector bottom sheet. */
-function InspectorSheetStack(props: {
+/** Single-screen native navigation stack inside a `PresentedGroup`, for its title bar. */
+export function SingleScreenStack(props: {
   readonly title: string;
   readonly headerShown: boolean;
   readonly headerTintColor?: SheetSplitNavigationOptions["headerTintColor"];
@@ -778,7 +817,7 @@ function InspectorSheetStack(props: {
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       <StackScreen
-        key="inspector-sheet-root"
+        key="root"
         title={props.title}
         headerShown={props.headerShown}
         headerTintColor={props.headerTintColor}

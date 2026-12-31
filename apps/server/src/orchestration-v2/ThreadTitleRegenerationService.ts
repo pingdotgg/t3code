@@ -1,16 +1,14 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import {
-  CommandId,
-  type ChatAttachment,
-  type MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type RunId,
-  type ServerSettingsError,
-  TextGenerationError,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,6 +27,7 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -55,6 +54,8 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -65,19 +66,35 @@ const isRetryableFailure = (error: unknown) =>
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  const lines = isTextGenerationError(error)
-    ? error.detail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-    : [];
-  const detail = lines.at(-1);
-  if (detail === undefined) return "Title generation failed.";
+  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
+  if (output.length === 0) return "Title generation failed.";
+  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
-  const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
-  const last = detail.charCodeAt(keep - 1);
-  const end = keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  return `${detail.slice(0, end)}…`;
+  return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
+}
+
+const MAX_REFERENCE_SCAN_LENGTH = 8_000;
+const MAX_REFERENCED_THREADS = 5;
+const MIN_THREAD_ID_LENGTH = 32;
+
+/** Ids the message may name threads by: its thread chips, then id-like words, which links end in. */
+function referencedThreadIdCandidates(
+  message: OrchestrationV2ConversationMessage,
+): ReadonlyArray<ThreadId> {
+  const ids = new Set<ThreadId>();
+  for (const record of message.context?.records ?? []) {
+    if (record.kind === "thread" && "threadId" in record) ids.add(record.threadId);
+  }
+  for (const [word] of message.text
+    .slice(0, MAX_REFERENCE_SCAN_LENGTH)
+    .matchAll(/\w+(?:[:%-]+\w+)*/g)) {
+    if (word.length < MIN_THREAD_ID_LENGTH) continue;
+    ids.add(ThreadId.make(word));
+    // Hosted links escape the colons some ids hold.
+    ids.add(ThreadId.make(word.replace(/%3A/gi, ":")));
+  }
+  ids.delete(message.threadId);
+  return [...ids];
 }
 
 const make = Effect.gen(function* () {
@@ -155,6 +172,15 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  const referencedThreadTitles = Effect.fn("ThreadTitleRegenerationService.referencedThreadTitles")(
+    function* (message: OrchestrationV2ConversationMessage) {
+      const ids = referencedThreadIdCandidates(message);
+      if (ids.length === 0) return [];
+      const titles = yield* threads.getThreadTitles(ids);
+      return ids.flatMap((id) => titles[id] ?? []).slice(0, MAX_REFERENCED_THREADS);
+    },
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
@@ -179,6 +205,7 @@ const make = Effect.gen(function* () {
         readonly message: string;
         readonly attachments: ReadonlyArray<ChatAttachment>;
       };
+      let referencedTitles: ReadonlyArray<string> = [];
       if (input.kind.type === "initial") {
         const messageId = input.kind.messageId;
         const message = projection.messages.find(
@@ -191,6 +218,7 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
+        if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),
@@ -231,10 +259,17 @@ const make = Effect.gen(function* () {
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
         ...(inherited === undefined ? {} : { forkSource: inherited }),
+        ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      if (result.declined) {
+        return {
+          status: "failed" as const,
+          message: "The model declined to write a title for this thread.",
+        };
+      }
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
@@ -245,6 +280,10 @@ const make = Effect.gen(function* () {
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
         while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

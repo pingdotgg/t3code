@@ -72,8 +72,7 @@ const makeHandlers = (
       entityMailboxCapacity: 10,
       entityTerminationTimeout: 0,
       entityMessagePollInterval: 5000,
-      sendRetryInterval: 100,
-      refreshAssignmentsInterval: 0
+      sendRetryInterval: 100
     }))
   )
 

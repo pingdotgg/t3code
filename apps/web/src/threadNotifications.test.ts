@@ -38,9 +38,10 @@ async function loadUnlocked() {
 
 beforeEach(() => {
   vi.resetModules();
-  audio.state = "running";
+  audio.state = "suspended";
   audio.sounds = [];
   vi.stubGlobal("AudioContext", FakeAudioContext);
+  vi.stubGlobal("OfflineAudioContext", FakeAudioContext);
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(0) })),

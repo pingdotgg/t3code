@@ -1,10 +1,15 @@
 import type { RootContent } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
-import { decodeHtmlEntities, markdownHtmlTags, splitLeadingBom } from "./markdownDocument";
+import {
+  decodeHtmlEntities,
+  markdownHtmlContent,
+  markdownHtmlTags,
+  splitLeadingBom,
+} from "./markdownDocument";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }
@@ -33,7 +38,7 @@ const SUMMARY_INNER_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>/g;
  */
 export function splitMarkdownDetails(
   markdown: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<MarkdownDetailsSegment> {
   if (!/<details\b/i.test(markdown)) return [{ kind: "markdown", markdown, sourceOffset: 0 }];
 
@@ -95,7 +100,9 @@ export function splitMarkdownDetails(
     const summary = SUMMARY.exec(body);
     if (summary) body = body.slice(summary[0].length);
     const label = summary
-      ? decodeHtmlEntities(summary[1]!.replace(SUMMARY_INNER_TAG, "")).trim()
+      ? decodeHtmlEntities(
+          markdownHtmlContent(summary[1]!, { scriptsOnly: true }).replace(SUMMARY_INNER_TAG, ""),
+        ).trim()
       : "";
     segments.push({
       kind: "details",

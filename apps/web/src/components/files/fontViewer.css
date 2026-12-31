@@ -1,0 +1,32 @@
+body {
+  margin: 0;
+  padding: 32px;
+  font-family: preview;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 40px;
+  font-weight: normal;
+}
+p {
+  line-height: 1.4;
+  font-size: 24px;
+}
+small {
+  font: 12px monospace;
+  display: block;
+  opacity: 0.6;
+  margin-bottom: 8px;
+}
+.size-12 {
+  font-size: 12px;
+}
+.size-16 {
+  font-size: 16px;
+}
+.size-40 {
+  font-size: 40px;
+}
+.size-64 {
+  font-size: 64px;
+}

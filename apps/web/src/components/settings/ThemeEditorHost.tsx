@@ -1,8 +1,8 @@
-import { msg } from "gt-react";
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { useMessages, msg } from "gt-react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
-import { m } from "../../i18n/messages";
+
 import {
   getThemeDefinition,
   subscribeToCustomThemes,
@@ -25,11 +25,22 @@ function useThemeDefinition(id: string | null | undefined) {
 }
 
 export function ThemeEditorHost() {
+  const m = useMessages();
   const session = useThemeEditorStore((store) => store.session);
   const closeThemeEditor = useThemeEditorStore((store) => store.closeThemeEditor);
-  const { theme, setTheme, themeHalves, refreshTheme } = useTheme();
+  const { theme, setTheme, setThemeHalf, themeHalves, refreshTheme } = useTheme();
   const editingTheme = useThemeDefinition(session?.editingThemeId);
   const seedTheme = useThemeDefinition(session?.seedThemeId);
+  const previousSession = useRef(session);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser drops focus to the body only once the panel has left the DOM
+  useEffect(() => {
+    const closedSession = previousSession.current;
+    previousSession.current = session;
+    // Focus that is not on the body belongs to whatever else closed the editor.
+    if (session || document.activeElement !== document.body) return;
+    closedSession?.opener?.focus({ preventScroll: true });
+  }, [session]);
 
   const handleSaved = (
     savedTheme: ThemeDefinition,
@@ -58,7 +69,7 @@ export function ThemeEditorHost() {
       return true;
     }
 
-    if (!setTheme(savedTheme.id)) {
+    if (!setThemeHalf(savedTheme.appearance, savedTheme.id)) {
       toastManager.add(
         stackedThreadToast({
           type: "error",

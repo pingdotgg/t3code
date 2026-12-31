@@ -272,6 +272,15 @@ describe("RpcSerialization", () => {
       polluteObjectPrototype("error", { _tag: "Cause", data: [] })
       assert.deepStrictEqual(decodeJsonRpcSuccess(), expectedJsonRpcSuccess)
     })
+
+    it("reports a value whose only method is inherited as an invalid message", () => {
+      polluteObjectPrototype("method", "attacker.evil")
+      const errors: Array<unknown> = []
+      const parser = RpcSerialization.jsonRpc().makeUnsafe({ onDecodeError: (error) => errors.push(error) })
+      assert.deepStrictEqual(parser.decode("{\"id\":5}"), [])
+      assert.strictEqual(errors.length, 1)
+      assert.instanceOf(errors[0], RpcSerialization.JsonRpcDecodeError)
+    })
   })
 
   it("json decode keeps array payloads flat", () => {

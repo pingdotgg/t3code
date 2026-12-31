@@ -1,17 +1,14 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "../i18n/messages";
+
 import { useDebouncedValue } from "@tanstack/react-pacer";
-import { useRef, useState } from "react";
-import { T, useGT, Var, select, part } from "gt-react";
+import { useId, useRef, useState } from "react";
+import { T, useGT, Var, select, part, useMessages } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 
 import {
@@ -81,8 +78,10 @@ export function PullRequestThreadDialog({
   onOpenChange,
   onPrepared,
 }: PullRequestThreadDialogProps) {
+  const m = useMessages();
   const gt = useGT();
   const referenceInputRef = useRef<HTMLInputElement>(null);
+  const validationMessageId = useId();
   const [reference, setReference] = useState(initialReference ?? "");
   const [referenceDirty, setReferenceDirty] = useState(false);
   const [preparingMode, setPreparingMode] = useState<"local" | "worktree" | null>(null);
@@ -197,7 +196,7 @@ export function PullRequestThreadDialog({
       pullRequestUrl: result.value.pullRequest.url,
     });
     if (!result.value.isOnPullRequestHead) {
-      toastManager.add(offHeadPullRequestCheckoutToast(terminology));
+      toastManager.add(offHeadPullRequestCheckoutToast(terminology, m));
     }
     onOpenChange(false);
   };
@@ -224,7 +223,6 @@ export function PullRequestThreadDialog({
           )} URL, checkout command, 123, or #123.`
         : null;
   const errorMessage =
-    validationMessage ??
     (checkoutError?.target === checkoutTarget ? checkoutError.message : null) ??
     (!isResolving && resolvedPullRequest === null ? pullRequestResolution.error : null);
 
@@ -269,39 +267,51 @@ export function PullRequestThreadDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <label className="grid gap-1.5">
-            <span className="text-xs font-medium text-foreground capitalize">
-              {gt({ context: "field label, capitalized by CSS" })`${select(
-                { term },
-                {
-                  mr: "merge request",
-                  cr: "change request",
-                  other: "pull request",
-                },
-              )}`}
-            </span>
-            <Input
-              ref={referenceInputRef}
-              placeholder={gt`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`}
-              value={reference}
-              onChange={(event) => {
-                setReferenceDirty(true);
-                setReference(event.target.value);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") {
-                  return;
-                }
-                if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                  return;
-                }
-                event.preventDefault();
-                if (!isResolving && !preparePullRequestThreadAction.isPending) {
-                  void handleConfirm("worktree");
-                }
-              }}
-            />
-          </label>
+          <div>
+            <label className="grid gap-1.5">
+              <span className="text-xs font-medium text-foreground capitalize">
+                {gt({ context: "field label, capitalized by CSS" })`${select(
+                  { term },
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`}
+              </span>
+              <Input
+                ref={referenceInputRef}
+                aria-invalid={validationMessage !== null || undefined}
+                aria-describedby={validationMessage !== null ? validationMessageId : undefined}
+                placeholder={gt`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`}
+                value={reference}
+                onChange={(event) => {
+                  setReferenceDirty(true);
+                  setReference(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") {
+                    return;
+                  }
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                    return;
+                  }
+                  event.preventDefault();
+                  if (!isResolving && !preparePullRequestThreadAction.isPending) {
+                    void handleConfirm("worktree");
+                  }
+                }}
+              />
+            </label>
+            <p
+              id={validationMessageId}
+              aria-live="polite"
+              aria-atomic="true"
+              className={validationMessage === null ? "sr-only" : "mt-4 text-destructive text-xs"}
+            >
+              {validationMessage}
+            </p>
+          </div>
 
           {resolvedPullRequest ? (
             <div className="rounded-xl border border-border/70 bg-muted/24 p-3">
@@ -350,7 +360,11 @@ export function PullRequestThreadDialog({
             </div>
           ) : null}
 
-          {errorMessage ? <p className="text-destructive text-xs">{errorMessage}</p> : null}
+          {validationMessage === null && errorMessage ? (
+            <p role="alert" className="text-destructive text-xs">
+              {errorMessage}
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           <Button

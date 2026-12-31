@@ -19,6 +19,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -112,6 +115,7 @@ internal object T3AndroidWidgetStore {
     val className = when (kind) {
       "SubscriptionUsage" -> "${context.packageName}.SubscriptionUsageWidgetProvider"
       "AgentActivity" -> "${context.packageName}.AgentActivityWidgetProvider"
+      "HomeWidget" -> "${context.packageName}.HomeWidgetProvider"
       else -> return null
     }
     return ComponentName(context.packageName, className)
@@ -122,6 +126,8 @@ internal object T3AndroidIncomingShareStore {
   private const val PREFS_NAME = "t3-incoming-share"
   private const val KEY_PAYLOADS = "payloads"
   private const val SHARE_REL_DIR = "incoming-share"
+  // Keep in sync with PROVIDER_SEND_TURN_MAX_FILE_BYTES in packages/contracts/src/chatAttachment.ts.
+  private const val MAX_FILE_BYTES = 50L * 1024 * 1024
 
   private val lock = Any()
   private var listener: Callback<() -> Unit>? = null
@@ -305,9 +311,17 @@ internal object T3AndroidIncomingShareStore {
       .replace('/', '_')
       .replace(':', '_')
     val dest = File(batchDir, "$index-$safeName")
+    // The importer (T3UIKit's AttachmentImporter) knows the staged file only by its extension, and
+    // shrinks an image to fit. Providers may report an image as a generic type.
+    val isImage = MimeTypeMap.getSingleton()
+      .getMimeTypeFromExtension(safeName.substringAfterLast('.', "").lowercase(Locale.ROOT))
+      ?.startsWith("image/") == true
     val copied = runCatching {
       resolver.openInputStream(uri)?.use { input ->
-        FileOutputStream(dest).use { output -> input.copyTo(output) }
+        FileOutputStream(dest).use { output ->
+          if (isImage) input.copyTo(output)
+          else copyAtMost(input, output, MAX_FILE_BYTES + 1)
+        }
         true
       } ?: false
     }.getOrDefault(false)
@@ -315,13 +329,27 @@ internal object T3AndroidIncomingShareStore {
       dest.delete()
       return null
     }
+    val sizeBytes = dest.length()
+    val tooLarge = !isImage && sizeBytes > MAX_FILE_BYTES
+    if (tooLarge) dest.delete()
     return IncomingSharePayload(
-      shareType = shareType,
+      shareType = if (tooLarge) "too-large" else shareType,
       value = Uri.fromFile(dest).toString(),
       mimeType = mime,
       originalName = safeName,
-      sizeBytes = dest.length().toDouble(),
+      sizeBytes = sizeBytes.toDouble(),
     )
+  }
+
+  private fun copyAtMost(input: InputStream, output: OutputStream, maxBytes: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var remaining = maxBytes
+    while (remaining > 0) {
+      val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+      if (read < 0) return
+      output.write(buffer, 0, read)
+      remaining -= read
+    }
   }
 }
 
@@ -394,5 +422,53 @@ internal object T3AndroidAppShortcutsStore {
         ShortcutManagerCompat.setDynamicShortcuts(appContext, shortcuts)
       }
     }
+  }
+}
+
+/** Home Screen widget actions for JS, as `{ id, request }` envelopes like iOS App Intents. */
+internal object T3AndroidIntentStore {
+  private val lock = Any()
+  private var listener: Callback<(envelopeJson: String) -> Unit>? = null
+  private val pending = mutableListOf<String>()
+
+  fun emit(requestJson: String) {
+    val request = runCatching { JSONObject(requestJson) }.getOrNull() ?: return
+    val envelope = JSONObject().put("id", UUID.randomUUID().toString()).put("request", request).toString()
+    val target = synchronized(lock) {
+      listener ?: run {
+        pending.add(envelope)
+        null
+      }
+    }
+    target?.callAndForget(envelope)
+  }
+
+  fun setListener(next: Callback<(envelopeJson: String) -> Unit>?) {
+    val queued = synchronized(lock) {
+      listener = next
+      if (next == null || pending.isEmpty()) emptyList()
+      else pending.toList().also { pending.clear() }
+    }
+    if (next != null) for (envelope in queued) next.callAndForget(envelope)
+  }
+}
+
+/** Taps on interactive Home Screen widgets that JS has not synced yet; the widget provider writes them. */
+object T3AndroidHomeWidgetEdits {
+  private const val PREFS = "t3-widgets"
+  const val KEY = "HomeWidget.edits"
+  private val lock = Any()
+
+  fun read(context: Context): JSONObject = synchronized(lock) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+      ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+  }
+
+  fun update(context: Context, change: (JSONObject) -> Unit) = synchronized(lock) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val edits = prefs.getString(KEY, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+      ?: JSONObject()
+    change(edits)
+    prefs.edit().putString(KEY, edits.toString()).commit()
   }
 }

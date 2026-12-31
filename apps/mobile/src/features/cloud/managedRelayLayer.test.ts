@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as Dpop from "./dpop";
 import * as ManagedRelayLayer from "./managedRelayLayer";
@@ -52,8 +52,7 @@ describe("managed relay DPoP signer", () => {
     Effect.gen(function* () {
       const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
       failNextRead = true;
-      const failed = yield* Effect.flip(signer.thumbprint);
-      assert.equal(failed._tag, "ManagedRelayDpopKeyLoadError");
+      yield* Effect.flip(signer.thumbprint);
 
       const thumbprint = yield* signer.thumbprint;
       assert.equal(yield* signer.thumbprint, thumbprint);

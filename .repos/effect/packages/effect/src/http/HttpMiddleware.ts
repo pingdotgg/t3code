@@ -15,6 +15,7 @@ import * as ByteSize from "../ByteSize.ts"
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
 import * as Context from "../Context.ts"
+import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
@@ -25,6 +26,7 @@ import * as Layer from "../Layer.ts"
 import * as IpNetwork from "../net/IpNetwork.ts"
 import * as NetAddress from "../net/NetAddress.ts"
 import * as Option from "../Option.ts"
+import type * as RateLimiter from "../persistence/RateLimiter.ts"
 import type { Predicate } from "../Predicate.ts"
 import type { ReadonlyRecord } from "../Record.ts"
 import * as Result from "../Result.ts"
@@ -381,6 +383,55 @@ export const tracer: <E, R>(
 )
 
 /**
+ * Middleware that sets `HttpTraceContext.CurrentBaggage` from the request's W3C `baggage` header.
+ *
+ * **Details**
+ *
+ * Preserves the current value when the header is absent. Parsing follows
+ * `HttpTraceContext.baggageFromHeader`. Use `HttpClient.withBaggage` to forward baggage.
+ *
+ * **Gotchas**
+ *
+ * Baggage is untrusted caller input. Validate it independently before using it
+ * for authorization.
+ *
+ * **Example** (Reading the tenant from request baggage)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { HttpMiddleware, HttpServerRequest, HttpServerResponse, HttpTraceContext } from "effect/http"
+ *
+ * const app = Effect.gen(function*() {
+ *   const baggage = yield* HttpTraceContext.CurrentBaggage
+ *   return HttpServerResponse.text(baggage.get("tenant")?.value ?? "unknown")
+ * }).pipe(HttpMiddleware.baggage)
+ *
+ * const request = HttpServerRequest.fromWeb(
+ *   new Request("http://app.test/", { headers: { baggage: "tenant=acme" } })
+ * )
+ *
+ * const response = await Effect.runPromise(
+ *   Effect.provideService(app, HttpServerRequest.HttpServerRequest, request)
+ * )
+ * await HttpServerResponse.toWeb(response).text() // => "acme"
+ * ```
+ *
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const baggage: <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, HttpServerRequest | R>
+) => Effect.Effect<HttpServerResponse, E, HttpServerRequest | R> = make((httpApp) =>
+  Effect.withFiber((fiber) => {
+    const header = Context.getUnsafe(fiber.context, HttpServerRequest).headers.baggage
+    return header === undefined
+      ? httpApp
+      : Effect.provideService(httpApp, TraceContext.CurrentBaggage, TraceContext.baggageFromHeader(header))
+  })
+)
+
+/**
  * Options for `xForwardedHeaders`.
  *
  * **Details**
@@ -670,6 +721,138 @@ export const cors = (options?: {
       return httpApp
     })
 }
+
+/**
+ * Creates middleware that consumes tokens from the supplied `RateLimiter`
+ * before running the HTTP app. Requests over quota receive an empty 429 by default.
+ *
+ * **Details**
+ *
+ * Each request consumes `tokens` (default `1`) from `key` using `algorithm`
+ * (default `"fixed-window"`). Responses include `RateLimit-Limit` and
+ * `RateLimit-Remaining` token counts and a `RateLimit-Reset` duration in seconds,
+ * rounded up. These headers also apply to responses rendered from errors.
+ * When the quota is exceeded, the middleware skips the app and uses
+ * `exceededResponse` if supplied. Both `Retry-After` and `RateLimit-Reset` then
+ * report the wait until the request would be allowed. For a token bucket,
+ * this is the wait for enough tokens, not a full refill.
+ *
+ * With an infinite reset duration, the middleware omits `RateLimit-Reset` and
+ * leaves `Retry-After` unchanged, preserving any value supplied by the app or
+ * `exceededResponse`.
+ *
+ * `exceededResponse` can also fail, for example with a declared 429 error
+ * inside an `HttpApiMiddleware`; the headers are added to the encoded error
+ * response. When several `rateLimit` middlewares apply, the quota headers come
+ * from the rule with the lowest remaining token count. Ties use the last rule
+ * whose pre-response handler runs.
+ *
+ * **Gotchas**
+ *
+ * `key` is the full store key. Prefix it per rule (for example `login:`),
+ * because rules sharing a key share one counter. Store failures and `key`
+ * failures are not mapped to a response and stay in the error channel.
+ *
+ * **Example** (Limiting login attempts per client address)
+ *
+ * ```ts
+ * import { Effect, Option } from "effect"
+ * import { HttpMiddleware, HttpRouter, HttpServerResponse } from "effect/http"
+ * import { RateLimiter } from "effect/persistence"
+ *
+ * const LoginLimit = HttpRouter.middleware(Effect.gen(function*() {
+ *   const limiter = yield* RateLimiter.RateLimiter
+ *   return HttpMiddleware.rateLimit({
+ *     limiter,
+ *     limit: 20,
+ *     window: "1 minute",
+ *     key: (request) => `login:${Option.getOrElse(request.peerAddress, () => "unknown")}`,
+ *     exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
+ *   })
+ * }))
+ * ```
+ *
+ * @stability unstable
+ * @category middleware
+ * @since 4.1.8
+ */
+export const rateLimit = <E2 = never, R2 = never, E3 = never, R3 = never>(options: {
+  readonly limiter: RateLimiter.RateLimiter
+  readonly limit: number
+  readonly window: Duration.Input
+  readonly key: (request: HttpServerRequest) => string | Effect.Effect<string, E2, R2>
+  readonly algorithm?: "fixed-window" | "token-bucket" | undefined
+  readonly tokens?: number | undefined
+  readonly exceededResponse?:
+    | ((
+      exceeded: RateLimiter.RateLimitExceeded,
+      request: HttpServerRequest
+    ) => HttpServerResponse | Effect.Effect<HttpServerResponse, E3, R3>)
+    | undefined
+}): <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, R>
+) => Effect.Effect<
+  HttpServerResponse,
+  E | E2 | E3 | RateLimiter.RateLimiterError,
+  R | R2 | R3 | HttpServerRequest
+> => {
+  const exceededResponse = options.exceededResponse ?? (() => Response.empty({ status: 429 }))
+  const window = Duration.fromInputUnsafe(options.window)
+  return (httpApp) =>
+    Effect.withFiber((fiber) => {
+      const request = Context.getUnsafe(fiber.context, HttpServerRequest)
+      const consume = (key: string) =>
+        Effect.matchEffect(
+          options.limiter.consume({
+            algorithm: options.algorithm,
+            window,
+            limit: options.limit,
+            tokens: options.tokens,
+            key,
+            onExceeded: "fail"
+          }),
+          {
+            onFailure: (error): Effect.Effect<HttpServerResponse, E3 | RateLimiter.RateLimiterError, R3> => {
+              if (error.reason._tag !== "RateLimitExceeded") return Effect.fail(error)
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(error.reason.limit, 0, error.reason.retryAfter, true)
+              )
+              const response = exceededResponse(error.reason, request)
+              return Effect.isEffect(response) ? response : Effect.succeed(response)
+            },
+            onSuccess: (result) => {
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(result.limit, Math.max(0, Math.floor(result.remaining)), result.resetAfter, false)
+              )
+              return httpApp
+            }
+          }
+        )
+      const key = options.key(request)
+      return typeof key === "string" ? consume(key) : Effect.flatMap(key, consume)
+    })
+}
+
+const rateLimitHeaders =
+  (limit: number, remaining: number, reset: Duration.Duration, exceeded: boolean) =>
+  (_request: HttpServerRequest, response: HttpServerResponse) => {
+    const current = response.headers["ratelimit-remaining"]
+    if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
+    const headers: Record<string, string> = {
+      "ratelimit-limit": limit.toString(),
+      "ratelimit-remaining": remaining.toString()
+    }
+    if (!Duration.isFinite(reset)) {
+      // Remove a previous rule's reset time; preserve the app's or custom response's Retry-After.
+      return Effect.succeed(Response.setHeaders(Response.removeHeader(response, "ratelimit-reset"), headers))
+    }
+    const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
+    headers["ratelimit-reset"] = seconds
+    if (exceeded) headers["retry-after"] = seconds
+    return Effect.succeed(Response.setHeaders(response, headers))
+  }
 
 /**
  * Middleware that compresses HTTP response bodies based on the request's

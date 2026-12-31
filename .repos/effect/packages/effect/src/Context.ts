@@ -14,13 +14,14 @@
 import type { Effect, EffectIterator } from "./Effect.ts"
 import * as Effectable from "./Effectable.ts"
 import * as Equal from "./Equal.ts"
-import { dual, type LazyArg } from "./Function.ts"
+import { dual, identity, type LazyArg } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import type { Inspectable } from "./Inspectable.ts"
 import { exitSucceed, PipeInspectableProto, withFiber } from "./internal/core.ts"
+import { fiberCachedKeys } from "./internal/fiberCachedKeys.ts"
+import { hasProperty } from "./internal/predicate.ts"
 import * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
-import { hasProperty } from "./Predicate.ts"
 import type * as Types from "./Types.ts"
 
 /**
@@ -267,45 +268,47 @@ export const Service: {
       ;(self as any).make = options.make
     }
     if (options?.fiberCached) {
-      cacheKeys.add(key)
+      fiberCachedKeys.add(key)
     }
     return self
   }
   return arguments.length > 0 ? init(arguments[0], arguments[1]) : init
 } as any
 
-const ServiceProto: any = {
-  [ServiceTypeId]: ServiceTypeId,
-  ...Effectable.Prototype<Service<never, any>>({
+// The build annotates `Object.assign` as pure, allowing bundles without service
+// keys to drop `ServiceProto` and `Effectable.ts`.
+const ServiceProto: any = Object.assign(
+  { [ServiceTypeId]: ServiceTypeId },
+  Effectable.Prototype<Service<never, any>>({
     label: "Service",
     evaluate(fiber) {
       return exitSucceed(get(fiber.context, this))
     }
   }),
-  toJSON<I, A>(this: Service<I, A>) {
-    return {
-      _id: "Service",
-      key: this.key
+  {
+    toJSON<I, A>(this: Service<I, A>) {
+      return {
+        _id: "Service",
+        key: this.key
+      }
+    },
+    of<Service>(this: void, self: Service): Service {
+      return self
+    },
+    context<Identifier, Shape>(
+      this: Service<Identifier, Shape>,
+      self: Shape
+    ): Context<Identifier> {
+      return make(this, self)
+    },
+    use<A, E, R>(this: Service<never, any>, f: (service: any) => Effect<A, E, R>): Effect<A, E, R> {
+      return withFiber((fiber) => f(get(fiber.context, this)))
+    },
+    useSync<A>(this: Service<never, any>, f: (service: any) => A): Effect<A, never, never> {
+      return withFiber((fiber) => exitSucceed(f(get(fiber.context, this))))
     }
-  },
-  of<Service>(this: void, self: Service): Service {
-    return self
-  },
-  context<Identifier, Shape>(
-    this: Service<Identifier, Shape>,
-    self: Shape
-  ): Context<Identifier> {
-    return make(this, self)
-  },
-  use<A, E, R>(this: Service<never, any>, f: (service: any) => Effect<A, E, R>): Effect<A, E, R> {
-    return withFiber((fiber) => f(get(fiber.context, this)))
-  },
-  useSync<A>(this: Service<never, any>, f: (service: any) => A): Effect<A, never, never> {
-    return withFiber((fiber) => exitSucceed(f(get(fiber.context, this))))
   }
-}
-
-const cacheKeys = new Set<string>()
+)
 
 const ReferenceTypeId = "~effect/Context/Reference" as const
 
@@ -483,13 +486,19 @@ export interface Context<in Services> extends Equal.Equal, Pipeable, Inspectable
 }
 
 interface ContextImpl<in Services> extends Context<Services> {
-  cacheRoot: ContextImpl<any> | undefined
+  cacheRoot: CacheRoot
   base: ReadonlyMap<string, any>
   baseHits: number
   overlay: Overlay | undefined
   depth: number
   _flat: ReadonlyMap<string, any> | undefined
   maxDepth: number
+}
+
+// Shared by contexts that resolve every fiber-cached key identically. A plain
+// token rather than a context, so sharing it retains no services.
+interface CacheRoot {
+  _fiberCache?: unknown
 }
 
 interface Overlay {
@@ -502,15 +511,28 @@ interface Overlay {
 // enough fall-throughs to amortize the copy.
 const FlattenAfterBaseHits = 8
 
-const makeImpl = <Services>(
-  cacheRoot: ContextImpl<any> | undefined,
+const makeFlat = <Services>(
+  cacheRoot: CacheRoot | undefined,
   base: ReadonlyMap<string, any>,
-  overlay: Overlay | undefined,
-  depth: number,
   maxDepth: number
 ): ContextImpl<Services> => {
   const self: ContextImpl<Services> = Object.create(Proto)
-  self.cacheRoot = cacheRoot ?? self
+  self.cacheRoot = cacheRoot ?? {}
+  self.base = base
+  self.depth = 0
+  self.maxDepth = maxDepth
+  return self
+}
+
+const makeOverlay = <Services>(
+  cacheRoot: CacheRoot | undefined,
+  base: ReadonlyMap<string, any>,
+  overlay: Overlay,
+  depth: number,
+  maxDepth: number
+): ContextImpl<Services> => {
+  const self: ContextImpl<Services> = Object.create(OverlayProto)
+  self.cacheRoot = cacheRoot ?? {}
   self.base = base
   self.overlay = overlay
   self.depth = depth
@@ -526,6 +548,24 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
   map.set(overlay.key, overlay.value)
 }
 
+// Preserve the key's position to keep `mapUnsafe` iteration order.
+const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
+  let target = overlay
+  while (target !== undefined && target.key !== key) target = target.parent
+  if (target === undefined) return undefined
+  const replaced: Overlay = { key, value, parent: target.parent }
+  // Copy only the nodes above `target`; the nodes below it are shared
+  let head: Types.Mutable<Overlay> | undefined
+  let tail: Types.Mutable<Overlay> | undefined
+  for (let node = overlay!; node !== target; node = node.parent!) {
+    const copy = { key: node.key, value: node.value, parent: replaced }
+    if (tail === undefined) head = copy
+    else tail.parent = copy
+    tail = copy
+  }
+  return head ?? replaced
+}
+
 const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   if (self._flat) return self._flat
   if (!self.overlay) return self._flat = self.base
@@ -534,29 +574,45 @@ const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   return self._flat = map
 }
 
+// Copies without caching a flattened map on `self`.
+const copyMap = (self: ContextImpl<any>): Map<string, any> => {
+  const map = new Map(self._flat ?? self.base)
+  if (!self._flat) applyOverlays(map, self.overlay)
+  return map
+}
+
 const withFlat = <B>(self: Context<any>, f: (map: Map<string, any>) => void): Context<B> => {
-  const map = new Map(self.mapUnsafe)
+  const map = copyMap(self as ContextImpl<any>)
   f(map)
-  return makeImpl(undefined, map, undefined, 0, (self as ContextImpl<any>).maxDepth)
+  return makeFlat(undefined, map, (self as ContextImpl<any>).maxDepth)
 }
 
 // A private symbol so user code cannot forge a value that reads as absent
 const notFound = Symbol()
 
-const lookup = (self: Context<any>, key: string): unknown => {
-  const impl = self as ContextImpl<any>
-  for (let overlay = impl.overlay; overlay; overlay = overlay.parent) {
+// Read fields rather than dispatching through a method for contexts from other copies of effect.
+const lookup = <Services>(self: Context<Services>, key: string): unknown => {
+  const impl = self as ContextImpl<Services>
+  if (impl.overlay !== undefined) return overlayLookup(impl, key)
+  const value = impl.base.get(key)
+  return value === undefined && !impl.base.has(key) ? notFound : value
+}
+
+const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
+  for (let overlay = self.overlay; overlay; overlay = overlay.parent) {
     if (overlay.key === key) return overlay.value
   }
-  const value = impl.base.get(key)
+  const value = self.base.get(key)
   // Misses must not advance the counter: reference-default lookups miss the
   // base on every fiber cache refresh, which would flatten every short-lived
   // request context and reintroduce the O(services) per-request cost
-  if (value === undefined && !impl.base.has(key)) return notFound
-  if (impl.overlay && ++impl.baseHits >= impl.base.size && impl.baseHits >= FlattenAfterBaseHits) {
-    impl.base = flatten(impl)
-    impl.overlay = undefined
-    impl.depth = 0
+  if (value === undefined && !self.base.has(key)) return notFound
+  if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
+    // Flatten through `OverlayProto.mapUnsafe` rather than calling `flatten`,
+    // so flat-only bundles never reach `flatten`
+    self.base = self.mapUnsafe
+    self.overlay = undefined
+    self.depth = 0
   }
   return value
 }
@@ -571,10 +627,11 @@ const lookup = (self: Context<any>, key: string): unknown => {
  *
  * **Details**
  *
- * `options.maxDepth` sets how many `add` calls are kept as overlays before the
- * context is rebased into a flat map (default `8`). Lower values make lookups
- * cheaper, higher values make additions to a large base cheaper. Invalid
- * values fall back to the default.
+ * `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+ * overlays before the context is rebased into a flat map (default `8`).
+ * Re-adding an overlaid service replaces it and does not count toward the
+ * limit. Lower values make lookups cheaper, higher values make additions to a
+ * large base cheaper. Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
  * (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
@@ -614,7 +671,7 @@ export const makeUnsafe = <Services = never>(
 ): Context<Services> => {
   const maxDepth = options?.maxDepth
   // NaN or Infinity would never trigger a rebase, so fall back to the default
-  return makeImpl(undefined, mapUnsafe, undefined, 0, Number.isInteger(maxDepth) && maxDepth! >= 0 ? maxDepth! : 8)
+  return makeFlat(undefined, mapUnsafe, Number.isInteger(maxDepth) && maxDepth! >= 0 ? maxDepth! : 8)
 }
 
 const Proto: Omit<
@@ -622,16 +679,16 @@ const Proto: Omit<
   "cacheRoot" | "base" | "overlay" | "depth" | "_flat" | "baseHits" | "maxDepth"
 > = {
   get mapUnsafe() {
-    return flatten(this as any as ContextImpl<any>)
+    return (this as any as ContextImpl<any>).base
   },
   ...PipeInspectableProto,
   [TypeId]: {
-    _Services: (_: never) => _
+    _Services: identity
   },
   toJSON(this: Context<never>) {
     return {
       _id: "Context",
-      services: Array.from(this.mapUnsafe).map(([key, value]) => ({ key, value }))
+      services: Array.from(this.mapUnsafe, ([key, value]) => ({ key, value }))
     }
   },
   [Equal.symbol]<A>(this: Context<A>, that: unknown): boolean {
@@ -648,6 +705,18 @@ const Proto: Omit<
     return Hash.number(this.mapUnsafe.size)
   }
 }
+
+// Separate prototype for contexts carrying an overlay chain (`Context.add`), so
+// bundles that only build flat contexts drop `flatten` and `applyOverlays`.
+const OverlayProto = Object.create(Proto, {
+  mapUnsafe: {
+    get(this: ContextImpl<any>) {
+      return flatten(this)
+    },
+    enumerable: true,
+    configurable: true
+  }
+})
 
 /** @internal */
 export const hasSameCache = <Services, Services2>(
@@ -834,16 +903,18 @@ export const addUnsafe = <Services, I, S>(
   service: Types.NoInfer<S>
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
-  const cacheRoot = cacheKeys.has(key) ? undefined : impl.cacheRoot
+  const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
+  const overlay = replaceOverlay(impl.overlay, key, service)
+  if (overlay !== undefined) {
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
+  }
   if (impl.depth >= impl.maxDepth) {
-    // Avoid mapUnsafe: it would flatten the parent before copying.
-    const map = new Map(impl._flat ?? impl.base)
-    if (!impl._flat) applyOverlays(map, impl.overlay)
+    const map = copyMap(impl)
     map.set(key, service)
-    return makeImpl(cacheRoot, map, undefined, 0, impl.maxDepth)
+    return makeFlat(cacheRoot, map, impl.maxDepth)
   }
 
-  return makeImpl(
+  return makeOverlay(
     cacheRoot,
     impl.base,
     { key, value: service, parent: impl.overlay },
@@ -1011,7 +1082,7 @@ export const getOrUndefinedUnsafe = <A, Services = never>(self: Context<Services
  *
  * If the key is a `Context.Reference` and no override is stored in the
  * context, its cached default value is returned. For absent non-reference keys,
- * this function throws a runtime error.
+ * this function throws a {@link ServiceNotFoundError}.
  *
  * **Example** (Getting services unsafely)
  *
@@ -1095,16 +1166,91 @@ const getDefaultValue = (ref: Reference<any>) => {
   return (ref as any)[defaultValueCacheKey] = ref.defaultValue()
 }
 
-const serviceNotFoundError = (service: Key<any, any>) => {
-  const error = new Error(
-    `Service not found${service.key ? `: ${String(service.key)}` : ""}`
+/**
+ * Shares the runtime default with reference lookups without changing
+ * `ref.defaultValue()`.
+ *
+ * @internal
+ */
+export const shareDefaultValue = <Shape>(ref: Reference<Shape>, shared: () => Shape): Reference<Shape> =>
+  Object.defineProperty(ref, defaultValueCacheKey, { get: shared })
+
+/**
+ * Reads a reference, falling back to its cached default.
+ *
+ * @internal
+ */
+export const getReferenceUnsafe = <Services, Shape>(self: Context<Services>, ref: Reference<Shape>): Shape => {
+  const value = lookup(self, ref.key)
+  return value === notFound ? getDefaultValue(ref) : value as Shape
+}
+
+const ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError" as const
+
+/**
+ * Error thrown when a required service is missing from a `Context`.
+ *
+ * **Details**
+ *
+ * `key` identifies the missing service. In an Effect, this error is a defect.
+ *
+ * @see {@link isServiceNotFoundError} for recognizing the defect
+ *
+ * @stability stable
+ * @category errors
+ * @since 4.2.0
+ */
+export interface ServiceNotFoundError extends Error {
+  readonly [ServiceNotFoundErrorTypeId]: typeof ServiceNotFoundErrorTypeId
+  readonly key: string
+}
+
+/**
+ * Checks whether a value is a {@link ServiceNotFoundError}.
+ *
+ * **When to use**
+ *
+ * Use to identify a missing-service defect and read its `key`
+ * without parsing the error message.
+ *
+ * **Example** (Reading the missing service key)
+ *
+ * ```ts import.meta.vitest
+ * import { Context } from "effect"
+ *
+ * const Database = Context.Service<{ query: (sql: string) => string }>("Database")
+ *
+ * try {
+ *   Context.getUnsafe(Context.empty(), Database)
+ * } catch (error) {
+ *   if (Context.isServiceNotFoundError(error)) {
+ *     error.key // => "Database"
+ *   }
+ * }
+ * ```
+ *
+ * @see {@link getUnsafe} for the lookup that throws this defect
+ *
+ * @stability stable
+ * @category guards
+ * @since 4.2.0
+ */
+export const isServiceNotFoundError = (u: unknown): u is ServiceNotFoundError =>
+  hasProperty(u, ServiceNotFoundErrorTypeId)
+
+const serviceNotFoundError = (service: Key<any, any>): ServiceNotFoundError => {
+  const error = Object.assign(
+    new Error(`Service not found${service.key ? `: ${service.key}` : ""}`),
+    { key: service.key }
   )
+  // Non-enumerable so the marker stays out of printed errors
+  Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId })
   if (error.stack) {
     const lines = error.stack.split("\n")
     lines.splice(1, 3)
     error.stack = lines.join("\n")
   }
-  return error
+  return error as ServiceNotFoundError
 }
 
 /**
@@ -1162,6 +1308,11 @@ export const getOption: {
  * When both contexts contain the same service key, the service from `that`
  * overrides the service from `self`.
  *
+ * The result shares the map underlying `self` when the overlays of `self` and
+ * the services of `that` together have at most `maxDepth` distinct keys (see
+ * {@link makeUnsafe}) and none of those keys is in that map. Otherwise `self`
+ * is copied, so a replaced service is not kept alive.
+ *
  * **Example** (Merging two contexts)
  *
  * ```ts import.meta.vitest
@@ -1189,9 +1340,36 @@ export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
-  if (self.mapUnsafe.size === 0) return that as any
-  if (that.mapUnsafe.size === 0) return self as any
-  return withFlat(self, (map) => that.mapUnsafe.forEach((value, key) => map.set(key, value)))
+  const impl = self as ContextImpl<Services>
+  if (impl.overlay === undefined && impl.base.size === 0) return that as any
+  const right = that.mapUnsafe
+  if (right.size === 0) return self as any
+  // Older copies of Effect use the context itself as the root, which would
+  // retain replaced services.
+  let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
+  right.forEach((_, key) => {
+    if (fiberCachedKeys.has(key)) cacheRoot = undefined
+  })
+  if (right.size <= impl.maxDepth) {
+    // Rebuild the overlays rather than share them, so replaced services are
+    // not retained.
+    const entries = new Map<string, any>()
+    applyOverlays(entries, impl.overlay)
+    right.forEach((value, key) => entries.set(key, value))
+    let overlay: Overlay | undefined
+    for (const [key, value] of entries) {
+      // Copy instead when over the limit or replacing a base service.
+      if (entries.size > impl.maxDepth || impl.base.has(key)) {
+        overlay = undefined
+        break
+      }
+      overlay = { key, value, parent: overlay }
+    }
+    if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, entries.size, impl.maxDepth)
+  }
+  const map = copyMap(impl)
+  right.forEach((value, key) => map.set(key, value))
+  return makeFlat(cacheRoot, map, impl.maxDepth)
 })
 
 /**
@@ -1289,7 +1467,7 @@ export const pick = <S extends ReadonlyArray<Key<any, any>>>(
       const value = lookup(self, key)
       if (value !== notFound) map.set(key, value)
     }
-    return makeImpl(undefined, map, undefined, 0, (self as ContextImpl<any>).maxDepth)
+    return makeFlat(undefined, map, (self as ContextImpl<any>).maxDepth)
   }
   const keep = new Set(services.map((key) => key.key))
   return withFlat(self, (map) =>

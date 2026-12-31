@@ -169,6 +169,34 @@ export const SpanPropagationEnabled = Context.Reference<boolean>("effect/sql/Spa
 })
 
 /**
+ * Context reference for generating the span name used for SQL statement spans.
+ *
+ * **Details**
+ *
+ * Defaults to {@link spanName}. Resolved when each statement runs, leaving
+ * span attributes such as `db.namespace` and `server.address` unchanged.
+ *
+ * **Example** (Using a stable statement span name)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Statement } from "effect/sql"
+ *
+ * const withStableSpanName = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+ *   Effect.provideService(effect, Statement.SpanNameGenerator, () => "sql.execute")
+ * ```
+ *
+ * @stability unstable
+ * @category services
+ * @since 4.1.7
+ */
+export const SpanNameGenerator = Context.Reference<
+  (spanAttributes: ReadonlyArray<readonly [string, unknown]>) => string
+>("effect/sql/Statement/SpanNameGenerator", {
+  defaultValue: () => spanName
+})
+
+/**
  * Returns `true` when a value is a SQL `Fragment`.
  *
  * @stability unstable
@@ -1386,6 +1414,8 @@ export const spanName = (spanAttributes: ReadonlyArray<readonly [string, unknown
 
 const ATTR_DB_QUERY_TEXT = "db.query.text"
 const ATTR_SQL_METHOD = "effect.sql.method"
+const ATTR_DB_OPERATION_NAME = "db.operation.name"
+const ATTR_DB_OPERATION_BATCH_SIZE = "db.operation.batch.size"
 
 // the last value wins, matching the order the attributes are applied to spans
 const spanAttribute = (spanAttributes: ReadonlyArray<readonly [string, unknown]>, key: string): unknown => {
@@ -1465,16 +1495,18 @@ const StatementProto: Omit<
     ) => Effect.Effect<XA, E>,
     withoutTransform = false
   ): Effect.Effect<XA, E | SqlError> {
-    return Effect.useSpan(
-      spanName(this.spanAttributes),
-      { kind: "client" },
-      (span) =>
-        this.withConnectionSpan(
-          operation,
-          f,
-          withoutTransform,
-          span
-        )
+    return Effect.withFiber((fiber) =>
+      Effect.useSpan(
+        fiber.getRef(SpanNameGenerator)(this.spanAttributes),
+        { kind: "client" },
+        (span) =>
+          this.withConnectionSpan(
+            operation,
+            f,
+            withoutTransform,
+            span
+          )
+      )
     )
   },
   withConnectionSpan<XA, E>(
@@ -1495,21 +1527,7 @@ const StatementProto: Omit<
       }
       span.attribute(ATTR_SQL_METHOD, operation)
       span.attribute(ATTR_DB_QUERY_TEXT, sql)
-      const propagate = fiber.cache.tracerEnabled && fiber.getRef(SpanPropagationEnabled)
-      // Measured from the span's start, so the wait also covers compiling the
-      // statement and any `CurrentTransformer` run first.
-      const clock = propagate ? waitClock(fiber) : undefined
-      const run = clock === undefined
-        ? (connection: Connection) => f(connection, sql, params)
-        : (connection: Connection) =>
-          Effect.suspend(() => {
-            recordConnectionWait(span, clock)
-            return f(connection, sql, params)
-          })
-      const execute = this.borrower === undefined
-        ? Effect.scoped(Effect.flatMap(this.acquirer, run))
-        : this.borrower(run)
-      return propagate ? Effect.provideService(execute, Tracer.ParentSpan, span) : execute
+      return runOnConnection(fiber, span, this.acquirer, this.borrower, (connection) => f(connection, sql, params))
     })
   },
 
@@ -1532,7 +1550,9 @@ const StatementProto: Omit<
   get stream(): Stream.Stream<any, SqlError> {
     const self = this as StatementImpl<any>
     return Stream.unwrap(Effect.flatMap(
-      Effect.makeSpanScoped(spanName(self.spanAttributes), { kind: "client" }),
+      Effect.withFiber((fiber) =>
+        Effect.makeSpanScoped(fiber.getRef(SpanNameGenerator)(self.spanAttributes), { kind: "client" })
+      ),
       (span) =>
         withStatement(self, span, (statement, fiber) => {
           const [sql, params] = statement.compile()
@@ -1582,7 +1602,11 @@ const StatementProto: Omit<
   ...Effectable.Prototype<StatementImpl<any>>({
     label: "Statement",
     evaluate(fiber) {
-      const span = internalEffect.makeSpanUnsafe(fiber, spanName(this.spanAttributes), { kind: "client" })
+      const span = internalEffect.makeSpanUnsafe(
+        fiber,
+        fiber.getRef(SpanNameGenerator)(this.spanAttributes),
+        { kind: "client" }
+      )
       const clock = fiber.getRef(Clock)
       const timingEnabled = fiber.getRef(TracerTimingEnabled)
       return Effect.onExit(
@@ -1614,6 +1638,44 @@ const StatementProto: Omit<
   }
 }
 
+/**
+ * Runs `f` on a connection from the borrower, or one acquired for the call.
+ * With span propagation on, the connection wait is recorded on `span` and
+ * driver spans are parented under it.
+ */
+const runOnConnection = <XA, E>(
+  fiber: Fiber.Fiber<unknown, unknown>,
+  span: Tracer.Span,
+  acquirer: Acquirer,
+  borrower: Borrower | undefined,
+  f: (connection: Connection) => Effect.Effect<XA, E>
+): Effect.Effect<XA, E | SqlError> => {
+  const propagate = fiber.cache.tracerEnabled && fiber.getRef(SpanPropagationEnabled)
+  // Measured from the span's start, so the wait also covers compiling the
+  // statement and any `CurrentTransformer` run first.
+  const clock = propagate ? waitClock(fiber) : undefined
+  const run = clock === undefined ? f : (connection: Connection) =>
+    Effect.suspend(() => {
+      recordConnectionWait(span, clock)
+      return f(connection)
+    })
+  const execute = borrower === undefined ? Effect.scoped(Effect.flatMap(acquirer, run)) : borrower(run)
+  return propagate ? Effect.provideService(execute, Tracer.ParentSpan, span) : execute
+}
+
+const applyTransformer = <A>(
+  self: StatementImpl<A>,
+  transform: Transformer,
+  fiber: Fiber.Fiber<unknown, unknown>,
+  span: Tracer.Span
+): Effect.Effect<StatementImpl<A>> =>
+  transform(
+    self,
+    self.sql ?? make(self.acquirer, self.compiler, self.spanAttributes, self.transformRows, self.borrower),
+    fiber,
+    span
+  ) as Effect.Effect<StatementImpl<A>>
+
 const withStatement = <A, X, E, R>(
   self: StatementImpl<A>,
   span: Tracer.Span,
@@ -1624,16 +1686,59 @@ const withStatement = <A, X, E, R>(
     if (transform === undefined) {
       return f(self, fiber)
     }
-    return Effect.flatMap(
-      transform(
-        self,
-        self.sql ?? make(self.acquirer, self.compiler, self.spanAttributes, self.transformRows, self.borrower),
-        fiber,
-        span
-      ) as Effect.Effect<StatementImpl<A>>,
-      (statement) => f(statement, fiber)
-    )
+    return Effect.flatMap(applyTransformer(self, transform, fiber, span), (statement) => f(statement, fiber))
   })
+
+/**
+ * Backs `SqlClient.batch`: runs the statements on one connection under one
+ * span, with each statement's compiler and row transform and the current
+ * transformer.
+ *
+ * @internal
+ */
+export const executeBatch = (
+  statements: ReadonlyArray<Statement<unknown>>,
+  acquirer: Acquirer,
+  borrower: Borrower | undefined,
+  spanAttributes: ReadonlyArray<readonly [string, unknown]>
+): Effect.Effect<any, SqlError> => {
+  if (statements.length === 0) return Effect.succeed([])
+  // OpenTelemetry names multi-statement batches `BATCH <target>`.
+  const isBatch = statements.length > 1
+  const target = spanTarget(spanAttributes)
+  const name = !isBatch ? spanName(spanAttributes) : target === undefined ? "BATCH" : `BATCH ${target}`
+  return Effect.useSpan(name, { kind: "client" }, (span) =>
+    Effect.withFiber((fiber) => {
+      const transform = fiber.getRef(CurrentTransformer)
+      const impls = statements as ReadonlyArray<StatementImpl<unknown>>
+      const resolved = transform === undefined
+        ? Effect.succeed(impls)
+        : Effect.forEach(impls, (statement) => applyTransformer(statement, transform, fiber, span))
+      return Effect.flatMap(resolved, (statements) => {
+        const compiled = statements.map((statement) => statement.compile())
+        for (const [key, value] of spanAttributes) {
+          span.attribute(key, value)
+        }
+        span.attribute(ATTR_SQL_METHOD, "executeBatch")
+        if (isBatch) {
+          span.attribute(ATTR_DB_OPERATION_NAME, "BATCH")
+          span.attribute(ATTR_DB_OPERATION_BATCH_SIZE, statements.length)
+        }
+        span.attribute(ATTR_DB_QUERY_TEXT, compiled.map(([sql]) => sql).join("; "))
+        return runOnConnection(fiber, span, acquirer, borrower, (connection) =>
+          connection.executeBatch === undefined
+            ? Effect.forEach(
+              compiled,
+              ([sql, params], index) => connection.execute(sql, params, statements[index].transformRows)
+            )
+            : Effect.map(connection.executeBatch(compiled), (results) =>
+              results.map((rows, index) => {
+                const transformRows = statements[index].transformRows
+                return transformRows === undefined ? rows : transformRows(rows)
+              })))
+      })
+    }))
+}
 
 const isSegment = (u: unknown): u is Segment => hasProperty(u, SegmentTypeId)
 

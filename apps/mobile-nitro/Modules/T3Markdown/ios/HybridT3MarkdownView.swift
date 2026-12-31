@@ -25,7 +25,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
       return measurer.measure(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
     }
     view.onContentSizeInvalidated = { [weak self] in
-      self?.invalidateLayout()
+      self?.handleContentSizeInvalidated()
     }
   }
 
@@ -73,6 +73,9 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var mathJson: String = ""
+  var mathScrollKey: String = ""
+
   var literalMath: Bool = false {
     didSet {
       guard literalMath != oldValue else { return }
@@ -116,6 +119,17 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     view.onLinkMenuAction = listener.map { listener in { url, id in listener.callAndForget(url, id) } }
   }
 
+  func citationText() throws -> String {
+    view.citationText
+  }
+
+  func setOnCite(label: String, listener: (any Callback<(String, Double, Double), Void>)?) throws {
+    view.citeLabel = label
+    view.onCite = listener.map { listener in
+      { text, start, end in listener.callAndForget(text, start, end) }
+    }
+  }
+
   func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {
     view.onImagePress = listener.map { listener in { url in listener.callAndForget(url) } }
   }
@@ -132,7 +146,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
-  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {
+  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double, mathJson: String) throws {
     T3NitroMarkdownView.prewarm(
       markdown: markdown,
       styleJSON: styleJson,
@@ -142,9 +156,9 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     )
   }
 
-  // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
-  private func invalidateLayout() {
-    NLMarkDirty(layoutNode.ref)
+  // A prop change is laid out by the commit that set it; anything else schedules a native layout pass.
+  private func handleContentSizeInvalidated() {
+    invalidateLayout()
     guard let layoutListener else { return }
     layoutListener.callAndForget(())
   }

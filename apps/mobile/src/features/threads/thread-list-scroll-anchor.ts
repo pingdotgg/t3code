@@ -1,11 +1,11 @@
 import { useRef } from "react";
-import type { ThreadListV2ListItem } from "./threadListV2";
-import type { ThreadListV2ShelfSpacerItem } from "./thread-list-shelf-anchor";
+import type { ThreadListRowItem } from "./threadList";
+import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
 
 type ScrollAnchorItem =
-  | ThreadListV2ListItem
-  | ThreadListV2ShelfSpacerItem
-  | { readonly type: "v2-show-more"; readonly key: string };
+  | ThreadListRowItem
+  | ThreadListShelfSpacerItem
+  | { readonly type: "list-show-more"; readonly key: string };
 
 interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
   readonly items: ReadonlyArray<ItemT>;
@@ -27,8 +27,8 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
     if (old?.key === item.key) {
       if (old.type !== item.type) return false;
       if (
-        old.type === "v2-thread" &&
-        item.type === "v2-thread" &&
+        old.type === "list-thread" &&
+        item.type === "list-thread" &&
         (old.item.pinned !== item.item.pinned ||
           old.item.variant !== item.item.variant ||
           old.item.snoozed !== item.item.snoozed)
@@ -36,32 +36,40 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
         return false;
       }
       if (
-        old.type === "v2-project-folder" &&
-        item.type === "v2-project-folder" &&
+        old.type === "list-project-folder" &&
+        item.type === "list-project-folder" &&
         old.collapsed !== item.collapsed
       ) {
         return false;
       }
       if (
-        old.type === "v2-project-folder-more" &&
-        item.type === "v2-project-folder-more" &&
+        old.type === "list-project-folder-more" &&
+        item.type === "list-project-folder-more" &&
         old.hiddenCount !== item.hiddenCount
+      ) {
+        return false;
+      }
+      if (
+        old.type === "list-group" &&
+        item.type === "list-group" &&
+        old.heading.collapsed !== item.heading.collapsed
       ) {
         return false;
       }
       if ("expanded" in old && "expanded" in item && old.expanded !== item.expanded) return false;
       if (
-        item.type !== "v2-thread" &&
-        item.type !== "v2-pending" &&
-        item.type !== "v2-project-folder" &&
-        item.type !== "v2-project-folder-more"
+        item.type !== "list-thread" &&
+        item.type !== "list-group" &&
+        item.type !== "list-pending" &&
+        item.type !== "list-project-folder" &&
+        item.type !== "list-project-folder-more"
       ) {
         seenShelf = true;
       }
       i++;
     } else if (
       seenShelf ||
-      item.type !== "v2-thread" ||
+      item.type !== "list-thread" ||
       (item.item.variant !== "card" && item.item.variant !== "folder") ||
       item.item.pinned ||
       item.item.snoozed
@@ -91,7 +99,7 @@ export function useThreadListScrollAnchor<ItemT extends ScrollAnchorItem>(
     if (node !== null) committedRef.current = next;
   };
   const shouldRestorePosition = (item: ItemT, _index: number, data: ReadonlyArray<ItemT>) => {
-    if (item.type === "v2-shelf-spacer") return false;
+    if (item.type === "list-shelf-spacer") return false;
     if (cachedRef.current?.next === next) return cachedRef.current.allowed;
     const prev = committedRef.current;
     const state = getListState();

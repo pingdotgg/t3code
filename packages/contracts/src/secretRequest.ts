@@ -20,7 +20,7 @@ export const SecretRequestAnswerInput = Schema.Struct({
   turnItemId: TurnItemId,
   answer: Schema.Union([
     Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
-    /** A request with `fields`: one value per field name. */
+    /** A request with `fields`: one value per field name; an optional field left empty is omitted. */
     Schema.Struct({
       type: Schema.Literal("save"),
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
@@ -32,6 +32,20 @@ export const SecretRequestAnswerInput = Schema.Struct({
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
+/** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
+export const SecretStorePastedInput = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  }),
+  /** Read once through a configured secret provider; only servers advertising `pastedSecretReferences` accept it. */
+  Schema.Struct({ threadId: ThreadId, reference: SecretReference }),
+]);
+export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
+
+export const SecretStorePastedResult = Schema.Struct({ file: Schema.String });
+export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
+
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
   declined:
@@ -41,6 +55,13 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
   timed_out:
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
 } as const;
+
+/**
+ * What the agent reads with a saved file. `sudo -S` reads the file only after pam_fprintd gives up,
+ * and its prompt stays in the command's output.
+ */
+export const SECRET_FILE_NOTE =
+  "If this is for `sudo -S`: first run `grep -r pam_fprintd /etc/pam.d; fprintd-list $USER` on its own, where sudo will run. If sudo uses pam_fprintd and a finger is enrolled, call `send_to_user` before each sudo: touch the fingerprint reader, or wait 30 seconds for the password to be used.";
 
 const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",

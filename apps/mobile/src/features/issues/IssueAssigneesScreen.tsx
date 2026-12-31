@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtom } from "@effect/atom-react";
 import {
-  issueAssigneeHeld,
+  issueAssigneeSelection,
   issueAssigneeSearchView,
   issueAssigneesAfterPicks,
   issuePicksAfterFailedWrite,
@@ -9,12 +9,10 @@ import {
   issueWriteAfterPicks,
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import type { IssueAssigneeCandidate } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import type { IssueAssigneeCandidate } from "@t3tools/contracts/issue";
+import { useMessages, msg, useGT } from "gt-react-native";
+import { useEffectEvent, useEffect, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -27,6 +25,8 @@ import { issueAssigneePicksFamily } from "./issuePicks";
 import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
 export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const navigation = useNavigation();
   const target = issueTarget(route.params);
@@ -44,7 +44,8 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       : issueEnvironment.candidates({ ...target, input: { ...target.input, query: hostQuery } }),
   );
   const view = issueAssigneeSearchView({
-    loaded: result.data?.assignees ?? [],
+    detail,
+    loaded: result.data?.assignees ?? null,
     searchable,
     query,
     debouncedQuery,
@@ -62,8 +63,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const current = { ...own, written: stored.basis === detail ? stored.written : null };
   const draft = current.draft;
   const allowed = access?.assignees === true;
-  const held = (candidate: IssueAssigneeCandidate) =>
-    detail ? issueAssigneeHeld(detail, candidate) : false;
+  const selection = issueAssigneeSelection(detail, draft);
   const candidates = view.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -79,11 +79,11 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
         const sent = { ...current, written: assignees };
         setStored(sent);
         void update({ ...target, input: { ...target.input, assignees } }).then((response) => {
-          const failure = issueCommandError(response);
+          const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
-          Dialog.alert(m(msg("Couldn't change assignees")), failure);
+          Dialog.alert(readMessages()(msg("Couldn't change assignees")), failure);
         });
       }),
     [navigation, detail, draft, current, setStored, update, target],
@@ -100,7 +100,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
         ...(candidate.name ? { subtitle: candidate.name } : {}),
         leading: <PullRequestAvatar actor={candidate} size={24} />,
         // Sent when the sheet closes; a failure puts the tracker's answer back.
-        selected: isSelected(draft, candidate.id, held(candidate)),
+        selected: selection.selected(candidate),
       }))}
       allowed={allowed}
       notice={
@@ -115,7 +115,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
         if (candidate) {
-          setPicks({ ...current, draft: toggleSelection(draft, id, candidate, held(candidate)) });
+          setPicks({ ...current, draft: selection.toggle(candidate) });
         }
       }}
     />

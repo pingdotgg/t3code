@@ -1,15 +1,22 @@
 import {
   voiceInputBlocksSubmission,
-  type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
-import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
+import {
+  globalVoiceSession,
+  useGlobalVoiceInput,
+  type VoiceInputTarget,
+} from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
@@ -17,12 +24,11 @@ const EMPTY_LEVELS: ReadonlyArray<number> = [];
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
-  /** The draft already had text when this recording began. */
-  readonly draftHadText: boolean;
   readonly start: () => void;
   readonly stop: () => void;
-  readonly dismissError: () => void;
+  readonly cancel: () => void;
   /** A send tapped while dictating waits for the transcript. */
   readonly sendQueued: boolean;
   /** The queued send's transcript is in the draft; claim it with `takeQueuedSend`. */
@@ -37,13 +43,10 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: {
-  readonly ownerKey: string;
-  readonly label: string;
-  readonly read: () => VoiceDraftSnapshot;
-  readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
-}): Dictation {
+export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
   const global = useGlobalVoiceInput();
+  const { disconnectedDestination } = global;
+  const m = useMessages();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
@@ -58,8 +61,10 @@ export function useDictation(draft: {
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable = global.isAvailable && (!global.isBusy || isOwner);
-  const micVisible = global.isAvailable && isFocused;
+  const isAvailable = global.isBusy
+    ? isOwner
+    : global.isAvailable || disconnectedDestination !== null || !!draft.recordingHandler;
+  const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {
     if (micVisible && prewarmConnection) prewarmVoiceDestination(prewarmConnection);
@@ -69,30 +74,33 @@ export function useDictation(draft: {
   return {
     state,
     isAvailable,
+    rawAudio: isOwner && global.rawAudio,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
-    draftHadText: isOwner && global.draftHadText,
     start: () => {
       const captured = draftRef.current;
-      if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
-      const startSnapshot = captured.read();
-      void globalVoiceSession.start({
-        ownerKey: captured.ownerKey,
-        label: captured.label,
-        readDraft: () => ({
-          ownerKey: captured.ownerKey,
-          text:
-            draftRef.current.ownerKey === captured.ownerKey
-              ? draftRef.current.read().text
-              : captured.read().text,
-          selection: startSnapshot.selection,
-        }),
-        commitDraft: (text, selection) => {
-          captured.commit(text, selection);
-        },
-      });
+      const snapshot = globalVoiceSession.getSnapshot();
+      if (
+        captured.disabled ||
+        captured.ownerKey !== draft.ownerKey ||
+        !snapshot.focusedOwners.has(captured.ownerKey) ||
+        voiceInputBlocksSubmission(snapshot.state)
+      )
+        return;
+      if (!captured.recordingHandler && disconnectedDestination !== null) {
+        // Never another machine or this device: the person chose where their audio goes.
+        void showAlert(
+          m(msg`${{ environment: disconnectedDestination }} is not connected.`),
+          m(msg("Reconnect it, or choose another place to transcribe in Voice settings.")),
+          [{ title: m(msg("Cancel")), style: "cancel" }, { title: m(msg("Voice settings")) }],
+        ).then((choice) => {
+          if (choice === 1) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+        });
+        return;
+      }
+      void globalVoiceSession.start(captured);
     },
     stop: () => globalVoiceSession.stop(),
-    dismissError: () => globalVoiceSession.cancel(draft.ownerKey),
+    cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,
     sendReady:
       pendingSend !== null &&

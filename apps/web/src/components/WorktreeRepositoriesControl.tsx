@@ -4,7 +4,7 @@ import {
   type WorktreeRepositoryChoice,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { foldSearchText } from "@t3tools/shared/path";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -18,6 +18,7 @@ import {
   useRememberedWorktreeRepositories,
   useWorktreeBaseBranch,
 } from "../worktreeRepositoryChoiceStore";
+import { textDirection } from "../textDirection";
 import { cn } from "../lib/utils";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { ComposerControl } from "./chat/ComposerControl";
@@ -74,6 +75,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
   useEffect(() => {
     if (noChoice) refreshFolders();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another project's folders are read again even when neither project offers a choice
   }, [noChoice, props.project.environmentId, props.project.id]);
 
   if (choices === null || choices.length === 0) return null;
@@ -112,6 +114,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
           <MenuSearchInput
             autoFocus
             render={<MenuPrimitive.Input />}
+            dir={textDirection(filter) ?? "auto"}
             value={filter}
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder={gt`Filter repositories`}
@@ -150,7 +153,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                 }
               >
                 <span className="flex min-w-0 items-baseline gap-2">
-                  <MenuItemLabel>{choice.name}</MenuItemLabel>
+                  <MenuItemLabel dir={textDirection(choice.name)}>{choice.name}</MenuItemLabel>
                   {choice.relativePath !== undefined && choice.relativePath !== choice.name ? (
                     <MenuItemDetail>{choice.relativePath}</MenuItemDetail>
                   ) : null}
@@ -166,6 +169,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                   <T>Start from this branch where a repository has it</T>
                 </MenuGroupLabel>
                 <MenuSearchInput
+                  dir="ltr"
                   value={baseBranch}
                   onChange={(event) =>
                     setWorktreeBaseBranch(

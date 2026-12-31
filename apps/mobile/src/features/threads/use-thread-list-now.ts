@@ -1,7 +1,7 @@
+import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
 import { useState } from "react";
 
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
-import { nextSnoozeWakeAfter } from "./threadListV2";
 
 /**
  * The thread list's clock as an ISO timestamp. It advances on each wall-clock

@@ -35,9 +35,9 @@ export function createStartupCrashRecord(
   componentStack?: string,
   now = Date.now(),
 ): StartupCrashRecord {
-  const description =
-    error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error);
-  const rawStack = [error instanceof Error ? (error.stack ?? "") : "", componentStack ?? ""]
+  const description = error instanceof Error ? Error.prototype.toString.call(error) : String(error);
+  const errorStack = error instanceof Error ? (error.stack ?? "") : "";
+  const rawStack = [errorStack, componentStack ?? ""]
     .filter((part) => part.trim().length > 0)
     .join("\n");
   const lines = rawStack
@@ -45,7 +45,9 @@ export function createStartupCrashRecord(
     .map((line) => line.trim())
     .filter((line) => line.startsWith("at "));
   const frames = lines.map(compactFrame);
-  const detail = [description, rawStack].filter((part) => part.trim().length > 0).join("\n");
+  const stackHasHeader = errorStack === description || errorStack.startsWith(`${description}\n`);
+  const detailParts = stackHasHeader ? [rawStack] : [description, rawStack];
+  const detail = detailParts.filter((part) => part.trim().length > 0).join("\n");
   return { timestamp: now, description, frames, detail };
 }
 

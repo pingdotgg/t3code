@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -8,6 +10,40 @@ function marks(container: Element) {
 }
 
 describe("FileSearchResults", () => {
+  it("highlights a match anchored to the original indentation", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="^ {2}TODO"
+        workspaceRoot={undefined}
+        results={[{ fileName: "notes.txt", line: 1, preview: "  TODO: check" }]}
+      />,
+      { router: false },
+    );
+    expect(screen.container.querySelector("mark")?.parentElement?.textContent).toBe("TODO: check");
+    expect(marks(screen.container)).toEqual(["TODO"]);
+  });
+  it("does not spend the highlight limit on hidden indentation", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="\W"
+        workspaceRoot={undefined}
+        results={[{ fileName: "a.ts", line: 1, preview: `${" ".repeat(20)}foo();` }]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["(", ")", ";"]);
+  });
+  it("highlights a long line that only exceeds the limit through indentation", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="TODO"
+        workspaceRoot={undefined}
+        results={[{ fileName: "a.ts", line: 1, preview: `  TODO${"x".repeat(995)}` }]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["TODO"]);
+  });
   it("groups matches by file and highlights the pattern", async () => {
     await using screen = await render(
       <FileSearchResults
@@ -59,5 +95,40 @@ describe("FileSearchResults", () => {
       { router: false },
     );
     expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
+  });
+  it("shows the leading spaces that tell two file names apart", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern="needle"
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "a.ts", line: 1, preview: "needle" },
+          { fileName: " a.ts", line: 2, preview: "needle" },
+        ]}
+      />,
+      { router: false },
+    );
+    // innerText is what gets drawn: collapsed spaces are gone from it, unlike textContent.
+    expect(
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>("section > div:first-child > span"),
+        (path) => path.innerText,
+      ),
+    ).toEqual(["a.ts", " a.ts"]);
+  });
+  it("shows original paths only for files whose labels collide", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={undefined}
+        workspaceRoot="/repo/demo"
+        results={[{ fileName: "config.py" }, { fileName: "demo/config.py" }, { fileName: "a.ts" }]}
+      />,
+      { router: false },
+    );
+    expect(Array.from(screen.container.querySelectorAll("li"), (li) => li.textContent)).toEqual([
+      "config.py",
+      "demo/config.py",
+      "demo/a.ts",
+    ]);
   });
 });

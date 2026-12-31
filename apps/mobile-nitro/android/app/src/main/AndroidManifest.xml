@@ -6,8 +6,14 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
+  <!-- Google Play treats hardware implied by a permission as required unless it is marked optional,
+       and then hides the app on devices without it. -->
   <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <uses-feature android:name="android.hardware.wifi" android:required="false" />
   <application
     android:label="@string/app_name"
     android:icon="@mipmap/ic_launcher"
@@ -16,6 +22,7 @@
     android:usesCleartextTraffic="true">
     <activity
       android:name=".MainActivity"
+      android:configChanges="keyboard|keyboardHidden|navigation"
       android:enableOnBackInvokedCallback="true"
       android:exported="true"
       android:launchMode="singleTask"
@@ -67,6 +74,11 @@
       </intent-filter>
     </service>
 
+    <service
+      android:name="com.t3tools.media.BackgroundDownloadJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
+
     <receiver
       android:name=".SubscriptionUsageWidgetProvider"
       android:exported="true"
@@ -90,6 +102,44 @@
         android:name="android.appwidget.provider"
         android:resource="@xml/agent_activity_widget_info" />
     </receiver>
+
+    <receiver
+      android:name=".HomeWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_home_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/home_widget_info" />
+    </receiver>
+
+    <activity
+      android:name=".HomeWidgetActionActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <receiver
+      android:name=".HomeWidgetEditReceiver"
+      android:exported="false" />
+
+    <receiver
+      android:name=".HomeWidgetPinnedReceiver"
+      android:exported="false" />
+
+    <activity
+      android:name=".HomeWidgetConfigureActivity"
+      android:exported="true"
+      android:excludeFromRecents="true"
+      android:label="@string/widget_home_choose">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+      </intent-filter>
+    </activity>
 
     <receiver
       android:name=".T3WidgetExpiryReceiver"

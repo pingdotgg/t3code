@@ -1,11 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- OAuth loopback listener uses Node APIs.
 import * as NodeHttp from "node:http";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ProviderSetupError,
   type ChatGptReconnectProfile,
   type ChatGptTransferredProfile,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
 import { codexCallbackUrl } from "@t3tools/shared/codexAuthHandoff";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -21,14 +21,16 @@ import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import { codexAuthCallbackPage, codexAuthReturnUrl } from "./CodexAuthCallbackPage.ts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import type { ProviderAuthFlowContext } from "@t3tools/provider-core/server/providerAuthFlow";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
-import { withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
+import { type SessionLockTask, withChatGptSessionLock } from "./CodexChatGptSessionLock.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -185,7 +187,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
   sessionLocks.set(secrets, environmentLocks);
   const lock = environmentLocks.get(store.binding.key) ?? (yield* Semaphore.make(1));
   environmentLocks.set(store.binding.key, lock);
-  const withSessionLock = <A, E, R>(task: Effect.Effect<A, E, R>) =>
+  const withSessionLock = <A, E, R>(task: SessionLockTask<A, E, R>) =>
     withChatGptSessionLock(secrets.directory, store.binding.key, options.instanceId, task);
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const hostId = `urn:uuid:${yield* environment.getEnvironmentId}`;
@@ -302,9 +304,12 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ),
     ),
   );
+  // A submitted rename or unlink can outlive cancellation. Hold the session lock
+  // until each secret-store mutation settles, including sign-in and logout.
   const writeSessions = (saved: typeof Sessions.Type) =>
     encodeSessions(saved).pipe(
       Effect.flatMap((json) => store.set(new TextEncoder().encode(json))),
+      Effect.uninterruptible,
       Effect.mapError(() => failure("save", "Could not save the ChatGPT connection.")),
     );
   const readRegistrations = registrationStore.get.pipe(
@@ -407,13 +412,40 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       lastClientId: profile.clientId,
     }).pipe(
       Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+      Effect.uninterruptible,
       Effect.mapError(() =>
         failure("registration", "Could not save the ChatGPT sign-in registration. Try again."),
       ),
     );
   });
-  const save = Effect.fnUntraced(function* (record: CodexChatGptCredentials, activate = true) {
+  type SessionMutationGuard = {
+    readonly assertHeld: Effect.Effect<void, ProviderSetupError>;
+    readonly expected?: CodexChatGptCredentials | null;
+  };
+  const checkExpectedSession = (
+    saved: typeof Sessions.Type,
+    expected?: SessionMutationGuard["expected"],
+  ) => {
+    if (expected === undefined) return Effect.void;
+    const active = saved.sessions.find((session) => session.clientId === saved.activeClientId);
+    return Equal.equals(active ?? null, expected)
+      ? Effect.void
+      : Effect.fail(
+          failure(
+            "credential-lock",
+            "Could not lock the ChatGPT connection for an update. Try again.",
+          ),
+        );
+  };
+  const save = Effect.fnUntraced(function* (
+    record: CodexChatGptCredentials,
+    activate = true,
+    guard?: SessionMutationGuard,
+  ) {
+    if (guard) yield* guard.assertHeld;
     const saved = yield* readSessions;
+    yield* checkExpectedSession(saved, guard?.expected);
+    if (guard) yield* guard.assertHeld;
     yield* writeSessions({
       activeClientId: activate ? record.clientId : saved.activeClientId,
       sessions: [
@@ -422,27 +454,40 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       ],
     });
   });
-  const clearTokens = Effect.gen(function* () {
+  const clearTokens = Effect.fn("CodexChatGptAuth.clearTokens")(function* (
+    guard?: SessionMutationGuard,
+  ) {
+    if (guard) yield* guard.assertHeld;
     const saved = yield* readSessions;
+    yield* checkExpectedSession(saved, guard?.expected);
+    if (guard) yield* guard.assertHeld;
     const sessions = saved.sessions.filter((session) => session.clientId !== saved.activeClientId);
     if (sessions.length) yield* writeSessions({ activeClientId: null, sessions });
     else
       yield* store.remove.pipe(
+        Effect.uninterruptible,
         Effect.mapError(() =>
           failure("disconnect", "Could not clear the ChatGPT connection. Try again."),
         ),
       );
   });
-  const remove = Effect.gen(function* () {
-    const credentials = yield* read;
-    if (Option.isSome(credentials)) {
-      const { clientId, subject, email } = credentials.value;
+  const remove = Effect.fn("CodexChatGptAuth.remove")(function* (guard?: SessionMutationGuard) {
+    if (guard) yield* guard.assertHeld;
+    const savedSessions = yield* readSessions;
+    yield* checkExpectedSession(savedSessions, guard?.expected);
+    const credentials = savedSessions.sessions.find(
+      (session) => session.clientId === savedSessions.activeClientId,
+    );
+    if (credentials) {
+      const { clientId, subject, email } = credentials;
       const saved = yield* readRegistrations;
       const profile = saved.profiles.find((entry) => entry.clientId === clientId);
-      if (profile && (profile.subject === undefined || profile.email === undefined))
+      if (profile && (profile.subject === undefined || profile.email === undefined)) {
+        if (guard) yield* guard.assertHeld;
         yield* saveRegistration({ ...profile, subject, email });
+      }
     }
-    yield* clearTokens;
+    yield* clearTokens(guard);
   });
   const exchange = Effect.fn("CodexChatGptAuth.exchange")(function* (body: URLSearchParams) {
     const endpoints = yield* discoverEndpoints;
@@ -843,11 +888,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         ),
       )
       .pipe(Effect.map(Hex.encode), Effect.orDie);
-  const access = Effect.gen(function* () {
+  const accessWithLock = Effect.fnUntraced(function* (
+    assertHeld: Effect.Effect<void, ProviderSetupError>,
+    reacquire: Effect.Effect<void, ProviderSetupError>,
+  ) {
     const saved = yield* read;
     if (Option.isNone(saved))
       return yield* failure("access", "Sign in with ChatGPT to use managed Codex.");
     let record = saved.value;
+    const expected = record;
     if (
       options.expectedProfileKey !== undefined &&
       (yield* profileKey(record)) !== options.expectedProfileKey
@@ -869,7 +918,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     }
     if (!record.refreshToken) {
       if (record.expiresAt > now) return record;
-      yield* remove;
+      yield* remove({ assertHeld, expected });
       return yield* failure("refresh", "Your ChatGPT connection expired. Sign in again.");
     }
     const exchanged = yield* exchange(
@@ -885,7 +934,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       // Run revocation cleanup outside the interruptible 20 s exchange timeout so slow
       // store removal cannot time out into the transient bearer fallback.
       if (error._tag === "ProviderSetupError" && error.operation === "refresh") {
-        yield* remove;
+        yield* remove({ assertHeld, expected });
         return yield* failure(
           "refresh",
           "Could not renew the ChatGPT connection. Retry, or sign in again.",
@@ -914,7 +963,15 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
       earliestRefreshAt: earliest(tokens.earliest_refresh_at),
       scopes: tokens.scope.split(/\s+/).filter(Boolean),
     };
-    yield* save(record);
+    // A completed exchange spent the old token. Retry just the guarded save under
+    // a fresh lease, without waiting behind another owner or repeating the exchange.
+    const persist = save(record, true, { assertHeld, expected });
+    yield* persist.pipe(
+      Effect.catchIf(
+        (error) => error.operation === "credential-lock",
+        () => reacquire.pipe(Effect.andThen(persist)),
+      ),
+    );
     if (!record.scopes.includes(REQUIRED_SCOPE))
       return yield* failure(
         "sharing",
@@ -926,9 +983,14 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         "Could not renew the ChatGPT connection. Retry, or sign in again.",
       );
     return record;
-  }).pipe(Effect.uninterruptible, withSessionLock, lock.withPermit);
-  const logout = Effect.gen(function* () {
-    const credentials = Option.getOrUndefined(yield* read);
+  });
+  const access = withSessionLock((assertHeld, reacquire) =>
+    accessWithLock(assertHeld, reacquire).pipe(Effect.uninterruptible),
+  ).pipe(lock.withPermit);
+  const logout = Effect.fn("CodexChatGptAuth.logout")(function* (
+    assertHeld: Effect.Effect<void, ProviderSetupError>,
+  ) {
+    const credentials = Option.getOrNull(yield* read);
     let confirmed = !credentials?.refreshToken;
     if (credentials?.refreshToken) {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -957,7 +1019,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
         yield* Effect.sleep(attempt === 0 ? "250 millis" : "1 second");
       }
     }
-    yield* remove;
+    yield* remove({ assertHeld, expected: credentials });
     return confirmed
       ? undefined
       : "Signed out locally. Remote revocation could not be confirmed. Disconnect the app in ChatGPT Settings.";
@@ -1056,6 +1118,7 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
                   : saved.lastClientId,
             }).pipe(
               Effect.flatMap((json) => registrationStore.set(new TextEncoder().encode(json))),
+              Effect.uninterruptible,
               Effect.mapError(() =>
                 failure(
                   "removeMethod",
@@ -1165,6 +1228,6 @@ export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* 
     access,
     profileKey,
     exportProfile,
-    revoke: lock.withPermit(withSessionLock(remove)),
+    revoke: lock.withPermit(withSessionLock((assertHeld) => remove({ assertHeld }))),
   };
 });

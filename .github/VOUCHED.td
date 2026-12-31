@@ -10,8 +10,10 @@
 #
 # Keep entries sorted alphabetically.
 github:0x4bs3nt
+github:7macedo
 github:Adamulek123
 github:adityavardhansharma
+github:AksharP5
 github:aoright
 github:arhxam
 github:bil0000
@@ -46,6 +48,7 @@ github:jamesx0416
 github:jappyjan
 github:jasonLaster
 github:JoeEverest
+github:joelhooks
 github:jschachter
 github:justsomelegs
 github:kridaydave
@@ -70,6 +73,7 @@ github:nexxeln
 github:nmggithub
 github:Noojuno
 github:notkainoa
+github:only21mil
 github:PatrickBauer
 github:pc-style
 github:PixPMusic
@@ -78,6 +82,7 @@ github:RakshithBhat03
 github:realAhmedRoach
 github:Rishet11
 github:ryanrhughes
+github:sabrehagen
 github:saphid
 github:scratchyone
 github:sethwebster
@@ -86,10 +91,12 @@ github:shivamhwp
 github:StiensWout
 github:SunkenInTime
 github:tarik02
+github:TheAlexLichter
 github:tris203
 github:tsouth89
 github:UtkarshUsername
 github:vitalyiegorov
+github:voltcrash
 -github:wSedlacek Opened over 130 unapproved PRs in 12 days, far past the open PR limit
 github:Yash-Singh1
 github:yashranaway
