@@ -40,7 +40,7 @@ There is no standalone `dume` binary for Intel Macs—build a server from source
 
 ```bash
 git clone https://github.com/prnvtripathi/dum-e
-cd dume && vp i && vp run build:desktop
+cd dum-e && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
