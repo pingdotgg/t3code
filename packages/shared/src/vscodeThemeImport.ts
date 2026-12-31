@@ -19,6 +19,7 @@ import {
   getThemeModes,
   isReservedThemeId,
   parseThemeFile,
+  renameTheme,
   themeIdFromName,
   THEME_FILE_VERSION,
 } from "./themeFile.ts";
@@ -630,19 +631,9 @@ export function resolveThemeLabelCollisions(
 ): ReadonlyArray<ThemeDefinition> {
   const rename = (theme: ThemeDefinition, name: string): ThemeDefinition | null => {
     try {
-      const truncated = truncateThemeName(name);
-      const generatedId = themeIdFromName(truncated);
-      return parseThemeFile({
-        version: THEME_FILE_VERSION,
-        ...(isReservedThemeId(generatedId) ? { id: `${generatedId}-vscode` } : {}),
-        name: truncated,
-        appearance: theme.appearance,
-        colors: theme.colors,
-        ...(theme.variants ? { variants: theme.variants } : {}),
-        ...(theme.managed ? { managed: true } : {}),
-        ...(theme.css ? { css: theme.css } : {}),
-        ...(theme.syntax ? { syntax: theme.syntax } : {}),
-      });
+      const label = truncateThemeName(name);
+      const id = themeIdFromName(label);
+      return renameTheme(theme, label, isReservedThemeId(id) ? `${id}-vscode` : id);
     } catch {
       return null;
     }
