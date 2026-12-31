@@ -622,9 +622,9 @@ export const make = Effect.gen(function* () {
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
-    tab.networkChildren.clear();
     // The screencast hold is gone with the relay, so recording follows it out rather
-    // than staying on for a hidden guest the new backend has not asked about yet.
+    // than staying on for a hidden guest the new backend has not asked about yet. Child
+    // entries stay until their session detaches, so a later hide can still disable them.
     syncNetworkRecording(tab);
   };
 
@@ -648,6 +648,7 @@ export const make = Effect.gen(function* () {
   /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
   const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
     tab.networkChildren.delete(sessionId);
+    retireNetworkRequests(tab, false, sessionId);
     for (const [pending, holder] of tab.focusPending) {
       if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
     }
@@ -1121,7 +1122,9 @@ export const make = Effect.gen(function* () {
               tab.networkGeneration += 1;
               tab.networkRecording = false;
               tab.networkSuspended = false;
-              tab.networkRequests.clear();
+              // A root disable does not reach child sessions, so their tracked
+              // requests stay for their own suspension to retire.
+              retireNetworkRequests(tab, false, "");
               return result;
             },
             (cause: unknown) => {

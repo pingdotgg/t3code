@@ -143,7 +143,8 @@ const makeDebuggee = (
       webContents: webContents as unknown as Electron.WebContents,
       debugger: debuggee as unknown as Electron.Debugger,
     },
-    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
+    emit: (method: string, params: unknown, sessionId = "") =>
+      emitter.emit("message", {}, method, params, sessionId),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
     /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
@@ -1038,6 +1039,207 @@ describe("DesktopBrowserHost", () => {
       yield* turn(true);
       yield* settle;
       expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: releasing a relay must not forget a child session's recording,
+  // or nothing can turn it off when the guest's last hold ends.
+  it.effect("disables a child session's recording after its relay was released", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* send(1, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+      expect(yield* Queue.take(replies)).toBe(1);
+
+      // The turn still holds recording at release, so the child is disabled when it ends.
+      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+      yield* turn(false);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+
+      // The saved enable survives the release too, so the next turn restarts it.
+      yield* turn(true);
+      yield* settle;
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.disable", "Network.enable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION", "WORKER-SESSION"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: a root disable does not reach child sessions, so it must not
+  // clear the requests a child suspension still has to retire.
+  it.effect("keeps a child request when the root session disables recording", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const failed: Array<unknown> = [];
+      const replies = yield* watchReplies(host, [], [], failed);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* send(2, "Network.enable", "t3-preview-page");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(2);
+      yield* send(3, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(3);
+
+      debuggee.emit("Network.requestWillBeSent", {
+        requestId: "root-req",
+        timestamp: 10,
+        type: "Fetch",
+      });
+      debuggee.emit(
+        "Network.requestWillBeSent",
+        { requestId: "child-req", timestamp: 10, type: "Fetch" },
+        "WORKER-SESSION",
+      );
+      yield* settle;
+
+      yield* send(4, "Network.disable", "t3-preview-page");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(4);
+      expect(failed).toEqual([]);
+
+      yield* turn(false);
+      yield* settle;
+      yield* settle;
+      expect(debuggee.methods).toEqual([
+        "Network.enable",
+        "Network.enable",
+        "Network.disable",
+        "Network.disable",
+      ]);
+      expect(debuggee.sessionIds).toEqual([
+        undefined,
+        "WORKER-SESSION",
+        undefined,
+        "WORKER-SESSION",
+      ]);
+      expect(failed).toEqual(["child-req"]);
+      debuggee.release();
+      yield* settle;
+    }).pipe(Effect.scoped),
+  );
+
+  // regression: a detached child session can never finish its requests, so they
+  // leave the tracked map with it instead of failing under a later session.
+  it.effect("drops a detached child session's tracked requests", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const failed: Array<unknown> = [];
+      const replies = yield* watchReplies(host, [], [], failed);
+      const turn = (active: boolean) =>
+        host.handleCommandLine(encodeJson({ type: "turn", threadId: key.threadId, active }));
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "WORKER-SESSION",
+        targetInfo: { targetId: "WORKER", type: "worker" },
+      });
+
+      host.setShown(key, false);
+      yield* turn(true);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 1, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(2);
+
+      debuggee.emit(
+        "Network.requestWillBeSent",
+        { requestId: "child-req", timestamp: 10, type: "Fetch" },
+        "WORKER-SESSION",
+      );
+      debuggee.emit("Target.detachedFromTarget", { sessionId: "WORKER-SESSION" });
+      yield* settle;
+      expect(failed).toEqual([]);
+
+      yield* send(3, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(3);
+
+      yield* turn(false);
+      yield* settle;
+      expect(failed).toEqual([]);
+      expect(debuggee.methods).toEqual(["Network.enable", "Network.enable", "Network.disable"]);
+      expect(debuggee.sessionIds).toEqual(["WORKER-SESSION", "WORKER-SESSION", "WORKER-SESSION"]);
       debuggee.release();
       yield* settle;
     }).pipe(Effect.scoped),
