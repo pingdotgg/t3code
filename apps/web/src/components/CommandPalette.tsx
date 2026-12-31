@@ -3093,7 +3093,7 @@ function OpenCommandPaletteDialog(props: {
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
-        ? gt`Project name`
+        ? gt`e.g. My website`
         : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
           getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
@@ -3560,6 +3560,7 @@ function OpenCommandPaletteDialog(props: {
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
         id={submitButtonId}
+        standalone
         label={isCreatingNewProject ? gt`Creating` : gt`Create`}
         shortcutLabel={createShortcutLabel}
         ariaLabel={gt`Create (${{ shortcut: createShortcutLabel }})`}
@@ -3655,11 +3656,13 @@ function OpenCommandPaletteDialog(props: {
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
+      inputLabel={newProjectFlow !== null ? gt`Name your project` : undefined}
+      required={newProjectFlow !== null}
       inputProps={{
         className:
-          hasHighlightedNewProjectItem || workspaceFolder !== null
+          workspaceFolder !== null
             ? "*:data-[slot=autocomplete-input]:pr-38!"
-            : addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
+            : addProjectCloneFlow?.step === "repository"
               ? "*:data-[slot=autocomplete-input]:pr-32!"
               : isBrowsing
                 ? browseInputEndPaddingClass({
@@ -3680,7 +3683,7 @@ function OpenCommandPaletteDialog(props: {
                   aria-label={gt`Back`}
                   onClick={popView}
                 >
-                  <ArrowLeftIcon />
+                  <ArrowLeftIcon className={newProjectFlow !== null ? "size-4" : undefined} />
                 </button>
               ),
             }

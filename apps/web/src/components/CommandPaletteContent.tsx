@@ -1,9 +1,11 @@
 import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useId, useRef } from "react";
 
+import { AutocompleteInput } from "./ui/autocomplete";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
+import { Label } from "./ui/label";
 
 /**
  * Keeps typing out of the composer behind the modal: a view that replaces another
@@ -43,6 +45,8 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly footerActionLabel?: ReactNode;
   readonly footerTrailing?: ReactNode;
   readonly inputAccessory?: ReactNode;
+  /** For form steps, move the back button beside the label and keep the field outlined. */
+  readonly inputLabel?: string | undefined;
   readonly inputProps: ComponentProps<typeof CommandInput>;
   readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
   readonly panelSize?: "list" | "tall-list" | "fill";
@@ -56,6 +60,7 @@ export function CommandPaletteContent({
   footerActionLabel,
   footerTrailing,
   inputAccessory,
+  inputLabel,
   inputProps,
   pendingSelectionRef,
   panelSize = "list",
@@ -65,13 +70,22 @@ export function CommandPaletteContent({
 }: CommandPaletteContentProps) {
   const inputDisabled = Boolean(inputProps.disabled);
   const mountedInputRef = useRef<HTMLInputElement | null>(null);
+  const inputId = useId();
+  const Input = inputLabel ? AutocompleteInput : CommandInput;
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
-        <div className="relative">
-          <CommandInput
+        {inputLabel ? (
+          <div className="flex items-center gap-2 px-4 pt-4 pb-2.5">
+            {inputProps.startAddon}
+            <Label htmlFor={inputId}>{inputLabel}</Label>
+          </div>
+        ) : null}
+        <div className={inputLabel ? "flex items-center gap-2 px-4" : "relative"}>
+          <Input
             autoFocus={false}
             {...inputProps}
+            {...(inputLabel ? { id: inputId, startAddon: null, size: "lg" as const } : {})}
             ref={(input) => {
               if (!input) return;
               const isMount = mountedInputRef.current !== input;
