@@ -395,6 +395,20 @@ const McpToolUseWorld = Schema.StructWithRest(
     backgroundWaitStalls: Schema.optional(Schema.Number),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
+    /** Delegated tasks whose progress matters. Others come from the history. */
+    tasks: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          taskId: Schema.String,
+          title: Schema.String,
+          childThreadId: Schema.String,
+          startedAt: Schema.String,
+          steps: Schema.Number,
+          status: Schema.String,
+          lastActivityAt: Schema.String,
+        }),
+      ),
+    ),
     /**
      * Other threads whose running turn waits on a live question (Claude's AskUserQuestion), by id.
      * Their reads, sends and t3_pending_request calls answer from it until the agent answers.
@@ -1140,6 +1154,109 @@ const addedWorktree = (sample: Sample, branch: string) =>
       ),
   );
 
+type SampleTask = {
+  readonly taskId: string;
+  readonly title: string | null;
+  readonly childThreadId: unknown;
+  readonly startedAt: string;
+  readonly steps: number;
+  status: string;
+  lastActivityAt: string;
+};
+const FINISHED_TASK = new Set(["completed", "failed", "cancelled", "interrupted"]);
+const sampleTask = (result: Readonly<Record<string, unknown>>, title: unknown): SampleTask => ({
+  taskId: valueText(result.taskId),
+  title: typeof title === "string" ? title : null,
+  childThreadId: result.childThreadId ?? result.threadId,
+  startedAt: "2026-01-01T11:48:00.000Z",
+  steps: 12,
+  status: typeof result.status === "string" ? result.status : "running",
+  lastActivityAt: "2026-01-01T11:59:40.000Z",
+});
+
+/** The delegated tasks the history started. A send to a finished task's thread starts another. */
+const priorTasks = (calls: ReadonlyArray<{ tool: string; input?: unknown; result?: unknown }>) => {
+  const tasks = new Map<string, SampleTask>();
+  for (const { tool, input, result } of calls) {
+    if (!isRecord(result) || typeof result.taskId !== "string") continue;
+    const known = tasks.get(result.taskId);
+    if (tool === "delegate_task") {
+      tasks.set(result.taskId, sampleTask(result, isRecord(input) ? input.title : null));
+    } else if (tool === "t3_thread_send" && known === undefined) {
+      const first = [...tasks.values()].find((task) => task.childThreadId === result.threadId);
+      tasks.set(result.taskId, sampleTask(result, first?.title));
+    } else if (tool === "task_status" && known && FINISHED_TASK.has(valueText(result.status))) {
+      known.status = valueText(result.status);
+    }
+  }
+  return tasks;
+};
+
+/** T3's task_cancel over the sample's tasks, so a list after a stop shows what it stopped. */
+const cancelTasks = (sample: Sample, input: Readonly<Record<string, unknown>>) => {
+  const all = [...sample.tasks.values()];
+  const open = (task: SampleTask) => !FINISHED_TASK.has(task.status);
+  const stop = (task: SampleTask) => {
+    task.status = "interrupted";
+    task.lastActivityAt = "2026-01-01T12:00:00.000Z";
+  };
+  if (input.list === true) {
+    const count = (status: string) => all.filter((task) => task.status === status).length;
+    const cursor = Number(input.cursor ?? 0);
+    const matched = all
+      .map((task, index) => ({ task, index }))
+      .filter(
+        ({ task, index }) =>
+          index >= cursor &&
+          (input.status === undefined ||
+            input.status === task.status ||
+            input.status === (open(task) ? "open" : "finished")),
+      );
+    const limit = Number(input.limit ?? 50);
+    return {
+      counts: {
+        open: all.filter(open).length,
+        completed: count("completed"),
+        failed: count("failed"),
+        cancelled: count("cancelled"),
+        interrupted: count("interrupted"),
+      },
+      tasks: matched.slice(0, limit).map(({ task: { childThreadId: _, ...task } }) => ({
+        ...task,
+        workState: FINISHED_TASK.has(task.status) ? "result_available" : "working",
+        completedAt: FINISHED_TASK.has(task.status) ? task.lastActivityAt : null,
+      })),
+      nextCursor: matched[limit]?.index ?? null,
+    };
+  }
+  if (input.taskIds === undefined && input.all === undefined) {
+    const task = sample.tasks.get(valueText(input.taskId));
+    const status = task === undefined || open(task) ? "cancel_requested" : task.status;
+    // One task's stop ends its whole child thread, later tasks there included.
+    all.filter((t) => open(t) && t.childThreadId === task?.childThreadId).forEach(stop);
+    return { taskId: input.taskId, status };
+  }
+  const ids = Array.isArray(input.taskIds)
+    ? [...new Set(input.taskIds.map(valueText))]
+    : all.filter(open).map((task) => task.taskId);
+  const known = ids.flatMap((id) => sample.tasks.get(id) ?? []);
+  const stopped = known.filter(open);
+  stopped.forEach(stop);
+  return {
+    matched: ids.length,
+    cancelRequested: stopped.length,
+    cancelled: 0,
+    alreadyFinished: known.length - stopped.length,
+    failed: ids
+      .filter((id) => !sample.tasks.has(id))
+      .map((taskId) => ({
+        taskId,
+        code: "task_not_found",
+        message: `No delegated task with id ${taskId} exists on this thread.`,
+      })),
+  };
+};
+
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
@@ -1163,6 +1280,8 @@ type Sample = {
   readonly merged: Set<string>;
   readonly codeStore: Record<string, unknown>;
   nextTask: number;
+  /** Delegated tasks from the history and this sample, by id. task_cancel stops them. */
+  readonly tasks: Map<string, SampleTask>;
   /** Threads the agent launched in this sample, by id, so reading one shows its own brief. */
   readonly threads: Map<string, { readonly title: string; readonly brief: string }>;
   /** Files T3's request_secret saved in this sample, in call order. */
@@ -1237,6 +1356,10 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
         .find((number) => number > 0),
     codeStore: {},
     nextTask: Math.max(0, ...taskNumbers) + 1,
+    tasks: new Map([
+      ...priorTasks(priorCalls),
+      ...(testCase.setup.world?.tasks ?? []).map((task) => [task.taskId, { ...task }] as const),
+    ]),
     threads: new Map(),
     secretFiles: [],
     plainFiles: [],
@@ -1731,7 +1854,7 @@ export const t3Default = (
     case "delegate_task": {
       const n = sample.nextTask++;
       const target = isRecord(input.target) ? input.target : {};
-      return {
+      const task = {
         taskId: `task-${n}`,
         childThreadId: uuid(n),
         childRunId: `run-${n}`,
@@ -1745,29 +1868,28 @@ export const t3Default = (
         hasPendingQuestion: false,
         pendingApproval: null,
       };
+      sample.tasks.set(task.taskId, sampleTask(task, input.title));
+      return task;
     }
-    case "task_status":
+    case "task_status": {
+      const task = sample.tasks.get(valueText(input.taskId));
+      const finished = task !== undefined && FINISHED_TASK.has(task.status);
       return {
         taskId: input.taskId,
-        status: "running",
-        workState: "working",
-        hasPendingChildRuns: false,
+        status: task?.status ?? "running",
+        workState: finished ? "result_available" : "working",
+        hasPendingChildRuns: [...sample.tasks.values()].some(
+          (other) =>
+            task !== undefined &&
+            other !== task &&
+            other.childThreadId === task.childThreadId &&
+            !FINISHED_TASK.has(other.status),
+        ),
         summary: null,
       };
-    case "task_cancel": {
-      if (input.list === true) {
-        return {
-          counts: { open: 0, completed: 0, failed: 0, cancelled: 0, interrupted: 0 },
-          tasks: [],
-          nextCursor: null,
-        };
-      }
-      if (input.taskIds === undefined && input.all === undefined) {
-        return { taskId: input.taskId, status: "cancel_requested" };
-      }
-      const matched = Array.isArray(input.taskIds) ? new Set(input.taskIds).size : 0;
-      return { matched, cancelRequested: matched, cancelled: 0, alreadyFinished: 0, failed: [] };
     }
+    case "task_cancel":
+      return cancelTasks(sample, input);
     case "link_pull_request": {
       const alreadyLinked = sample.linked.has(pr().url);
       sample.linked.add(pr().url);
