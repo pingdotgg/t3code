@@ -61,7 +61,7 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
  * and its prompt stays in the command's output.
  */
 export const SECRET_FILE_NOTE =
-  "If this is for `sudo -S`: first run `grep -r pam_fprintd /etc/pam.d; fprintd-list $USER` on its own, where sudo will run. If sudo uses pam_fprintd and a finger is enrolled, call `send_to_user` before each sudo: touch the fingerprint reader, or wait 30 seconds for the password to be used.";
+  "For sudo: `sudo -S -p '' <cmd> < \"$file\"` (other input: file arg, or redirect inside `sudo sh -c`). Reuse the file in this thread for the same user@host for 24 hours. First run `grep -r pam_fprintd /etc/pam.d; fprintd-list $USER` on its own, where sudo will run. If sudo uses pam_fprintd and a finger is enrolled, call `send_to_user` before each sudo: touch the fingerprint reader, or wait 30 seconds for the password to be used.";
 
 const SECRET_REQUEST_FAILURE_MESSAGES = {
   load_failed: "Could not load the secret request.",
