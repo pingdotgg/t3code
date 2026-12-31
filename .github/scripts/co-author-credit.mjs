@@ -32,12 +32,25 @@ for (const { sha, email: author, message } of readCommits()) {
   credited.add(author.toLowerCase());
   const lines = message.trimEnd().split("\n");
   const lastParagraph = lines.findLastIndex((line) => line.trim() === "") + 1;
+  let fence;
   for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.trim();
+    const [, marker, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(rawLine.trimEnd()) ?? [];
+    if (marker !== undefined) {
+      if (fence === undefined) {
+        if (marker[0] === "~" || !info.includes("`")) fence = { marker, start: misplaced.length };
+      } else if (info === "" && marker.startsWith(fence.marker)) {
+        // Lines in a closed code block are examples. A block left open must not hide real ones.
+        misplaced.length = fence.start;
+        fence = undefined;
+      }
+      continue;
+    }
     const email = /^co-authored-by:.*<([^<>]+)>$/i.exec(line)?.[1].toLowerCase();
     if (email === undefined) continue;
     if (index >= lastParagraph) credited.add(email);
-    else if (removeAgentCredits(line) !== "") misplaced.push({ sha, email, line });
+    else if (!/^(?: {4}|\t)/.test(rawLine) && removeAgentCredits(line) !== "")
+      misplaced.push({ sha, email, line });
   }
 }
 
