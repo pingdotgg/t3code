@@ -122,6 +122,7 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const GIT_TIMEOUT_DETAIL = "Git command timed out.";
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -2229,7 +2230,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             () =>
               new GitCommandError({
                 ...gitCommandContext(commandInput),
-                detail: "Git command timed out.",
+                detail: GIT_TIMEOUT_DETAIL,
               }),
           ),
         ),
@@ -6529,6 +6530,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ];
   const diffCached = [...commitDiff, "--cached"];
 
+  const readContextPatch = (
+    operation: string,
+    cwd: string,
+    revisions: readonly string[],
+    maxOutputBytes: number,
+    env?: NodeJS.ProcessEnv,
+  ) => {
+    const patch = (algorithm: string, timeoutMs?: number) =>
+      runGitStdoutWithOptions(
+        operation,
+        cwd,
+        [...commitDiff, "--no-color", "--submodule=short", "--patch", algorithm, ...revisions],
+        { env, timeoutMs, maxOutputBytes, appendTruncationMarker: true, stopAtOutputLimit: true },
+      );
+    // Minimal diffs fit more context in the prompt, but can take over 20 seconds on large reorders.
+    // Use the command timeout so waiting for a Git process slot doesn't spend the budget.
+    return patch("--minimal", 2_000).pipe(
+      Effect.catchIf(
+        (error) => error.detail === GIT_TIMEOUT_DETAIL,
+        () => patch("--diff-algorithm=myers"),
+      ),
+      Effect.map(collapseBinaryFormatPatches),
+    );
+  };
+
   const prepareCommitContext: GitVcsDriver.GitVcsDriver["Service"]["prepareCommitContext"] =
     Effect.fn("prepareCommitContext")(function* (cwd, filePaths, options) {
       return yield* Effect.scoped(
@@ -6617,16 +6643,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // A user-supplied message needs change detection, but no patch for generation.
           if (options?.includePatch === false) return { stagedSummary, stagedPatch: "" };
 
-          const stagedPatch = yield* runGitStdoutWithOptions(
+          const stagedPatch = yield* readContextPatch(
             "GitVcsDriver.prepareCommitContext.stagedPatch",
             cwd,
-            [...diffCached, "--no-color", "--submodule=short", "--patch", "--minimal"],
-            {
-              env,
-              maxOutputBytes: PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
-              appendTruncationMarker: true,
-            },
-          ).pipe(Effect.map(collapseBinaryFormatPatches));
+            ["--cached"],
+            PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
+            env,
+          );
 
           return {
             stagedSummary,
@@ -7680,23 +7703,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             appendTruncationMarker: true,
           },
         ),
-        runGitStdoutWithOptions(
+        readContextPatch(
           "GitVcsDriver.readRangeContext.diffPatch",
           cwd,
-          [
-            ...commitDiff,
-            "--no-color",
-            "--submodule=short",
-            "--patch",
-            "--minimal",
-            "--end-of-options",
-            diffRange,
-          ],
-          {
-            maxOutputBytes: RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES,
-            appendTruncationMarker: true,
-          },
-        ).pipe(Effect.map(collapseBinaryFormatPatches)),
+          ["--end-of-options", diffRange],
+          RANGE_DIFF_PATCH_MAX_OUTPUT_BYTES,
+        ),
       ],
       { concurrency: "unbounded" },
     );
