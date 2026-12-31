@@ -612,6 +612,11 @@ export const layer: Layer.Layer<
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
+    const hasRepeatedTimeouts = (cwd: string) =>
+      Cache.getOption(captureTimeouts, cwd).pipe(
+        Effect.map((timeouts) => Option.isSome(timeouts) && timeouts.value >= 2),
+      );
+
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
@@ -621,8 +626,7 @@ export const layer: Layer.Layer<
         return true;
       }
       if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
-      const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
-      if (Option.isNone(timeouts) || timeouts.value < 2) return false;
+      if (!(yield* hasRepeatedTimeouts(input.scope.cwd))) return false;
       yield* Effect.logWarning(
         "orchestration V2 checkpoint baseline skipped after repeated capture timeouts",
         { scopeId: input.scope.id, ordinalWithinScope: input.ordinalWithinScope },
@@ -721,12 +725,15 @@ export const layer: Layer.Layer<
     }) {
       // A thread's first turn has none.
       if (input.ordinalWithinScope === 0) return false;
-      // As in `captureScopeBaseline`, which this answer then skips.
+      // `captureScopeBaseline` may skip these without the lock. It decides after the scan, as
+      // another thread's capture can end the backoff meanwhile.
       if (
         input.sourceOrdinalWithinScope === undefined &&
-        (yield* skipBaselineAfterRepeatedTimeouts(input))
+        (oversizedScopes.has(input.scope.id) ||
+          (yield* FiberMap.has(preparations, input.scope.cwd)) ||
+          (yield* hasRepeatedTimeouts(input.scope.cwd)))
       ) {
-        return true;
+        return false;
       }
       const checkpointRef = yield* checkpointRefFor({
         scopeId: input.scope.id,
