@@ -6232,50 +6232,65 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reviews a UTF-16 file with 800 changed lines instead of showing it as binary", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const fs = yield* FileSystem.FileSystem;
-        const file = "Localizable.strings";
-        const write = (tag: string) =>
-          fs.writeFile(
-            NodePath.join(cwd, file),
-            Buffer.from(
-              "\ufeff" +
-                Array.from(
-                  { length: 821 },
-                  (_, i) =>
-                    `"key.${i + 1}" = "Some text for entry ${i < 800 || i === 820 ? tag : ""}${i + 1}";`,
-                ).join("\n") +
-                "\n",
-              "utf16le",
-            ),
-          );
-        yield* write("a");
-        yield* git(cwd, ["add", file]);
-        yield* git(cwd, ["commit", "-m", "add strings"]);
-        yield* write("b");
+    it.effect(
+      "reviews large UTF-16 rewrites and repeated-line appends instead of showing them as binary",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const file = "Localizable.strings";
+          const write = (tag: string) =>
+            fs.writeFile(
+              NodePath.join(cwd, file),
+              Buffer.from(
+                "\ufeff" +
+                  Array.from(
+                    { length: 821 },
+                    (_, i) =>
+                      `"key.${i + 1}" = "Some text for entry ${i < 800 || i === 820 ? tag : ""}${i + 1}";`,
+                  ).join("\n") +
+                  "\n",
+                "utf16le",
+              ),
+            );
+          const repeated = "samples.txt";
+          const writeRepeated = (count: number) =>
+            fs.writeFile(
+              NodePath.join(cwd, repeated),
+              Buffer.from("\ufeff" + "0\n".repeat(count), "utf16le"),
+            );
+          yield* write("a");
+          yield* writeRepeated(10);
+          yield* git(cwd, ["add", file, repeated]);
+          yield* git(cwd, ["commit", "-m", "add strings"]);
+          yield* write("b");
+          yield* writeRepeated(1510);
 
-        const preview = yield* driver.getReviewDiffPreview({
-          cwd,
-          sourceKind: "working-tree",
-          metadataOnly: true,
-        });
-        const stat = preview.sources[0]!.files![0]!;
-        assert.deepStrictEqual([stat.additions, stat.deletions], [801, 801]);
-        const read = yield* driver.getReviewDiffPreview({
-          cwd,
-          file: { path: file, previousPath: null, sourceKind: "working-tree" },
-        });
-        const diff = read.sources[0]!.diff;
-        assert.deepStrictEqual(diff.match(/^@@.*@@$/gm), [
-          "@@ -1,803 +1,803 @@",
-          "@@ -818,4 +818,4 @@",
-        ]);
-        assert.include(diff, '+"key.800" = "Some text for entry b800";\n "key.801"');
-      }),
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          assert.deepStrictEqual(
+            preview.sources[0]!.files!.map((stat) => [stat.path, stat.additions, stat.deletions]),
+            [
+              [file, 801, 801],
+              [repeated, 1500, 0],
+            ],
+          );
+          const read = yield* driver.getReviewDiffPreview({
+            cwd,
+            file: { path: file, previousPath: null, sourceKind: "working-tree" },
+          });
+          const diff = read.sources[0]!.diff;
+          assert.deepStrictEqual(diff.match(/^@@.*@@$/gm), [
+            "@@ -1,803 +1,803 @@",
+            "@@ -818,4 +818,4 @@",
+          ]);
+          assert.include(diff, '+"key.800" = "Some text for entry b800";\n "key.801"');
+        }),
     );
 
     it.effect("shows GBK-encoded files as readable text in the review diff and expansion", () =>
