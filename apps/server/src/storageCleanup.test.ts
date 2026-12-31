@@ -1688,112 +1688,141 @@ it.live.each([
   ),
 );
 
-it.live(
-  "removes a plain project folder's task folder once its repositories' pull requests merged",
-  () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const {
-          service,
-          fs,
-          command,
-          setProjectRoots,
-          setTaskFolders,
-          setThreads,
-          setBranchPullRequests,
-        } = yield* cleanupFixture({
-          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-          worktreeOnMerge: true,
-        });
-        const workspace = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-workspace-" }),
-        );
-        // The second repository's default branch is not main.
-        const repositories = yield* Effect.forEach(
-          [
-            { name: "api", base: "main" },
-            { name: "web", base: "staging" },
-          ],
-          Effect.fnUntraced(function* ({ name, base }) {
-            const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
-            yield* command(remote, ["init", "--bare", "-b", base]);
-            const folder = `${workspace}/${name}`;
-            yield* fs.makeDirectory(folder);
-            yield* command(folder, ["init", "-b", base]);
-            yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
-            yield* command(folder, ["config", "user.name", "Cleanup test"]);
-            yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
-            yield* command(folder, ["add", "."]);
-            yield* command(folder, ["commit", "-m", "initial"]);
-            yield* command(folder, ["remote", "add", "origin", remote]);
-            yield* command(folder, ["push", "origin", base]);
-            yield* command(folder, ["remote", "set-head", "origin", base]);
-            return { name, base, path: folder };
-          }),
-        );
-        const context = yield* Layer.build(
-          layerTaskFoldersWithGit({
-            refreshIndexBeforeReturning: true,
-            workspaceRoot: workspace,
-            trackedFolders: repositories.map(({ name, path }) => ({ name, path })),
-            thread: null,
-          }).pipe(Layer.provide(NodeCrypto.layer)),
-        );
-        const taskFolders = Context.get(context, TaskFolders.TaskFolders);
-        const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
-        const { taskFolder } = yield* taskFolders.create({
-          plan: plan!,
-          branch: "task",
-          projectStart: { refName: "main", baseRefName: "main" },
-          startFromOrigin: false,
-          projectCommands: "permitted",
-        });
-        expect(taskFolder.projectIsWorktree).toBe(false);
-        const pullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
-        for (const { name, base, path } of repositories) {
-          const checkout = taskFolder.repositories.find(
-            (repository) => repository.repositoryPath === path,
-          )!.worktreePath;
-          yield* fs.writeFileString(`${checkout}/tracked.txt`, "shipped\n");
-          yield* command(checkout, ["commit", "-am", "ship"]);
-          yield* command(checkout, ["push", "origin", "task"]);
-          const headSha = (yield* command(checkout, ["rev-parse", "HEAD"])).stdout.trim();
+it.live.each([
+  {
+    name: "removes a plain project folder's task folder once its repositories' pull requests merged",
+    rule: "worktreeOnMerge",
+    webMerged: true,
+  },
+  {
+    name: "keeps a plain project folder's task folder while one repository's pull request is open",
+    rule: "worktreeOnMerge",
+    webMerged: false,
+  },
+  {
+    name: "removes a plain project folder's settled task folder without unmerged commits",
+    rule: "worktreeUnchanged",
+    webMerged: true,
+  },
+  {
+    name: "keeps a plain project folder's settled task folder with unmerged commits",
+    rule: "worktreeUnchanged",
+    webMerged: false,
+  },
+] as const)("$name", ({ rule, webMerged }) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const {
+        service,
+        fs,
+        command,
+        setProjectRoots,
+        setTaskFolders,
+        setThreads,
+        setBranchPullRequests,
+      } = yield* cleanupFixture({
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        [rule]: true,
+      });
+      const workspace = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-workspace-" }),
+      );
+      // The second repository's default branch is not main.
+      const repositories = yield* Effect.forEach(
+        [
+          { name: "api", base: "main" },
+          { name: "web", base: "staging" },
+        ],
+        Effect.fnUntraced(function* ({ name, base }) {
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", base]);
+          const folder = `${workspace}/${name}`;
+          yield* fs.makeDirectory(folder);
+          yield* command(folder, ["init", "-b", base]);
+          yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+          yield* command(folder, ["config", "user.name", "Cleanup test"]);
+          yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+          yield* command(folder, ["add", "."]);
+          yield* command(folder, ["commit", "-m", "initial"]);
+          yield* command(folder, ["remote", "add", "origin", remote]);
+          yield* command(folder, ["push", "origin", base]);
+          yield* command(folder, ["remote", "set-head", "origin", base]);
+          return { name, base, path: folder };
+        }),
+      );
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
+          workspaceRoot: workspace,
+          trackedFolders: repositories.map(({ name, path }) => ({ name, path })),
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      expect(taskFolder.projectIsWorktree).toBe(false);
+      const pullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
+      for (const { name, base, path } of repositories) {
+        const checkout = taskFolder.repositories.find(
+          (repository) => repository.repositoryPath === path,
+        )!.worktreePath;
+        yield* fs.writeFileString(`${checkout}/tracked.txt`, "shipped\n");
+        yield* command(checkout, ["commit", "-am", "ship"]);
+        yield* command(checkout, ["push", "origin", "task"]);
+        const headSha = (yield* command(checkout, ["rev-parse", "HEAD"])).stdout.trim();
+        const merged = name !== "web" || webMerged;
+        if (merged) {
           yield* command(path, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
           yield* command(path, ["push", "origin", base]);
-          pullRequests[`${checkout}#task`] = {
-            number: 7,
-            title: "Task",
-            url: `https://github.com/example/${name}/pull/7`,
-            baseRef: base,
-            headRef: "task",
-            headSha,
-            state: "merged",
-            repositoryKey: null,
-            updatedAt: "2026-06-08T12:00:00.000Z",
-          } as GitManager.GitBranchPullRequest;
         }
-        setBranchPullRequests(pullRequests);
-        setProjectRoots([workspace]);
-        setTaskFolders(taskFolders);
-        setThreads([
-          shell({
-            branch: "task",
-            worktreePath: taskFolder.projectPath,
-            status: "completed",
-            createdAt: at(-15 * DAY_MS),
-            latestRunCompletedAt: at(-14 * DAY_MS),
-            updatedAt: at(-14 * DAY_MS),
-          }),
-        ]);
+        pullRequests[`${checkout}#task`] = {
+          number: 7,
+          title: "Task",
+          url: `https://github.com/example/${name}/pull/7`,
+          baseRef: base,
+          headRef: "task",
+          headSha,
+          state: merged ? "merged" : "open",
+          repositoryKey: null,
+          updatedAt: "2026-06-08T12:00:00.000Z",
+        } as GitManager.GitBranchPullRequest;
+      }
+      setBranchPullRequests(pullRequests);
+      setProjectRoots([workspace]);
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({
+          branch: "task",
+          worktreePath: taskFolder.projectPath,
+          status: "completed",
+          createdAt: at(-15 * DAY_MS),
+          latestRunCompletedAt: at(-14 * DAY_MS),
+          updatedAt: at(-14 * DAY_MS),
+          ...(rule === "worktreeUnchanged" ? { settledAt: at(-14 * DAY_MS) } : {}),
+        }),
+      ]);
 
-        const report = yield* service.runNow;
+      const report = yield* service.runNow;
 
-        expect(report.entries.find((entry) => entry.path === taskFolder.root)).toMatchObject({
-          outcome: "removed",
-        });
-        expect(yield* fs.exists(taskFolder.root)).toBe(false);
-      }),
-    ),
+      if (!webMerged) {
+        expect(report.entries.map((entry) => entry.outcome)).toEqual(["kept"]);
+        for (const { worktreePath } of taskFolder.repositories)
+          expect(yield* fs.exists(worktreePath)).toBe(true);
+        return;
+      }
+      expect(report.entries.find((entry) => entry.path === taskFolder.root)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(taskFolder.root)).toBe(false);
+    }),
+  ),
 );
 
 const mergedTaskFolderWithNestedCheckout = (
