@@ -30,8 +30,9 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -43,7 +44,7 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
@@ -87,13 +88,14 @@ function useSampleChipContent(): ThreadRowItemContent {
   return {
     environmentId: SAMPLE_ENVIRONMENT_ID,
     title,
-    titleClassName: "text-base font-t3-medium text-foreground",
+    titleClassName: "text-base text-foreground",
     project: {
       title: "t3code",
       projectIcon: { kind: "monogram", text: "T3", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
+    projectDisplayName: "t3code",
     branch: "t3/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
@@ -121,7 +123,11 @@ function useSampleChipContent(): ThreadRowItemContent {
       nameLabel: null,
     },
     subagents: 2,
-    timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
+    timeLabel: formatCompactRelativeTime(
+      new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
+      m,
+      SAMPLE_NOW,
+    ),
     metrics,
     tone: {
       text: "text-foreground-tertiary",
@@ -378,14 +384,15 @@ export function SettingsThreadRowsRouteScreen() {
                   variant="card"
                   pinned={sample.pinned}
                   wokeAt={sample.wokeAt}
-                  timeLabel={relativeTime(
+                  timeLabel={formatCompactRelativeTime(
                     resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
                     m,
+                    previewNow,
                   )}
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
+                  projectDisplayName={sample.project.title}
                   projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}

@@ -1,8 +1,85 @@
 import type {
+  PullRequestActivity,
+  PullRequestActor,
+  PullRequestComment,
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@t3tools/contracts/pullRequest";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+
+/** A host's current approver list takes precedence over commit dates in reviewer summaries. */
+export function pullRequestReviewFreshness(review: PullRequestComment, newestCommitTime: number) {
+  if (review.approvalConfirmed !== undefined) {
+    return review.approvalConfirmed ? "current" : "historical";
+  }
+  return Date.parse(review.createdAt) < newestCommitTime ? "outdated" : "current";
+}
+
+interface ReviewSummaryEntry {
+  readonly id: string;
+  readonly author: PullRequestActor | null;
+  readonly reviewState: string;
+  readonly outdated: boolean;
+}
+
+export function newestPullRequestCommitTime(commits: PullRequestActivity["commits"]) {
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const commit of commits) {
+    const at = Date.parse(commit.committedDate);
+    if (at > newest) newest = at;
+  }
+  return newest;
+}
+
+export function pullRequestReviewerEntries(
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
+): ReadonlyArray<ReviewSummaryEntry> {
+  if (!activity) return [];
+  const latest = new Map<string, PullRequestComment>();
+  const comments = new Map<string, PullRequestComment>();
+  for (const review of activity.comments) {
+    if (review.kind !== "review") continue;
+    const state = review.reviewState?.trim().toUpperCase().replaceAll("-", "_");
+    if (!state || !["APPROVED", "CHANGES_REQUESTED", "DISMISSED", "COMMENTED"].includes(state))
+      continue;
+    const into = state === "COMMENTED" ? comments : latest;
+    const key = review.author?.login.toLowerCase() ?? `ghost:${review.id}`;
+    const previous = into.get(key);
+    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
+      into.set(key, { ...review, reviewState: state });
+  }
+  const newestCommit = newestPullRequestCommitTime(activity.commits);
+  const entries = new Map<string, ReviewSummaryEntry>();
+  for (const [key, review] of latest) {
+    const freshness = pullRequestReviewFreshness(review, newestCommit);
+    if (freshness === "historical" || !review.reviewState || review.reviewState === "DISMISSED")
+      continue;
+    entries.set(key, {
+      id: review.id,
+      author: review.author,
+      reviewState: review.reviewState,
+      outdated: freshness === "outdated",
+    });
+  }
+  for (const author of activity.currentApprovers ?? []) {
+    entries.set(author.login.toLowerCase(), {
+      id: `approver:${author.login}`,
+      author,
+      reviewState: "APPROVED",
+      outdated: false,
+    });
+  }
+  for (const [key, review] of comments) {
+    if (!latest.has(key) && !entries.has(key))
+      entries.set(key, {
+        id: review.id,
+        author: review.author,
+        reviewState: "COMMENTED",
+        outdated: false,
+      });
+  }
+  return [...entries.values()];
+}
 
 // Loaded rows retain the request state updated by mutations.
 export function mergeReviewerCandidates(
@@ -10,7 +87,7 @@ export function mergeReviewerCandidates(
   searched: ReadonlyArray<PullRequestReviewerCandidate>,
   query: string,
 ): ReadonlyArray<PullRequestReviewerCandidate> {
-  const needle = foldSearchText(query.trim());
+  const needle = foldPullRequestCompletionSearch(query.trim());
   const key = (candidate: PullRequestReviewerCandidate) => `${candidate.kind}:${candidate.id}`;
   const known = new Set(loaded.map(key));
   const hostMatches = new Set(searched.map(key));
@@ -19,8 +96,8 @@ export function mergeReviewerCandidates(
       (candidate) =>
         hostMatches.has(key(candidate)) ||
         needle.length === 0 ||
-        foldSearchText(candidate.login).includes(needle) ||
-        foldSearchText(candidate.name ?? "").includes(needle),
+        foldPullRequestCompletionSearch(candidate.login).includes(needle) ||
+        foldPullRequestCompletionSearch(candidate.name ?? "").includes(needle),
     ),
     // The host matched these on its own terms, an email for one, so they are not narrowed again.
     ...searched.filter((candidate) => !known.has(key(candidate))),

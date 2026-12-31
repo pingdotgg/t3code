@@ -1,20 +1,20 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDetail,
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+  PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  EnvironmentId,
-  ProjectId,
-  type PullRequestDetail,
-  type PullRequestListEntry,
-  type PullRequestListInput,
-  type PullRequestListResult,
-  type PullRequestSummary,
-} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
@@ -311,6 +311,7 @@ describe("pull request list answers across a reload", () => {
       );
       const conflicting = read(row);
       expect(conflicting.mergeability).toBe("conflicting");
+      expect(read(row)).toBe(conflicting);
       expect(read({ ...row, host: "other.example.com" }).mergeability).toBe("unknown");
       expect(read({ ...row, baseBranch: "release" }).mergeability).toBe("unknown");
       expect(read({ ...row, observedAt: 30 }).mergeability).toBe("unknown");
@@ -320,6 +321,133 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
+
+  effectIt.effect("keeps a missing required check pending when a list only has the rollup", () =>
+    Effect.gen(function* () {
+      const handlers = observations.handlers!;
+      const row = { ...listEntry(44), observedAt: 10 };
+      yield* handlers.detail!(
+        { environmentId: local, input: row },
+        {
+          ...openMergeRequest,
+          ...row,
+          checks: [
+            { name: "build", status: "success", description: null, url: null, required: true },
+            {
+              name: "lint",
+              status: "pending",
+              description: null,
+              url: null,
+              required: true,
+              unreported: true,
+            },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("pending");
+      yield* handlers.list!(
+        { environmentId: local, input },
+        answer([{ ...row, observedAt: 20, checksState: "passing" }]),
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("pending");
+      for (const [observedAt, checksState, shown] of [
+        [30, "failing", "failing"],
+        [40, "passing", "pending"],
+      ] as const) {
+        yield* handlers.list!(
+          { environmentId: local, input },
+          answer([{ ...row, observedAt, checksState }]),
+          registry,
+        );
+        expect(useSharedPullRequestSummary(local, row)?.checksState).toBe(shown);
+      }
+      yield* handlers.detail!(
+        { environmentId: local, input: row },
+        {
+          ...openMergeRequest,
+          ...row,
+          observedAt: 50,
+          checks: [
+            { name: "lint", status: "success", description: null, url: null, required: true },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, row)?.checksState).toBe("passing");
+
+      const running = { ...listEntry(45), observedAt: 10 };
+      yield* handlers.detail!(
+        { environmentId: local, input: running },
+        {
+          ...openMergeRequest,
+          ...running,
+          checks: [
+            { name: "build", status: "pending", description: null, url: null, required: true },
+          ],
+        },
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, running)?.checksState).toBe("pending");
+      yield* handlers.list!(
+        { environmentId: local, input },
+        answer([{ ...running, observedAt: 20, checksState: "passing" }]),
+        registry,
+      );
+      expect(useSharedPullRequestSummary(local, running)?.checksState).toBe("passing");
+    }),
+  );
+
+  effectIt.effect("settles missing checks by read time when list and exact answers overlap", () =>
+    Effect.gen(function* () {
+      const handlers = observations.handlers!;
+      const build = {
+        name: "build",
+        status: "success",
+        description: null,
+        url: null,
+        required: true,
+      } as const;
+      const lint = { ...build, name: "lint", status: "pending" } as const;
+      const row = (number: number, observedAt: number) => ({ ...listEntry(number), observedAt });
+      const list = (number: number, observedAt: number, checksState: "passing" | "pending") =>
+        handlers.list!(
+          { environmentId: local, input },
+          answer([{ ...row(number, observedAt), checksState }]),
+          registry,
+        );
+      const detail = (number: number, observedAt: number) =>
+        handlers.detail!(
+          { environmentId: local, input: row(number, observedAt) },
+          {
+            ...openMergeRequest,
+            ...row(number, observedAt),
+            checks: [build, { ...lint, unreported: true }],
+          },
+          registry,
+        );
+      const shown = (number: number) =>
+        useSharedPullRequestSummary(local, row(number, 0))?.checksState;
+
+      yield* list(46, 20, "passing");
+      yield* detail(46, 10);
+      expect(shown(46)).toBe("pending");
+      yield* list(46, 30, "passing");
+      expect(shown(46)).toBe("pending");
+
+      yield* detail(47, 10);
+      yield* list(47, 30, "pending");
+      yield* handlers.checks!(
+        { environmentId: local, input: row(47, 20) },
+        { state: "open", checks: [build, lint], observedAt: 20 },
+        registry,
+      );
+      expect(shown(47)).toBe("pending");
+      yield* list(47, 40, "passing");
+      expect(shown(47)).toBe("passing");
     }),
   );
 

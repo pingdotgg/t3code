@@ -1,5 +1,8 @@
 import { durationClock, secondTick } from "@t3tools/client-runtime/clock";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMemo, useSyncExternalStore } from "react";
+
+import { useAppForeground } from "./screenState.ts";
 
 const subscribeInactive = () => () => {};
 const inactiveSnapshot = () => 0;
@@ -8,10 +11,11 @@ export function useSecondClock(active: boolean, select?: (nowMs: number) => numb
   return useClock(secondTick, active, select);
 }
 
-export function useElapsedClock(startedAtMs: number | null): number {
+/** The environment's clock while `startedAtMs`, stamped by its host, is set. */
+export function useElapsedClock(environmentId: EnvironmentId, startedAtMs: number | null): number {
   const clock = useMemo(
-    () => (startedAtMs === null ? secondTick : durationClock(startedAtMs)),
-    [startedAtMs],
+    () => durationClock(environmentId, startedAtMs ?? Number.NaN),
+    [environmentId, startedAtMs],
   );
   return useClock(clock, startedAtMs !== null);
 }
@@ -21,12 +25,13 @@ function useClock(
   active: boolean,
   select?: (nowMs: number) => number,
 ): number {
+  const foreground = useAppForeground();
   const readSnapshot = () => {
     const nowMs = active ? clock.getSnapshot() : 0;
     return select ? select(nowMs) : nowMs;
   };
   return useSyncExternalStore(
-    active ? clock.subscribe : subscribeInactive,
+    active && foreground ? clock.subscribe : subscribeInactive,
     active || select ? readSnapshot : inactiveSnapshot,
   );
 }

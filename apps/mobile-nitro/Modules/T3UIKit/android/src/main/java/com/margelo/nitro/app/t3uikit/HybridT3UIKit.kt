@@ -1,10 +1,14 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.Manifest
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Rect
@@ -41,19 +45,23 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.bottomsheet.BottomSheetDragHandleView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.datepicker.CalendarConstraints
 import com.google.android.material.datepicker.DateValidatorPointForward
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
@@ -69,6 +77,8 @@ import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
+import com.t3tools.media.beginBackgroundDownload
+import com.t3tools.media.endBackgroundDownload
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -83,6 +93,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.max
 import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
@@ -123,6 +135,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     content: HybridViewControllerSpec,
     title: String,
     searchPlaceholder: String,
+    fitsContent: Boolean,
     onSearchTextChanged: Callback<(text: String) -> Unit>,
     onDismiss: Callback<() -> Unit>,
     onConfirm: Callback<() -> Unit>?,
@@ -151,49 +164,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         )
       }
 
-      val handle = BottomSheetDragHandleView(activity)
-      root.addView(
-        handle,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-          gravity = Gravity.CENTER_HORIZONTAL
-          // The handle keeps its 48dp touch target, but the title sits just under its pill.
-          bottomMargin = -dp(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP)
-        },
-      )
-
-      val header = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(16), 0, dp(12), dp(8))
-        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
-      }
-      val titleView = TextView(activity).apply {
-        text = title
-        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleLarge)
-        setTextColor(palette.headerFg)
-      }
-      header.addView(
-        titleView,
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-      )
-      if (onConfirm != null) {
-        header.addView(
-          confirmButton(activity) {
-            onConfirm.callAndForget()
-            dialog.dismiss()
-          },
-          LinearLayout.LayoutParams(dp(40), dp(40)),
-        )
+      val confirm = onConfirm?.let { listener ->
+        confirmButton(activity) {
+          listener.callAndForget()
+          dialog.dismiss()
+        }
       }
       root.addView(
-        header,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ),
+        AndroidNavigationChrome.sheetHeader(activity, title, confirm) { dialog.cancel() },
+        AndroidNavigationChrome.sheetHeaderLayout(activity),
       )
 
       if (searchPlaceholder.isNotEmpty()) {
@@ -276,13 +255,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       dialog.setOnShowListener {
         val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
         if (sheet != null) {
-          val maxHeight = (activity.window.decorView.height * 0.85).toInt()
+          val maxHeight = AndroidNavigationChrome.fullSheetHeight(activity)
           sheet.layoutParams.height = maxHeight
           sheet.requestLayout()
           dialog.behavior.peekHeight = maxHeight
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-          dialog.behavior.skipCollapsed = true
+          AndroidNavigationChrome.easeSheetDismissal(sheet, dialog.behavior)
           AndroidNavigationChrome.styleSheetSurface(sheet)
+          if (fitsContent) SheetContentFit(sheet, dialog.behavior, maxHeight, maxHeight)
         }
       }
       dialog.setOnDismissListener {
@@ -296,12 +276,73 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  // Material 3's outlined text field, which dialogs use for their inputs.
+  // Material 3's outlined text field, which dialogs use for their inputs, in the theme's input colors.
   private fun outlinedField(activity: Context): TextInputLayout {
     val style = com.google.android.material.R.attr.textInputOutlinedStyle
     val layout = TextInputLayout(activity, null, style)
-    layout.addView(TextInputEditText(layout.context))
+    val edit = TextInputEditText(layout.context)
+    layout.addView(edit)
+    val colors = TextInputTheme.colors ?: return layout
+    val menu = T3MenuStyle.resolve(activity)
+    layout.setBoxStrokeColorStateList(
+      ColorStateList(
+        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+        intArrayOf(colors.cursor, menu.border),
+      ),
+    )
+    // setDefaultHintTextColor also replaces the focused hint color, so it goes first.
+    layout.defaultHintTextColor = ColorStateList.valueOf(menu.muted)
+    layout.hintTextColor = ColorStateList.valueOf(colors.cursor)
+    layout.placeholderTextColor = ColorStateList.valueOf(colors.placeholder)
+    // Material's setter calls EditText.getTextCursorDrawable, which API 26-28 lack.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      layout.cursorColor = ColorStateList.valueOf(colors.cursor)
+    }
+    layout.setEndIconTintList(ColorStateList.valueOf(menu.muted))
+    edit.setTextColor(colors.text)
+    edit.highlightColor = colors.selection
     return layout
+  }
+
+  // Shows a Material dialog in the menu colors: the Activity's XML theme can't follow the runtime palette.
+  private fun MaterialAlertDialogBuilder.showThemed(
+    destructive: Set<Int> = emptySet(),
+    beforeShow: (AlertDialog) -> Unit = {},
+  ): AlertDialog {
+    val style = T3MenuStyle.resolve(context)
+    val dialog = create()
+    // create() sets the surface's elevation, which would tint a fill matching the XML colorSurface.
+    (background as? MaterialShapeDrawable)?.apply {
+      fillColor = ColorStateList.valueOf(style.background)
+      elevation = 0f
+    }
+    beforeShow(dialog)
+    dialog.show()
+    dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(style.foreground)
+    dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(style.muted)
+    for (which in intArrayOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
+      val button = dialog.getButton(which) as? MaterialButton ?: continue
+      val label = if (which in destructive) style.danger else style.accent
+      button.setTextColor(label)
+      button.rippleColor = ColorStateList.valueOf((label and 0x00FFFFFF) or (0x29 shl 24))
+    }
+    // List rows are added at layout, after show().
+    dialog.listView?.setOnHierarchyChangeListener(
+      object : ViewGroup.OnHierarchyChangeListener {
+        override fun onChildViewAdded(parent: View, child: View) {
+          val row = child as? TextView ?: return
+          row.setTextColor(style.foreground)
+          // A single-choice row's radio is its start drawable.
+          row.compoundDrawableTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(style.accent, style.muted),
+          )
+        }
+
+        override fun onChildViewRemoved(parent: View, child: View) {}
+      },
+    )
+    return dialog
   }
 
   // apps/mobile's sheet confirm: a checkmark on a circle in the theme's prominent action color.
@@ -402,7 +443,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(-1.0)
             }
-          val dialog = builder.show()
+          val dialog = builder.showThemed()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -471,6 +512,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           var resolved = false
           val builder = MaterialAlertDialogBuilder(activity).setTitle(title)
+          val destructive = HashSet<Int>()
           if (message.isNotEmpty()) builder.setMessage(message)
           if (buttons.isEmpty()) {
             builder.setPositiveButton(okTitle) { _, _ ->
@@ -483,11 +525,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 resolved = true
                 if (cont.isActive) cont.resume(index.toDouble())
               }
-              when {
-                button.style == "cancel" -> builder.setNegativeButton(button.title, listener)
-                index == buttons.lastIndex -> builder.setPositiveButton(button.title, listener)
+              val which = when {
+                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
+                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                // Buttons sharing a slot replace each other, so a second action takes the one left over.
+                index == 1 && buttons[0].style != "cancel" ->
+                  if (buttons.last().style == "cancel") DialogInterface.BUTTON_POSITIVE
+                  else DialogInterface.BUTTON_NEGATIVE
+                else -> DialogInterface.BUTTON_NEUTRAL
+              }
+              when (which) {
+                DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(button.title, listener)
+                DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
+              if (button.style == "destructive") destructive.add(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -499,7 +551,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           builder.setOnDismissListener {
             if (!resolved && cont.isActive) cont.resume(-1.0)
           }
-          val dialog = builder.show()
+          val dialog = builder.showThemed(destructive)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -534,7 +586,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(false)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.show()
+          val dialog =
+            builder.showThemed(if (destructive) setOf(DialogInterface.BUTTON_POSITIVE) else emptySet())
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -617,6 +670,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         val target =
           resolver.insert(collection, values)
             ?: error("Could not create the $kind in the gallery.")
+        // Before the connection opens: Android only accepts the job while the app is on screen.
+        val download =
+          if (video && url.startsWith("http")) beginBackgroundDownload(context, safeName) else 0
         runCatching {
           val parsed = Uri.parse(url)
           if (parsed.scheme == "http" || parsed.scheme == "https") {
@@ -650,7 +706,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             null,
             null,
           )
-        }.onFailure {
+        }.also { endBackgroundDownload(context, download) }.onFailure {
           resolver.delete(target, null, null)
           throw it
         }
@@ -705,15 +761,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             .setOnDismissListener {
               if (!resolved && cont.isActive) cont.resume(null)
             }
-            .create()
-          // Material's input dialogs open ready to type.
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+            // Material's input dialogs open ready to type.
+            .showThemed { it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE) }
           input.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
     }
+
+  // Android has no color picker of its own, so ColorRow opens a sheet of swatches instead.
+  override fun pickColor(
+    title: String,
+    color: String,
+    onChange: Callback<(color: String) -> Unit>,
+    onClose: Callback<() -> Unit>,
+  ) {
+    onClose.callAndForget()
+  }
 
   override fun promptSecrets(
     title: String,
@@ -771,9 +835,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (!resolved && cont.isActive) cont.resume(null)
             }
           if (message.isNotEmpty()) builder.setMessage(message)
-          val dialog = builder.create()
-          dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-          dialog.show()
+          val dialog = builder.showThemed {
+            it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+          }
           inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
@@ -892,7 +956,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } ?: return@async null
 
       val pickedLocalDate = Instant.ofEpochMilli(pickedDateUtcMs).atZone(ZoneOffset.UTC).toLocalDate()
-      var chosen = ZonedDateTime.of(
+      val pickedZoned = ZonedDateTime.of(
         pickedLocalDate.year,
         pickedLocalDate.monthValue,
         pickedLocalDate.dayOfMonth,
@@ -901,7 +965,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         0,
         0,
         zone,
-      ).toInstant()
+      )
+      var chosen = pickedZoned.toInstant()
+      // A repeated local time resolves to its first occurrence; use the second once the first has passed.
+      if (minInstant != null && chosen.isBefore(minInstant)) {
+        chosen = pickedZoned.withLaterOffsetAtOverlap().toInstant()
+      }
       if (minInstant != null && chosen.isBefore(minInstant)) {
         chosen = minInstant
       }
@@ -932,9 +1001,154 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         },
       )
       activeSnackbar = snackbar
+      sitOnBottomChrome(snackbar, root)
       snackbar.show()
     }
   }
+
+  // Gmail's snackbar: it sits on the tab bar instead of covering it (staying in the sidebar column
+  // when the bar is there), pushes the compose FAB up while it shows, and swipes away sideways.
+  private fun sitOnBottomChrome(snackbar: Snackbar, root: View) {
+    val view = snackbar.view
+    val density = view.resources.displayMetrics.density
+    // translationX is the sidebar column offset plus the swipe; the preDraw pass owns the sum.
+    var columnX = 0f
+    var dragX = 0f
+    fun place() {
+      val x = columnX + dragX
+      if (view.translationX != x) view.translationX = x
+      view.alpha = (1f - abs(dragX) / view.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+    swipeToDismiss(snackbar, { dragX }) {
+      dragX = it
+      place()
+    }
+    val bar = AndroidNavigationChrome.bottomBar?.get()?.takeIf { it.isShown } ?: return
+    snackbar.anchorView = bar
+    snackbar.animationMode = Snackbar.ANIMATION_MODE_SLIDE
+    val inColumn = bar.width < root.width
+    val inset = (8 * density).toInt()
+    if (inColumn) {
+      (view.layoutParams as? FrameLayout.LayoutParams)?.let {
+        it.width = bar.width - 2 * inset
+        it.gravity = Gravity.START or Gravity.BOTTOM
+        view.layoutParams = it
+      }
+    }
+    val fab = AndroidNavigationChrome.composeFab?.get()?.takeIf { it.isShown }
+    val gap = 16 * density
+    val at = IntArray(2)
+    val follow = android.view.ViewTreeObserver.OnPreDrawListener {
+      if (inColumn) {
+        bar.getLocationInWindow(at)
+        val barLeft = at[0] + inset
+        view.getLocationInWindow(at)
+        columnX = barLeft - (at[0] - view.translationX)
+        place()
+      }
+      // Material lays the snackbar out invisible before it starts sliding in.
+      if (fab != null && fabLifter === snackbar && view.isLaidOut && view.visibility == View.VISIBLE) {
+        view.getLocationInWindow(at)
+        val snackTop = at[1]
+        fab.getLocationInWindow(at)
+        val fabBottom = at[1] - fab.translationY + fab.height
+        fab.translationY = -(fabBottom + gap - snackTop).coerceAtLeast(0f)
+      }
+      true
+    }
+    val observer = bar.viewTreeObserver
+    observer.addOnPreDrawListener(follow)
+    if (fab != null) fabLifter = snackbar
+    snackbar.addCallback(
+      object : Snackbar.Callback() {
+        override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+          if (observer.isAlive) observer.removeOnPreDrawListener(follow)
+          // A replacement that lifts the FAB has taken it over; otherwise put it back.
+          if (fabLifter === transientBottomBar) {
+            fabLifter = null
+            fab?.animate()?.translationY(0f)?.setDuration(150)?.start()
+          }
+        }
+      },
+    )
+  }
+
+  // Material's SwipeDismissBehavior needs a CoordinatorLayout, and the content root is a plain
+  // FrameLayout, so the snackbar tracks the finger itself: past half its width or a fling dismisses.
+  @SuppressLint("ClickableViewAccessibility")
+  private fun swipeToDismiss(snackbar: Snackbar, drag: () -> Float, setDrag: (Float) -> Unit) {
+    val view = snackbar.view
+    val config = android.view.ViewConfiguration.get(view.context)
+    var downX = 0f
+    var dragging = false
+    var settle: android.animation.ValueAnimator? = null
+    var velocity: android.view.VelocityTracker? = null
+    val timeout = snackbar.duration
+    // show() on the current snackbar only resets its timeout: hold it while the finger is down.
+    fun holdTimeout(hold: Boolean) {
+      snackbar.duration = if (hold) Snackbar.LENGTH_INDEFINITE else timeout
+      snackbar.show()
+    }
+    fun animateTo(target: Float, then: () -> Unit) {
+      settle?.cancel()
+      settle = android.animation.ValueAnimator.ofFloat(drag(), target).apply {
+        duration = 200
+        interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+        addUpdateListener { setDrag(it.animatedValue as Float) }
+        addListener(
+          object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) = then()
+          },
+        )
+        start()
+      }
+    }
+    view.setOnTouchListener { _, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          settle?.cancel()
+          holdTimeout(true)
+          downX = event.rawX - drag()
+          dragging = drag() != 0f
+          velocity = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          velocity?.addMovement(event)
+          val dx = event.rawX - downX
+          if (!dragging && abs(dx) > config.scaledTouchSlop) {
+            dragging = true
+            downX += if (dx > 0) config.scaledTouchSlop else -config.scaledTouchSlop
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+          }
+          if (dragging) setDrag(event.rawX - downX)
+          true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          val tracker = velocity
+          velocity = null
+          tracker?.addMovement(event)
+          tracker?.computeCurrentVelocity(1000)
+          val vx = tracker?.xVelocity ?: 0f
+          tracker?.recycle()
+          val dx = drag()
+          val flung = event.actionMasked == MotionEvent.ACTION_UP &&
+            abs(vx) > config.scaledMinimumFlingVelocity * 4 && (dx == 0f || vx * dx > 0)
+          if (dragging && (abs(dx) > view.width / 2f || flung)) {
+            val direction = if (dx != 0f) Math.signum(dx) else Math.signum(vx)
+            animateTo(direction * view.width) { snackbar.dismiss() }
+          } else {
+            holdTimeout(false)
+            if (dx != 0f) animateTo(0f) {}
+          }
+          dragging = false
+          true
+        }
+        else -> false
+      }
+    }
+  }
+
 
   override fun hideToast() {
     mainHandler.post {
@@ -1145,11 +1359,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
           else retriever.setDataSource(url, HashMap())
           val edge = maxEdge.toInt()
+          val metadata = { key: Int -> retriever.extractMetadata(key)?.toIntOrNull() ?: 0 }
+          val codedWidth = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+          val codedHeight = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+          val rotation = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+          val turned = rotation == 90 || rotation == 270
+          val videoWidth = if (turned) codedHeight else codedWidth
+          val videoHeight = if (turned) codedWidth else codedHeight
+          // The platform enlarges a small frame to fill the box it is given, and the poster's size
+          // is read as the video's, so the box is never larger than the video itself.
+          val fit =
+            if (videoWidth > 0 && videoHeight > 0) {
+              minOf(1.0, edge.toDouble() / maxOf(videoWidth, videoHeight))
+            } else {
+              0.0
+            }
+          val boxWidth = if (fit > 0.0) maxOf(1, (videoWidth * fit).toInt()) else edge
+          val boxHeight = if (fit > 0.0) maxOf(1, (videoHeight * fit).toInt()) else edge
           // A scaled decode keeps a 4K frame from costing tens of MB per poster.
           val frame =
             (if (android.os.Build.VERSION.SDK_INT >= 27) {
               retriever.getScaledFrameAtTime(
-                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, boxWidth, boxHeight)
             } else {
               retriever.getFrameAtTime(0)
             }) ?: error("The video has no frame to show.")
@@ -1189,10 +1420,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun reducesMotion(): Boolean = !ValueAnimator.areAnimatorsEnabled()
+
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 
-  override fun androidBottomChromeLine(): Double =
-    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
+  override fun bottomBarLine(): Double? =
+    AndroidNavigationChrome.bottomChromeLinePx.takeIf { it >= 0 }
+      ?.let { it / Resources.getSystem().displayMetrics.density.toDouble() }
 
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
@@ -1213,6 +1447,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   ) {
     enabledHardwareCommands = enabledCommands.toSet()
     hardwareCommandCallback = onCommand
+  }
+
+  // Like apps/mobile's dictation pill: 16 dp above a composer's height over the navigation bar, or
+  // above the tab bar and compose button where they reach higher.
+  private fun voicePillBottom(decor: View, dp: (Int) -> Int): Int {
+    val nav =
+      ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+    var top = nav + dp(72)
+    val at = IntArray(2)
+    for (chrome in listOfNotNull(AndroidNavigationChrome.bottomBar?.get(), AndroidNavigationChrome.composeFab?.get())) {
+      if (!chrome.isShown) continue
+      chrome.getLocationInWindow(at)
+      top = max(top, decor.height - at[1])
+    }
+    return top + dp(16)
   }
 
   override fun showVoicePill(
@@ -1252,11 +1501,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           ViewGroup.LayoutParams.WRAP_CONTENT,
           dp(36),
           Gravity.END or Gravity.BOTTOM,
-        ).apply {
-          bottomMargin = dp(88)
-        }
+        )
         decor.addView(this, params)
         voicePillView = this
+      }
+      (pill.layoutParams as? FrameLayout.LayoutParams)?.let {
+        val bottom = voicePillBottom(decor, dp)
+        if (it.bottomMargin != bottom) {
+          it.bottomMargin = bottom
+          pill.layoutParams = it
+        }
       }
 
       pill.removeAllViews()
@@ -1264,14 +1518,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val isRecording = phase == "recording"
       val isError = phase == "error"
 
-      val cancelBtn = TextView(activity).apply {
-        text = "✕"
-        setTextColor(muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setPadding(dp(4), dp(4), dp(6), dp(4))
-        setOnClickListener { onCancel.callAndForget() }
+      // The pill's buttons draw Pierre glyphs, like the rest of the native chrome.
+      fun pillButton(icon: String, tint: Int, description: String, onPress: () -> Unit) = ImageView(activity).apply {
+        val id = activity.resources.getIdentifier(icon, "drawable", activity.packageName)
+        if (id != 0) setImageDrawable(activity.resources.getDrawable(id, activity.theme)?.mutate()?.apply { setTint(tint) })
+        contentDescription = description
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { onPress() }
       }
-      pill.addView(cancelBtn)
+      pill.addView(pillButton("ic_pierre_x", muted, activity.getString(android.R.string.cancel)) { onCancel.callAndForget() })
 
       val titleView = TextView(activity).apply {
         text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
@@ -1283,23 +1539,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.addView(titleView)
 
       if (isRecording) {
-        val stopBtn = TextView(activity).apply {
-          text = "✓"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onStop.callAndForget() }
-        }
-        pill.addView(stopBtn)
+        pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
       } else if (isError && retryable) {
-        val retryBtn = TextView(activity).apply {
-          text = "↻"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onRetry.callAndForget() }
-        }
-        pill.addView(retryBtn)
+        pill.addView(pillButton("ic_pierre_arrows_clockwise", fg, statusLabel) { onRetry.callAndForget() })
       }
     }
   }
@@ -1378,6 +1620,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
     private var activeSnackbar: Snackbar? = null
+    private var fabLifter: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
     private var enabledHardwareCommands: Set<String> = emptySet()
@@ -1385,7 +1628,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
 
+    private var jumpModifierReported = false
+
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+      trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
@@ -1394,6 +1640,44 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       callback.callAndForget(command)
       return true
     }
+
+    /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
+    private fun trackJumpModifier(event: KeyEvent) {
+      val modifierKey = event.keyCode in JUMP_MODIFIER_KEYS
+      // A modifier's own press may not carry its meta state yet.
+      val ctrl = event.isCtrlPressed ||
+        event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+      val meta = event.isMetaPressed ||
+        event.keyCode == KeyEvent.KEYCODE_META_LEFT || event.keyCode == KeyEvent.KEYCODE_META_RIGHT
+      val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
+      when {
+        event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
+          if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
+          val callback = hardwareCommandCallback ?: return
+          jumpModifierReported = true
+          callback.callAndForget("threadJumpHold")
+        }
+        // A digit keeps the hints for the next jump; any other key makes this another shortcut.
+        event.action == KeyEvent.ACTION_DOWN &&
+          modifierAlone &&
+          event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
+        event.action == KeyEvent.ACTION_DOWN || modifierKey -> releaseJumpModifier()
+      }
+    }
+
+    /** For a lost window focus, where the modifier's release never arrives. */
+    fun releaseJumpModifier() {
+      if (!jumpModifierReported) return
+      jumpModifierReported = false
+      hardwareCommandCallback?.callAndForget("threadJumpRelease")
+    }
+
+    private val JUMP_MODIFIER_KEYS = setOf(
+      KeyEvent.KEYCODE_CTRL_LEFT,
+      KeyEvent.KEYCODE_CTRL_RIGHT,
+      KeyEvent.KEYCODE_META_LEFT,
+      KeyEvent.KEYCODE_META_RIGHT,
+    )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
@@ -1408,6 +1692,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
+          KeyEvent.KEYCODE_O -> "arrangeThreads"
           else -> null
         }
       }

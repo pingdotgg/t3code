@@ -71,6 +71,46 @@ describe("queued run delivery order", () => {
     ]);
   });
 
+  it("keeps manual queue order for queued messages when history holds automatic ones", () => {
+    const projection = {
+      messages: [
+        { id: "message:delivered-wake", notification },
+        { id: "message:first" },
+        { id: "message:moved" },
+      ],
+      runs: [
+        {
+          id: "run:delivered-wake",
+          ordinal: 1,
+          requestedAt: at("09:00:00"),
+          status: "completed",
+          userMessageId: "message:delivered-wake",
+        },
+        {
+          id: "run:first",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:first",
+        },
+        {
+          id: "run:moved",
+          ordinal: 3,
+          queuePosition: 1,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:moved",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:moved",
+      "run:first",
+    ]);
+  });
+
   it("keeps request order for a wake saved behind a later completion", () => {
     // Positions an older server saved after moving the message to the end of the queue: it put
     // completions first and counted the wake as a message.

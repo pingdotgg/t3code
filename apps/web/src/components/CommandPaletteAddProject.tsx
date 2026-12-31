@@ -2,8 +2,11 @@ import {
   type AddProjectRemoteSource,
   type NewProjectPublishTarget,
 } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -15,6 +18,7 @@ import { Kbd, KbdGroup } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 export function remoteProjectSourceIcon(
   source: AddProjectRemoteSource,
@@ -104,7 +108,7 @@ export function NewProjectPublishHostPicker(props: {
       >
         <SelectTrigger size="xs" variant="ghost" aria-label={gt`Host for the new repository`}>
           <SelectValue>
-            {(kind: SourceControlProviderKind) => sourceControlClients.get(kind).label}
+            {(kind: SourceControlProviderKind) => sourceControlProviderName(kind)}
           </SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -112,7 +116,7 @@ export function NewProjectPublishHostPicker(props: {
             <SelectItem key={target.definition.kind} hideIndicator value={target.definition.kind}>
               <span className="inline-flex items-center gap-1.5">
                 {sourceControlHostIcon(target.definition, "size-3.5")}
-                {target.definition.label}
+                {sourceControlProviderName(target.definition.kind)}
               </span>
             </SelectItem>
           ))}
@@ -137,7 +141,9 @@ export function NewProjectSummary(props: {
           variant="palette"
           icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
           title={
-            <span className="truncate">{props.name.length > 0 ? props.name : gt`New project`}</span>
+            <span className="truncate" dir={textDirection(props.name)}>
+              {props.name.length > 0 ? props.name : gt`New project`}
+            </span>
           }
           description={
             <span className="truncate text-muted-foreground/85 text-xs">
@@ -170,7 +176,11 @@ export function RemoteRepositorySummary(props: {
         <PickerRowContent
           variant="palette"
           icon={remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
-          title={<span className="truncate">{props.title}</span>}
+          title={
+            <span dir="auto" className="truncate">
+              {props.title}
+            </span>
+          }
           description={
             <span className="truncate text-muted-foreground/85 text-xs">{props.description}</span>
           }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { type PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { ReviewGuideGenerationResult } from "@t3tools/provider-core/server/textGeneration";
 
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
@@ -100,6 +100,30 @@ describe("normalizeReviewGuide", () => {
     ]);
     expect(result.stops[0]?.files).toEqual([{ path: "docs/readme.md" }]);
     expect(result.stops).toHaveLength(1);
+  });
+
+  it("keeps one row per file, taking the first note a repeat offers", () => {
+    const result = normalizeReviewGuide(
+      guide({
+        stops: [
+          stop({
+            files: [
+              { path: "docs/readme.md", note: " " },
+              { path: "src/gone.ts" },
+              { path: "docs/readme.md", note: "Explains the flag" },
+              { path: "docs/readme.md", note: "Later note" },
+            ],
+          }),
+          stop({ title: "Again", files: [{ path: "docs/readme.md" }] }),
+        ],
+      }),
+      change,
+    );
+    expect(result.stops.map((s) => s.files)).toEqual([
+      [{ path: "docs/readme.md", note: "Explains the flag" }, { path: "src/gone.ts" }],
+      [],
+      [{ path: "src/a.ts" }],
+    ]);
   });
 
   it("puts changed files the tour left out into a closing stop", () => {

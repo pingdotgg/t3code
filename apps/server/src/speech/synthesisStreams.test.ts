@@ -5,7 +5,7 @@ import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   SpeechSynthesisError,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -53,12 +53,13 @@ const withSource = (
         CloudSpeech.CloudSpeech.of({
           synthesisModels: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
           stream: () => source,
-          configured: Effect.succeed({
-            openai: false,
-            xai: false,
-            openrouter: false,
-            elevenlabs: false,
-          }),
+          configured: () =>
+            Effect.succeed({
+              openai: false,
+              xai: false,
+              openrouter: false,
+              elevenlabs: false,
+            }),
           models: Effect.succeed([]),
           setKey: () => Effect.void,
           transcribe: () => Effect.succeed(""),
@@ -342,6 +343,24 @@ it.effect.each([
   }).pipe(Effect.provide(withSource(source))),
 );
 
+it.effect("fails to start when mid-sentence synthesis fails before the word is timed", () =>
+  Effect.gen(function* () {
+    const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+    expect(yield* Effect.flip(streams.start("elevenlabs", { ...request, from: 5 }))).toMatchObject({
+      reason: "rate-limit",
+    });
+  }).pipe(
+    Effect.provide(
+      withSource(
+        Stream.concat(
+          Stream.make(Uint8Array.of(1)),
+          Stream.fail(new SpeechSynthesisError({ provider: "elevenlabs", reason: "rate-limit" })),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("fails readers when synthesis breaks off after the first audio", () =>
   Effect.gen(function* () {
     const source = yield* Queue.unbounded<Uint8Array, SpeechSynthesisError | Cause.Done>();
@@ -349,11 +368,14 @@ it.effect("fails readers when synthesis breaks off after the first audio", () =>
       const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
       yield* Queue.offer(source, Uint8Array.of(1));
       const token = yield* streams.start("xai", request);
+      const reader = yield* streams.read(token);
+      expect(reader).toBeDefined();
       yield* Queue.fail(
         source,
         new SpeechSynthesisError({ provider: "xai", reason: "unavailable" }),
       );
-      expect(Exit.isFailure(yield* Effect.exit(audio(yield* streams.read(token))))).toBe(true);
+      expect(Exit.isFailure(yield* Effect.exit(audio(reader)))).toBe(true);
+      expect(yield* streams.read(token)).toBeUndefined();
     }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
   }),
 );
