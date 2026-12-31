@@ -1784,9 +1784,9 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const outputSchema = isProviderCommand(providerMessage) ? undefined : run.outputSchema;
       const structuredOutputDisabled =
-        run.outputSchema !== undefined &&
-        !isProviderCommand(providerMessage) &&
+        outputSchema !== undefined &&
         (yield* serverSettings.getSettings.pipe(
           Effect.map(
             ({ disabledBuiltInToolGroups }) =>
@@ -1795,7 +1795,7 @@ export const layer: Layer.Layer<
           ),
           Effect.orElseSucceed(() => true),
         ));
-      if (structuredOutputDisabled) {
+      if (structuredOutputDisabled && run.output === undefined) {
         yield* settleStartFailure({
           signal: "structured-output-disabled",
           title: "Structured output is disabled",
@@ -2227,9 +2227,9 @@ export const layer: Layer.Layer<
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+        outputSchema === undefined || structuredOutputDisabled || goalCommand
           ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          : `${promptText}\n\n${outputInstructions(outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);

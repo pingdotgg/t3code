@@ -114,6 +114,10 @@ import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
+import {
+  makeCapturingCodexAdapter,
+  type CapturedTurn,
+} from "../../testkit/CapturingCodexAdapter.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -5877,7 +5881,102 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
   );
 });
 
-it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) => {
+it.layer(layerSharedApplicationDataPlaneTest)("run output", (it) => {
+  it.effect("restarts a steered run with accepted output after disabling structured output", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const finishTurn = yield* Deferred.make<void>();
+      using _adapter = vi.spyOn(orchestrationAdapter, "openSession").mockImplementation(
+        makeCapturingCodexAdapter(captured, {
+          modelSelection,
+          response: "Done.",
+          holdTurn: Deferred.await(finishTurn),
+        }).openSession,
+      );
+      yield* Effect.addFinalizer(() =>
+        settings.updateSettings({ disabledBuiltInToolGroups: [] }).pipe(Effect.ignore),
+      );
+      const threadId = ThreadId.make("steered-run-output");
+      const projectId = ProjectId.make("steered-run-output");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Run output",
+        workspaceRoot: yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()).pipe(
+          Effect.provide(NodeServices.layer),
+        ),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: "Run output",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (key: string, text: string, targetRunId?: RunId) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${key}`),
+          messageId: MessageId.make(`${threadId}:${key}`),
+          threadId,
+          text,
+          attachments: [],
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+          ...(targetRunId === undefined
+            ? { dispatchMode: { type: "start_immediately" }, outputSchema: { type: "object" } }
+            : { dispatchMode: { type: "restart_active", targetRunId } }),
+        });
+      yield* send("prompt", "Count the changes.");
+      yield* worker.drain();
+      yield* orchestrator
+        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "provider-turn.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.runHead,
+        );
+      assert.include((yield* Ref.get(captured))[0]?.text, "t3_submit_output");
+      const { runId } = yield* threadManagement.submitRunOutput({
+        commandId: CommandId.make(`${threadId}:output`),
+        threadId,
+        json: '{"count":2}',
+      });
+
+      yield* settings.updateSettings({ disabledBuiltInToolGroups: ["all"] });
+      yield* send("steer", "Explain the count.", runId);
+      yield* worker.drain();
+
+      const turns = yield* Ref.get(captured);
+      assert.lengthOf(turns, 2);
+      assert.include(turns[1]?.text, "Explain the count.");
+      assert.notInclude(turns[1]?.text, "t3_submit_output");
+      const { runs, attempts } = yield* orchestrator.getThreadProjection(threadId);
+      const run = runs.find((run) => run.id === runId);
+      assert.equal(
+        attempts.find((attempt) => attempt.id === run?.activeAttemptId)?.reason,
+        "steering_restart",
+      );
+      assert.deepEqual(run?.output?.value, { count: 2 });
+      yield* Deferred.succeed(finishTurn, undefined);
+    }),
+  );
+
   it.effect("takes a result a completed turn still owes from the turn after it", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
