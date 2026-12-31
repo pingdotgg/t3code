@@ -634,10 +634,11 @@ export function IssueDetailPanel({
   const refusedBody = refusedText("body");
   const titleDraft = typedTitle ?? refusedTitle ?? detail.title;
   const editsHeld = access.held;
-  const editingField = editsHeld
-    ? null
-    : (editing?.field ??
-      (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null));
+  const editingField =
+    canEdit && !editsHeld
+      ? (editing?.field ??
+        (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null))
+      : null;
   const setRefusedText = (field: "title" | "body", text: string | null) =>
     setRefusedIssueText(registry, issueTextKey(environmentId, detail.url, field), text);
 

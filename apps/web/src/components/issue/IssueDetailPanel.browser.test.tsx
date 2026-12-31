@@ -264,6 +264,16 @@ describe("IssueDetailPanel", () => {
     await expect.element(description).not.toBeInTheDocument();
     await act(async () => refusedBody.resolve(AsyncResult.failure(Cause.fail("No"))));
     await expect.element(description).toHaveValue("More");
+
+    const { viewerPermissions } = detail;
+    const access = detail as { viewerPermissions: IssueDetail["viewerPermissions"] };
+    access.viewerPermissions = { ...viewerPermissions, edit: false };
+    await screen.rerender(panel("read-only"));
+    await expect.element(page.getByRole("heading", { name: detail.title })).toBeInTheDocument();
+    await expect.element(description).not.toBeInTheDocument();
+    access.viewerPermissions = viewerPermissions;
+    await screen.rerender(panel("allowed again"));
+    await expect.element(description).toHaveValue("More");
   });
 
   it("locks an earlier read until the tracker answers", async () => {
