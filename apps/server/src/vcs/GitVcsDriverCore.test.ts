@@ -964,7 +964,11 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       return folder;
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
+    yield* git(cwd, ["config", "core.ignorestat", "true"]);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    const hidden = yield* leftover(".early-hidden", 2, "README.md");
+    assert.equal(yield* git(hidden, ["status", "--porcelain"]), "");
+    yield* git(cwd, ["config", "core.ignorestat", "false"]);
     yield* writeTextFile(cwd, "README.md", "saved work\n");
     yield* git(cwd, ["stash", "push", "-m", "saved work"]);
     yield* git(cwd, ["config", "status.showStash", "true"]);
@@ -972,6 +976,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
       paused,
+      hidden,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),

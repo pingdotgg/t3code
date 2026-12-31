@@ -11879,6 +11879,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const refs = ["--branches", "--remotes", "--tags"];
     const unsaved = ["rev-list", "--max-count=1", "HEAD", "--not", ...refs];
     if ((yield* runGitStdout(operation, folder, unsaved)) !== "") return;
+    // Status and removal miss edits to assume-unchanged files (core.ignorestat); this fails on them.
+    yield* runGit(operation, folder, ["update-index", "--really-refresh"]);
 
     // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
     // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
