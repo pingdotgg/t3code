@@ -836,8 +836,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
     }),
     submitAfterDictation,
-    /** The session this editor records with, read when called; a raw recording keeps its own. */
-    readSession: useStableCallback(() => latestRef.current.session),
+    /** The session this editor records with; a raw recording keeps its own. */
+    session,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
     /** Controls this draft's recording later, even once the editor shows another draft. */
     bindRecording: useStableCallback(() => {

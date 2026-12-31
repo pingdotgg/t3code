@@ -13,6 +13,7 @@ import {
   type VoiceModeView,
 } from "@t3tools/client-runtime/voice-mode";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { getMessages, msg } from "gt-react";
@@ -106,13 +107,14 @@ function turnOf(shell: EnvironmentThreadShell | null): VoiceModeTurn {
   };
 }
 
-function readDictation(session: VoiceInputSession, ownerKey: string): VoiceModeDictation {
-  const snapshot = session.getSnapshot();
-  const owned = snapshot.target?.ownerKey === ownerKey;
+function readDictation(session: VoiceInputSession | null, ownerKey: string): VoiceModeDictation {
+  const snapshot = session?.getSnapshot();
+  if (snapshot?.target?.ownerKey !== ownerKey)
+    return { phase: "idle", errorCode: null, sendQueued: false };
   return {
-    phase: owned ? snapshot.state.phase : "idle",
-    errorCode: owned ? (snapshot.state.errorCode ?? null) : null,
-    sendQueued: owned && snapshot.sendPending,
+    phase: snapshot.state.phase,
+    errorCode: snapshot.state.errorCode ?? null,
+    sendQueued: snapshot.sendPending,
   };
 }
 
@@ -327,9 +329,7 @@ function runEffect(effect: VoiceModeEffect, current: VoiceModeHost) {
           type: "listen-settled",
           at: Date.now(),
           attempt: effect.attempt,
-          dictation: latest
-            ? readDictation(latest, live.ownerKey())
-            : { phase: "idle", errorCode: null, sendQueued: false },
+          dictation: readDictation(latest, live.ownerKey()),
         });
       });
       return;
@@ -403,6 +403,16 @@ export function registerVoiceModeHost(next: VoiceModeHost): () => void {
     }
     for (const listener of listeners) listener();
   };
+}
+
+/** The composer records with another session, such as after its transcription destination changed. */
+export function voiceModeSessionChanged(session: VoiceInputSession | null) {
+  if (!host || host.session() !== session || followed?.session === session) return;
+  // A recording the previous session still has open is followed until it ends.
+  if (followed && voiceInputBlocksSubmission(followed.session.state)) return;
+  const ownerKey = host.ownerKey();
+  if (session) followDictation(session, ownerKey);
+  dispatch({ type: "dictation", at: Date.now(), dictation: readDictation(session, ownerKey) });
 }
 
 export function enableVoiceMode(ref: ScopedThreadRef) {

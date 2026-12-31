@@ -22,6 +22,7 @@ import {
   registerVoiceModeHost,
   subscribeVoiceMode,
   toggleVoiceMode,
+  voiceModeSessionChanged,
 } from "./voiceModeStore";
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
@@ -36,7 +37,7 @@ type ComposerSpeech = {
   readonly busyElsewhere: boolean;
   start(): Promise<void>;
   cancel(): void;
-  readSession(): VoiceInputSession | null;
+  readonly session: VoiceInputSession | null;
 };
 
 /**
@@ -58,7 +59,7 @@ export function useVoiceModeHost(input: {
   const view = useOwnerWindow();
   const needsSetup = needsTranscriptionSetup(useVoiceTranscriptionDestination());
   const ownerKey = useStableCallback(() => input.ownerKey);
-  const readSession = useStableCallback(() => input.speech.readSession());
+  const readSession = useStableCallback(() => input.speech.session);
   const startDictation = useStableCallback(async () => {
     if (input.speech.available) return input.speech.start();
     // Without a transcription destination the mic is hidden; voice mode opens its setup instead.
@@ -121,6 +122,10 @@ export function useVoiceModeHost(input: {
     cancelDictation,
     openVoiceSettings,
   ]);
+
+  const { session } = input.speech;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the voice mode store which recording session to hear once the transcription destination changes
+  useEffect(() => voiceModeSessionChanged(session), [session]);
 }
 
 /** Voice mode as the composer shows it; null when it runs on another thread or is off. */

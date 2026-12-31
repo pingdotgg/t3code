@@ -73,6 +73,8 @@ export type VoiceModeState =
       readonly phase: "listening";
       /** When this listening began; silence is measured from here. */
       readonly since: number;
+      /** Starting the recording returned; one still opening then can end without ever recording. */
+      readonly startSettled: boolean;
       readonly recordingSince: number | null;
       readonly endpointer: EndpointerState;
       /** When voice mode asked to send the finished utterance. */
@@ -191,6 +193,7 @@ function listen(
       attempt,
       phase: "listening",
       since,
+      startSettled: false,
       recordingSince: null,
       endpointer: INITIAL_ENDPOINTER,
       submittedAt: null,
@@ -314,8 +317,9 @@ function onDictation(
         return restart ? listen(context, at, [], state.since) : off();
       }
       case "idle":
-        // A recording discarded by hand, such as with Escape.
-        return state.recordingSince !== null ? off() : stay(state);
+        // Discarded by hand, such as with Escape, or starting ended without a recording: a setup
+        // prompt, a model download, or a refusal took over.
+        return state.recordingSince !== null || state.startSettled ? off() : stay(state);
       case "preparing":
         return stay(state);
     }
@@ -416,9 +420,7 @@ export function transitionVoiceMode(
       return onDictation(state, event.dictation, event.at);
     case "listen-settled":
       if (state.phase !== "listening" || event.attempt !== state.attempt) return stay(state);
-      // Starting ended without a recording: a setup prompt, a model download, or a refusal took over.
-      if (state.recordingSince === null && event.dictation.phase === "idle") return off();
-      return onDictation(state, event.dictation, event.at);
+      return onDictation({ ...state, startSettled: true }, event.dictation, event.at);
     case "sample": {
       if (
         state.phase !== "listening" ||
