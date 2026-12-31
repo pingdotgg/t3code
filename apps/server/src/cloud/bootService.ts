@@ -42,6 +42,7 @@ import {
   type PinnedRuntimeProgress,
 } from "./pinnedRuntime.ts";
 import {
+  LIST_SCHEDULED_TASKS_SCRIPT,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
   SERVICE_STATE_FILE,
@@ -50,6 +51,8 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  schtasksArgsForRegisteredName,
+  schtasksMayNeedRegisteredName,
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
@@ -1002,13 +1005,38 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     platform === "linux" && xdgRuntimeDir === "" && uid !== undefined && !rootUnderSudo
       ? { XDG_RUNTIME_DIR: `/run/user/${uid}` }
       : undefined;
+  const runWithRegisteredTaskName = Effect.fn("cloud.boot_service.run_with_registered_task_name")(
+    function* (request: ProcessRunner.ProcessRunInput) {
+      const result = yield* processRunner.run(request);
+      if (
+        result.code === 0 ||
+        request.command !== schtasks ||
+        !schtasksMayNeedRegisteredName(request.args)
+      ) {
+        return result;
+      }
+      const listed = yield* processRunner
+        .run({
+          command: powershell,
+          args: ["-NoProfile", "-NonInteractive", "-Command", LIST_SCHEDULED_TASKS_SCRIPT],
+          timeout: Duration.seconds(30),
+        })
+        .pipe(Effect.option);
+      const args = Option.isSome(listed)
+        ? schtasksArgsForRegisteredName(request.args, listed.value.stdout)
+        : undefined;
+      return args === undefined ? result : yield* processRunner.run({ ...request, args });
+    },
+  );
   const runner: ProcessRunner.ProcessRunner["Service"] =
-    userManagerEnv === undefined
-      ? processRunner
-      : {
-          run: (request) =>
-            processRunner.run({ ...request, env: { ...userManagerEnv, ...request.env } }),
-        };
+    platform === "win32"
+      ? { run: runWithRegisteredTaskName }
+      : userManagerEnv === undefined
+        ? processRunner
+        : {
+            run: (request) =>
+              processRunner.run({ ...request, env: { ...userManagerEnv, ...request.env } }),
+          };
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);

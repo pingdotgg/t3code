@@ -702,6 +702,15 @@ it.effect(
   },
 );
 
+it("states the t3_thread_search result cap in text the model can see", () => {
+  const tool = ThreadToolkit.tools.t3_thread_search;
+  const schema = advertisedJsonSchema(tool) as {
+    properties: { limit: { description?: string } };
+  };
+  // Codex before 0.180 hides `minimum` and `maximum` from the model.
+  expect(`${tool.description} ${schema.properties.limit.description ?? ""}`).toMatch(/\b50\b/);
+});
+
 it.effect("bounds large ARIA trees without dropping every server locator", () =>
   Effect.scoped(
     Effect.gen(function* () {
