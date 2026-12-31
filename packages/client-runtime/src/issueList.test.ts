@@ -12,9 +12,9 @@ import {
   continueIssuePage,
   groupIssues,
   holdIssuePages,
+  holdIssuePagesWithOffline,
   issueCursorsForHost,
   issueFilterScopes,
-  markOfflineIssuePages,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -312,15 +312,10 @@ describe("groupIssues", () => {
     });
     const connected = "env-2" as EnvironmentId;
     const fresh = answer({ trackers: [github], entries: [entry({ key: "1" })] });
-    const held = markOfflineIssuePages(
-      holdIssuePages(
-        [
-          [environmentId, left],
-          [connected, fresh],
-        ],
-        new Map(),
-      ),
-      (id) => id === connected,
+    const held = holdIssuePagesWithOffline(
+      [[connected, fresh]],
+      [[environmentId, left]],
+      new Map(),
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);

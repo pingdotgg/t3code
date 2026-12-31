@@ -632,6 +632,12 @@ export interface MergedIssueList {
   readonly awaitingFirstAnswer: boolean;
 }
 
+export interface OfflineIssueList {
+  readonly answers: MergedIssueList["answers"];
+  /** No machine has a list to show yet and at least one is still being looked up. */
+  readonly loading: boolean;
+}
+
 const NO_ISSUE_LISTS: MergedIssueList = {
   answers: [],
   failure: null,
@@ -671,6 +677,9 @@ export function createMergedIssueListAtoms<E>({
   ) => void;
 }) {
   const empty = Atom.make(NO_ISSUE_LISTS).pipe(Atom.withLabel("issues:merged-list:empty"));
+  const offlineEmpty = Atom.make<OfflineIssueList>({ answers: [], loading: false }).pipe(
+    Atom.withLabel("issues:offline-list:empty"),
+  );
   const family = Atom.family((key: string) =>
     Atom.make((get): MergedIssueList => {
       const answers: Array<readonly [EnvironmentId, IssueListResult]> = [];
@@ -687,6 +696,20 @@ export function createMergedIssueListAtoms<E>({
       }
       return { answers, failure, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),
+  );
+  const offlineFamily = Atom.family((key: string) =>
+    Atom.make((get): OfflineIssueList => {
+      const { answers, awaitingFirstAnswer } = get(family(key));
+      const next = { answers, loading: awaitingFirstAnswer && answers.length === 0 };
+      const previous = Option.getOrUndefined(get.self<OfflineIssueList>());
+      return previous?.loading === next.loading &&
+        previous.answers.length === answers.length &&
+        previous.answers.every(
+          ([id, answer], index) => id === answers[index]![0] && answer === answers[index]![1],
+        )
+        ? previous
+        : next;
+    }).pipe(Atom.withLabel(`issues:offline-list:${key}`)),
   );
   const refresh = (
     registry: AtomRegistry.AtomRegistry,
@@ -705,6 +728,12 @@ export function createMergedIssueListAtoms<E>({
       targetsOf.set(atom, targets);
       return atom;
     },
+    /**
+     * What machines that are not connected answered last. Their reads run again on every
+     * connection retry, so this changes only when the rows can.
+     */
+    offlineAtom: (targets: ReadonlyArray<IssueListTarget>) =>
+      targets.length === 0 ? offlineEmpty : offlineFamily(JSON.stringify(targets)),
     refresh,
     retry: (registry: AtomRegistry.AtomRegistry, targets: ReadonlyArray<IssueListTarget>) =>
       refreshFailed(registry, targets, list),
