@@ -22,7 +22,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redoDepth } from "@tiptap/pm/history";
 import {
   AllSelection,
   EditorState,
@@ -1813,6 +1813,28 @@ function ComposerPromptEditorTiptapInner(
               event.preventDefault();
               return true;
             }
+            // Chromium leaves the caret one character early per newline when a dictation tool inserts
+            // several lines at once, so insert them one by one. ProseMirror still reads a single edit.
+            // It reads a lone newline as Enter, so that stays native.
+            const { data } = event;
+            if (
+              event.inputType === "insertText" &&
+              data?.includes("\n") &&
+              /\S/.test(data) &&
+              !view.composing
+            ) {
+              const { ownerDocument } = view.dom;
+              let replayed = false;
+              data.split(/\r\n?|\n/).forEach((line, index) => {
+                if (index > 0) replayed = ownerDocument.execCommand("insertParagraph") || replayed;
+                if (line)
+                  replayed = ownerDocument.execCommand("insertText", false, line) || replayed;
+              });
+              // Firefox refuses these while a script's own execCommand runs; its native edit goes ahead.
+              if (!replayed) return false;
+              event.preventDefault();
+              return true;
+            }
             return false;
           },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
@@ -1834,13 +1856,20 @@ function ComposerPromptEditorTiptapInner(
               }
               return true;
             }
-            if (!isRichTextFormattingShortcut(event)) return false;
+            // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
+            // nothing left to redo without Shift, which would undo.
+            const isEmptyRedo =
+              event.shiftKey &&
+              (event.ctrlKey || event.metaKey) &&
+              (event.key === "z" || event.key === "я") &&
+              redoDepth(view.state) === 0;
+            if (!isEmptyRedo && !isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
             }
-            return hasCommandForKeyDown(event);
+            return isEmptyRedo || hasCommandForKeyDown(event);
           },
         },
         handleKeyDown: (view, event) => {

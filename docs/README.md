@@ -1,6 +1,6 @@
 # T3 Code docs
 
-[Install](user/install.md) · [All user guides](user/README.md#documentation-index) · [FAQ](user/faq.md)
+[Install and sign in](user/install.md) · [Connect a phone or another computer](user/remote-access.md) · [All user guides](user/README.md#documentation-index) · [FAQ](user/faq.md)
 
 ## Working on T3 Code
 

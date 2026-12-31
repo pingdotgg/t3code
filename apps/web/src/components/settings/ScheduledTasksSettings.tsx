@@ -1757,13 +1757,15 @@ function ScheduledTaskEditorForm({
   if (updatedTask && updatedTask !== session.task) {
     setSession({ ...rebaseTaskDraft(session, updatedTask), task: updatedTask });
   }
-  // Pinned first. The chosen project stays listed after it is archived.
-  const projects = scopedProjects
+  // Pinned first. The chosen project stays listed after it is archived or leaves the Settings scope.
+  const projects = allProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
-        project.id === draft.projectId ||
-        project.id === session.task?.projectId,
+        project.environmentId === environmentId &&
+        ((project.archivedAt == null &&
+          matchesScheduledTaskScope(scope, environmentId, project.id)) ||
+          project.id === draft.projectId ||
+          project.id === session.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const submissionPending = useRef(false);

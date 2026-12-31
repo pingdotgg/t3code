@@ -1,6 +1,7 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
@@ -8,7 +9,7 @@ import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth, Connection } = Story;
+const { Auth, Connection, Onboarding, Shell } = Story;
 
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
@@ -1501,6 +1502,114 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("100 millis"),
       Story.Client.awaitConnected(box, { minGeneration: 7 }),
       Story.Client.awaitConnected(other, { minGeneration: 4 }),
+    );
+  });
+
+  it.effect(
+    "an adopted SSH replacement may prepare for minutes, then times out if it stalls",
+    () => {
+      const oldOrigin = "http://127.0.0.1:4201";
+      const nextOrigin = "http://127.0.0.1:4202";
+      const sshHost = Story.Host.define("env-ssh-resume-timeout", {
+        label: "SSH Devbox",
+        httpBaseUrl: oldOrigin,
+        aliasOrigins: [nextOrigin],
+        acceptedBearerTokens: ["ssh-token-1"],
+      });
+      const configGate = Deferred.makeUnsafe<void>();
+      const prepareAt = (origin: string, delay: Duration.Input) =>
+        Story.do("configure SSH prepare", (state) =>
+          Effect.sync(() =>
+            state.platform.ssh.setPrepareHandler((input) =>
+              Effect.succeed({
+                bearerToken: input.bearerToken ?? "ssh-token-1",
+                bootstrap: {
+                  httpBaseUrl: origin,
+                  wsBaseUrl: origin.replace(/^http/, "ws"),
+                  pairingToken: null,
+                  target: {
+                    alias: "devbox",
+                    hostname: "devbox.internal",
+                    username: "julius",
+                    port: 22,
+                  },
+                },
+              }).pipe(Effect.delay(delay)),
+            ),
+          ),
+        );
+      const expectStage = (stage: "preparing" | "synchronizing") =>
+        Story.do(`replacement is ${stage}`, (state) =>
+          Effect.gen(function* () {
+            expect(yield* state.currentState(sshHost.environmentId)).toMatchObject({
+              phase: "connecting",
+              stage,
+              lastFailure: null,
+            });
+          }),
+        );
+
+      return Story.make({ name: "ssh-resume-adopted-replacement-timeout", hosts: [sshHost] })(
+        Onboarding.configureSsh(sshHost, {
+          provision: { label: "SSH Devbox", bearerToken: "ssh-token-1" },
+        }),
+        prepareAt(oldOrigin, 0),
+        Onboarding.registerSsh(),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
+
+        Story.Host.setProbeBehavior(sshHost, { mode: "silent" }),
+        Connection.setEndpoint(sshHost, {
+          origin: oldOrigin,
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Story.do("hold the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(configGate)),
+        ),
+        prepareAt(nextOrigin, "4 minutes"),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("3 minutes"),
+        expectStage("preparing"),
+        Story.advance("62 seconds"),
+        expectStage("synchronizing"),
+        prepareAt(nextOrigin, 0),
+        Story.advance("91 seconds"),
+        Connection.expectState(sshHost, { failure: { reason: "timeout" } }),
+
+        Story.do("release the initial config", (state) =>
+          Effect.sync(() => state.host(sshHost).setDeferInitialConfig(null)).pipe(
+            Effect.andThen(Deferred.succeed(configGate, undefined)),
+          ),
+        ),
+        Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
+        // Exactly the retry delay: more would also run out the new handshake's timeouts.
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 2 }),
+        Connection.expectState(sshHost, { phase: "connected", generation: 2 }),
+      );
+    },
+  );
+
+  it.effect("an adopted replacement syncs the shell before its initial config arrives", () => {
+    const box = Shell.familyBox("env-resume-adopted-shell");
+
+    return Story.make({ name: "adopted-replacement-shell-sync", hosts: [box] })(
+      Shell.open(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+
+      Shell.holdConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.advance("1600 millis"),
+      // The replacement reached synchronizing before adoption, so this needs the replay.
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(2), Shell.synced()),
+      Shell.releaseConfig(box),
+      Story.Host.setProbeBehavior(box, { mode: "ok" }),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Shell.expectLive(box, { sequence: 2 }),
     );
   });
 });
