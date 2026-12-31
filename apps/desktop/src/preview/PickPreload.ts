@@ -1088,7 +1088,7 @@ function startAnnotation(
       pendingVoiceSubmission = null;
       sendVoice("cancel");
     }
-    if (selected.size === 0 && editorExpanded) collapseEditor();
+    if (hasTargets && selected.size === 0 && editorExpanded) collapseEditor();
     editor.style.display = hasTargets ? "flex" : "none";
     submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
