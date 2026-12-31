@@ -3,6 +3,7 @@
 package com.margelo.nitro.app.t3clerk
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyProperties
@@ -32,6 +33,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import com.clerk.api.Clerk
+import com.clerk.api.ClerkConfigurationOptions
 import com.clerk.api.FrameworkIntegrationApi
 import com.clerk.api.network.serialization.ClerkResult
 import com.clerk.api.session.GetTokenOptions
@@ -73,7 +75,12 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
     Promise.async {
       val adopted = withContext(Dispatchers.Main) {
         if (configuredKey == publishableKey) return@withContext false
-        Clerk.initialize(AndroidHost.context.applicationContext, publishableKey)
+        val context = AndroidHost.context.applicationContext
+        // Clerk names the session after this header, which is OkHttp's own unless set.
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val userAgent = "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; Mobile) Gecko/20100101 T3Code/$version"
+        val options = ClerkConfigurationOptions().withCustomHeaders(mapOf("User-Agent" to userAgent))
+        Clerk.initialize(context, publishableKey, options)
         configuredKey = publishableKey
         runCatching { Clerk.attachActivity(AndroidHost.activity) }
         adoptLegacySession()

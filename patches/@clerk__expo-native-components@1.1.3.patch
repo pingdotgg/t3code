@@ -1,3 +1,26 @@
+diff --git a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+index c6e6bef..b205411 100644
+--- a/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
++++ b/android/src/main/java/expo/modules/clerk/ClerkExpoModule.kt
+@@ -3,6 +3,7 @@
+ package expo.modules.clerk
+ 
+ import android.content.Context
++import android.os.Build
+ import android.os.Handler
+ import android.os.Looper
+ import android.util.Log
+@@ -118,6 +119,10 @@ class ClerkExpoModule : Module() {
+             if (hostSdkVersion.isNotEmpty()) {
+                 put(HOST_SDK_VERSION_HEADER, hostSdkVersion)
+             }
++            reactContext?.let { context ->
++                val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
++                put("User-Agent", "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; Mobile) Gecko/20100101 T3Code/$version")
++            }
+         }
+ 
+         // JS owns client state. The native foreground refresh races SSO completion and mints duplicate clients (#9217).
 diff --git a/ios/ClerkAuthNativeView.swift b/ios/ClerkAuthNativeView.swift
 index 1c1941b..496579b 100644
 --- a/ios/ClerkAuthNativeView.swift
