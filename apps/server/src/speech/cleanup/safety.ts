@@ -567,6 +567,10 @@ const ADVERB = /^(?:also|even|ever|just|maybe|only|please|then|.+[^p]ly)$/;
 const LEADS_TO_VERB =
   /^(?:(?:(?:able|afford|allowed|can|could|go(?:ing|t)|ha(?:d|s|ve)|he|i|intend(?:ed)?|it|like|meant?|need(?:ed|s)?|plan(?:ned|ning|s)?|ready|reason|she|should|supposed|sure|they|think|to|try(?:ing)?|want(?:ed|s)?|we|would|you) )*(?:can|could|gonna|should|to|wanna|would) )?$/;
 
+/** "is not", "isn't" and "it's not" deny a value: "It's not Monday, sorry, Tuesday" */
+const BE = /^(?:am|are|be|been|is|was|were|(?!let's).+'(?:m|re|s))$/;
+const NOT_BE = /^(?:ai|are|is|was|were)n't$/;
+
 /** Whether the next verb would inherit a "don't": "don't use Redis, sorry, use Postgres". */
 function carriesNegation(
   words: ReadonlyArray<string>,
@@ -576,29 +580,48 @@ function carriesNegation(
   end: number,
 ): boolean {
   // The bound keeps a long line without punctuation linear.
-  let from = Math.max(0, start - 24);
-  for (let i = from; i < start; i += 1) if (endsWithAny(words[i]!, ",;:.?!")) from = i + 1;
-  const clause = words
-    .slice(from, start)
-    .map(apostrophe)
-    .filter((word) => !ADVERB.test(word));
+  const clause: string[] = [];
+  for (let i = Math.max(0, start - 24); i < start; i += 1) {
+    if (actions[i] !== "keep") continue;
+    const word = apostrophe(words[i]!);
+    if (!ADVERB.test(word)) clause.push(word);
+    // The comma in "Don't, um, call Sam" belongs to the "um". In "No, um, call Sam" it ends an answer.
+    const pauses = words[i]!.endsWith(",") && word !== "no" && actions[i + 1] !== "keep";
+    if (endsTerminal(words[i]!) || (endsWithAny(words[i]!, ",;:") && !(pauses && i + 1 < start)))
+      clause.length = 0;
+  }
   const not = clause.findLastIndex((word) => isNegation(word) && word !== "without");
+  if (not < 0) return false;
   // "Just text him" has its verb after the adverb.
+  const skip = (from: number) => {
+    let i = from;
+    while (i < words.length && (actions[i] === "filler" || ADVERB.test(apostrophe(words[i]!))))
+      i += 1;
+    return i;
+  };
+  const to = skip(end);
+  const after = skip(to + 1);
   const at = (i: number) => apostrophe(words[i] ?? "");
-  let to = end;
-  while (ADVERB.test(at(to))) to += 1;
   const [first, next] = [at(start), at(to)];
   // "She's not in Berlin, sorry, in Paris"
-  if (not < 0 || (FUNCTION_WORD.test(first) && FUNCTION_WORD.test(next))) return false;
+  if (FUNCTION_WORD.test(first) && FUNCTION_WORD.test(next)) return false;
   // "Text him" and "use Postgres", unlike "Rome." and "Kyoto, this spring"
-  const instructs = /^[a-z'’]+ ./.test(words.slice(to, to + 2).join(" "));
+  const instructs = /^[a-z'’]+$/.test(words[to] ?? "") && after < words.length;
   // The tagger can take the "to" along: "don't want [to push to main, sorry,] push to develop".
   const lead = [...clause.slice(not + 1), first === "to" ? "to " : ""].join(" ");
+  const deniesValue =
+    lead === "" &&
+    !first.endsWith("ing") &&
+    (clause[not] === "no" || NOT_BE.test(clause[not]!) || BE.test(clause[not - 1] ?? ""));
   // "I'm not going to Paris, sorry, Rome" corrects a place.
-  const losesVerb = LEADS_TO_VERB.test(lead) && (instructs || !lead.includes("going to "));
+  const losesVerb =
+    !deniesValue && LEADS_TO_VERB.test(lead) && (instructs || !lead.includes("going to "));
   // "Don't let Sam restart the server, sorry, stop the server"
   const addsVerb =
-    instructs && actions.slice(start, end).includes("correction") && OBJECT.test(at(to + 1));
+    instructs &&
+    !FUNCTION_WORD.test(next) &&
+    actions.slice(start, end).includes("correction") &&
+    OBJECT.test(at(after));
   return (
     (losesVerb || addsVerb || clause.slice(not).includes(next)) &&
     // "Don't um open", "don't open the, open the file" and "can't ren, rename" lose nothing.
