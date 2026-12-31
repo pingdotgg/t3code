@@ -184,7 +184,20 @@ export function DeviceStreamView(props: {
       );
     };
     update();
-    return observeResize(element, update);
+    const stopResize = observeResize(element, update);
+    const { ownerDocument } = element;
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain");
+      if (!text || ownerDocument.activeElement !== element) return;
+      event.preventDefault();
+      client?.sendText(text);
+    };
+    // Chromium fires a paste at the selected text, which can be outside the focused screen.
+    ownerDocument.addEventListener("paste", onPaste);
+    return () => {
+      stopResize();
+      ownerDocument.removeEventListener("paste", onPaste);
+    };
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
@@ -353,11 +366,6 @@ export function DeviceStreamView(props: {
           }
           event.preventDefault();
           client.sendKey(event.nativeEvent, "down");
-        }}
-        onPaste={(event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          client?.sendText(event.clipboardData.getData("text/plain"));
         }}
         onKeyUp={(event) => {
           if (event.target !== event.currentTarget) return;

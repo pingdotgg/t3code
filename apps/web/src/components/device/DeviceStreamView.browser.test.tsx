@@ -20,6 +20,7 @@ const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, creden
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
+  const pastes: unknown[] = [];
   const image = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
@@ -46,6 +47,9 @@ function setup() {
         if (typeof message !== "string" && message[0] === 0x03) {
           touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
         }
+        if (typeof message !== "string" && message[0] === 0x12) {
+          pastes.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
+        }
       }
       close() {}
     },
@@ -64,6 +68,7 @@ function setup() {
       decoder[Symbol.dispose]();
     },
     touches,
+    pastes,
     async configure(inputUnavailable = false) {
       const json = new TextEncoder().encode(
         JSON.stringify({ width: 400, height: 800, orientation: "portrait", inputUnavailable }),
@@ -169,4 +174,26 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   deviceScreen.element().focus();
   await userEvent.tab({ shift: true });
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});
+
+it("pastes into the focused screen while other text on the page is selected", async () => {
+  using input = setup();
+  await using screen = await render(
+    <>
+      <textarea aria-label="Source" defaultValue="pasted text" />
+      <p>Selected text</p>
+      {input.view()}
+    </>,
+    options,
+  );
+  await act(async () => input.configure());
+  await expect.element(screen.getByText("Input connected", { exact: true })).toBeVisible();
+  const source = screen.getByLabelText("Source").element() as HTMLTextAreaElement;
+  source.focus();
+  source.select();
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+  getSelection()!.selectAllChildren(screen.getByText("Selected text").element());
+  screen.getByRole("application").element().focus();
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await vi.waitFor(() => expect(input.pastes).toEqual([{ requestId: 1, text: "pasted text" }]));
 });

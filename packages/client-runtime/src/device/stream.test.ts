@@ -145,6 +145,33 @@ describe("native device stream transport", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it("holds iOS input typed right after a paste until the simulator has pasted", async () => {
+    const { client, opened } = setup("ios");
+    client.start();
+    try {
+      const socket = await opened;
+      socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const sentTags = () => socket.send.mock.calls.map(([packet]) => packet[0]);
+
+      client.sendText("first");
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
+      client.sendText("second");
+      client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12]);
+
+      socket.onmessage?.({ data: Uint8Array.of(0x92).buffer });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12, 0x06, 0x12]);
+
+      socket.onmessage?.({ data: Uint8Array.of(0x92).buffer });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sentTags()).toEqual([0x12, 0x06, 0x12, 0x06]);
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 describe("iOS keypad protocol", () => {

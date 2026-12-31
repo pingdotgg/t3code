@@ -160,13 +160,18 @@ const ANDROID_MAX_TEXT_BYTES = 300;
 // The pinned hub queue depth is 128; the client does not read queue rejections.
 const ANDROID_MAX_TEXT_CHUNKS = 64;
 const HOME_DOUBLE_TAP_MS = 400;
+// Safari can paste nothing if a key follows serve-sim's reply too closely.
+const IOS_PASTE_GAP_MS = 400;
+const IOS_PASTE_TIMEOUT_MS = 3_000;
 
 const IOS_MSG_TOUCH = 0x03;
 const IOS_MSG_BUTTON = 0x04;
 const IOS_MSG_KEY = 0x06;
 const IOS_MSG_ORIENTATION = 0x07;
+const IOS_MSG_PASTE = 0x12;
 const IOS_TAG_SCREEN_CONFIG = 0x82;
 const IOS_TAG_INPUT_ADMITTED = 0x83;
+const IOS_TAG_PASTE_REPLY = 0x92;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -323,7 +328,6 @@ export interface DeviceStreamClient {
   /** Normalized 0..1 coordinates in the displayed frame. */
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "up") => void;
-  /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
   readonly sendText: (text: string) => void;
   readonly pressButton: (button: DeviceHardwareButton) => void;
   readonly rotate: () => void;
@@ -440,6 +444,8 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
+  let heldInput: Array<Uint8Array<ArrayBuffer> | string> | null = null;
+  let heldInputTimer: ReturnType<typeof setTimeout> | null = null;
   let timestamp = 0;
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
@@ -1209,6 +1215,10 @@ export function createDeviceStreamClient(
         events.onInputConnected(!iosInputUnavailable);
         return;
       }
+      if (bytes[0] === IOS_TAG_PASTE_REPLY) {
+        holdInput(IOS_PASTE_GAP_MS);
+        return;
+      }
       try {
         const payload: unknown = JSON.parse(decoder.decode(bytes.subarray(1)));
         if (bytes[0] === 0x90) {
@@ -1256,6 +1266,7 @@ export function createDeviceStreamClient(
       if (socket !== ws) return;
       socket = null;
       iosInputAdmitted = false;
+      dropHeldInput();
       duoControl.clear();
       rotationCursor = null;
       if (stopped) return;
@@ -1401,6 +1412,7 @@ export function createDeviceStreamClient(
     stopped = true;
     generation++;
     videoGeneration++;
+    dropHeldInput();
     duoControl.clear();
     rotationCursor = null;
     for (const panel of panelClients) panel.stop();
@@ -1427,13 +1439,34 @@ export function createDeviceStreamClient(
     closeDecoder();
   };
 
+  const dropHeldInput = () => {
+    if (heldInputTimer !== null) clearTimeout(heldInputTimer);
+    heldInputTimer = null;
+    heldInput = null;
+  };
+
+  const holdInput = (durationMs: number) => {
+    if (heldInputTimer !== null) clearTimeout(heldInputTimer);
+    const held = (heldInput ??= []);
+    heldInputTimer = setTimeout(() => {
+      dropHeldInput();
+      for (const payload of held) send(payload);
+    }, durationMs);
+  };
+
   const send = (payload: Uint8Array<ArrayBuffer> | string) => {
+    if (heldInput) {
+      heldInput.push(payload);
+      return;
+    }
     if (
       !stopped &&
       (!avcc || (iosInputAdmitted && !iosInputUnavailable)) &&
       socket?.readyState === WebSocket.OPEN
-    )
+    ) {
       socket.send(payload);
+      if (payload[0] === IOS_MSG_PASTE) holdInput(IOS_PASTE_TIMEOUT_MS);
+    }
   };
 
   const rawPoint = (x: number, y: number) => {
@@ -1508,6 +1541,7 @@ export function createDeviceStreamClient(
       }
     },
     sendText: (text) => {
+      if (platform === "ios") return send(taggedJson(IOS_MSG_PASTE, { requestId: 1, text }));
       if (avcc) return;
       let chunk = "";
       let chunkBytes = 0;
