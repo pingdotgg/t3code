@@ -96,6 +96,10 @@ import {
 import { listToPaste, pasteList } from "@t3tools/client-runtime/composer-editor/list-paste";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
+import {
   codeLanguageEntry,
   codeLanguageLabel,
   languageOfInfoString,
@@ -887,18 +891,18 @@ const markdownOffsetOf = (editor: Editor, pmPos: number) => {
 };
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
-function selectMarkdownOffset(editor: Editor, source: string, offset: number): void {
+function selectMarkdownOffset(editor: Editor, source: string, offset: number, end = offset): void {
   for (let pass = 0; pass < 2; pass += 1) {
     const map = serializeEditorDoc(editor.state.doc);
-    const pos = flatToPm(
-      map,
-      markdownToFlat(map, serializedMarkdownOffset(source, map.value, offset)),
-    );
+    const toPm = (at: number) =>
+      flatToPm(map, markdownToFlat(map, serializedMarkdownOffset(source, map.value, at)));
+    const pos = toPm(offset);
+    const head = end === offset ? pos : toPm(end);
     const { selection } = editor.state;
-    if (pass > 0 && selection.empty && selection.from === pos) return;
+    if (pass > 0 && selection.from === pos && selection.to === head) return;
     editor.view.dispatch(
       editor.state.tr
-        .setSelection(TextSelection.create(editor.state.doc, pos))
+        .setSelection(TextSelection.create(editor.state.doc, pos, head))
         .setMeta(SILENT_SELECTION_META, true),
     );
   }
@@ -1026,6 +1030,9 @@ export function createPromptEditor(
     }
     const textChanged = map.value !== snapshot.value;
     snapshot = { value: map.value, cursor, selectionEnd };
+    // As apps/web, the draft keeps where its caret or selection was for when it opens again.
+    if (draftKey !== null)
+      saveDraftSelection(draftKey, map.value, { start: cursor, end: selectionEnd });
     emitEdited(textChanged);
   };
 
@@ -1715,6 +1722,12 @@ export function createPromptEditor(
           targetPlugins: editor.state.plugins,
         });
 
+  /** Where the draft's saved selection from `at` ends, or `at` when none starts there. */
+  const savedEnd = (value: string, at: number) => {
+    const saved = draftKey === null ? null : readDraftSelection(draftKey, value);
+    return saved !== null && saved.start === at ? saved.end : at;
+  };
+
   /** Shows `value` with the caret at `cursor`, as apps/web's controlled-value effect. */
   const show = (
     value: string,
@@ -1740,9 +1753,13 @@ export function createPromptEditor(
       } else if (serializeEditorDoc(editor.state.doc).value !== value) {
         editor.commands.setContent(docJson(value), { emitUpdate: false });
       }
-      selectMarkdownOffset(editor, value, cursor);
-      const placed = markdownOffsetOf(editor, editor.state.selection.from);
-      snapshot = { value, cursor: placed, selectionEnd: placed };
+      // A draft opening again gets back the selection it had, when its caret is where it was.
+      selectMarkdownOffset(editor, value, cursor, fresh ? savedEnd(value, cursor) : cursor);
+      snapshot = {
+        value,
+        cursor: markdownOffsetOf(editor, editor.state.selection.from),
+        selectionEnd: markdownOffsetOf(editor, editor.state.selection.to),
+      };
     } finally {
       applying = false;
     }
@@ -1861,10 +1878,14 @@ export function createPromptEditor(
       editor.view.focus();
       if (cursor === null) return;
       const at = Math.max(0, Math.min(snapshot.value.length, cursor));
-      if (at === snapshot.cursor && editor.state.selection.empty) return;
-      selectMarkdownOffset(editor, snapshot.value, at);
-      const placed = markdownOffsetOf(editor, editor.state.selection.from);
-      snapshot = { value: snapshot.value, cursor: placed, selectionEnd: placed };
+      const end = savedEnd(snapshot.value, at);
+      if (at === snapshot.cursor && end === snapshot.selectionEnd) return;
+      selectMarkdownOffset(editor, snapshot.value, at, end);
+      snapshot = {
+        value: snapshot.value,
+        cursor: markdownOffsetOf(editor, editor.state.selection.from),
+        selectionEnd: markdownOffsetOf(editor, editor.state.selection.to),
+      };
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
     destroy: () => {

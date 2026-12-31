@@ -145,3 +145,27 @@ it("shows the composer's rewrite of the draft to a value the editor reported bef
     editor.remove();
   }
 });
+
+it("a draft opened again keeps its caret and selection, as apps/web (#69113)", async () => {
+  const first = mounted("thread-f-69113", "");
+  await first.type("hello world");
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}");
+  assert.strictEqual(document.getSelection()?.toString(), "or");
+  first.remove();
+  // The composer opens the draft at its saved caret; the editor brings the selection back.
+  const host = document.createElement("div");
+  document.body.append(host);
+  const second = createPromptEditor(
+    host,
+    { ...stateFor("thread-f-69113", "hello world"), cursor: 7 },
+    () => {},
+  );
+  try {
+    second.focusAt(7);
+    assert.strictEqual(second.current().cursor, 7);
+    assert.strictEqual(document.getSelection()?.toString(), "or");
+  } finally {
+    second.destroy();
+    host.remove();
+  }
+});

@@ -42,6 +42,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import { codeLanguageEntry } from "@t3tools/client-runtime/composer-editor/code-languages";
 import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { readDraftSelection } from "@t3tools/client-runtime/composer-editor/selection";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -9778,7 +9779,11 @@ export const ComposerNoDeps = ComposerDef.make({
     const savedContext = key === null ? null : readDraftContext(key);
     return $.set({
       draft: saved?.text ?? "",
-      cursor: saved === null ? null : saved.text.length,
+      // As apps/web, a draft opens where its caret was left this session, else at its end.
+      cursor:
+        key === null || saved === null
+          ? null
+          : (readDraftSelection(key, saved.text)?.start ?? saved.text.length),
       unsavedEdits: 0,
       promptEditSeq: 0,
       attachments: saved?.attachments ?? [],
