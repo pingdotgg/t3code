@@ -406,8 +406,7 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
 );
 
 /**
- * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
- * thread gets the follow-up setting (queue or steer).
+ * Sends `text` into an existing thread. A busy thread gets the follow-up setting (queue or steer).
  */
 export function sendMessage(
   input: ThreadRef & {
@@ -423,7 +422,7 @@ export function sendMessage(
     readonly freshContext?: boolean;
     /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
     readonly compactFirst?: boolean;
-    /** The model the composer shows; without it, the composer's pick. */
+    /** The model the composer shows. Siri and MCP apps leave it to the server. */
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
@@ -433,7 +432,7 @@ export function sendMessage(
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   // Sent even when the thread is on it: without one, the server uses the last queued message's.
-  const modelSelection = input.modelSelection ?? settings.modelSelection;
+  const { modelSelection } = input;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
