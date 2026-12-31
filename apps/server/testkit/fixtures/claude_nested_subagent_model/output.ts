@@ -40,10 +40,10 @@ export function assertClaudeNestedSubagentModelOutput(
   assert.equal(outer.model, SUBAGENT_MODEL);
 
   assert.equal(nested.parentNodeId, outer.id, "a nested subagent hangs off its owner");
-  assert.equal(nested.model, SUBAGENT_MODEL, "a nested subagent runs on its owner's model");
+  assert.isNull(nested.model, "nothing in the stream names a nested subagent's model");
   const subagentSelection = { instanceId: outer.providerInstanceId, model: SUBAGENT_MODEL };
   assert.deepEqual(outer.modelSelection, subagentSelection);
-  assert.deepEqual(nested.modelSelection, subagentSelection);
+  assert.isUndefined(nested.modelSelection);
   const nestedNode = projection.nodes.find((node) => node.id === nested.id);
   assert.isDefined(nestedNode);
   assert.equal(nestedNode.parentNodeId, outer.id);
@@ -53,9 +53,7 @@ export function assertClaudeNestedSubagentModelOutput(
   if (nested.childThreadId === null) {
     throw new Error("nested subagent is missing its child thread");
   }
-  const nestedChild = result.projections.get(nested.childThreadId);
-  assert.isDefined(nestedChild);
-  assert.equal(nestedChild.thread.modelSelection.model, SUBAGENT_MODEL);
+  assert.isDefined(result.projections.get(nested.childThreadId));
 
   // The result counts only the root; the process ledger adds both subagents' work once.
   assert.lengthOf(projection.providerTurns, 1);

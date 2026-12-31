@@ -13469,7 +13469,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         {
           whileIdle: "running",
           title: "Nested check",
-          model: "claude-haiku-5-5",
+          model: null,
           parentNodeId: outer?.id,
           status: "completed",
         },
@@ -13961,6 +13961,70 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         .findLast((s) => s.nativeTaskRef?.nativeId === nested.taskId);
       assert.equal(subagent?.status, "completed");
       assert.equal(subagent?.model, "claude-haiku-5-5");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("leaves a nested subagent's model unreported until its transcript names it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-nested-" });
+      const h = yield* makeClaudeHarness({
+        environment: { CLAUDE_CONFIG_DIR: configDir },
+        query: { subagentModel: () => Effect.die("the turn end parsed the whole transcript") },
+      });
+      const owner = { taskId: "task-owner", toolUseId: "toolu-owner" };
+      const nested = { taskId: "task-nested", toolUseId: "toolu-nested" };
+      const nestedUpdates = () =>
+        h.harness
+          .eventsOf("subagent.updated")
+          .map((e) => e.subagent)
+          .filter((s) => s.nativeTaskRef?.nativeId === nested.taskId);
+
+      yield* h.startTurn("Launch a subagent that launches the worker subagent.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: owner.toolUseId,
+          name: "Agent",
+          input: { subagent_type: "general-purpose", model: "opus", prompt: "Launch worker." },
+        }),
+        subagentStarted({ ...owner, isBackgrounded: false }),
+        F.assistantToolUse(
+          {
+            id: nested.toolUseId,
+            name: "Agent",
+            input: { subagent_type: "worker", prompt: "Count the lines." },
+          },
+          { parentToolUseId: owner.toolUseId, model: "claude-opus-5-5" },
+        ),
+      ]);
+      yield* h.claude.emit(subagentStarted({ ...nested, isBackgrounded: false, spawnDepth: 2 }));
+      const started = yield* h.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.nativeTaskRef?.nativeId === nested.taskId,
+      );
+      assert.isNull(started.subagent.model);
+      assert.isUndefined(started.subagent.modelSelection);
+
+      const transcriptDir = NodePath.join(
+        configDir,
+        "projects",
+        "nested",
+        h.providerThread.nativeThreadRef?.nativeId ?? "",
+        "subagents",
+      );
+      yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        NodePath.join(transcriptDir, `agent-${nested.taskId}.jsonl`),
+        '{"type":"assistant","uuid":"nested-1","message":{"role":"assistant","id":"msg_nested","model":"claude-haiku-5-5","content":[]}}\n',
+      );
+      yield* h.claude.emitAll([
+        F.taskNotification({ ...nested, summary: "3" }),
+        F.taskNotification({ ...owner, summary: "3" }),
+        F.result({ result: "3" }),
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.equal(nestedUpdates().at(-1)?.model, "claude-haiku-5-5");
+      assert.equal(nestedUpdates().at(-1)?.modelSelection?.model, "claude-haiku-5-5");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

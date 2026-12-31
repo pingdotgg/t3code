@@ -4,6 +4,7 @@ import { field, text } from "./unknownField.ts";
 
 export type WorkflowAgentMetadata = Pick<OrchestrationV2WorkflowAgent, "effort" | "speed"> & {
   readonly messageId?: string;
+  readonly model?: string;
 };
 
 export function mergeWorkflowAgentMetadata(
@@ -20,11 +21,13 @@ export function mergeWorkflowAgentMetadata(
       continue;
     const message = field(entry, "message");
     const messageId = text(field(message, "id"));
+    const model = text(field(message, "model"));
     const effort = text(field(entry, "effort"));
     const speed = text(field(field(message, "usage"), "speed"));
     metadata = {
       ...(messageId !== undefined && messageId === metadata.messageId ? metadata : {}),
       ...(messageId === undefined ? {} : { messageId }),
+      ...(model === undefined || model === "<synthetic>" ? {} : { model }),
       ...(effort === undefined ? {} : { effort }),
       ...(speed === undefined ? {} : { speed }),
     };

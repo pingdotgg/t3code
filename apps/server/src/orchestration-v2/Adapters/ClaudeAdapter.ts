@@ -10521,7 +10521,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : new Map(current).set(nativeThreadId, { ...entry, messages });
           });
 
-        // Claude Code records the effort a subagent ran at only in its transcript.
+        // Claude Code records the effort a subagent ran at, and a nested one's model, only in its transcript.
         const findSubagentTranscriptDir = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
@@ -10580,7 +10580,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return { cursor, metadata };
         });
 
-        const readSubagentTranscriptEffort = Effect.fnUntraced(function* (
+        const readSettledSubagentMetadata = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
           completed: boolean,
@@ -10593,11 +10593,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           if (first === undefined) return undefined;
           // A completed subagent can settle before its first reply is flushed; wait out the flush once.
-          if (!completed || first.metadata.messageId !== undefined) return first.metadata.effort;
+          if (!completed || first.metadata.messageId !== undefined) return first.metadata;
           yield* Effect.sleep(WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS);
           return (
-            (yield* readSubagentTranscriptMetadata(located, taskId, first))?.metadata.effort ??
-            first.metadata.effort
+            (yield* readSubagentTranscriptMetadata(located, taskId, first))?.metadata ??
+            first.metadata
           );
         });
 
@@ -10725,23 +10725,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : withWorkflowMemberThreadIds(workflow, childThreadId);
           // Unstated effort stays unknown until the transcript reports it: a custom agent definition may override the owner's.
           // Read it before the settle: a run stops consuming events once its subagents settle.
-          const effort =
-            existingSubagent === undefined
-              ? input.effort
-              : (existingSubagent.effort ??
-                input.effort ??
-                (lifecycleChanged &&
-                input.status !== "running" &&
-                existingSubagent.task.modelSelection !== undefined &&
-                (input.nativeTaskType ?? existingSubagent.nativeTaskType) !==
-                  CLAUDE_WORKFLOW_TASK_TYPE
-                  ? yield* readSubagentTranscriptEffort(
-                      input.context,
-                      input.taskId,
-                      input.status === "completed",
-                    )
-                  : undefined));
-          const model = input.model ?? priorTask?.model ?? null;
+          // Claude Code reports no launch for a subagent below depth two, so its owner is unknown.
+          const nested =
+            input.owner !== undefined ||
+            (existingSubagent !== undefined &&
+              existingSubagent.task.parentNodeId !== existingSubagent.rootNodeId) ||
+            (yield* isNestedSubagentTask(input.taskId));
+          // A subagent recovered from CLI storage has no selection, so its updates leave the stored one alone.
+          const tracksSelection =
+            nested ||
+            existingSubagent === undefined ||
+            existingSubagent.task.modelSelection !== undefined;
+          const reportedEffort = existingSubagent?.effort ?? input.effort;
+          const settledMetadata =
+            existingSubagent !== undefined &&
+            reportedEffort === undefined &&
+            lifecycleChanged &&
+            input.status !== "running" &&
+            tracksSelection &&
+            (input.nativeTaskType ?? existingSubagent.nativeTaskType) !== CLAUDE_WORKFLOW_TASK_TYPE
+              ? yield* readSettledSubagentMetadata(
+                  input.context,
+                  input.taskId,
+                  input.status === "completed",
+                )
+              : undefined;
+          const effort = reportedEffort ?? settledMetadata?.effort;
+          const model =
+            input.model ??
+            priorTask?.model ??
+            (!nested || settledMetadata?.model === undefined
+              ? null
+              : canonicalClaudeSubagentModel(modelCatalog, settledMetadata.model));
+          // The thread's model is no stand-in for a nested subagent's: its owner may run on another.
+          const recordsSelection = tracksSelection && (model !== null || !nested);
           const movesToCurrentRun =
             input.reopen === true && input.status === "running" && existingSubagent !== undefined;
           const task = {
@@ -10772,7 +10789,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
             ...(input.title === undefined ? {} : { title: input.title }),
             model,
-            ...(existingSubagent === undefined || existingSubagent.task.modelSelection !== undefined
+            ...(recordsSelection
               ? {
                   modelSelection: claudeSubagentModelSelection(
                     modelCatalog,
@@ -11048,25 +11065,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
-        // Claude Code writes a subagent's effort with its first reply. When the launch named none,
-        // follow the transcript to that reply so a running subagent shows its effort before it settles.
-        const followingSubagentEfforts = new Set<string>();
-        const followSubagentTranscriptEffort = Effect.fnUntraced(function* (
+        // Claude Code writes a subagent's effort and model with its first reply. When the launch left one out,
+        // follow the transcript to that reply so a running subagent shows them before it settles.
+        const followingSubagentTranscripts = new Set<string>();
+        const followSubagentTranscriptMetadata = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
         ) {
           const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+          if (subagent === undefined) return;
+          const needsModel =
+            subagent.task.model === null &&
+            (subagent.task.parentNodeId !== subagent.rootNodeId ||
+              (yield* isNestedSubagentTask(taskId)));
           if (
-            subagent === undefined ||
             subagent.task.status !== "running" ||
-            subagent.effort !== undefined ||
-            subagent.task.modelSelection === undefined ||
+            (subagent.effort !== undefined && !needsModel) ||
+            (subagent.task.modelSelection === undefined && !needsModel) ||
             subagent.nativeTaskType === CLAUDE_WORKFLOW_TASK_TYPE ||
-            followingSubagentEfforts.has(taskId)
+            followingSubagentTranscripts.has(taskId)
           ) {
             return;
           }
-          followingSubagentEfforts.add(taskId);
+          followingSubagentTranscripts.add(taskId);
           const follow = Effect.gen(function* () {
             let located: Effect.Success<ReturnType<typeof findSubagentTranscriptDir>>;
             let read: {
@@ -11092,20 +11113,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (next === undefined) return;
               read = next;
             }
-            const effort = read.metadata.effort;
-            if (effort === undefined) return;
+            const { effort, model } = read.metadata;
+            if (effort === undefined && model === undefined) return;
             yield* sdkMessageLock.withPermits(1)(
-              updateClaudeSubagentNode({
-                context,
-                taskId,
-                effort,
-                status: "running",
-                onlyIfRunningInRun: subagent.task.runId,
+              Effect.gen(function* () {
+                const current = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+                const adoptsModel =
+                  needsModel && model !== undefined && current?.task.model === null;
+                if (effort === undefined && !adoptsModel) return;
+                yield* updateClaudeSubagentNode({
+                  context,
+                  taskId,
+                  ...(effort === undefined ? {} : { effort }),
+                  ...(adoptsModel
+                    ? { model: canonicalClaudeSubagentModel(modelCatalog, model) }
+                    : {}),
+                  status: "running",
+                  onlyIfRunningInRun: subagent.task.runId,
+                });
               }),
             );
           });
           yield* follow.pipe(
-            Effect.ensuring(Effect.sync(() => followingSubagentEfforts.delete(taskId))),
+            Effect.ensuring(Effect.sync(() => followingSubagentTranscripts.delete(taskId))),
             Effect.forkIn(sessionScope),
           );
         });
@@ -15385,8 +15415,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 launch?.ownerToolUseId === undefined
                   ? undefined
                   : yield* resolveSubagentByToolUseId(context, launch.ownerToolUseId);
-              // Nested subagents default to their owner's model.
-              const model = launch?.model ?? owner?.task.model ?? undefined;
+              const model = launch?.model;
               if (
                 message.is_backgrounded === true &&
                 !(yield* isNestedSubagentTask(message.task_id))
@@ -15469,7 +15498,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? current
                   : new Map(current).set(liveQuery.nativeThreadId, { ...entry, messages });
               });
-              yield* followSubagentTranscriptEffort(context, message.task_id);
+              yield* followSubagentTranscriptMetadata(context, message.task_id);
             }
           }
 

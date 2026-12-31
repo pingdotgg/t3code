@@ -476,7 +476,10 @@ function SubagentRowItem(props: {
       gt`Subagent`,
   );
   const metadataSelection =
-    subagent?.modelSelection ?? (subagent?.model?.trim() ? undefined : childShell?.modelSelection);
+    subagent?.modelSelection ??
+    (subagent?.model?.trim() || subagent?.origin === "provider_native"
+      ? undefined
+      : childShell?.modelSelection);
   const providerInstanceId =
     metadataSelection?.instanceId ?? subagent?.providerInstanceId ?? childShell?.providerInstanceId;
   const provider =
