@@ -333,6 +333,21 @@ export function setLastConnectedRouteInCatalog(
   };
 }
 
+export function markDpopTunnelFailedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  tunnelUrl: string,
+): ConnectionCatalogDocument {
+  return {
+    ...document,
+    remoteDpopTokens: document.remoteDpopTokens.map((token) =>
+      token.environmentId === environmentId && token.endpoint.httpBaseUrl === tunnelUrl
+        ? new TokenStore.RemoteDpopAccessToken({ ...token, tunnelFailed: true })
+        : token,
+    ),
+  };
+}
+
 export function putRemoteDpopTokenInCatalog(
   document: ConnectionCatalogDocument,
   token: TokenStore.RemoteDpopAccessToken,

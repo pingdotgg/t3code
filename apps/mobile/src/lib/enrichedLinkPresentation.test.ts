@@ -13,6 +13,7 @@ describe("Enriched link presentation", () => {
       "app.tsx:12:3",
       "src/http.ts:42-64",
       "http.ts:42-64",
+      "src/http.ts:42–64",
       "src/a.ts#L10-L20",
       "a.ts#L10-L20",
       "app/(auth)/login/page.tsx",

@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { probeOpenCodeBinary } from "../versionProbe.ts";
+import { configDirectory } from "./OpenCode2Server.ts";
 
 const decodeServiceConfig = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -84,13 +85,7 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
     }
 
     const config = yield* fileSystem
-      .readFileString(
-        path.join(
-          input.environment.OPENCODE_CONFIG_DIR ??
-            path.join(input.environment.XDG_CONFIG_HOME ?? path.join(home, ".config"), "opencode"),
-          "service.json",
-        ),
-      )
+      .readFileString(path.join(configDirectory(path, input.environment, home), "service.json"))
       .pipe(Effect.option, Effect.map(Option.flatMap(decodeServiceConfig)));
     // The CLI passes configured variables but never lets them move the registration file.
     const { XDG_STATE_HOME: _state, ...configured } = Option.getOrUndefined(config)?.env ?? {};
