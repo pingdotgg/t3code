@@ -695,6 +695,8 @@ export interface ProjectionRecordFilter {
   readonly supersededAttemptsOnly?: boolean;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
+  /** Only messages, of any role, that carry this attachment. */
+  readonly messageAttachmentId?: string;
   readonly recentMessageLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
@@ -7086,6 +7088,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
+                  ${
+                    filter?.messageAttachmentId === undefined
+                      ? sql``
+                      : sql`AND EXISTS (
+                    SELECT 1 FROM json_each(payload_json, '$.attachments') AS attachment
+                    WHERE json_extract(attachment.value, '$.id') = ${filter.messageAttachmentId}
+                  )`
+                  }
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
