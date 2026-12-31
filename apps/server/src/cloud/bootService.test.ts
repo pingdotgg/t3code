@@ -171,7 +171,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
-          const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
+          // schtasks reads a file without a BOM in the ANSI code page, not as UTF-8.
+          const bytes = yield* fs.readFile(input.args[2] ?? "");
+          const xml =
+            bytes[0] === 0xff ? decodeServiceUnit(bytes) : Buffer.from(bytes).toString("latin1");
           control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
         }
         if (control.task !== undefined && input.args[0] === "/Change") {
@@ -1228,6 +1231,19 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         `${SCHTASKS} /Change /TN t3code-PC-theo /ENABLE`,
         `${SCHTASKS} /Run /TN t3code-PC-theo`,
       ]);
+    }),
+  );
+
+  it.effect("restart registers a Windows task file that an older launcher saved as UTF-8", () =>
+    Effect.gen(function* () {
+      const { service, fs, control } = yield* makeHarness("win32");
+      const { unitPath } = yield* service.install();
+      const unit = decodeServiceUnit(yield* fs.readFile(unitPath));
+      yield* fs.writeFileString(unitPath, unit.replaceAll("PC\\theo", "CÔTE\\theo"));
+
+      expect(yield* service.restart).toBe("restarted");
+
+      expect(control.task?.xml).toContain("<UserId>CÔTE\\theo</UserId>");
     }),
   );
 
