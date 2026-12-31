@@ -22,7 +22,11 @@ function systemNumericDatePattern() {
 }
 
 // Read once, then again only when the app returns to the foreground, so opening a thread reuses it.
+// An app-lifetime listener invalidates the cache, so a change made while no thread was mounted is not missed.
 let datePattern: { readonly value: string | undefined } | undefined;
+AppState.addEventListener("change", (state) => {
+  if (state === "active") datePattern = undefined;
+});
 function readDatePattern(refresh: boolean) {
   if (!datePattern || refresh) datePattern = { value: systemNumericDatePattern() };
   return datePattern.value;
