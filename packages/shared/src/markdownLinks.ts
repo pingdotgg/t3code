@@ -832,18 +832,22 @@ function normalizeLoneCarriageReturns(text: string): string {
   return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
+function outermostLinks(markdown: string): ReadonlyArray<readonly [start: number, end: number]> {
+  const links: Array<[number, number]> = [];
+  if (!markdown.includes("](")) return links;
+  // An enclosing image is visited after the links in its label and replaces their ranges.
+  visitLinkTails(markdown, (_href, _from, end, start) => {
+    while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
+    links.push([start, end]);
+  });
+  return links;
+}
+
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   // Code in a link or image label never becomes a file chip, so mask the whole link.
-  // An enclosing image is visited after the links in its label and replaces their ranges.
-  const links: Array<[number, number]> = [];
-  if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, _from, end, start) => {
-      while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
-      links.push([start, end]);
-    });
-  }
+  const links = outermostLinks(markdown);
   let masked = "";
   let copied = 0;
   for (const [start, end] of links) {
@@ -1318,10 +1322,9 @@ export function maskMultilineCodeSpans(text: string, skipComments = false): stri
 /** Every backtick inside a link or image that has its own destination. */
 export function linkedBackticks(text: string): ReadonlySet<number> {
   const backticks = new Set<number>();
-  if (!text.includes("](")) return backticks;
-  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, end, start) => {
+  for (const [start, end] of outermostLinks(normalizeLoneCarriageReturns(text))) {
     for (const { index } of text.slice(start, end).matchAll(/`/g)) backticks.add(start + index);
-  });
+  }
   return backticks;
 }
 
