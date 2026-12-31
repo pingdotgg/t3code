@@ -24,7 +24,11 @@ function failure(
         reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated",
       };
     case "SettingsSecretUnresolvedError":
-      return { detail: error.message, reason: "unauthenticated" };
+      return {
+        detail:
+          "Could not read the Bitbucket credential from its secret provider. Unlock or fix it in Settings, then try again.",
+        reason: "unauthenticated",
+      };
     case "SourceControlRateLimitPausedError":
       return { detail: error.detail, reason: "rate-limited" };
     case "BitbucketResponseError":
