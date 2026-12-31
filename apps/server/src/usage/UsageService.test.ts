@@ -2723,6 +2723,7 @@ describe("UsageService", () => {
             const abandonedWrite = NodePath.join(stateDir, "t3-write-abandoned");
             await NodeFSP.mkdir(abandonedWrite);
             await NodeFSP.writeFile(NodePath.join(abandonedWrite, "contents.tmp"), "partial");
+            await NodeFSP.utimes(NodePath.join(abandonedWrite, "contents.tmp"), 0, 0);
             await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
