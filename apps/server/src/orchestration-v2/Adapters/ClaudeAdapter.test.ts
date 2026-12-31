@@ -11061,27 +11061,46 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("a renewed GitHub token reaches Claude while only a session cron is pending", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      const withToken = (token: string) => ({
-        runtimePolicy: {
-          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
-        },
-      });
-      yield* h.startTurn("Check the build every hour.", withToken("first-token"));
-      yield* reportSessionCron(h);
-      yield* h.finishTurn("Scheduled.");
-      assert.isTrue(yield* h.hasPendingBackgroundWork);
+  it.effect.each([{ skillTurnedOff: false }, { skillTurnedOff: true }] as const)(
+    "a renewed GitHub token reaches Claude while only a session cron is pending (skillTurnedOff=$skillTurnedOff)",
+    ({ skillTurnedOff }) =>
+      Effect.gen(function* () {
+        let changed = false;
+        const h = yield* makeClaudeHarness();
+        const session = makeMcpSession(h.threadId, { tools: agentTools([], []) });
+        const updated = { ...session, tools: agentTools([], ["grill-me"]) };
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          ...session,
+          refreshGatewayTools: () => Effect.succeed(changed ? updated : session),
+        });
+        const withToken = (token: string) => ({
+          runtimePolicy: {
+            environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+          },
+        });
+        yield* h.startTurn("Check the build every hour.", withToken("first-token"));
+        yield* reportSessionCron(h);
+        yield* h.finishTurn("Scheduled.");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
 
-      yield* h.startTurn("List the pull requests.", {
-        providerTurnOrdinal: 2,
-        ...withToken("renewed-token"),
-      });
-      assert.equal(h.claude.processCount(), 2);
-      assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "renewed-token");
-      yield* h.finishTurn();
-    }).pipe(Effect.provide(layerAdapterTest)),
+        if (skillTurnedOff) {
+          changed = true;
+          yield* h.startTurn("Anything new?", {
+            providerTurnOrdinal: 2,
+            ...withToken("first-token"),
+          });
+          yield* h.finishTurn("No.");
+          assert.equal(h.claude.processCount(), 1);
+        }
+
+        yield* h.startTurn("List the pull requests.", {
+          providerTurnOrdinal: 3,
+          ...withToken("renewed-token"),
+        });
+        assert.equal(h.claude.processCount(), 2);
+        assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "renewed-token");
+        yield* h.finishTurn();
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #69772 a tool switch must neither refuse the message nor cancel a wakeup

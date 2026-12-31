@@ -4848,6 +4848,13 @@ export function claudeEffectiveQueryPolicyKey(
   });
 }
 
+// Leaves out tool switches: one that waits for scheduled work must not refuse a later change.
+function claudeMcpServersKey(
+  session: McpProviderSession.McpProviderSessionConfig | undefined,
+): string {
+  return JSON.stringify(session?.tools?.servers ?? []);
+}
+
 type ClaudeToolItemType = Extract<
   OrchestrationV2TurnItem["type"],
   "command_execution" | "file_change" | "dynamic_tool" | "web_search"
@@ -6741,7 +6748,7 @@ interface ClaudeLiveQueryContext {
   readonly backgroundWorkPolicyKey: string;
   /** Leaves out only skill switches and denied MCP servers. */
   readonly toolSwitchPolicyKey: string;
-  readonly mcpToolsFingerprint: string | undefined;
+  readonly mcpServersKey: string;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -17420,6 +17427,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
+          const mcpServersKey = claudeMcpServersKey(mcpSession);
           const { sdkSettings: _sdkSettings, ...workMcpOverrides } = mcpOverrides;
           const toolSwitchPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
@@ -17631,8 +17639,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((existing.query.lostStdioRoute?.() ||
-                existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
+              ((existing.query.lostStdioRoute?.() || existing.mcpServersKey !== mcpServersKey) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
@@ -17893,7 +17900,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
             toolSwitchPolicyKey,
-            mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
+            mcpServersKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
