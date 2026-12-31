@@ -1242,6 +1242,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
+                    if (text !== previous) nativePasteSubmit.draftEdited();
                     props.onChangeDraftMessage(text);
                     offerToSecurePastedKeys(previous, text);
                   }}

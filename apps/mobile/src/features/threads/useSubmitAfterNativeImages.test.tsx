@@ -128,3 +128,18 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
 });
+
+it("holds a Send for a photo pick until the draft is edited", () => {
+  using state = setup();
+  const finishPick = state.queue.beginPick();
+  state.queue.deferSend("queue");
+  act(() => finishPick(true));
+  expect(state.onSubmit).toHaveBeenCalledExactlyOnceWith("queue");
+  state.onSubmit.mockClear();
+
+  const finishEdited = state.queue.beginPick();
+  state.queue.deferSend();
+  state.queue.draftEdited();
+  act(() => finishEdited(true));
+  expect(state.onSubmit).not.toHaveBeenCalled();
+});
