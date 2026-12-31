@@ -15,9 +15,11 @@ describe("decodeUndeclaredUtf8Html", () => {
 
   it.each([
     ["a quoted attribute", '<x-preview.v2 data-example="<!--"></x-preview.v2>'],
+    ["a stray quote", '<html lang="en""><head>'],
+    ["a quote in an unquoted value", '<html lang=en"><head>'],
     ["a title", "<title>What <!-- means</title>"],
     ["a noscript fallback", "<noscript><!-- Enable JavaScript.</noscript>"],
-  ])("keeps a declaration after comment syntax in %s", (_, prefix) => {
+  ])("keeps a declaration after %s", (_, prefix) => {
     const html = `${prefix}<meta charset = "iso-2022-jp"><p>\x1b$BF|K\\8l\x1b(B</p>`;
     expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
   });

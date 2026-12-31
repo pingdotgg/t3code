@@ -36,7 +36,10 @@ export async function readFilePreviewSize(
   }
 }
 
-const HTML_TAG_BODY = String.raw`(?:[^"'<>]|"[^"]*"|'[^']*')*`;
+// Only a quote at the start of a value can hide a tag boundary. Consume unquoted values
+// through their delimiter so an embedded '=' cannot restart a value on backtracking.
+const HTML_ATTRIBUTE_VALUE = String.raw`"[^"]*"|'[^']*'|[^\s"'<>][^\s<>]*(?=[\s<>]|$)`;
+const HTML_TAG_BODY = String.raw`(?:[^=<>]|=\s*(?:${HTML_ATTRIBUTE_VALUE}|(?=>)))*`;
 // Text-only elements can contain literal comment syntax without opening an HTML comment.
 const HTML_MARKUP = new RegExp(
   [
@@ -46,14 +49,17 @@ const HTML_MARKUP = new RegExp(
   ].join("|"),
   "gi",
 );
-const HTML_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+))?|"[^"]*"|'[^']*'/g;
+const HTML_ATTRIBUTE = new RegExp(
+  String.raw`([^\s<>/=]+)(?:\s*=\s*(${HTML_ATTRIBUTE_VALUE}))?`,
+  "g",
+);
 
 function htmlTagAttributes(body: string) {
   const attributes = new Map<string, string>();
   for (const [, name, value] of body.matchAll(HTML_ATTRIBUTE)) {
     if (name === undefined || value === undefined) continue;
     const key = name.toLowerCase();
-    if (!attributes.has(key)) attributes.set(key, value.replace(/^["']|["']$/g, ""));
+    if (!attributes.has(key)) attributes.set(key, value.replace(/^(["'])([\s\S]*)\1$/, "$2"));
   }
   return attributes;
 }
