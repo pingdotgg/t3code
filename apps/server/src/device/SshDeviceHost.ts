@@ -9,6 +9,7 @@ import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/comm
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady } from "@t3tools/shared/httpReadiness";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
@@ -271,6 +272,8 @@ export const probe = Effect.fn("SshDeviceHost.probe")(function* (
   } satisfies DeviceHostSummary;
 });
 
+const INSPECTION_REUSE_MS = 10_000;
+
 export const make = Effect.fn("SshDeviceHost.make")(function* (
   config: SshDeviceHostConfig,
   onReady: (
@@ -312,6 +315,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const lock = yield* Semaphore.make(1);
   let stopped = false;
   let activated = false;
+  let inspectedAt: number | null = null;
   let wantsAgent = false;
   let ready:
     | (DeviceHost.DeviceHostReady & {
@@ -646,7 +650,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       Effect.gen(function* () {
         stopped = false;
         if (ready) return ready;
-        summary = yield* provide(probe(config, owner));
+        // DeviceService inspects a disconnected host just before starting it; don't probe it twice.
+        const inspected =
+          inspectedAt !== null &&
+          (yield* Clock.currentTimeMillis) - inspectedAt < INSPECTION_REUSE_MS;
+        inspectedAt = null;
+        if (!inspected) summary = yield* provide(probe(config, owner));
         yield* onPhase(
           summary.hubInstalled ? "starting" : "installing",
           summary.hubInstalled
@@ -704,8 +713,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     summary: Effect.sync(() => summary),
     inspect: provide(probe(config, owner)).pipe(
       Effect.tap((value) =>
-        Effect.sync(() => {
+        Effect.map(Clock.currentTimeMillis, (now) => {
           summary = value;
+          inspectedAt = now;
         }),
       ),
     ),

@@ -419,14 +419,15 @@ it.effect("lists Android devices without probing the host again once it reports 
         ),
       ),
     );
+    yield* host.inspect;
     const ready = yield* host.ensureReady(() => Effect.void);
+    // The start reuses the inspection instead of paying for a second SSH round trip.
+    expect(modes.splice(0)).toEqual(["probe", "start"]);
     const androidNames = ready.devices.list.pipe(
       Effect.map((list) =>
         list.devices.filter((device) => device.platform === "android").map((device) => device.name),
       ),
     );
-
-    modes.splice(0);
 
     expect(yield* androidNames).toEqual([]);
     expect(modes.splice(0)).toEqual(["probe"]);

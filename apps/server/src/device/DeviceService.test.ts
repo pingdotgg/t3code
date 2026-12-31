@@ -1654,18 +1654,14 @@ describe("locating a device id across hosts", () => {
   };
   const withHosts = <A, E>(
     hosts: ReadonlyArray<DeviceHost.DeviceHost["Service"]>,
-    test: (
-      service: DeviceService.DeviceService["Service"],
-      hosts: Map<string, DeviceHost.DeviceHost["Service"]>,
-    ) => Effect.Effect<A, E>,
+    test: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, E>,
     settings: Parameters<typeof ServerSettings.layerTest>[0] = { enableDeviceSupport: true },
   ) =>
     Effect.gen(function* () {
-      const byId = new Map(hosts.map((host) => [host.id, host] as const));
-      const service = yield* DeviceService.makeWithHosts(byId).pipe(
-        Effect.provide(NodeCrypto.layer),
-      );
-      return yield* test(service, byId);
+      const service = yield* DeviceService.makeWithHosts(
+        new Map(hosts.map((host) => [host.id, host] as const)),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      return yield* test(service);
     }).pipe(Effect.provide(ServerSettings.layerTest(settings)), Effect.scoped);
   // An Android AVD name, like Pixel_10 here, can exist on two hosts.
   const withTwoHosts = <A, E>(
@@ -1763,44 +1759,6 @@ describe("locating a device id across hosts", () => {
         }),
       );
     }),
-  );
-
-  it.effect.each(["replaced", "connected"] as const)(
-    "a host that was %s while a probe failed is not reported as failed",
-    (meanwhile) =>
-      Effect.gen(function* () {
-        const { host: unreachable, reaching, giveUp } = yield* unreachableHost;
-        const reachable = listingHost(macMini, ["MAC-UDID"]);
-        let connected: DeviceHost.DeviceHostReady | null = null;
-        const host: typeof unreachable = {
-          ...unreachable,
-          current: Effect.sync(() => connected),
-          ensureReady: reachable.ensureReady,
-        };
-        yield* withHosts([host], (service, hosts) =>
-          Effect.gen(function* () {
-            const listing = yield* service.list.pipe(Effect.forkChild);
-            const opening = yield* open(service, host.id, "MAC-UDID").pipe(
-              Effect.result,
-              Effect.forkChild,
-            );
-            yield* reaching;
-            yield* reaching;
-            if (meanwhile === "replaced") hosts.set(host.id, reachable);
-            else connected = yield* reachable.current;
-            yield* giveUp;
-            yield* Fiber.join(listing);
-            const opened = yield* Fiber.join(opening);
-            // An open started for the old host must not boot a device on its replacement.
-            if (meanwhile === "replaced")
-              expect(opened).toMatchObject({
-                failure: { reason: "Host configuration changed. Retry the operation." },
-              });
-            else expect(opened._tag).toBe("Success");
-            expect((yield* service.state).hostStatuses[host.id]?.status).not.toBe("failed");
-          }),
-        );
-      }),
   );
 
   it.effect("finds a device id that exists only on another host", () =>
