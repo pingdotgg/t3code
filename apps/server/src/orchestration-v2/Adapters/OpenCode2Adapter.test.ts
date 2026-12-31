@@ -3580,6 +3580,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          ...msgList([], { limit: "50" }),
           ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
@@ -3625,7 +3626,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
+            ...activeSeq(),
+            ...(server === "exited" ? dirModels(WORK) : msgList([], { limit: "50" })),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -3773,6 +3775,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("[#70076] completes a subagent that reported while the event stream was down", () =>
     Effect.gen(function* () {
+      const offer =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
@@ -3784,7 +3788,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
         ],
         { processExit: Effect.never },
-      );
+      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       const { subagent } = yield* harness.awaitEventOf(
         "subagent.updated",
@@ -3792,11 +3796,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal(subagent.status, "completed");
       assert.include(subagent.result ?? "", "CHILD_OK");
+      const wake = yield* startContinuation(thread, yield* Deferred.await(offer));
+      const { status, providerTurnId } = yield* wake.awaitTerminal();
+      assert.equal(status, "completed");
+      assert.deepEqual(asstTexts(harness, providerTurnId), ["FINAL CHILD_OK"]);
     }),
   );
 
   it.effect("[#70076] keeps a woken run's answer out of the turn that ended before it", () =>
     Effect.gen(function* () {
+      const offer =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
@@ -3807,10 +3817,51 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("message.list", "<any>", { data: historyAfterWake, cursor: {} }),
         ],
         { processExit: Effect.never },
-      );
+      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
       const { terminal } = yield* thread.turn("hi");
       assert.equal(terminal.status, "completed");
       assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["WAITING"]);
+      const wake = yield* startContinuation(thread, yield* Deferred.await(offer));
+      const { providerTurnId } = yield* wake.awaitTerminal();
+      assert.deepEqual(asstTexts(harness, providerTurnId), ["FINAL CHILD_OK"]);
+    }),
+  );
+
+  it.effect("[#70076] completes a subagent whose report still waits for a busy agent", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+          ...reqData("session.inbox.list", { sessionID: SESSION }, [
+            {
+              id: "msg_report",
+              sessionID: SESSION,
+              time: { created: 4 },
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: `<subagent sessionID="${CHILD}" state="completed">\nCHILD_OK\n</subagent>`,
+                metadata: { source: "subagent", childID: CHILD, state: "completed" },
+              },
+            },
+          ]),
+          ...openRequests(),
+          delivered("msg_report"),
+          execOk(),
+        ],
+        { processExit: Effect.never },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const { subagent } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.completedAt !== null,
+      );
+      assert.deepEqual([subagent.status, subagent.result], ["completed", "CHILD_OK"]);
     }),
   );
 
@@ -3823,6 +3874,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
+          ...msgList([], { limit: "50" }),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
