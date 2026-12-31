@@ -905,7 +905,20 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           ...args,
         });
 
-      const first = yield* launch("thread:laptop-plan");
+      // Only this server's own services may name a parent or a workflow run there.
+      const first = yield* launch("thread:laptop-plan", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-plan",
+          title: "Laptop thread",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      });
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -916,6 +929,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.delegatedFrom).toBeUndefined();
+      expect(launched?.workflowRun).toBeUndefined();
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");
@@ -956,38 +971,6 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           untilDelegatedWorkSettled: true,
         }),
       );
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("an agent's launch in a linked environment is top-level, whatever it claims", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "full-access");
-      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
-
-      // Only delegate_task records the parent's side of a delegation, so a
-      // child claimed here would be hidden there with no parent listing it.
-      const launched = yield* a.call("thread:laptop-full", "t3_thread_launch", {
-        environmentId: box.environmentId,
-        projectId: boxProject,
-        title: "Run the suite there",
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-        message: "Run the suite.",
-        clientRequestId: "launch-claimed-child",
-        delegatedFrom: {
-          environmentId: laptop.environmentId,
-          threadId: "thread:laptop-full",
-          title: "Laptop thread",
-        },
-      });
-      expect(failureOf(launched)).toBeUndefined();
-      const [received] = (yield* Ref.get(seen)).launches;
-      expect(received?.delegatedFrom).toBeUndefined();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

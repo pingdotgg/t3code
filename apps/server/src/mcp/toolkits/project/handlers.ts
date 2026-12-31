@@ -628,6 +628,9 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      // Only the link's own session names a parent or a workflow run there. An agent in a thread
+      // a link started inherits `linkOrigin`, but no parent or run would own what it claimed.
+      const fromLink = scope.client?.linked === true;
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -661,16 +664,11 @@ const launchesThread = McpToolAccess.startsThreads(
         createdBy: "agent",
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
-        // Only the link's own session may claim a parent there, not an agent in a thread it started.
-        // thread.create also drops it without linkOrigin.
-        ...(input.delegatedFrom === undefined || caller !== undefined
-          ? {}
-          : { delegatedFrom: input.delegatedFrom }),
+        ...(fromLink && input.delegatedFrom !== undefined
+          ? { delegatedFrom: input.delegatedFrom }
+          : {}),
         ...(launchedFrom === undefined ? {} : { launchedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
+        ...(fromLink && input.workflowRun !== undefined ? { workflowRun: input.workflowRun } : {}),
       });
       const result = yield* (
         caller === undefined
@@ -746,13 +744,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runId: launched.runId,
             link: launched.link ?? null,
           });
-        // A task or a workflow step there belongs to its run here, not to a group.
-        if (
-          caller === undefined ||
-          Option.isNone(forwarding) ||
-          input.delegatedFrom !== undefined ||
-          input.workflowRun !== undefined
-        )
+        if (caller === undefined || Option.isNone(forwarding))
           return withOutsideNext(scope, launched, environmentId);
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
         yield* SpawnGroup.groupSpawnedThread(
