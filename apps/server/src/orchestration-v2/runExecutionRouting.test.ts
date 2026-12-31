@@ -484,6 +484,51 @@ describe("RunExecutionService provider event routing", () => {
     const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+    // The earlier run's call can settle late; the child stays with the run that resumed it.
+    const earlierCall = {
+      ...subagent({
+        threadId: root,
+        runId: identity.runId,
+        childThreadId: resumed,
+        providerThreadId: providerThreadOf(resumed),
+      }),
+      id: NodeId.make("node:subagent:earlier-call"),
+      status: "completed" as const,
+    };
+    const [nodeAccepted, afterNode] = route(
+      {
+        type: "node.updated",
+        driver,
+        node: {
+          id: earlierCall.id,
+          threadId: root,
+          runId: identity.runId,
+          parentNodeId: earlierCall.parentNodeId,
+          rootNodeId: earlierCall.parentNodeId,
+          kind: "subagent",
+          status: earlierCall.status,
+          countsForRun: false,
+          providerThreadId: earlierCall.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: at,
+          completedAt: at,
+        },
+      },
+      identity,
+      afterMove,
+    );
+    assert.isTrue(nodeAccepted);
+    assert.isFalse(accepts(childTurn(resumed, 3), identity, afterNode));
+    const [settledAccepted, afterSettled] = route(
+      subagentUpdated(earlierCall),
+      resuming,
+      afterTake,
+    );
+    assert.isFalse(settledAccepted);
+    assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterSettled));
 
     // The pump sees the whole burst before the run processes the handoff.
     const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
@@ -599,6 +644,32 @@ describe("RunExecutionService provider event routing", () => {
         itemUpdated(reasoningItem({ ...inherited, status: "running" })),
         identity,
         afterRunning,
+      ),
+    );
+
+    // The interrupted run still follows its child, so its node must not hand this run the child.
+    const child = ProviderThreadId.make("provider-thread:inherited:child");
+    const callNode = nodeCompleted(`node:${itemId}`);
+    assert(callNode.type === "node.updated");
+    const [callAccepted, afterCall] = route(
+      {
+        ...callNode,
+        node: { ...callNode.node, kind: "subagent", status: "running", providerThreadId: child },
+      },
+      identity,
+      afterRunning,
+    );
+    assert.isTrue(callAccepted);
+    assert.isFalse(
+      accepts(
+        providerTurn({
+          id: ProviderTurnId.make("provider-turn:inherited:child"),
+          providerThreadId: child,
+          runAttemptId: null,
+          status: "running",
+        }),
+        identity,
+        afterCall,
       ),
     );
 

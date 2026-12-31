@@ -601,9 +601,9 @@ export function routeProviderEvent(
         : [false, state];
     }
     case "node.updated": {
+      const claimsNode = ownsRun(event.node.runId) || ownsChildThread(event.node.threadId);
       const belongs =
-        ownsRun(event.node.runId) ||
-        ownsChildThread(event.node.threadId) ||
+        claimsNode ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
           adoptsEarlierPlan(event.node.threadId)) ||
         // Adapters send an item's node before the item, whose settlement ends this route.
@@ -611,7 +611,13 @@ export function routeProviderEvent(
           state.inheritedBackgroundTurnItems
             .values()
             .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
-      if (!belongs || event.node.providerThreadId === null) {
+      if (
+        !belongs ||
+        event.node.providerThreadId === null ||
+        // Another run may follow the child of a settled or inherited call.
+        (event.node.kind === "subagent" &&
+          !(claimsNode && isOrchestrationV2WorkActive(event.node.status)))
+      ) {
         return [belongs, state];
       }
       return [true, addProviderThread(event.node.providerThreadId)];
@@ -623,6 +629,8 @@ export function routeProviderEvent(
         moved.threadId === input.threadId &&
         moved.runId !== null &&
         !ownsRun(moved.runId) &&
+        // An earlier call can settle after this run messaged the child again.
+        isOrchestrationV2WorkActive(moved.status) &&
         moved.childThreadId !== null &&
         ownsChildThread(moved.childThreadId)
       ) {

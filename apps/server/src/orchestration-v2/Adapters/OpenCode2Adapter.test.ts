@@ -671,7 +671,12 @@ const returnedRunning = (id = "call-background", child = CHILD, sid = SESSION) =
     2,
   );
 const launchedAndRunning = [...bgLaunch(CHILD), returnedRunning(), execStart(CHILD)];
-const callAgain = (id = "call-again", instructed: ReadonlyArray<ProviderReplayEntry> = []) => {
+const childRules = req("session.update", { sessionID: CHILD, permissions: "<any>" });
+const callAgain = (
+  id = "call-again",
+  instructed: ReadonlyArray<ProviderReplayEntry> = [],
+  rules = childRules,
+) => {
   const t = toolOf(SESSION, id);
   return [
     ev("session.tool.input.started", { ...t, name: "subagent" }),
@@ -682,7 +687,7 @@ const callAgain = (id = "call-again", instructed: ReadonlyArray<ProviderReplayEn
       executed: false,
     }),
     ev("session.tool.progress", { ...t, metadata: { sessionID: CHILD, status: "running" } }),
-    ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
+    ...rules,
     ...instructed,
     returnedRunning(id),
   ];
@@ -4471,6 +4476,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .flatMap((e) => (e.subagent.title === title ? [e.subagent.model] : []));
       assert.isString(models("Sleep").at(-1));
       assert.equal(models("Again").at(-1), models("Sleep").at(-1));
+    }),
+  );
+
+  it.effect("reports a child's new model only for the run that messaged it last", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        execOk(),
+        // The child is still running, so the next turn writes its rules before the prompt.
+        ...childRules,
+        ...promptSeq(),
+        execStart(),
+        ...callAgain("call-again", [], []),
+        execOk(),
+        ev("session.step.started", {
+          sessionID: CHILD,
+          assistantMessageID: "msg_child",
+          agent: "general",
+          model: { ...defaultModel, id: "other" },
+          started: 1,
+        }),
+        execFail({ type: "provider.quota", message: "Rate limit." }, CHILD),
+      ]);
+      yield* thread.turn("hi");
+      yield* thread.turn("again");
+      const model = `${defaultModel.providerID}/other`;
+      const { subagent } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Again" && e.subagent.model === model,
+      );
+      // Reporting the first run's open call too would take the child from the second run.
+      assert.deepEqual(
+        harness
+          .eventsOf("subagent.updated")
+          .flatMap((e) =>
+            e.subagent.model === model && e.subagent.status === "running" ? [e.subagent.runId] : [],
+          ),
+        [subagent.runId],
+      );
+      const { subagent: settled } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.status === "failed",
+      );
+      assert.equal(settled.model, model);
     }),
   );
 

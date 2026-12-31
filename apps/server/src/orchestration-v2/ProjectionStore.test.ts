@@ -8720,6 +8720,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ('subagent:turn-start-commands:running', ${threadId}, NULL, 'node', 'codex',
            'provider_native', 'running', ${nowIso}, '{}')
       `;
+        // Two finished children messaged again: one by another run, one by the run starting here.
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin, status,
+          updated_at, payload_json
+        ) VALUES
+          ('subagent:turn-start-commands:other:1', ${threadId}, 'run:earlier', 'node', 'codex',
+           'thread:other-child', 'provider_native', 'completed', ${nowIso}, '{}'),
+          ('subagent:turn-start-commands:other:2', ${threadId}, 'run:other', 'node', 'codex',
+           'thread:other-child', 'provider_native', 'running', ${nowIso}, '{}'),
+          ('subagent:turn-start-commands:own:1', ${threadId}, 'run:earlier', 'node', 'codex',
+           'thread:own-child', 'provider_native', 'completed', ${nowIso}, '{}'),
+          ('subagent:turn-start-commands:own:2', ${threadId}, ${runId}, 'node', 'codex',
+           'thread:own-child', 'provider_native', 'running', ${nowIso}, '{}')
+      `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_context_transfers (
           context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
@@ -8749,6 +8764,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             childThreadId: ThreadId.make("thread:turn-start-commands:native-child"),
             providerThreadId: ProviderThreadId.make("provider-thread:turn-start-commands:native"),
           },
+          { childThreadId: ThreadId.make("thread:own-child"), providerThreadId: null },
         ]);
         assert.deepEqual(
           context.contextTransfers.map((item) => item.id),

@@ -4750,6 +4750,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const call of callsAttachedTo(state)) {
           if (call.model === model) continue;
           call.model = model;
+          // An earlier run's open call reports it when it settles; now it would take the child back.
+          if (call.turn.input.runId !== state.subagent?.call.turn.input.runId) continue;
           yield* emitSubagent(call);
         }
       }
