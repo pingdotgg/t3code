@@ -42,6 +42,7 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         drafts: {
           "env:existing": { text: "Follow-up" },
+          "env:attached": { text: "", files: { environmentId: "env", attachments: [photo] } },
           "env:queued": {
             text: "Queued",
             newChat: { ...newChat, threadId: "queued" },
@@ -168,7 +169,7 @@ it("reopens only the unsent draft and leaves its content on its environment when
   outboxReady.resolve(false);
   await restoring;
   expect(pending()).toEqual([]);
-  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+  expect(restoreDraftAttachments).not.toHaveBeenCalledWith("env:unsent", "env", [photo]);
   const saved = drafts.readComposerDraft("env:unsent").newChat!;
   const fresh = { ...saved, threadId: ThreadId.make("fresh") };
   drafts.setComposerDraftText("env:fresh", "Typed offline");
@@ -347,4 +348,5 @@ it("restores an unsent new chat when an edit reads the drafts a failed start cou
   await vi.waitFor(() =>
     expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]),
   );
+  expect(restoreDraftAttachments).toHaveBeenCalledWith("env:attached", "env", [photo]);
 });

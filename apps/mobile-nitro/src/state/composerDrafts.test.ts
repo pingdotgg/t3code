@@ -83,7 +83,13 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
-          "gone:thread": { text: "From a removed environment" },
+          "gone:thread": {
+            text: "From a removed environment",
+            files: {
+              environmentId: "gone",
+              attachments: savedNewChat("", "gone").newChatPicks.attachments,
+            },
+          },
           "gone:unread": unreadableDraft,
         },
       });
@@ -129,6 +135,7 @@ const {
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  threadDraftFilesRestoredAtom,
   waitForComposerDraftsLoaded,
   whenComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
@@ -160,6 +167,7 @@ it("never overwrites saved drafts it could not read, and reads them and keeps th
   expect(written).toContain("Typed early");
   expect(written).not.toContain("From a removed environment");
   expect(written).not.toContain("gone:unread");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/gone.txt");
   // An earlier build left these files in the cache, one of them in a draft this build cannot read.
   await vi.waitFor(() =>
     expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
@@ -439,6 +447,7 @@ it("keeps a queued message's existing mention when the run starts during the edi
 
 it("moves the unsent review note with the draft to the other machine", async () => {
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  appAtomRegistry.set(threadDraftFilesRestoredAtom, true);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
   try {

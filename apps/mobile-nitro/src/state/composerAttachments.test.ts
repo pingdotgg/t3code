@@ -43,6 +43,7 @@ import {
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  threadDraftFilesRestoredAtom,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
@@ -406,6 +407,26 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   });
 });
 
+it("saves a thread's unsent file with its draft until the message has left", async () => {
+  const { environmentId } = environment("thread-files", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = `${environmentId}:thread`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const attachments = readDraftAttachments(key);
+  expect(readComposerDraft(key).files).toEqual({ environmentId, attachments });
+
+  // A file attached while the first is on its way out is saved beside it, not over it.
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
+  const added = readDraftAttachments(key);
+  expect(added).toHaveLength(1);
+  expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
+  release();
+  expect(readComposerDraft(key).files?.attachments).toEqual(added);
+});
+
 it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
   const { environmentId } = environment("paste-file", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },
@@ -458,6 +479,7 @@ it("holds files to the limits of the server their thread moved to while they wer
   const stop = installMovedThreadDrafts();
   onTestFinished(stop);
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  atoms.set(threadDraftFilesRestoredAtom, true);
   const capped = (name: string, maxUploadBytes: number) =>
     environment(name, "reconnecting", {
       environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
@@ -589,4 +611,42 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("moves a thread's draft only once its saved files are back, and leaves a file being sent", async () => {
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  const { waitForReviewCommentsLoaded } = await import("./reviewComments.ts");
+  await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  const server = {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  };
+  const { environmentId } = environment("restore-from", "reconnecting", server);
+  const { environmentId: destination } = environment("restore-to", "reconnecting", server);
+  const thread = { environmentId, threadId: ThreadId.make("restored") };
+  const moved = { environmentId: destination, threadId: ThreadId.make("restored-moved") };
+  const key = scopedThreadKey(thread);
+  const movedKey = scopedThreadKey(moved);
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const sent = readDraftAttachments(key);
+  const release = takeDraftAttachments(key, environmentId, sent);
+  await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
+  const unsent = readDraftAttachments(key);
+  setComposerDraftText(key, "Read these");
+
+  atoms.set(threadDraftFilesRestoredAtom, false);
+  onTestFinished(installMovedThreadDrafts());
+  atoms.set(threadRefsAtom, [thread]);
+  atoms.set(threadShellAtom(key), { handoff: { state: "departed", ...moved } });
+  expect(readComposerDraft(movedKey).text).toBe("");
+
+  atoms.set(threadDraftFilesRestoredAtom, true);
+  expect(readComposerDraft(movedKey)).toMatchObject({
+    text: "Read these",
+    files: { environmentId: destination, attachments: unsent },
+  });
+  expect(readDraftAttachments(movedKey)).toEqual(unsent);
+  expect(readComposerDraft(key).files?.attachments).toEqual(sent);
+  release();
+  expect(readComposerDraft(key).files).toBeUndefined();
 });

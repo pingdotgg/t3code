@@ -73,6 +73,7 @@ import {
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  threadDraftFilesRestoredAtom,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
@@ -438,8 +439,15 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
-  // Until saved drafts and comments are read, a destination that has some looks empty.
-  if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
+  // Until saved drafts and comments are read, a destination that has some looks empty, and a
+  // draft moved before its files are back leaves them behind.
+  if (
+    !get(composerDraftsReadyAtom) ||
+    !get(threadDraftFilesRestoredAtom) ||
+    !get(reviewCommentsReadyAtom)
+  ) {
+    return [];
+  }
   const keys = new Set([
     ...get(draftAttachmentKeysAtom),
     ...get(attachmentImportKeysAtom),
