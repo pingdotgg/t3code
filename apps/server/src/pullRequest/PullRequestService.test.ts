@@ -333,6 +333,90 @@ it.effect(
     }),
 );
 
+it.effect("lists only the viewer's pull requests from a found clone they cannot write to", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+    const identities: Record<string, ReturnType<typeof identityOf>> = {
+      "/app/vendor/engine": identityOf("upstream/engine"),
+      "/app/api": identityOf("acme/api"),
+      "/docs": identityOf("upstream/docs"),
+    };
+    const searches: Array<string> = [];
+    let accessReads = 0;
+    let accessFails = false;
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "app", workspaceRoot: "/app", repository: "acme/app" }),
+          trackedFolders: [
+            { name: "engine", path: "/app/vendor/engine", discovered: true },
+            { name: "api", path: "/app/api", discovered: true },
+            // Added by hand, so listed whole whatever the viewer may do there.
+            { name: "docs", path: "/docs" },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          canWriteRepository: ({ repository }) =>
+            Effect.suspend(() => {
+              accessReads += 1;
+              return accessFails
+                ? Effect.fail(requestFailed)
+                : Effect.succeed(!repository.startsWith("upstream/"));
+            }),
+          listChangeRequestsAcross: ({ involvement, repositories }) =>
+            Effect.sync(() => {
+              searches.push(`${involvement} ${repositories.toSorted().join(",")}`);
+              return { items: [], truncated: false };
+            }),
+          searchRepositoryAuthors: ({ repository }) =>
+            Effect.succeed({
+              items: [{ login: `${repository}-author`, name: null, avatarUrl: null }],
+              truncated: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+    });
+    const searchesOf = (input: Parameters<typeof service.list>[0]) =>
+      Effect.suspend(() => {
+        searches.length = 0;
+        return service.list(input).pipe(Effect.map(() => searches.toSorted()));
+      });
+
+    assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
+      "all acme/api,acme/app,upstream/docs",
+      "authored upstream/engine",
+    ]);
+    // Only found repositories are asked about, and the answer is held for the next listing.
+    assert.strictEqual(accessReads, 2);
+    assert.deepStrictEqual(yield* searchesOf({ state: "open", involvement: "reviewing" }), [
+      "reviewing acme/api,acme/app,upstream/docs,upstream/engine",
+    ]);
+    assert.strictEqual(accessReads, 2);
+    // Nobody the viewer does not work with is offered as an author to filter by.
+    const { authors } = yield* service.filterOptions({ kind: "authors" });
+    assert.deepStrictEqual(authors.map(({ login }) => login).toSorted(), [
+      "acme/api-author",
+      "acme/app-author",
+      "upstream/docs-author",
+    ]);
+    // An agent working in the clone still reads all of it.
+    assert.deepStrictEqual(
+      yield* searchesOf({ state: "open", projectId: "p1" as ProjectId, everyAuthor: true }),
+      ["all acme/api,acme/app,upstream/docs,upstream/engine"],
+    );
+    // Unknown access hides nothing.
+    accessFails = true;
+    yield* service.invalidate({});
+    assert.deepStrictEqual(yield* searchesOf({ state: "open" }), [
+      "all acme/api,acme/app,upstream/docs,upstream/engine",
+    ]);
+  }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

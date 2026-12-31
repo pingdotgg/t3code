@@ -167,6 +167,12 @@ query PullRequestStats($owner: String!, $name: String!, $number: Int!) {
   }
 }
 
+query RepositoryAccess($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+  }
+}
+
 query PullRequestStackMembership($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

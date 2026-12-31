@@ -117,6 +117,7 @@ import {
   pageRows,
   pullRequestLookup,
   toLabelCandidates,
+  toCanWrite,
   toRepositoryAuthors,
   toRepositoryReferences,
   referenceSearchQuery,
@@ -705,6 +706,12 @@ export class GitHubPullRequestApi extends Context.Service<
       /** Rows without mergeability, labels and review requests, which GitHub is slow to answer. */
       readonly brief?: boolean | undefined;
     }) => Effect.Effect<GitHubPullRequestSearchBatch, GitHubPullRequestApiError>;
+
+    readonly canWriteRepository: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+    }) => Effect.Effect<boolean, GitHubPullRequestApiError>;
 
     /** The next `searchPullRequests` asks for everything, also of rows that did not move. */
     readonly forgetPullRequestLists: Effect.Effect<void>;
@@ -2754,6 +2761,9 @@ export const make = Effect.gen(function* () {
   const statsResolver = GraphQLResolver.aliased(client.PullRequestStats, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(STAT_ALIASES_PER_REQUEST));
+  const repositoryAccessResolver = GraphQLResolver.aliased(client.RepositoryAccess, {
+    batchKey: GitHubGraphQlClient.batchKey,
+  }).pipe(RequestResolver.batchN(STAT_ALIASES_PER_REQUEST));
   const stackMembershipResolver = GraphQLResolver.aliased(client.PullRequestStackMembership, {
     batchKey: GitHubGraphQlClient.batchKey,
   }).pipe(RequestResolver.batchN(STAT_ALIASES_PER_REQUEST));
@@ -2991,6 +3001,16 @@ export const make = Effect.gen(function* () {
           truncated || endedShort || rawCount - (rawItems.length - items.length) > input.limit,
       };
     }),
+
+    canWriteRepository: Effect.fn("GitHubPullRequestApi.canWriteRepository")(
+      function (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        return GraphQLResolver.request({ owner, name }, repositoryAccessResolver).pipe(
+          Effect.map(({ repository }) => toCanWrite(repository?.viewerPermission)),
+        );
+      },
+      (effect, input) => batchedRead({ ...input, operation: "canWriteRepository" }, effect),
+    ),
 
     forgetPullRequestLists: lists.forget,
 

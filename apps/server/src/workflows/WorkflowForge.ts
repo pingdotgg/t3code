@@ -525,6 +525,7 @@ export const layer = Layer.effect(
       const result = yield* pullRequests
         .list({
           projectId: yield* projectIdOf(query.project),
+          everyAuthor: true,
           state: query.state ?? "open",
           ...(query.query === undefined ? {} : { query: query.query }),
           ...(query.limit === undefined ? {} : { limit: query.limit }),

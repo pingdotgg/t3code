@@ -184,6 +184,7 @@ const diffCacheEvictions = (entries: Iterable<readonly [string, PullRequestDiffR
 };
 const FILES_VIEWED_CACHE_CAPACITY = 128;
 const VIEWER_CACHE_CAPACITY = 32;
+const REPOSITORY_ACCESS_CACHE_CAPACITY = 256;
 
 export type PullRequestError = PullRequestUnavailableError | PullRequestOperationError;
 
@@ -205,6 +206,11 @@ export class PullRequestService extends Context.Service<
         readonly cutToLimit?: boolean;
         /** Rows may lack mergeability, labels and review requests. Not for use with `filters`. */
         readonly brief?: boolean;
+        /**
+         * Reads found clones of other people's repositories whole. Without it they list only what
+         * the viewer opened there.
+         */
+        readonly everyAuthor?: boolean;
       },
     ) => Effect.Effect<
       PullRequestListResult & {
@@ -436,6 +442,8 @@ export interface SupportedProject {
    * provider with one account per host. Repositories with one share a viewer and batched reads.
    */
   readonly credentialScope: string;
+  /** Reached only through a clone found inside a project folder, which nobody added. */
+  readonly foundOnly: boolean;
 }
 
 interface IndexedProjectRepo {
@@ -727,6 +735,9 @@ function withRateLimitBackoff(
       : {
           listChangeRequestsAcross: wrap("listChangeRequestsAcross", api.listChangeRequestsAcross),
         }),
+    ...(api.canWriteRepository === undefined
+      ? {}
+      : { canWriteRepository: wrap("canWriteRepository", api.canWriteRepository) }),
     ...(api.forgetListedChangeRequests === undefined
       ? {}
       : { forgetListedChangeRequests: api.forgetListedChangeRequests }),
@@ -1286,7 +1297,7 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
-    const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
+    const supported: Array<Omit<SupportedProject, "credentialScope" | "foundOnly">> = [];
     const unimplemented = new Map<
       string,
       { kind: SourceControlProviderKind; projectCount: number }
@@ -1296,6 +1307,7 @@ const make = Effect.gen(function* () {
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
     const seen = new Set<string>();
+    const added = new Set<string>();
     for (const project of expanded) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
@@ -1347,6 +1359,10 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
+      const found = project.trackedFolders?.some(
+        (folder) => folder.discovered === true && folder.path === project.workspaceRoot,
+      );
+      if (found !== true) added.add(key);
       if (seen.has(key)) continue;
       seen.add(key);
       if (api === null) {
@@ -1426,9 +1442,11 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
-      supported: yield* Effect.forEach(supported, withCredentialScope, {
-        concurrency: REPOSITORY_CONCURRENCY,
-      }),
+      supported: yield* Effect.forEach(
+        supported,
+        (project) => withCredentialScope({ ...project, foundOnly: !added.has(project.cursorKey) }),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      ),
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
@@ -1509,6 +1527,7 @@ const make = Effect.gen(function* () {
                         `https://${host}/${repository}`,
                       ),
                       repositoryKey: null,
+                      foundOnly: false,
                     });
                   }
                 }
@@ -1767,6 +1786,54 @@ const make = Effect.gen(function* () {
       { concurrency: REPOSITORY_CONCURRENCY },
     );
 
+  const repositoryAccess = yield* Cache.makeWith(
+    (key: string): Effect.Effect<boolean, PullRequestProviderError> => {
+      const [kind, host, , repository, cwd] = JSON.parse(key) as [
+        SourceControlProviderKind,
+        string,
+        string,
+        string,
+        string,
+      ];
+      return registry.get(kind).pipe(
+        Effect.flatMap((api) =>
+          api === null
+            ? Effect.succeed(true)
+            : (withRateLimitBackoff(api, host, rateLimits).canWriteRepository?.({
+                cwd,
+                host,
+                repository,
+              }) ?? Effect.succeed(true)),
+        ),
+      );
+    },
+    {
+      capacity: REPOSITORY_ACCESS_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? VIEWER_CACHE_TTL : Duration.zero),
+    },
+  );
+
+  /**
+   * Cursor keys of the found clones the viewer cannot push to, such as a vendored dependency. An
+   * active one would fill every page with strangers' pull requests. Unknown access hides nothing.
+   */
+  const othersClones = Effect.fnUntraced(function* (projects: ReadonlyArray<SupportedProject>) {
+    const found = yield* Effect.filter(
+      projects.filter((project) => project.foundOnly),
+      ({ kind, host, credentialScope, repository, project }) =>
+        Cache.get(
+          repositoryAccess,
+          JSON.stringify([kind, host, credentialScope, repository, project.workspaceRoot]),
+        ).pipe(
+          Effect.map((canWrite) => !canWrite),
+          Effect.orElseSucceed(() => false),
+        ),
+      // The host answers concurrent reads in shared requests.
+      { concurrency: "unbounded" },
+    );
+    return new Set(found.map((project) => project.cursorKey));
+  });
+
   const matchesRowFilters = (
     item: ProviderChangeRequest,
     filters: PullRequestListFilters | undefined,
@@ -1842,7 +1909,6 @@ const make = Effect.gen(function* () {
   const listUncached: PullRequestService["Service"]["list"] = Effect.fn(
     "PullRequestService.listUncached",
   )(function* (input) {
-    const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
     const {
@@ -1862,6 +1928,13 @@ const make = Effect.gen(function* () {
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const accountOf = (project: SupportedProject) =>
       credentialKey(project.host, project.credentialScope);
+    const requested = input.involvement ?? "all";
+    const authoredOnly =
+      requested === "all" && input.everyAuthor !== true
+        ? yield* othersClones(selected)
+        : new Set<string>();
+    const involvementIn = (project: SupportedProject) =>
+      authoredOnly.has(project.cursorKey) ? "authored" : requested;
     // A batch must release its permit before its fallback repositories can acquire theirs.
     const requests = yield* Semaphore.make(REPOSITORY_CONCURRENCY);
     const accounts = new Map<string, Effect.Effect<ResolvedViewer>>();
@@ -1890,7 +1963,7 @@ const make = Effect.gen(function* () {
             repository: project.repository,
             host: project.host,
             state: input.state,
-            involvement,
+            involvement: involvementIn(project),
             viewer,
             limit,
             query: input.query,
@@ -2014,7 +2087,7 @@ const make = Effect.gen(function* () {
         host: first.host,
         repositories: chunk.map((project) => project.repository),
         state: input.state,
-        involvement,
+        involvement: involvementIn(first),
         viewer,
         limit,
         query: input.query,
@@ -2096,7 +2169,7 @@ const make = Effect.gen(function* () {
         separate.push(project);
         continue;
       }
-      const key = `${credentialKey(project.host, project.credentialScope)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
+      const key = `${accountOf(project)}\n${involvementIn(project)}\n${cursorOf(project)?.updatedBefore ?? ""}`;
       const group = together.get(key);
       if (group === undefined) together.set(key, [project]);
       else group.push(project);
@@ -3355,10 +3428,12 @@ const make = Effect.gen(function* () {
     "PullRequestService.filterOptions",
   )(function* (input) {
     const { supported } = yield* listWorkspaceProjects(input);
+    // The composer names what it refers to, so only the list's own filters leave clones out.
+    const others = input.kind === "references" ? new Set<string>() : yield* othersClones(supported);
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
-    ];
+    ].filter((project) => !others.has(project.cursorKey));
     const refOf = (project: SupportedProject) => ({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
@@ -3998,6 +4073,7 @@ const make = Effect.gen(function* () {
         query,
         cutToLimit,
         brief,
+        everyAuthor,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -4009,6 +4085,7 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
         boolean,
         boolean,
         ReadonlyArray<[string, string]> | null,
@@ -4024,6 +4101,7 @@ const make = Effect.gen(function* () {
         ...(query === null ? {} : { query }),
         cutToLimit,
         brief,
+        everyAuthor,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
       } as Parameters<typeof listUncached>[0]);
     },
@@ -4062,6 +4140,7 @@ const make = Effect.gen(function* () {
       input.query?.normalize("NFC") ?? null,
       input.cutToLimit === true,
       input.brief === true,
+      input.everyAuthor === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
@@ -4898,6 +4977,7 @@ const make = Effect.gen(function* () {
     clearFullWorkspaceRepoIndex();
     viewersByHost = new Map();
     yield* Cache.invalidateAll(viewerFlights);
+    yield* Cache.invalidateAll(repositoryAccess);
     if (options?.notifyReaders) {
       yield* emitRefresh(undefined, "invalidate");
     }

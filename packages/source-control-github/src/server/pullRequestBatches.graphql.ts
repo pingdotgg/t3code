@@ -677,6 +677,39 @@ export declare namespace PullRequestStats {
   export type Result = typeof PullRequestStats.result.Type
 }
 
+/** A repository contains the content for a project. */
+export const RepositoryAccessRepositoryRepository = Schema.Struct({
+  /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
+  viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals))
+})
+export interface RepositoryAccessRepositoryRepository extends Schema.Struct.Type<typeof RepositoryAccessRepositoryRepository.fields> {}
+
+/** `query RepositoryAccess` */
+export const RepositoryAccess = GraphQL.query("RepositoryAccess", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(RepositoryAccessRepositoryRepository)
+  })
+})
+export declare namespace RepositoryAccess {
+  export type Variables = typeof RepositoryAccess.variables.Type
+  export type Result = typeof RepositoryAccess.result.Type
+}
+
 /** A repository pull request. */
 export const PullRequestStackMembershipRepositoryPullRequestPullRequest = Schema.Struct({
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
@@ -901,4 +934,4 @@ export declare namespace DiffFileEntry {
 }
 
 /** Every operation in pullRequestBatches.graphql. */
-export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)
+export const PullRequestBatchesGraphQLGroup = GraphQLGroup.make(PullRequestSummary, PullRequestSummaryLegacy, PullRequestSummaryWithStacks, PullRequestMergeability, PullRequestStats, RepositoryAccess, PullRequestStackMembership, PullRequestWatchFingerprint, PullRequestWatchFingerprintLegacy, DiffFileEntry)

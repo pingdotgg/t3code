@@ -1860,6 +1860,44 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads the viewer's access to several repositories in one request", () =>
+    Effect.gen(function* () {
+      const permissions: Record<string, string | null> = {
+        app: "WRITE",
+        engine: "READ",
+        // What GitHub answers a GitHub App installation, whose access it does not say.
+        installed: null,
+      };
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: Object.fromEntries(
+                Object.entries(call.kind === "graphql" ? (call.variables ?? {}) : {})
+                  .filter(([name]) => name.endsWith("_name"))
+                  .map(([name, repository]) => [
+                    name.replace(/name$/, "repository"),
+                    { viewerPermission: permissions[String(repository)] },
+                  ]),
+              ),
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const access = yield* Effect.forEach(
+        Object.keys(permissions),
+        (name) =>
+          cli.canWriteRepository({ cwd: "/w", host: "github.com", repository: `acme/${name}` }),
+        { concurrency: "unbounded" },
+      );
+
+      assert.deepStrictEqual(access, [true, false, true]);
+      assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
   it.effect("carries the further narrowings into the search as qualifiers", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation((call) =>

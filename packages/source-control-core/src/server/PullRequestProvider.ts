@@ -470,6 +470,14 @@ export interface PullRequestProviderApi {
   ) => Effect.Effect<ProviderChangeRequestPage, PullRequestProviderError>;
 
   /**
+   * Whether the viewer may push to the repository, which tells their own repositories from clones
+   * of somebody else's. Absent means the host does not say. Concurrent reads may share a request.
+   */
+  readonly canWriteRepository?: (
+    input: ProviderRepositoryRef,
+  ) => Effect.Effect<boolean, PullRequestProviderError>;
+
+  /**
    * Newest `limit` rows total across repositories, under one cursor boundary. Every repository
    * named reads as the same viewer, which grouping by `credentialScope` ensures.
    */
