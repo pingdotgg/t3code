@@ -1199,6 +1199,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
+  visitComment?: (start: number, end: number) => void,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1230,7 +1231,10 @@ function visitLinkTails(
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
-      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
+      if (end < nextBoundary && markdown.startsWith("-->", end)) {
+        visitComment?.(match.index, end);
+        bracket.lastIndex = end + 3;
+      }
     } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
@@ -1274,7 +1278,13 @@ export function maskMultilineCodeSpans(text: string): string {
     masked += text.slice(cursor, start) + span.replace(/[^> \t\r\n]/g, "x");
     cursor = end;
   };
-  visitLinkTails(text, undefined, visitCode, linkScanSource(text, true));
+  // A comment keeps its own code spans, but no backtick pairs across its edge.
+  const visitComment = (start: number, end: number) =>
+    visitLinkTails(text.slice(start, end), undefined, (from, to) =>
+      visitCode(start + from, start + to),
+    );
+  const source = { ...linkScanSource(text), skipComments: true };
+  visitLinkTails(text, undefined, visitCode, source, visitComment);
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
