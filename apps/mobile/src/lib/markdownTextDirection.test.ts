@@ -28,6 +28,12 @@ describe("markdownWithTextDirection", () => {
     );
   });
 
+  it("isolates an Arabic quote inside an English list", () => {
+    expect(
+      markdownWithTextDirection("1. Open the shop.\n2. Say: «أضف الـ oat milk إلى الطلب»"),
+    ).toBe("1. Open the shop.\n2. Say: «\u2067أضف الـ oat milk إلى الطلب\u2069»");
+  });
+
   it("keeps inline math out of the count only when math renders", () => {
     const list = "- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$";
     expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$", true)).toBe(

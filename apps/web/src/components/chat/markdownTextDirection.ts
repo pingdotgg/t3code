@@ -1,4 +1,10 @@
-import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
+import {
+  LETTER,
+  opposingQuotes,
+  RTL_LETTER,
+  textDirection,
+  type TextDirection,
+} from "~/textDirection";
 
 type HastNode = {
   type?: string;
@@ -55,6 +61,36 @@ function isolateInlineCode(node: HastNode): void {
   node.children?.forEach(isolateInlineCode);
 }
 
+/** Isolates quotes that read against `direction`, so their words keep their own order. */
+function isolateQuotes(node: HastNode, direction: TextDirection): void {
+  if (!node.children || node.tagName === "pre" || node.tagName === "svg" || isLeftOut(node, true)) {
+    return;
+  }
+  node.children = node.children.flatMap((child) => {
+    if (child.type !== "text") {
+      isolateQuotes(child, direction);
+      return [child];
+    }
+    const text = child.value ?? "";
+    const quotes = opposingQuotes(text, direction);
+    if (quotes.length === 0) return [child];
+    const parts: HastNode[] = [];
+    let offset = 0;
+    for (const quote of quotes) {
+      parts.push({ ...child, value: text.slice(offset, quote.start) });
+      parts.push({
+        type: "element",
+        tagName: "span",
+        properties: { dir: quote.direction },
+        children: [{ ...child, value: text.slice(quote.start, quote.end) }],
+      });
+      offset = quote.end;
+    }
+    parts.push({ ...child, value: text.slice(offset) });
+    return parts;
+  });
+}
+
 /**
  * Gives each top-level block the direction of its own words, so an Arabic or
  * Hebrew reply reads right to left beside English ones. Lines inside a list or
@@ -75,8 +111,7 @@ function blockTextDirections(tree: HastNode) {
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
-    if (dir) block.properties = { ...block.properties, dir };
+    if (!setDirection(block, true)) setDirection(block, false);
   }
 }
 
@@ -96,7 +131,11 @@ function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined 
   return visit(node) ? "rtl" : found;
 }
 
-function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
+function setDirection(block: HastNode, skipMath: boolean): boolean {
   const script = scriptOf(block, skipMath);
-  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
+  const dir = script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
+  if (!dir) return false;
+  block.properties = { ...block.properties, dir };
+  if (script === "rtl") isolateQuotes(block, dir);
+  return true;
 }

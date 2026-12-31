@@ -12,6 +12,11 @@ const WORD_SEPARATOR = new RegExp(
   "u",
 );
 
+// A straight mark touching a letter or digit from outside is an inch mark, an apostrophe or a Hebrew
+// abbreviation such as צה"ל, not the edge of a quote.
+const QUOTE =
+  /«[^«»\n]*»|“[^“”\n]*”|„[^„“”\n]*[“”]|(?<![\p{L}\p{N}])"(?=\S)(?:[^"\n]|(?<=\p{L})"(?=\p{L}))*(?<!\s)"(?![\p{L}\p{N}])/gu;
+
 function majority(
   units: Iterable<TextDirection | undefined>,
   tieDirection?: () => TextDirection | undefined,
@@ -47,12 +52,39 @@ function wordDirection(word: string): TextDirection | undefined {
  */
 export function textDirection(text: string): TextDirection | undefined {
   if (!RTL_LETTER.test(text)) return LETTER.test(text) ? "ltr" : undefined;
+  // Quoted words are often in another language, so they only count when there are no others.
+  const unquoted = text.replace(QUOTE, " ");
+  const counted = LETTER.test(unquoted) ? unquoted : text;
   return majority(
-    text
+    counted
       .split(SENTENCE_END)
       .map((sentence) => majority(sentence.split(WORD_SEPARATOR).map(wordDirection))),
-    () => majority(text.split(WORD_SEPARATOR).map(wordDirection)),
+    () => majority(counted.split(WORD_SEPARATOR).map(wordDirection)),
   );
+}
+
+export interface OpposingQuote {
+  readonly start: number;
+  readonly end: number;
+  readonly direction: TextDirection;
+}
+
+/**
+ * The insides of the quotes in `text` that read against `direction`, the line's own. Isolate them,
+ * or a quote that mixes scripts shows its words in the line's order.
+ */
+export function opposingQuotes(text: string, direction: TextDirection): OpposingQuote[] {
+  if (direction === "ltr" && !RTL_LETTER.test(text)) return [];
+  const quotes: OpposingQuote[] = [];
+  for (const match of text.matchAll(QUOTE)) {
+    const start = match.index + 1;
+    const end = match.index + match[0].length - 1;
+    const quoteDirection = textDirection(text.slice(start, end));
+    if (quoteDirection && quoteDirection !== direction) {
+      quotes.push({ start, end, direction: quoteDirection });
+    }
+  }
+  return quotes;
 }
 
 /** Closes a `textDirectionIsolate` mark. */

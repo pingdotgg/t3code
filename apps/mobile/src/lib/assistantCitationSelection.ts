@@ -98,12 +98,16 @@ function occurrences(text: string, quote: string): number[] {
 export function collectMobileAssistantTextSelectors(
   markdown: string,
   path: string,
-  text: string,
+  selection: string,
   m: M = mSource,
 ) {
-  if (!text.trim()) return [];
+  // The isolates markdownWithTextDirection puts around quotes are not in the message.
+  const selected = /[\u2066-\u2069]/.test(markdown)
+    ? selection
+    : selection.replace(/[\u2066-\u2069]/g, "");
+  if (!selected.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
-  const quote = normalize(text);
+  const quote = normalize(selected);
   const segments = citationSegments(markdown, undefined, undefined, m).filter(
     (segment) => segment.text.trim().length > 0,
   );
@@ -124,6 +128,8 @@ export function collectMobileAssistantTextSelectors(
     const index = matches.indexOf(start);
     if (index === -1) return [];
     const selector = createAssistantTextSelector(fullText, start, start + quote.length);
-    return selector ? [{ selector: { ...selector, text }, index, count: matches.length }] : [];
+    return selector
+      ? [{ selector: { ...selector, text: selected }, index, count: matches.length }]
+      : [];
   });
 }

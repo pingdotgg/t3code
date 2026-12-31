@@ -21,7 +21,14 @@ import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path"
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import {
+  DIRECTION_MARK,
+  hasRightToLeftLetter,
+  opposingQuotes,
+  POP_DIRECTIONAL_ISOLATE,
+  textDirection,
+  textDirectionIsolate,
+} from "@t3tools/shared/textDirection";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -1498,11 +1505,32 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
   }
   const edits: MarkdownEdit[] = [];
   const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
+  const [, source] = splitLeadingBom(markdown);
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
     const direction =
       textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;
+    // The line's direction would otherwise reorder the words of a quote that mixes scripts.
+    const isolateQuotes = (node: MarkdownNode) => {
+      // A reference's text can be its label, which has to keep matching its definition.
+      if (node.type === "linkReference") return;
+      if ("children" in node) node.children.forEach(isolateQuotes);
+      const offset = node.position?.start.offset;
+      if (node.type !== "text" || offset === undefined) return;
+      const { value } = node;
+      // An escape or character reference makes the source longer than the text it stands for.
+      if (!source.startsWith(value, offset) || node.position?.end.offset !== offset + value.length)
+        return;
+      for (const quote of opposingQuotes(value, direction)) {
+        const start = offset + quote.start;
+        const end = offset + quote.end;
+        edits.push(
+          { start, end: start, content: textDirectionIsolate(value.slice(quote.start, quote.end)) },
+          { start: end, end, content: POP_DIRECTIONAL_ISOLATE },
+        );
+      }
+    };
     const mark = (node: MarkdownNode) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offset = firstLeafOffset(node);
@@ -1510,6 +1538,7 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
         if (offset !== undefined && first && textDirection(first) !== direction) {
           edits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
         }
+        isolateQuotes(node);
         return;
       }
       if ("children" in node) node.children.forEach(mark);
