@@ -104,6 +104,7 @@ export const PdfPreviewMessage = UiSchema.TaggedEnum({
 });
 export type PdfPreviewMessage = typeof PdfPreviewMessage.Type;
 
+const PDF_MAX_ZOOM_LABEL = `${Math.round(PDF_MAX_ZOOM * 100)}%`;
 const FindInput = Html.ref("PdfFindInput", "input");
 const PagesRegion = Html.ref("PdfPagesRegion", "div");
 
@@ -384,7 +385,23 @@ export const PdfPreview = Html.component({
                 .class("shrink-0")
                 .attr("aria-label", m(msg("Fit width")))
                 .children(
-                  model.zoom === null ? m(msg("Fit width")) : `${Math.round(model.scale * 100)}%`,
+                  // Sized to the wider of "Fit width" and the largest zoom, so zooming never
+                  // moves the buttons beside it, as apps/web.
+                  h.span
+                    .attr("data-fit-label", m(msg("Fit width")))
+                    .attr("data-max-zoom", PDF_MAX_ZOOM_LABEL)
+                    .class(
+                      "inline-grid place-items-center tabular-nums before:invisible before:col-start-1 before:row-start-1 before:h-0 before:overflow-hidden before:content-[attr(data-fit-label)] after:invisible after:col-start-1 after:row-start-1 after:h-0 after:overflow-hidden after:content-[attr(data-max-zoom)]",
+                    )
+                    .children(
+                      h.span
+                        .class("col-start-1 row-start-1")
+                        .children(
+                          model.zoom === null
+                            ? m(msg("Fit width"))
+                            : `${Math.round(model.scale * 100)}%`,
+                        ),
+                    ),
                 ),
               action(
                 m(msg("Zoom in")),
