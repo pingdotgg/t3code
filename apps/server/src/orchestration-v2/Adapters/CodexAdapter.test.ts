@@ -1194,104 +1194,141 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("a config/read miss counts as a retry only after one in the same workspace", () =>
-    Effect.gen(function* () {
-      let hanging = true;
-      let overloaded = false;
-      const { harness } = yield* openCodexHarness({
-        scenario: "config-read-workspaces",
-        ensureThread: false,
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) => {
-            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
-            if (overloaded && method === "config/read") {
-              return Effect.fail(codexRpcError(method, -32001, "Server overloaded; retry later."));
-            }
-            return hanging && method === "config/read" ? Effect.never : fallback();
+  it.effect.each(["a retry", "a late answer"] as const)(
+    "a config/read miss counts as a retry only after one in the same workspace: %s",
+    (end) =>
+      Effect.gen(function* () {
+        const late = yield* Deferred.make<void>();
+        let hanging = true;
+        let hangingForever = false;
+        let overloaded = false;
+        const { harness } = yield* openCodexHarness({
+          scenario: `config-read-workspaces-${end.replaceAll(" ", "-")}`,
+          ensureThread: false,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (overloaded && method === "config/read") {
+                return Effect.fail(
+                  codexRpcError(method, -32001, "Server overloaded; retry later."),
+                );
+              }
+              return hanging && method === "config/read"
+                ? hangingForever
+                  ? Effect.never
+                  : Deferred.await(late).pipe(Effect.andThen(fallback()))
+                : fallback();
+            },
           },
-        },
-      });
-      let threads = 0;
-      const load = (cwd: string) =>
-        harness.ensureThread({
-          threadId: ThreadId.make(`thread-${++threads}`),
-          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd },
         });
-      const answer = Effect.fnUntraced(function* (cwd: string) {
-        hanging = false;
-        yield* load(cwd);
-        hanging = true;
-      });
-      const start = (cwd: string) =>
-        load(cwd).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
-      const miss = Effect.fnUntraced(function* (cwd: string) {
-        const missed = yield* start(cwd);
+        let threads = 0;
+        const load = (cwd: string) =>
+          harness.ensureThread({
+            threadId: ThreadId.make(`thread-${++threads}`),
+            runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd },
+          });
+        const answer = Effect.fnUntraced(function* (cwd: string) {
+          hanging = false;
+          yield* load(cwd);
+          hanging = true;
+        });
+        const start = (cwd: string) =>
+          load(cwd).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const miss = Effect.fnUntraced(function* (cwd: string) {
+          const missed = yield* start(cwd);
+          yield* TestClock.adjust("121 seconds");
+          assert.isTrue(failedOnDeadline(yield* Fiber.join(missed)));
+        });
+        yield* miss("/workspace-a");
+        yield* miss("/workspace-b");
+        yield* answer("/workspace-a");
+        yield* miss("/workspace-a");
+        // An answer while the retry waits shows that such reads work.
+        const waiting = yield* start("/workspace-a");
+        yield* answer("/workspace-a");
         yield* TestClock.adjust("121 seconds");
-        assert.isTrue(failedOnDeadline(yield* Fiber.join(missed)));
-      });
-      yield* miss("/workspace-a");
-      yield* miss("/workspace-b");
-      yield* answer("/workspace-a");
-      yield* miss("/workspace-a");
-      // An answer while the retry waits shows that such reads work.
-      const waiting = yield* start("/workspace-a");
-      yield* answer("/workspace-a");
-      yield* TestClock.adjust("121 seconds");
-      assert.isTrue(failedOnDeadline(yield* Fiber.join(waiting)));
-      // Of two retries waiting then, the first to miss is not what the second one retried.
-      const overlapping = [yield* start("/workspace-a")];
-      yield* TestClock.adjust("10 seconds");
-      overlapping.push(yield* start("/workspace-a"));
-      yield* answer("/workspace-a");
-      yield* TestClock.adjust("121 seconds");
-      for (const retry of overlapping) {
-        assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
-      }
-      yield* answer("/workspace-a");
-      // A miss does not count when another read was answered while it waited.
-      const answeredMeanwhile = yield* start("/workspace-d");
-      yield* answer("/workspace-d");
-      yield* TestClock.adjust("121 seconds");
-      assert.isTrue(failedOnDeadline(yield* Fiber.join(answeredMeanwhile)));
-      yield* miss("/workspace-d");
-      // Neither an overload error nor another load's miss hides the miss that a retry follows.
-      const first = yield* start("/workspace-c");
-      yield* TestClock.adjust("60 seconds");
-      yield* start("/workspace-c");
-      yield* TestClock.adjust("61 seconds");
-      assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
-      overloaded = true;
-      yield* load("/workspace-c");
-      overloaded = false;
-      yield* miss("/workspace-c");
-      assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(waiting)));
+        // Of two retries waiting then, the first to miss is not what the second one retried.
+        const overlapping = [yield* start("/workspace-a")];
+        yield* TestClock.adjust("10 seconds");
+        overlapping.push(yield* start("/workspace-a"));
+        yield* answer("/workspace-a");
+        yield* TestClock.adjust("121 seconds");
+        for (const retry of overlapping) {
+          assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
+        }
+        yield* answer("/workspace-a");
+        // A miss does not count when another read was answered while it waited.
+        const answeredMeanwhile = yield* start("/workspace-d");
+        yield* answer("/workspace-d");
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(answeredMeanwhile)));
+        yield* miss("/workspace-d");
+        // Of two overlapping first loads, neither retried the other.
+        const together = [yield* start("/workspace-e")];
+        yield* TestClock.adjust("60 seconds");
+        together.push(yield* start("/workspace-e"));
+        yield* TestClock.adjust("121 seconds");
+        for (const lost of together) assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+        yield* answer("/workspace-f");
+        // Neither an overload error nor another load's miss hides the miss that a retry follows.
+        const first = yield* start("/workspace-c");
+        yield* TestClock.adjust("60 seconds");
+        yield* start("/workspace-c");
+        yield* TestClock.adjust("61 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
+        overloaded = true;
+        yield* load("/workspace-c");
+        overloaded = false;
+        if (end === "a late answer") {
+          yield* TestClock.adjust("60 seconds");
+          yield* Deferred.succeed(late, undefined);
+          yield* TestClock.adjust("1 second");
+          hangingForever = true;
+          yield* miss("/workspace-c");
+          yield* answer("/workspace-c");
+          return;
+        }
+        yield* miss("/workspace-c");
+        assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
     { answered: "resume", when: "after it" },
     { answered: "snapshot", when: "after it" },
     { answered: "resume", when: "while it waits" },
+    { answered: "thread/read", when: "late" },
   ])(
     "a thread/read miss does not count once a $answered of that thread is answered $when",
     ({ answered, when }) =>
       Effect.gen(function* () {
+        const late = yield* Deferred.make<void>();
         let hanging = false;
+        let reads = 0;
         const { harness, thread } = yield* openCodexHarness({
-          scenario: `thread-read-${answered}-${when.replaceAll(" ", "-")}`,
+          scenario: `thread-read-${answered}-${when}`.replaceAll(/[ /]/g, "-"),
           client: {
             onRequest: (method, _params, _ctrl, fallback) => {
               if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
               if (hanging && method === "mcpServerStatus/list") {
                 return Effect.fail(codexRpcError(method, -32600, "thread not found: idle"));
               }
-              return hanging && method === "thread/read" ? Effect.never : fallback();
+              if (!hanging || method !== "thread/read") return fallback();
+              return (reads += 1) === 1
+                ? Deferred.await(late).pipe(Effect.andThen(fallback()))
+                : Effect.never;
             },
           },
         });
         const providerThread = thread.currentProviderThread();
         const answer = Effect.gen(function* () {
           hanging = false;
+          if (when === "late") {
+            yield* Deferred.succeed(late, undefined);
+            yield* TestClock.adjust("1 second");
+            return;
+          }
           yield* answered === "resume"
             ? thread.resume()
             : harness.session.readThreadSnapshot({ providerThread });
@@ -1425,6 +1462,99 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           Array(2).fill(`${encodeURIComponent(harness.session.providerSessionId)}/${load}`),
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // Codex unloads the thread before the resend, so the resend loads it anew.
+  it.effect.each(["stopped", "lost"] as const)(
+    "a resume resent after the thread closed shares its listener owner when it is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const resent = yield* Deferred.make<void>();
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `resent-resume-owner-${outcome}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method === "thread/unsubscribe") {
+                return Effect.succeed({ status: "unsubscribed" });
+              }
+              if (method !== "thread/resume") return fallback();
+              resumes += 1;
+              if (resumes === 1) {
+                const { threadId } = params as { threadId: string };
+                return ctrl
+                  .schedule(ctrl.emitNotification("thread/closed", { threadId }))
+                  .pipe(
+                    Effect.andThen(
+                      Effect.fail(codexRpcError(method, -32600, `thread ${threadId} is closing`)),
+                    ),
+                  );
+              }
+              return resumes === 2
+                ? Deferred.succeed(resent, undefined).pipe(Effect.andThen(Effect.never))
+                : fallback();
+            },
+          },
+        });
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        const resume = thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const first = yield* resume;
+        yield* Deferred.await(resent);
+        if (outcome === "stopped") yield* Fiber.interrupt(first);
+        // Sent before the lost one's deadline, so nothing has recorded that load yet.
+        const loaded = yield* thread.resume();
+        const load = harness.session.listenerLoadId?.(loaded);
+        assert.isString(load);
+        assert.deepEqual(
+          controller
+            .requests()
+            .filter(({ method }) => method === "thread/resume")
+            .slice(1)
+            .map(
+              ({ params }) =>
+                (params as { config: Record<string, unknown> }).config[
+                  "shell_environment_policy.set.T3CODE_LISTENER_OWNER"
+                ],
+            ),
+          Array(2).fill(`${encodeURIComponent(harness.session.providerSessionId)}/${load}`),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("an answered resume releases renames that a tool request's lost resume held", () =>
+    Effect.gen(function* () {
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "tool-resume-holds-renames",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "mcpServerStatus/list") {
+              return Effect.fail(codexRpcError(method, -32600, "thread not found: idle"));
+            }
+            return method === "thread/resume" && (resumes += 1) === 1 ? Effect.never : fallback();
+          },
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const renames = () =>
+        controller.requests().filter(({ method }) => method === "thread/name/set").length;
+      yield* harness.session
+        .mcpApps!.listTools({ providerThread: thread.currentProviderThread(), server: "docs" })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.equal(resumes, 1);
+      yield* other.applyTitle("New title");
+      // Codex runs only the same thread's resumes in order.
+      yield* other.resume();
+      yield* TestClock.adjust("1 second");
+      assert.equal(renames(), 0);
+      yield* thread.resume();
+      yield* TestClock.adjust("1 second");
+      assert.equal(renames(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("an older resume's answer clears the count, and a later one ends the lost ones", () =>
