@@ -244,11 +244,13 @@ const SharedLookups = Context.Reference<SharedLookups | null>(
   { defaultValue: () => null },
 );
 
+// Scoped to one operation so the next one sees an account or remote changed in between.
 export const sharingLogin = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
   Effect.suspend(() =>
     Effect.provideService(operation, SharedLookups, { remotes: new Map(), logins: new Map() }),
   );
 
+// Untraced: the lookup it runs has its own span.
 const lookupOnce = Effect.fnUntraced(function* <A>(
   lookups: Map<string, Effect.Effect<A, ForgejoCliError>> | undefined,
   key: ReadonlyArray<string | undefined>,
@@ -367,10 +369,15 @@ export const make = Effect.gen(function* () {
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
   const readSlots = new Map<string, Semaphore.Semaphore>();
-  const reading = <A, E>(baseUrl: string, read: Effect.Effect<A, E>) => {
+  const limitReads = <A, E>(
+    method: ForgejoApiInput["method"],
+    baseUrl: string,
+    request: Effect.Effect<A, E>,
+  ) => {
+    if (method !== undefined && method !== "GET") return request;
     const slots = readSlots.get(baseUrl) ?? Semaphore.makeUnsafe(READ_CONCURRENCY);
     readSlots.set(baseUrl, slots);
-    return slots.withPermit(read);
+    return slots.withPermit(request);
   };
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
@@ -944,19 +951,20 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "fj has no credentials for this server.",
         });
-      const sent = requestFj({
-        cwd: input.cwd,
-        baseUrl: repository.baseUrl,
-        token,
-        path,
-        ...(input.method === undefined ? {} : { method: input.method }),
-        ...(stdin === undefined ? {} : { body: stdin }),
-      });
-      return yield* input.method === undefined || input.method === "GET"
-        ? reading(repository.baseUrl, sent)
-        : sent;
+      return yield* limitReads(
+        input.method,
+        repository.baseUrl,
+        requestFj({
+          cwd: input.cwd,
+          baseUrl: repository.baseUrl,
+          token,
+          path,
+          ...(input.method === undefined ? {} : { method: input.method }),
+          ...(stdin === undefined ? {} : { body: stdin }),
+        }),
+      );
     }
-    const result = yield* execute({
+    const sent = execute({
       cwd: input.cwd,
       args: [
         "api",
@@ -971,6 +979,7 @@ export const make = Effect.gen(function* () {
       allowNonZeroExit: true,
       maxOutputBytes: API_MAX_OUTPUT_BYTES,
     });
+    const result = yield* limitReads(input.method, repository.baseUrl, sent);
     // gt exits non-zero on an HTTP failure; the response status it printed says which.
     const status = Number(/^HTTP\/\S+ (\d{3})/m.exec(result.stderr)?.[1]);
     // Exit code 4 without a response: gt holds no usable credential for this server.

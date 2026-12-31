@@ -604,6 +604,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 5 },
+              // Gitea answers 500 for the parts of a missing issue; only the issue itself says 404.
             ).pipe(Effect.result),
           ],
           { concurrency: 2 },

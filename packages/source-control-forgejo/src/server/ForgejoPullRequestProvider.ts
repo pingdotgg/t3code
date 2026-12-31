@@ -330,6 +330,7 @@ export const make = Effect.gen(function* () {
         // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
         Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
+        // Forgejo's timeline reports the page length as its total.
         false,
       );
       return truncated
