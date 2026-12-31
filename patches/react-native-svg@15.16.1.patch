@@ -450,7 +450,7 @@ index 105065508d660f845c15b293c67abdd949a863af..a81db8a9dbc50cb22ca74ddf3fbc5cfb
  #if TARGET_OS_OSX
    CGFloat scale = [RNSVGRenderUtils getScreenScale];
 diff --git a/apple/RNSVGRenderable.mm b/apple/RNSVGRenderable.mm
-index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..d69fc8685c0ea15bbde1329ef45b21dba9e49b02 100644
+index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..37a1ab57dcd1347e5d0e3dab63df377d2f45853d 100644
 --- a/apple/RNSVGRenderable.mm
 +++ b/apple/RNSVGRenderable.mm
 @@ -286,7 +286,7 @@ UInt32 saturate(CGFloat value)
@@ -462,6 +462,18 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..d69fc8685c0ea15bbde1329ef45b21db
        // https://www.w3.org/TR/SVG11/filters.html#FilterElement
  
        CIImage *content = [CIImage imageWithCGImage:contentImage];
+@@ -302,9 +302,9 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+                                     ctm:currentCTM];
+ 
+       CGImageRelease(contentImage);
+-      contentImage = [[RNSVGRenderUtils sharedCIContext] createCGImage:content fromRect:scaledRect];
++      contentImage = content ? [[RNSVGRenderUtils sharedCIContext] createCGImage:content fromRect:scaledRect] : NULL;
+ 
+-      if (!maskNode) {
++      if (!maskNode && contentImage) {
+         CGContextConcatCTM(context, CGAffineTransformInvert(currentCTM));
+ #if TARGET_OS_OSX
+         CGContextDrawImage(context, rect, contentImage);
 @@ -317,7 +317,7 @@ UInt32 saturate(CGFloat value)
  
        CGImageRelease(backgroundImage);
@@ -471,7 +483,7 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..d69fc8685c0ea15bbde1329ef45b21db
        // https://www.w3.org/TR/SVG11/masking.html#MaskElement
  
        // Allocate pixel buffer and bitmap context for mask
-@@ -327,8 +327,10 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+@@ -327,8 +327,11 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
        UInt32 *pixels = (UInt32 *)calloc(npixels, sizeof(UInt32));
        CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
@@ -481,18 +493,35 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..d69fc8685c0ea15bbde1329ef45b21db
 +          ? CGBitmapContextCreate(
 +                pixels, scaledWidth, scaledHeight, bitsPerComponent, bytesPerRow, colorSpace, bitmapInfo)
 +          : NULL;
++      if (bcontext) {
  #if TARGET_OS_OSX // [macOS]
        // on macOS currentCTM is not scaled properly with screen scale so we need to scale it manually
        CGContextConcatCTM(bcontext, screenScaleCTM);
-@@ -356,7 +358,7 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
-       // Apply luminanceToAlpha filter primitive
-       // https://www.w3.org/TR/SVG11/filters.html#feColorMatrixElement
-       UInt32 *currentPixel = pixels;
--      if (maskNode.maskType == kRNSVGMaskTypeLuminance) {
-+      if (pixels && maskNode.maskType == kRNSVGMaskTypeLuminance) {
-         for (NSUInteger i = 0; i < npixels; i++) {
-           UInt32 color = *currentPixel;
+@@ -370,12 +373,15 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+         }
+       }
  
++      }
++
+       // Create mask image and release memory
+-      CGImageRef maskImage = CGBitmapContextCreateImage(bcontext);
++      CGImageRef maskImage = bcontext ? CGBitmapContextCreateImage(bcontext) : NULL;
+       CGColorSpaceRelease(colorSpace);
+       CGContextRelease(bcontext);
+       free(pixels);
+ 
++      if (maskImage) {
+ #if !TARGET_OS_OSX // [macOS]
+       UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+       UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:rect.size format:format];
+@@ -421,6 +427,7 @@ - (void)renderTo:(CGContextRef)context rect:(CGRect)rect
+       CGContextDrawImage(context, rect, blendedImage);
+       CGImageRelease(blendedImage);
+ #endif // macOS]
++      }
+       CGImageRelease(maskImage);
+     }
+     CGImageRelease(contentImage);
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
