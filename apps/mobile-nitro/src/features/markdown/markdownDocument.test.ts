@@ -610,6 +610,28 @@ describe("markdownLinksJson", () => {
     ]);
   });
 
+  // The iOS renderer matches code against a pattern that cannot hold a space.
+  it("links inline code paths with spaces, except in a link label", () => {
+    const markdown = [
+      "Open `~\\My Documents\\notes.md` and `/Users/me/My Docs/a.md`,",
+      "not `~/bin/run my file.sh` or [`/Users/me/My Docs/b.md`](/Users/me/c.md).",
+    ].join("\n");
+    const prepared = preparedMarkdown(markdown, true);
+    expect(prepared).toBe(
+      markdown
+        .replace(
+          "`~\\My Documents\\notes.md`",
+          () => "[~\\\\My Documents\\\\notes.md](<~/My Documents/notes.md>)",
+        )
+        .replace("`/Users/me/My Docs/a.md`", "[/Users/me/My Docs/a.md](</Users/me/My Docs/a.md>)"),
+    );
+    expect([...markdownLinkUrls(prepared)]).toEqual([
+      "~/My Documents/notes.md",
+      "/Users/me/My Docs/a.md",
+      "/Users/me/c.md",
+    ]);
+  });
+
   it("links bare file paths and file URLs in prose, as apps/mobile does", () => {
     const markdown = [
       "Saved to file:///home/user/a%20b.md and /home/user/c%20d.md, not /api/users.json.",
@@ -709,7 +731,7 @@ describe("a streaming reply", () => {
       ].join("\n\n"),
     "bare file paths": [
       "Saved /home/user/report.md and *file:///home/user/notes.md*.",
-      "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
+      "- then /tmp/out.json:3\n- and `/tmp/code.ts` and `/tmp/my dir/code.ts`",
       "Done with [a link](/tmp/linked.ts) and /tmp/last.md",
     ].join("\n\n"),
   };
