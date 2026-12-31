@@ -110,12 +110,15 @@ const diagnose = (loss: TransportLoss) => {
   }
 };
 
+export const mayHaveRun = (loss: TransportLoss) =>
+  loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent);
+
 /** What the agent that asked should do next. A user is never shown this. */
 const advise = (loss: TransportLoss) => {
   if (loss.kind === "unreachable") {
     return "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
   }
-  return loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent)
+  return mayHaveRun(loss)
     ? "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown."
     : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
 };

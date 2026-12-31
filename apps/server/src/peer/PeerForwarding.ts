@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -217,16 +218,14 @@ const make = Effect.gen(function* () {
             title: caller.title,
           };
     const membership =
-      toolName === "t3_thread_launch" ? yield* McpInvocationContext.LaunchGroupResult : undefined;
+      toolName === "t3_thread_launch" && scope.threadGroups && scope.thread
+        ? yield* McpInvocationContext.LaunchGroupResult
+        : undefined;
     const launchGroup =
-      scope.threadGroups &&
-      membership &&
-      caller &&
-      canShareGroup(caller) &&
-      !args.delegatedFrom &&
-      !args.workflowRun
+      membership && caller && canShareGroup(caller) && !args.delegatedFrom && !args.workflowRun
         ? (caller.group ?? undefined)
         : undefined;
+    if (membership) membership.group = launchGroup;
     const result = yield* peers.call({
       environmentId,
       tool: toolName,
@@ -241,7 +240,6 @@ const make = Effect.gen(function* () {
     // Consume the existing post-launch join key. A retry after manual removal must
     // also skip that join, even though there is no longer a group to send.
     if (membership?.joined !== undefined && caller && isLaunch(result)) {
-      if (membership.joined) membership.group = launchGroup;
       yield* threads
         .dispatch({
           type: "thread.group.set",
@@ -350,7 +348,18 @@ const make = Effect.gen(function* () {
           threads,
           scope.thread.threadId,
           send,
-          () => membership.group,
+          () => (membership.joined ? membership.group : undefined),
+          // A remote creation cannot be rediscovered in the local snapshot during rollback.
+          (cause) => {
+            if (membership.joined === false) return;
+            const error = Cause.squash(cause);
+            if (
+              membership.joined ||
+              Cause.hasInterruptsOnly(cause) ||
+              (PeerMcpClient.isPeerTransportFailure(error) && PeerMcpClient.mayHaveRun(error.loss))
+            )
+              return membership.group;
+          },
         ),
       );
     }

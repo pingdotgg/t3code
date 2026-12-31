@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -95,6 +96,7 @@ export const besideLinkedLaunches = <A, E, R>(
   parentId: ThreadId,
   launch: Effect.Effect<A, E, R>,
   joinedGroup: (result: A) => ThreadGroup | null | undefined,
+  uncertainGroup?: (cause: Cause.Cause<E>) => ThreadGroup | undefined,
 ) =>
   Effect.acquireUseRelease(
     enterBatch(parentId),
@@ -103,9 +105,11 @@ export const besideLinkedLaunches = <A, E, R>(
         ? launch
         : Deferred.await(batch.undoing).pipe(Effect.andThen(launch))
       ).pipe(
-        Effect.tap((result) =>
+        Effect.onExit((exit) =>
           Effect.sync(() => {
-            const group = joinedGroup(result);
+            const group = Exit.isSuccess(exit)
+              ? joinedGroup(exit.value)
+              : uncertainGroup?.(exit.cause);
             if (group) batch.joined.add(group.id);
           }),
         ),

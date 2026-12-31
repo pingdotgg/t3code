@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -962,13 +963,29 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect((yield* Ref.get(seen)).launches[2]?.group).toBeUndefined();
 
       // A slow fallback refuses after a second linked launch has finished.
-      for (const enabled of [false, true]) {
+      for (const outcome of ["off", "joined", "lost"]) {
+        const enabled = outcome !== "off";
         yield* b.settings.updateSettings({ threadGroupsEnabled: enabled });
         yield* setParent(null);
         yield* Ref.set(b.bearers, []);
-        const args = { clientRequestId: `overlap-${enabled}` };
+        const args = { clientRequestId: `overlap-${outcome}` };
+        const send = a.peers.call;
+        using peer = vi.spyOn(a.peers, "call");
+        if (outcome === "lost")
+          peer.mockImplementationOnce((input) =>
+            send({ ...input, membership: undefined }).pipe(
+              Effect.andThen(
+                Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" })),
+              ),
+            ),
+          );
         yield* SpawnGroup.groupSpawnedThread(a.scopeOf(parent), a.threads, parent, () =>
-          launch(parent, args).pipe(Effect.andThen(Effect.fail("refused"))),
+          launch(parent, args).pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => expect(result.isError).toBe(outcome === "lost")),
+            ),
+            Effect.andThen(Effect.fail("refused")),
+          ),
         );
         const worker = (yield* Ref.get(seen)).launches.at(-1);
         expect(worker?.group != null).toBe(enabled);
