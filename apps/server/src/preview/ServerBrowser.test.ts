@@ -1291,6 +1291,36 @@ it.effect("a person keeps control of an agent's tab when its page crashes", () =
 
       yield* returned.input({ type: "releaseControl" });
       expect(Exit.isSuccess(yield* act.pipe(Effect.exit))).toBe(true);
+
+      // An agent's close that ran out of time must not close the page that comes back later.
+      desktopRendersNext = true;
+      const desktopTab = PreviewTabId.make(
+        (yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { open: false, reuseExistingTab: false },
+        })).tabId!,
+      );
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopConnections[0]!.context.page.emit("crash");
+      const closing = yield* broker
+        .invoke<void>({ scope, tabId: desktopTab, operation: "close", input: {}, timeoutMs: 1 })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 minute");
+      expect(Exit.isFailure(yield* Fiber.join(closing))).toBe(true);
+      const key = { threadId: scope.thread.threadId, tabId: desktopTab };
+      desktopDetaches.emit("detach", key);
+      desktopDetaches.emit("attach", key);
+      yield* broker.invoke<void>({
+        scope,
+        tabId: desktopTab,
+        operation: "evaluate",
+        input: { expression: "1" },
+      });
+      const { sessions } = yield* (yield* Manager.PreviewManager).list({
+        threadId: scope.thread.threadId,
+      });
+      expect(sessions.map((session) => session.tabId)).toContain(desktopTab);
     }),
   ).pipe(Effect.provide(layer)),
 );

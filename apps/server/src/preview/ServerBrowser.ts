@@ -69,6 +69,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
@@ -693,7 +694,7 @@ const make = Effect.gen(function* () {
   >();
   const closedSessions = new Set<string>();
   /** Crashed pages the desktop has yet to remove. A setup that connects to one never finishes. */
-  const crashedPages = new Map<string, PromiseWithResolvers<void>>();
+  const crashedPages = new Map<string, Deferred.Deferred<void>>();
   /** Who controlled a page that went away. The next page stays theirs until they reconnect. */
   const heldControl = new Map<
     string,
@@ -743,7 +744,7 @@ const make = Effect.gen(function* () {
     if (tabs.get(key) !== tab) return;
     if (tab.desktop) {
       // The desktop mounts a fresh page for this session, which attaches again.
-      crashedPages.set(key, Promise.withResolvers());
+      crashedPages.set(key, Deferred.makeUnsafe());
       return dropTab(tab, false);
     }
     const crash = {
@@ -1341,8 +1342,6 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
-    const crashed = crashedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
-    if (crashed) await crashed.promise;
     const desktop =
       adopted === undefined && (await desktopRenders(snapshot))
         ? await connectDesktop(snapshot)
@@ -2132,6 +2131,9 @@ const make = Effect.gen(function* () {
   const findTab = Effect.fn("ServerBrowser.findTab")(function* (
     threadId: string,
     tabId: string,
+    /** When an agent's request runs out. A viewer waits as long as it is connected. */
+    deadlineMs?: number,
+    wanted: (snapshot: PreviewSessionSnapshot) => boolean = () => true,
     ensure: (snapshot: PreviewSessionSnapshot) => Promise<ServerTab> = ensureTab,
   ) {
     const existing = tabs.get(tabKey(threadId, tabId));
@@ -2140,7 +2142,27 @@ const make = Effect.gen(function* () {
     const snapshot = sessions.find(
       (session) => session.tabId === tabId && session.runtime === "server",
     );
-    if (!snapshot) return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    if (!snapshot || !wanted(snapshot))
+      return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
+    const crashed = crashedPages.get(tabKey(threadId, tabId));
+    if (crashed && deadlineMs === undefined) yield* Deferred.await(crashed);
+    if (crashed && deadlineMs !== undefined) {
+      const leftMs = Math.max(0, deadlineMs - performance.now());
+      yield* Deferred.await(crashed).pipe(
+        Effect.timeoutOrElse({
+          duration: Math.min(DESKTOP_SETUP_TIMEOUT_MS, leftMs),
+          orElse: () =>
+            Effect.fail(
+              new ServerBrowserLaunchError({
+                cause: new ServerBrowserPage.ServerBrowserOperationError({
+                  tag: "PreviewAutomationTimeoutError",
+                  message: "The page crashed and has not come back yet.",
+                }),
+              }),
+            ),
+        }),
+      );
+    }
     return yield* Effect.tryPromise({
       try: () => ensure(snapshot),
       catch: (cause) => (isTabNotFound(cause) ? cause : new ServerBrowserLaunchError({ cause })),
@@ -3081,7 +3103,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const requireTab = async (request: PreviewAutomationRequest) => {
+  const requireTab = async (request: PreviewAutomationRequest, deadlineMs: number) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
@@ -3099,7 +3121,9 @@ const make = Effect.gen(function* () {
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
         : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
+            findTab(request.threadId, request.tabId, deadlineMs).pipe(
+              Effect.orElseSucceed(Function.constVoid),
+            ),
           );
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -3176,11 +3200,14 @@ const make = Effect.gen(function* () {
         const found =
           reuse && request.tabId !== undefined
             ? await runPromise(
-                findTab(request.threadId, request.tabId, (snapshot) =>
+                findTab(
+                  request.threadId,
+                  request.tabId,
+                  deadlineMs,
                   // Only a tab the agent named or owns gets reused, so do not wait for another.
-                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId
-                    ? ensureTabUnlessStalled(snapshot)
-                    : Promise.reject(new ServerBrowserTabNotFoundError(snapshot)),
+                  (snapshot) =>
+                    request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId,
+                  ensureTabUnlessStalled,
                 ).pipe(
                   Effect.catchTags({
                     ServerBrowserTabNotFoundError: () => Effect.void,
@@ -3357,7 +3384,7 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
-    const found = requireTab(request);
+    const found = requireTab(request, deadlineMs);
     const start = { request, found };
     if (request.operation === "recordingStart") startsFindingTab.add(start);
     let tab: ServerTab;
@@ -3366,6 +3393,12 @@ const make = Effect.gen(function* () {
     } finally {
       startsFindingTab.delete(start);
     }
+    // The agent was told this request failed, so it must not act on a tab that came back since.
+    if (performance.now() >= deadlineMs)
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationTimeoutError",
+        message: "This browser request expired before its tab was ready.",
+      });
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -4557,7 +4590,8 @@ const make = Effect.gen(function* () {
     Stream.runForEach((key) =>
       Effect.sync(() => {
         const id = tabKey(key.threadId, key.tabId);
-        crashedPages.get(id)?.resolve();
+        const crashed = crashedPages.get(id);
+        if (crashed) Deferred.doneUnsafe(crashed, Effect.void);
         crashedPages.delete(id);
         const tab = tabs.get(id);
         if (tab?.desktop) dropTab(tab, false);
