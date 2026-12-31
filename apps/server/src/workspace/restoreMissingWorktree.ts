@@ -226,17 +226,29 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const clearLeftovers = (worktreePath: string, leftovers: ReadonlyArray<string>) =>
     Effect.forEach(
       leftovers,
-      (entry) => {
+      Effect.fnUntraced(function* (entry) {
         const target = path.join(worktreePath, entry);
-        // Git ran since the check: a file that took the name is the user's.
-        return fileSystem.stat(target).pipe(
-          Effect.map((info) => info.type === "Directory"),
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((isDirectory) =>
-            isDirectory ? fileSystem.remove(target, { recursive: true, force: true }) : Effect.void,
-          ),
+        const aside = yield* fileSystem.makeTempDirectory({
+          directory: path.dirname(worktreePath),
+          prefix: ".t3-replaced-",
+        });
+        const moved = path.join(aside, entry);
+        const found = yield* fileSystem.rename(target, moved).pipe(
+          Effect.as(true),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          Effect.tapError(() => fileSystem.remove(aside, { recursive: true }).pipe(Effect.ignore)),
         );
-      },
+        if (found) {
+          // Checked only once moved, where no other file can take its name before the removal.
+          const isDirectory = yield* fileSystem.stat(moved).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
+          );
+          // The user's file goes back. Unlike a rename, a link never replaces a newer one.
+          if (!isDirectory) yield* fileSystem.link(moved, target);
+        }
+        yield* fileSystem.remove(aside, { recursive: true, force: true });
+      }, Effect.uninterruptible),
       { discard: true },
     );
   // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
