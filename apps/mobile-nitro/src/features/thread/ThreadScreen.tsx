@@ -1,4 +1,3 @@
-import { resolveWorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -303,7 +302,6 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.continuesSteer === right.data.continuesSteer &&
-  left.data.workflowScript === right.data.workflowScript &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
@@ -1378,16 +1376,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ],
   );
 
-  // For threads that show a bar instead of the composer, which has its own pill.
-  const agentsPill = (
-    <ThreadStatusPills
-      threadRef={threadRef}
-      queuedCount={0}
-      hasSubagents={hasSubagents}
-      onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-    />
-  );
-
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
@@ -1492,7 +1480,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
-            {agentsPill}
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1537,7 +1524,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
-            {agentsPill}
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (
@@ -1596,19 +1582,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   } = props;
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
-  const openingThread = projection?.thread;
-  const openingMessages = projection?.messages;
-  const workflowScriptId = useMemo(
-    () =>
-      openingThread && openingMessages
-        ? resolveWorkflowOpening({
-            thread: openingThread,
-            messages: openingMessages,
-            parentSubagents: null,
-          })?.messageId
-        : undefined,
-    [openingThread, openingMessages],
-  );
   const { environmentId, threadId } = threadRef;
   const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(threadRef));
   const workflowAgents = useAtomValue(environmentThreadDetails.workflowAgentCountsAtom(threadRef));
@@ -1876,7 +1849,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
-          ...(message && message.id === workflowScriptId ? { workflowScript: true } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
@@ -2146,7 +2118,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasSubagents,
     activeAgentCount,
     workflowAgents,
-    workflowScriptId,
     historyError,
     historyLoading,
     items,

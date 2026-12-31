@@ -205,7 +205,6 @@ export interface TimelineRow {
   readonly showAssistantMeta: boolean;
   /** A steer straight after another steer; only the first of them is labelled. */
   readonly continuesSteer?: boolean;
-  readonly workflowScript?: boolean;
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
@@ -675,11 +674,10 @@ function DeliveryBadge(props: {
 }
 
 /**
- * Automation prompts and workflow scripts are long, and another agent's messages are not the user's
- * own; a folded bubble keeps them out of the way.
+ * Automation prompts are long, repeated runbooks, and another agent's messages are not the user's
+ * own; a folded bubble keeps both out of the way, as apps/mobile's does.
  */
-const FoldedPrompt = memo(function FoldedPrompt(props: {
-  readonly workflow: boolean;
+const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
   readonly continuesSteer: boolean;
@@ -701,19 +699,19 @@ const FoldedPrompt = memo(function FoldedPrompt(props: {
     withSecretNames(presentation.text),
     message.context?.records,
   );
-  const citations = props.workflow ? [] : collectAssistantCitations(body.text);
-  const withoutRefs = props.workflow
-    ? message.text
-    : replaceComposerContextReferences(body.text, (reference) => reference.label || reference.kind);
+  const citations = collectAssistantCitations(body.text);
+  const withoutRefs = replaceComposerContextReferences(
+    body.text,
+    (reference) => reference.label || reference.kind,
+  );
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
   const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
-  const markdown =
-    !props.workflow && text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
-  const fromAgent = !props.workflow && presentation.attribution === "agent";
+  const fromAgent = presentation.attribution === "agent";
   // A linked environment's agent sent it from a thread there.
   const sender =
     message.linkedSender ??
@@ -735,7 +733,7 @@ const FoldedPrompt = memo(function FoldedPrompt(props: {
   const firstLine = fromAgent
     ? composerFileLinksToPlainText(text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "")
     : text.split(/\r?\n/, 1)[0];
-  const summary = props.workflow ? "" : (taskTitle ?? firstLine ?? "").trim().normalize("NFC");
+  const summary = (taskTitle ?? firstLine ?? "").trim().normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
@@ -752,13 +750,7 @@ const FoldedPrompt = memo(function FoldedPrompt(props: {
         >
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
             <Icon
-              name={
-                props.workflow
-                  ? "point.3.connected.trianglepath.dotted"
-                  : fromAgent
-                    ? "bubble.left.and.bubble.right"
-                    : "calendar.badge.clock"
-              }
+              name={fromAgent ? "bubble.left.and.bubble.right" : "calendar.badge.clock"}
               size={14}
               color={theme.userBubbleForegroundMuted}
             />
@@ -770,11 +762,9 @@ const FoldedPrompt = memo(function FoldedPrompt(props: {
               iosRenderer="label"
               layout={fromAgent ? AGENT_SENDER_LAYOUT : NO_SHRINK}
             >
-              {props.workflow
-                ? m(msg("Workflow started"))
-                : fromAgent
-                  ? senderShellTitle || message.linkedSender?.title.trim() || m(msg("Agent"))
-                  : m(msg("Automation"))}
+              {fromAgent
+                ? senderShellTitle || message.linkedSender?.title.trim() || m(msg("Agent"))
+                : m(msg("Automation"))}
             </Text>
             {summary.length > 0 ? (
               <Text
@@ -2224,10 +2214,9 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      if (props.row.workflowScript || isAutomationMessage(entry.message)) {
+      if (isAutomationMessage(entry.message)) {
         return (
-          <FoldedPrompt
-            workflow={props.row.workflowScript === true}
+          <AutomationMessage
             entry={entry}
             expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
             continuesSteer={props.row.continuesSteer === true}
