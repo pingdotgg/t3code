@@ -387,7 +387,7 @@ describe("RelayEnvironmentDiscovery", () => {
       }),
   );
 
-  it.effect("lists again once online when the first list was offline or failed", () =>
+  it.effect("lists again once online after an offline or failed list or status check", () =>
     Effect.gen(function* () {
       // Browsers report only changes, so the first status they send is the reconnect.
       const harness = yield* makeHarness(false);
@@ -413,6 +413,25 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* SubscriptionRef.set(harness.networkStatus, "unknown");
         yield* TestClock.adjust("1 second");
         expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+        const requests = yield* Ref.get(harness.statusRequests);
+        const [unreachable, ...reachable] = environments;
+        yield* Deferred.fail(
+          requests.get(unreachable!.environmentId)!,
+          new ManagedRelay.ManagedRelayRequestFailedError({
+            action: "get relay environment status",
+            cause: new Error("Not reachable yet."),
+          }),
+        );
+        for (const environment of reachable) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "online"),
+          );
+        }
+        yield* SubscriptionRef.set(harness.networkStatus, "online");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.listCalls)).toBe(3);
       }).pipe(Effect.provide(harness.layer, { local: true }));
     }),
   );

@@ -476,10 +476,13 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             // An online status can also be the first one, which is no reconnect. A list still
             // running has yet to say whether it found the device offline, so wait for it.
             const current = yield* refreshLock.withPermits(1)(SubscriptionRef.get(state));
-            if (
-              (yield* Ref.get(hasRefreshed)) &&
-              (current.offline || Option.isSome(current.error))
-            ) {
+            const failed =
+              current.offline ||
+              Option.isSome(current.error) ||
+              Array.from(current.environments.values()).some(
+                (entry) => entry.availability === "error",
+              );
+            if (failed && (yield* Ref.get(hasRefreshed))) {
               yield* refresh;
             }
           }),
