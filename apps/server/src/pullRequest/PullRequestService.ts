@@ -3051,7 +3051,10 @@ const make = Effect.gen(function* () {
     if (body === undefined || baseBody === undefined) return body;
     const current = yield* (
       project.api.getChangeRequestBody?.(target) ??
-      project.api.getChangeRequest(target).pipe(Effect.map((detail) => detail.body))
+      (project.api.forgetChangeRequestReads?.(target) ?? Effect.void).pipe(
+        Effect.andThen(project.api.getChangeRequest(target)),
+        Effect.map((detail) => detail.body),
+      )
     ).pipe(
       Effect.provideService(SourceControlRateLimit.Interactive, true),
       Effect.mapError(toPullRequestError("update")),

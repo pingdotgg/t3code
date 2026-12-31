@@ -44,6 +44,9 @@ const sameChange = (one: Change, other: Change) =>
   one.lines.length === other.lines.length &&
   one.lines.every((line, index) => line === other.lines[index]);
 
+const shareText = (one: Change, other: Change) =>
+  one.lines.some((line) => line !== "" && other.lines.includes(line));
+
 export function mergeDescription(input: {
   readonly base: string;
   readonly mine: string;
@@ -60,6 +63,7 @@ export function mergeDescription(input: {
   for (const change of [...mine, ...theirs].sort((a, b) => a.start - b.start || a.end - b.end)) {
     if (previous !== null && sameChange(previous, change)) continue;
     if (change.start < at) return null;
+    if (previous !== null && change.start === at && shareText(previous, change)) return null;
     merged.push(...base.slice(at, change.start), ...change.lines);
     at = change.end;
     previous = change;

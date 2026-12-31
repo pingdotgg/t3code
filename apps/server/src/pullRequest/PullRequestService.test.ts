@@ -174,6 +174,12 @@ it.effect.each([
     saved: "Rewritten\r\n",
   },
   {
+    name: "a line both added is not written twice",
+    body: `${loadedBody}Fixes #1\nFixes #2`,
+    hosted: `${loadedBody}Fixes #1`,
+    saved: null,
+  },
+  {
     name: "two edits of the same line are refused",
     body: "My intro\r\n\r\n- [ ] One\r\n- [ ] Two",
     hosted: "Their intro\n\n- [ ] One\n- [ ] Two",
@@ -201,6 +207,34 @@ it.effect.each([
     assert.strictEqual(exit._tag, saved === null ? "Failure" : "Success");
     assert.strictEqual(description, saved ?? hosted);
     assert.strictEqual((yield* service.detail(ref)).body, description);
+  }),
+);
+
+it.effect("merges a description with the host's copy, not one the provider holds", () =>
+  Effect.gen(function* () {
+    let description = "Intro";
+    let held: string | null = null;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest((held ??= description))),
+          forgetChangeRequestReads: () =>
+            Effect.sync(() => {
+              held = null;
+            }),
+          updateChangeRequest: (input) =>
+            Effect.sync(() => {
+              description = input.body!;
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* service.detail(ref);
+    description = "Intro\n\nSummary by a bot";
+    yield* service.update({ ...ref, body: "My intro", baseBody: "Intro" });
+    assert.strictEqual(description, "My intro\n\nSummary by a bot");
   }),
 );
 
