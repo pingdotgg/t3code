@@ -31,6 +31,7 @@ import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
+import { ranInLostSession } from "./ContextHandoffService.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -221,6 +222,7 @@ export const layer: Layer.Layer<
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
       // A linked project folder is not a repository: it has no snapshot, by design.
       const linkedProjectFolder = taskFolder !== null && !taskFolder.projectIsWorktree;
+      let targetSessionLost = false;
       const invalidTarget = () =>
         new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
@@ -294,13 +296,27 @@ export const layer: Layer.Layer<
           attempt === undefined
             ? undefined
             : yield* projections.getRunMessage(input.threadId, attempt.runId);
-        rollbackTarget = {
-          type: "provider_turn",
-          checkpointId: checkpoint.id,
-          appRunOrdinal: targetOrdinal,
-          providerTurn: targetTurn,
-          ...(message === undefined ? {} : { message }),
-        };
+        // Providers that cannot truncate already start a fresh session on every rewind.
+        targetSessionLost =
+          attempt !== undefined &&
+          context.providerSession?.capabilities.checkpointing.providerCanRollbackConversation !==
+            false &&
+          ranInLostSession(
+            attempt,
+            targetOrdinal,
+            providerThread.nativeThreadRef?.nativeId,
+            (yield* projections.getThreadRecords(input.threadId, ["contextHandoffs"]))
+              .contextHandoffs,
+          );
+        rollbackTarget = targetSessionLost
+          ? { type: "thread_start", checkpointId: checkpoint.id, appRunOrdinal: 0 }
+          : {
+              type: "provider_turn",
+              checkpointId: checkpoint.id,
+              appRunOrdinal: targetOrdinal,
+              providerTurn: targetTurn,
+              ...(message === undefined ? {} : { message }),
+            };
       }
 
       const isolated = isCheckpointRestoreIsolated(context.thread, scope, taskFolder, {
@@ -630,6 +646,15 @@ export const layer: Layer.Layer<
               occurredAt: now,
               payload: {
                 ...snapshot.providerThread,
+                // The next turn opens a fresh session with a summary of the kept turns.
+                ...(targetSessionLost
+                  ? {
+                      nativeThreadRef: null,
+                      nativeConversationHeadRef: null,
+                      firstRunOrdinal: providerThread.firstRunOrdinal,
+                      status: "not_loaded" as const,
+                    }
+                  : {}),
                 // A rewind can replace the native session. Queued and starting runs still point at this row.
                 id: providerThread.id,
                 createdAt: providerThread.createdAt,
