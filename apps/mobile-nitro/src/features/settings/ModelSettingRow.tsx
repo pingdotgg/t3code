@@ -7,10 +7,6 @@ import {
   UNSET_MODEL_LABELS,
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
-import {
-  isSavingModelPick,
-  pendingModelPicksAtom,
-} from "@t3tools/client-runtime/pending-model-picks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -46,14 +42,12 @@ export function ModelSettingRow(props: {
   readonly label: string;
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
   readonly disabled: boolean;
-  /** Another save is running. A model that is itself being saved can still be changed. */
-  readonly saving: boolean;
-  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => Promise<boolean>;
+  /** Resolves whether every target it was sent to took it. */
+  readonly onChange: (patch: ServerSettingsPatch, keeps: KeepsSetting) => Promise<boolean>;
 }) {
   const m = useMessages();
   const { setting } = props;
   const targets = useModelPickTargets(props.targets);
-  const savingPick = isSavingModelPick(useAtomValue(pendingModelPicksAtom), setting);
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
@@ -90,7 +84,7 @@ export function ModelSettingRow(props: {
       value={value}
       {...(note === null ? {} : { line: note })}
       chevron="right"
-      disabled={props.disabled || (props.saving && !savingPick)}
+      disabled={props.disabled}
       onPress={() => {
         if (shown === undefined || shownModels === undefined) return;
         openModelPickerForDraft({

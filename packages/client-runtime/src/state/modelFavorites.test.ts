@@ -1,3 +1,4 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -14,7 +15,7 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import { expect, it } from "vite-plus/test";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
-import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
+import { EnvironmentRpcUnavailableError, scopeRequiredError } from "../rpc/client.ts";
 import { createModelFavorites } from "./modelFavorites.ts";
 
 const environmentId = EnvironmentId.make("remote");
@@ -125,6 +126,84 @@ it("waits for a new connection when the state still says connected as the sessio
   registry.set(connectionAtom, connected(2));
   expect((await choice)?._tag).toBe("Success");
   expect(attempts).toBe(3);
+  registry.dispose();
+});
+
+it("keeps a choice whose permission could not be read while disconnected", async () => {
+  const registry = AtomRegistry.make();
+  const settingsAtom = Atom.keepAlive(
+    Atom.make<ServerSettings | null>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] }),
+  );
+  const connectionAtom = Atom.keepAlive(
+    Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+      AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+    ),
+  );
+  let granted = false;
+  let requests = 0;
+  const favorites = createModelFavorites({
+    updateSettings: {
+      label: "update-settings",
+      run: (_registry, { input }) =>
+        Effect.suspend(() => {
+          requests += 1;
+          return granted
+            ? Effect.succeed(applyServerSettingsPatch(registry.get(settingsAtom)!, input.patch))
+            : Effect.fail(scopeRequiredError(AuthSettingsWriteScope));
+        }),
+    },
+    settingsValueAtom: () => settingsAtom,
+    connectionStateAtom: () => connectionAtom,
+  });
+  const toggle = (model: string) =>
+    favorites.toggle(registry, { environmentId, providers: [], row: { provider, model } });
+
+  const choice = toggle("sol");
+  granted = true;
+  registry.set(connectionAtom, connected(1));
+  expect((await choice)?._tag).toBe("Success");
+  expect(requests).toBe(2);
+
+  // While connected the refusal is the answer, once the grants were read again.
+  granted = false;
+  expect((await toggle("luna"))?._tag).toBe("Failure");
+  expect(requests).toBe(4);
+  registry.dispose();
+});
+
+it("does not save a failed first star along with the next one", async () => {
+  const registry = AtomRegistry.make();
+  const legacyFavorites = [{ provider, model: "legacy" }];
+  const settingsAtom = Atom.keepAlive(
+    Atom.make<ServerSettings | null>({ ...DEFAULT_SERVER_SETTINGS, favorites: null }),
+  );
+  let durable = registry.get(settingsAtom)!;
+  let requests = 0;
+  const favorites = createModelFavorites({
+    updateSettings: {
+      label: "update-settings",
+      run: (_registry, { input }) =>
+        Effect.suspend(() => {
+          requests += 1;
+          if (requests === 1) return Effect.die("refused");
+          durable = applyServerSettingsPatch(durable, input.patch);
+          return Effect.succeed(durable);
+        }),
+    },
+    settingsValueAtom: () => settingsAtom,
+    connectionStateAtom: () => Atom.make(connected(1)),
+  });
+  await Promise.all(
+    ["sol", "luna"].map((model) =>
+      favorites.toggle(registry, {
+        environmentId,
+        providers: [],
+        row: { provider, model },
+        legacyFavorites,
+      }),
+    ),
+  );
+  expect(durable.favorites?.map(({ model }) => model)).toEqual(["legacy", "luna"]);
   registry.dispose();
 });
 

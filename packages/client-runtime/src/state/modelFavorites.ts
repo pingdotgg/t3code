@@ -1,3 +1,4 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
@@ -5,8 +6,13 @@ import type {
   ServerSettings,
   ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
-import { resolveModelFavoriteSlug, resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  modelFavoriteChanges,
+  resolveModelFavoriteSlug,
+  resolveModelPreferences,
+} from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -15,7 +21,6 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { SupervisorConnectionState } from "../connection/model.ts";
 import {
   applyModelWrites,
-  favoriteModelPatch,
   type ModelPreferenceWrite,
   outstandingModelWrites,
   settleModelWrite,
@@ -28,6 +33,8 @@ import {
   squashAtomCommandFailure,
 } from "./runtime.ts";
 
+const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+
 type ModelFavorite = ModelPreferences["favorites"][number];
 
 /**
@@ -39,6 +46,10 @@ const neverSent = (result: AtomCommandResult<unknown, unknown>) => {
   const error = squashAtomCommandFailure(result);
   return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown !== true;
 };
+
+/** Not saved for lack of permission, which is also the answer when the grants cannot be read. */
+const isRefused = (result: AtomCommandResult<unknown, unknown>) =>
+  result._tag === "Failure" && isAuthorizationError(squashAtomCommandFailure(result));
 
 const starsModel =
   ({ provider, model }: ModelFavorite) =>
@@ -77,6 +88,9 @@ export function createModelFavorites<E>(options: {
     }).pipe(Atom.withLabel(`model-favorite-settings:${environmentId}`)),
   );
 
+  const isConnected = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    AsyncResult.getOrElse(registry.get(options.connectionStateAtom(environmentId)), () => null)
+      ?.phase === "connected";
   // The state can still say connected once the connection is gone, so each one is tried once.
   const triedGenerations = new Map<EnvironmentId, number>();
   const reconnects = new Map<EnvironmentId, Promise<void>>();
@@ -126,9 +140,10 @@ export function createModelFavorites<E>(options: {
     const settings = registry.get(options.settingsValueAtom(environmentId));
     if (settings === null) return null;
     const writes = writesAtom(environmentId);
+    const legacy = input.legacyFavorites === undefined ? {} : { favorites: input.legacyFavorites };
     const { favorites } = resolveModelPreferences(
       applyModelWrites(settings, registry.get(writes)),
-      input.legacyFavorites === undefined ? {} : { favorites: input.legacyFavorites },
+      legacy,
     );
     const favorited = favorites.some(
       (favorite) =>
@@ -136,32 +151,40 @@ export function createModelFavorites<E>(options: {
         resolveModelFavoriteSlug(providers, favorite) === row.model,
     );
     // The desired state, so two clients adding a favorite do not cancel each other.
-    const patch = favoriteModelPatch(
-      settings,
-      providers,
-      favorites,
-      row.provider,
-      row.model,
-      !favorited,
-    );
+    const patch: ServerSettingsPatch = {
+      setModelFavorites: modelFavoriteChanges(providers, favorites, row, !favorited),
+      // The first write claims the list. Choices still being saved are left out: they can fail.
+      ...(settings.favorites === null
+        ? {
+            migrateModelPreferences: {
+              favorites: resolveModelPreferences(settings, legacy).favorites,
+            },
+          }
+        : {}),
+    };
     const replaced = starsModel(row);
     registry.update(writes, (current) => [
       ...outstandingModelWrites(current, settings).filter((write) => !replaced(write)),
       { patch, saved: null },
     ]);
+    let recheckedGrants = false;
     for (;;) {
       const result = await runAtomCommand(registry, options.updateSettings, {
         environmentId,
         input: { patch },
       });
-      if (!neverSent(result)) {
+      if (!neverSent(result) && (recheckedGrants || !isRefused(result))) {
         const latest = registry.get(options.settingsValueAtom(environmentId)) ?? settings;
         registry.update(writes, (current) =>
           settleModelWrite(current, patch, result._tag === "Success" ? latest : null),
         );
         return result;
       }
-      await nextConnection(registry, environmentId);
+      if (isRefused(result)) recheckedGrants = true;
+      // The connection can return while the grants are looked up; then there is none to wait for.
+      if (!isRefused(result) || !isConnected(registry, environmentId)) {
+        await nextConnection(registry, environmentId);
+      }
       if (!registry.get(writes).some((write) => write.patch === patch)) return null;
     }
   };

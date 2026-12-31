@@ -334,7 +334,6 @@ export function ServerSettingsScreen() {
   const queuedPatch = useRef<{
     readonly key: string;
     readonly patch: ServerSettingsPatch;
-    readonly keeps?: KeepsSetting | undefined;
     readonly settle: (saved: boolean) => void;
   } | null>(null);
 
@@ -370,8 +369,8 @@ export function ServerSettingsScreen() {
     return failure === null;
   };
 
-  /** Saves to every target but the ones `keeps` picks out, and resolves whether all of it saved. */
-  const write = async (patch: ServerSettingsPatch, keeps?: KeepsSetting): Promise<boolean> => {
+  /** Resolves whether everything saved. */
+  const write = async (patch: ServerSettingsPatch): Promise<boolean> => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       const joins = queued?.key === targetsKey;
@@ -380,7 +379,6 @@ export function ServerSettingsScreen() {
         queuedPatch.current = {
           key: targetsKey,
           patch: joins ? { ...queued.patch, ...patch } : patch,
-          keeps,
           settle: (saved) => {
             if (joins) queued.settle(saved);
             resolve(saved);
@@ -397,18 +395,30 @@ export function ServerSettingsScreen() {
       return false;
     }
     const plan = (current: typeof targets) =>
-      planServerSettingsWrites(
-        keeps === undefined ? current : current.filter((target) => !keeps(target)),
-        projectSelected,
-        patch,
-      );
+      planServerSettingsWrites(current, projectSelected, patch);
     return executeWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) {
-        void write({ ...patch, ...queued.patch }, queued.keeps).then(queued.settle);
+        void write({ ...patch, ...queued.patch }).then(queued.settle);
       } else queued?.settle(false);
     });
+  };
+
+  /**
+   * Saves a picked model past `write`'s queue: that holds one patch for one selection, and a second
+   * pick can go to other targets. The saves still run one at a time for each environment.
+   */
+  const writeModel = async (patch: ServerSettingsPatch, keeps: KeepsSetting) => {
+    const failure = await saveSettingsWrites(targets, (current) =>
+      planServerSettingsWrites(
+        current.filter((target) => !keeps(target)),
+        projectSelected,
+        patch,
+      ),
+    );
+    if (failure !== null) alert(failure.title, failure.message);
+    return failure === null;
   };
 
   // Older environments always use the T3 home folder.
@@ -490,12 +500,12 @@ export function ServerSettingsScreen() {
   const isMixed = (key: keyof ServerSettings) =>
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
-  const lockedFor = (key: keyof ServerSettings) =>
+  const disabledFor = (key: keyof ServerSettings) =>
     !canWrite ||
+    pending ||
     managed(key) !== undefined ||
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
-  const disabledFor = (key: keyof ServerSettings) => pending || lockedFor(key);
 
   const managedOrganizations = [
     ...new Set(
@@ -615,10 +625,9 @@ export function ServerSettingsScreen() {
       icon={icon}
       setting={setting}
       label={label}
-      targets={displayTargets}
-      disabled={lockedFor(setting)}
-      saving={pending}
-      onChange={write}
+      targets={targets}
+      disabled={disabledFor(setting)}
+      onChange={writeModel}
     />
   );
   const textRow = (setting: TextSettingKey, icon: string) => (

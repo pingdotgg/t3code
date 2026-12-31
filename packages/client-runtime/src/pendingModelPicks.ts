@@ -37,10 +37,6 @@ export const pendingModelPicksAtom = Atom.make<ReadonlyArray<PendingModelPick>>(
   Atom.withLabel("settings:pending-model-picks"),
 );
 
-/** Whether a pick for `setting` is still being saved. */
-export const isSavingModelPick = (picks: ReadonlyArray<PendingModelPick>, setting: ModelSetting) =>
-  picks.some((pick) => pick.setting === setting && pick.settledOver === undefined);
-
 /** The targets with the models picked for them; `targets` itself when nothing is pending. */
 export function applyPendingModelPicks<Target extends PickTarget>(
   targets: ReadonlyArray<Target>,
