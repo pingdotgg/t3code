@@ -1235,7 +1235,7 @@ function threadBackgroundWork(
       kind: task.kind,
       ...(task.description === undefined
         ? {}
-        : { description: backgroundTaskDescription(task.description) }),
+        : { description: backgroundTaskDescription(withVisibleDel(task.description)) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.needsUserAction === undefined ? {} : { needsUserAction: task.needsUserAction }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
@@ -1761,7 +1761,6 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
-  // Command titles can carry a whole command.
   const title = item.title === null ? null : withVisibleDel(item.title);
   return { input, title, text, offset, description, command };
 }

@@ -407,7 +407,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             providerInstanceId: parentInstanceId,
             childThreadId,
           },
-          { taskId: "legacy", kind: "command" },
+          { taskId: "legacy", kind: "command", description: "x\u007fy" },
           { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
         ];
         const pullRequestLink = (
@@ -509,7 +509,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           const encoded = yield* encodeThreadRead(result);
           expect(encoded.thread.pendingBackgroundTasks).toEqual([
             { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
-            { taskId: "legacy", kind: "command" },
+            { taskId: "legacy", kind: "command", description: "x␡y" },
             { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
           ]);
           // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
