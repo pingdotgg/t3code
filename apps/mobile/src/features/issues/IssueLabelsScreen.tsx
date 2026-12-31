@@ -56,15 +56,18 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
     () =>
       navigation.addListener("beforeRemove", () => {
         if (!detail) return;
-        const labels = issueWriteAfterPicks(
+        const write = issueWriteAfterPicks(
           issueLabelsAfterPicks(detail, draft),
           detail.labels.map((label) => label.name),
           current.written,
         );
-        if (labels === null) return;
-        const sent = { ...current, written: labels };
+        if (write === null) return;
+        const sent = { ...current, written: write.values };
         setStored(sent);
-        void update({ ...target, input: { ...target.input, labels } }).then((response) => {
+        void update({
+          ...target,
+          input: { ...target.input, labels: write.values, labelsBase: write.base },
+        }).then((response) => {
           const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.

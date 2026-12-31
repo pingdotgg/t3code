@@ -19,6 +19,8 @@ import {
   type IssueViewerPermissions,
 } from "@t3tools/contracts/issue";
 import {
+  applyIssueSetChange,
+  issueSetChange,
   IssueTrackerError,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
@@ -911,16 +913,37 @@ export const make: Effect.Effect<
 
     update: (input) =>
       target("update", input).pipe(
-        Effect.zipWith(fieldArgs("update", input), (scope, fields) => ({ scope, fields })),
         // `az` names a work item by id alone, so the read proves the item is the scope's own; it
-        // also names the field the item keeps its text in.
-        Effect.flatMap(({ scope, fields }) =>
+        // also names the field the item keeps its text in, and holds the tags and assignee a
+        // change goes on top of, since Azure only takes whole values.
+        Effect.flatMap((scope) =>
           workItem({
             ...scope,
             cwd: input.cwd,
             operation: "update",
             closed: Effect.succeed(new Set()),
-          }).pipe(Effect.map((item) => ({ scope, fields, bodyField: item.bodyField }))),
+          }).pipe(
+            Effect.flatMap((item) => {
+              const { labels, assignees, labelsBase, assigneesBase } = input;
+              const held = item.assignees[0]?.login.toLowerCase();
+              // Clearing takes off the person the user saw, not whoever was assigned since.
+              const reassigned =
+                assignees?.length === 0 &&
+                assigneesBase !== undefined &&
+                held !== undefined &&
+                !assigneesBase.some((login) => login.toLowerCase() === held);
+              return fieldArgs("update", {
+                labels:
+                  labels && labelsBase
+                    ? applyIssueSetChange(
+                        item.labels.map((label) => label.name),
+                        issueSetChange(labels, labelsBase),
+                      )
+                    : labels,
+                assignees: reassigned ? undefined : assignees,
+              }).pipe(Effect.map((fields) => ({ scope, fields, bodyField: item.bodyField })));
+            }),
+          ),
         ),
         Effect.flatMap(({ scope, fields, bodyField }) => {
           const texts = [
@@ -933,6 +956,7 @@ export const make: Effect.Effect<
                 ? [{ ...AzureDevOpsCli.textOption("--description", input.body), field: false }]
                 : [{ ...AzureDevOpsCli.textOption(bodyField, input.body), field: true }]),
           ];
+          if (texts.length === 0 && fields.length === 0) return Effect.void;
           // az has one stdin, so each value read from it needs its own call.
           const batches =
             texts.filter((text) => text.stdin !== undefined).length > 1

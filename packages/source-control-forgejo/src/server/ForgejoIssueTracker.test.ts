@@ -655,6 +655,50 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps labels and assignees someone else added since the issue was read", () =>
+    Effect.gen(function* () {
+      const writes: Array<readonly [string, string, unknown]> = [];
+      let labels = [
+        { id: 1, name: "bug", color: "ff0000" },
+        { id: 102, name: "org", color: "ff0000" },
+        { id: 9, name: "remote", color: "ff0000" },
+      ];
+      const issue = "repos/acme/web/issues/42";
+      const api = yield* tracker((input) => {
+        const [route] = input.path.split("?");
+        if (route === "repos/acme/web/labels") return { stdout: encode([{ id: 3, name: "ui" }]) };
+        if (input.method === undefined)
+          return {
+            stdout: encode({
+              ...ISSUE,
+              labels,
+              assignees: [{ login: "theo" }, { login: "remote" }],
+            }),
+          };
+        writes.push([input.method, input.path, input.body]);
+        if (input.path === `${issue}/labels/1`) labels = labels.filter((label) => label.id !== 1);
+        if (input.path === `${issue}/labels/102`)
+          return new ForgejoCli.ForgejoCliError({
+            command: "fj",
+            cwd: "/w",
+            detail: "422",
+            httpStatus: 422,
+          });
+        return { stdout: "{}" };
+      });
+      const target = { cwd: "/w", host: "forgejo.test", scope: "acme/web", key: "42" };
+      yield* api.update!({ ...target, labels: ["ui"], labelsBase: ["bug", "org"] });
+      yield* api.update!({ ...target, assignees: ["julius"], assigneesBase: ["theo"] });
+      expect(writes).toEqual([
+        ["DELETE", `${issue}/labels/1`, undefined],
+        ["DELETE", `${issue}/labels/102`, undefined],
+        ["PUT", `${issue}/labels`, { labels: [9] }],
+        ["POST", `${issue}/labels`, { labels: [3] }],
+        ["PATCH", issue, { assignees: ["remote", "julius"] }],
+      ]);
+    }),
+  );
+
   it.effect(
     "treats a personal owner (404) or a token without org scope (403) as no org labels",
     () =>

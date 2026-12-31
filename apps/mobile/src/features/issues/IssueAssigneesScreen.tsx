@@ -70,15 +70,18 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
     () =>
       navigation.addListener("beforeRemove", () => {
         if (!detail) return;
-        const assignees = issueWriteAfterPicks(
+        const write = issueWriteAfterPicks(
           issueAssigneesAfterPicks(detail, draft),
           detail.assignees.map((actor) => actor.login),
           current.written,
         );
-        if (assignees === null) return;
-        const sent = { ...current, written: assignees };
+        if (write === null) return;
+        const sent = { ...current, written: write.values };
         setStored(sent);
-        void update({ ...target, input: { ...target.input, assignees } }).then((response) => {
+        void update({
+          ...target,
+          input: { ...target.input, assignees: write.values, assigneesBase: write.base },
+        }).then((response) => {
           const failure = issueCommandError(response, readMessages());
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.

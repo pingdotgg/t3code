@@ -516,6 +516,28 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps labels and assignees someone else added since the issue was read", () =>
+    Effect.gen(function* () {
+      const bodies: string[] = [];
+      const api = yield* tracker((_args, input) => {
+        if (input.stdin !== undefined) bodies.push(input.stdin);
+        return encode({
+          assignees: [
+            { id: 2, username: "theo" },
+            { id: 3, username: "remote" },
+          ],
+        });
+      });
+      const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
+      yield* api.update!({ ...target, labels: ["ui"], labelsBase: ["bug"] });
+      yield* api.update!({ ...target, assignees: ["7"], assigneesBase: ["theo"] });
+      expect(bodies.map((body) => JSON.parse(body))).toEqual([
+        { add_labels: "ui", remove_labels: "bug" },
+        { assignee_ids: [3, 7] },
+      ]);
+    }),
+  );
+
   it.effect("moves an issue to a state by its name and refuses any other name", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];

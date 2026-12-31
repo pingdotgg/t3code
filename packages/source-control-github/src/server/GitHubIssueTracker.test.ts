@@ -271,6 +271,64 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
+  it.effect("writes only the labels and assignees that changed from their base", () =>
+    Effect.gen(function* () {
+      const writes: unknown[] = [];
+      let ignoresAssignees = false;
+      const http = HttpClient.make((request) => {
+        const text =
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+        const route = request.url.replace("https://api.github.com/repos/acme/web/issues/42", "");
+        let status = 200;
+        let response: unknown = [];
+        if (request.url === "https://api.github.com/graphql") {
+          response = {
+            data: { repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } } },
+          };
+        } else {
+          writes.push([request.method, route, decodeBody(text)]);
+          if (request.method === "DELETE" && route.startsWith("/labels/")) status = 404;
+          if (route === "/assignees") {
+            const added = request.method === "POST" && !ignoresAssignees;
+            response = {
+              labels: [],
+              assignees: [{ login: "remote" }, ...(added ? [{ login: "Theo" }] : [])],
+            };
+          }
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(response), {
+              status,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      yield* api.update({
+        ...target,
+        // A label someone else already took off answers 404, which is what was asked for.
+        labels: ["bug", "area:web"],
+        labelsBase: ["bug", "good first issue"],
+        assignees: ["theo"],
+        assigneesBase: ["julius"],
+      });
+      expect(writes).toEqual([
+        ["DELETE", "/labels/good%20first%20issue", {}],
+        ["POST", "/labels", { labels: ["area:web"] }],
+        ["DELETE", "/assignees", { assignees: ["julius"] }],
+        ["POST", "/assignees", { assignees: ["theo"] }],
+      ]);
+      ignoresAssignees = true;
+      expect(
+        yield* Effect.flip(api.update({ ...target, assignees: ["theo"], assigneesBase: [] })),
+      ).toMatchObject({ operation: "update", reason: "failed" });
+    }),
+  );
+
   it.effect("writes an issue lifecycle without mutating pull requests or foreign comments", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];

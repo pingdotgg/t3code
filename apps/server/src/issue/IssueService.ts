@@ -909,6 +909,8 @@ const make = Effect.gen(function* () {
             body: input.body,
             labels: input.labels,
             assignees: input.assignees,
+            labelsBase: input.labelsBase,
+            assigneesBase: input.assigneesBase,
           })
           .pipe(
             Effect.mapError(toIssueError("update")),

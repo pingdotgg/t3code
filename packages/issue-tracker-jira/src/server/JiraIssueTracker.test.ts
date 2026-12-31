@@ -424,6 +424,27 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps labels and an assignee someone else set since the issue was read", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () =>
+          issue("ENG-7", { assignee: { accountId: "acc_remote", displayName: "Remote" } }),
+        "PUT /rest/api/3/issue/ENG-7": () => undefined,
+      });
+      const api = yield* tracker;
+      const eng7 = { ...target, key: "ENG-7" };
+      yield* api.update({ ...eng7, assignees: [], assigneesBase: ["Theo"] });
+      expect(requests.map((request) => request.method)).toEqual(["GET"]);
+      yield* api.update({ ...eng7, assignees: [], assigneesBase: ["Theo", "acc_remote"] });
+      expect(requests.at(-1)?.body).toEqual({ fields: { assignee: null } });
+      yield* api.update({ ...eng7, labels: ["ui"], labelsBase: ["bug"] });
+      expect(requests.at(-1)?.body).toEqual({
+        fields: {},
+        update: { labels: [{ add: "ui" }, { remove: "bug" }] },
+      });
+    }),
+  );
+
   // https://github.com/pingdotgg/t3code/pull/38003#issuecomment-7101618257
   it.effect(
     "posts a service desk comment as an internal note unless it replies to the customer",

@@ -218,9 +218,11 @@ export class JiraApi extends Context.Service<
     readonly createIssue: (
       fields: Record<string, unknown>,
     ) => Effect.Effect<{ readonly key: string }, IssueTrackerError>;
+    /** `fields` are replaced; `update` changes a field by Jira's own add and remove operations. */
     readonly updateIssue: (
       key: string,
       fields: Record<string, unknown>,
+      update?: Record<string, ReadonlyArray<Record<string, unknown>>>,
     ) => Effect.Effect<void, IssueTrackerError>;
     readonly transition: (key: string, id: string) => Effect.Effect<void, IssueTrackerError>;
     /** On a Service Management issue the comment is an internal note unless `audience` is public. */
@@ -472,11 +474,11 @@ export const make = Effect.gen(function* () {
       body: { fields },
     });
 
-  const updateIssue: JiraApi["Service"]["updateIssue"] = (key, fields) =>
+  const updateIssue: JiraApi["Service"]["updateIssue"] = (key, fields, update) =>
     send("updateIssue", Schema.Void, {
       method: "PUT",
       path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
-      body: { fields },
+      body: { fields, ...(update === undefined ? {} : { update }) },
     });
 
   const transition: JiraApi["Service"]["transition"] = (key, id) =>

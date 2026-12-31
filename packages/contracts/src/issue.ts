@@ -418,9 +418,9 @@ export const IssueCommentInput = Schema.Struct({
 export type IssueCommentInput = typeof IssueCommentInput.Type;
 
 /**
- * Rewrites the issue's own fields. Every field is optional and only the present ones are
- * written; `labels` and `assignees` are the whole set, which is how every tracker writes them.
- * The service refuses a request with nothing present.
+ * Writes only the fields present, and is refused with none. `labels` and `assignees` are whole sets:
+ * with the base they were edited from, only the difference is written, so changes made on the tracker
+ * since stay; without it (an older client) they replace the tracker's.
  */
 export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
@@ -428,6 +428,10 @@ export const IssueUpdateInput = Schema.Struct({
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  labelsBase: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(500))),
+  assigneesBase: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(500)),
+  ),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

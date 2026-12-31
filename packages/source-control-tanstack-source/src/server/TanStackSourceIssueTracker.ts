@@ -6,6 +6,8 @@ import {
   type IssueState,
 } from "@t3tools/contracts/issue";
 import {
+  applyIssueSetChange,
+  issueSetChange,
   IssueTrackerError,
   type IssueScopeTarget,
   type IssueTrackerApi,
@@ -380,18 +382,50 @@ export const make = Effect.gen(function* () {
             ...(input.body === undefined ? {} : { body: input.body }),
           },
         });
-      if (input.labels !== undefined)
+      if (input.labels !== undefined && input.labelsBase !== undefined) {
+        const { add, remove } = issueSetChange(input.labels, input.labelsBase);
+        yield* Effect.forEach(
+          remove,
+          (label) =>
+            send("update", input, {
+              method: "DELETE",
+              path: `${path}/labels/${encodeURIComponent(label)}`,
+            }).pipe(
+              // Someone else took it off already.
+              Effect.catchIf(
+                (error) => error.reason === "not-found",
+                () => Effect.void,
+              ),
+            ),
+          { discard: true },
+        );
+        if (add.length > 0)
+          yield* send("update", input, {
+            method: "POST",
+            path: `${path}/labels`,
+            body: { labels: add },
+          });
+      } else if (input.labels !== undefined)
         yield* send("update", input, {
           method: "PUT",
           path: `${path}/labels`,
           body: { labels: input.labels },
         });
-      if (input.assignees !== undefined)
+      if (input.assignees !== undefined) {
+        // Source only takes the whole set of assignees, so a change goes on top of a fresh read.
+        const assignees =
+          input.assigneesBase === undefined
+            ? input.assignees
+            : applyIssueSetChange(
+                ((yield* readDetail("update", input)).assignees ?? []).map(assigneeLogin),
+                issueSetChange(input.assignees, input.assigneesBase),
+              );
         yield* send("update", input, {
           method: "PUT",
           path: `${path}/assignees`,
-          body: { assignees: input.assignees },
+          body: { assignees },
         });
+      }
     }),
 
     setState: Effect.fn("TanStackSourceIssueTracker.setState")(function* (input) {

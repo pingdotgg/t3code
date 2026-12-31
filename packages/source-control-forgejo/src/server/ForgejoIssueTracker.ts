@@ -18,6 +18,8 @@ import {
 } from "@t3tools/contracts/issue";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
+  applyIssueSetChange,
+  issueSetChange,
   IssueTrackerError,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
@@ -376,6 +378,41 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       return [...ids.values()];
     });
 
+    const removeLabels = Effect.fn("ForgejoIssueTracker.removeLabels")(function* (
+      target: Target,
+      path: string,
+      names: ReadonlyArray<string>,
+    ) {
+      if (names.length === 0) return;
+      const held = (yield* getIssue(target, "update", path)).labels ?? [];
+      for (const label of held.filter((entry) => names.includes(entry.name))) {
+        yield* write(target, "update", {
+          path: `${path}/labels/${label.id}`,
+          method: "DELETE",
+        }).pipe(
+          // Forgejo 17 answers 422 to deleting an organization label by id, so only those replace
+          // the set, re-read right before the write to keep a concurrent edit's window small.
+          Effect.catchIf(
+            (error) => isForgejoCliError(error.cause) && error.cause.httpStatus === 422,
+            () =>
+              getIssue(target, "update", path).pipe(
+                Effect.flatMap((current) =>
+                  write(target, "update", {
+                    path: `${path}/labels`,
+                    method: "PUT",
+                    body: {
+                      labels: (current.labels ?? [])
+                        .filter((entry) => entry.id !== label.id)
+                        .map((entry) => entry.id),
+                    },
+                  }),
+                ),
+              ),
+          ),
+        );
+      }
+    });
+
     /** `/comments` takes no page and answers with every comment, oldest first, so pages are cut here. */
     const commentsPage = (
       target: Target,
@@ -671,36 +708,43 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           ),
         ),
 
-      update: (input) =>
-        Effect.all([
-          issueTarget("update", input),
-          // Resolved before anything is written, so an unknown label changes nothing.
-          input.labels === undefined ? Effect.void : labelIds(input, "update", input.labels),
-        ]).pipe(
-          Effect.flatMap(([{ path }, labels]) =>
-            Effect.all([
-              input.title === undefined && input.body === undefined && input.assignees === undefined
-                ? Effect.void
-                : write(input, "update", {
-                    path,
-                    method: "PATCH",
-                    body: {
-                      ...(input.title === undefined ? {} : { title: input.title }),
-                      ...(input.body === undefined ? {} : { body: input.body }),
-                      ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
-                    },
-                  }),
-              labels === undefined
-                ? Effect.void
-                : write(input, "update", {
-                    path: `${path}/labels`,
-                    method: "PUT",
-                    body: { labels },
-                  }),
-            ]),
-          ),
-          Effect.asVoid,
-        ),
+      update: Effect.fn("ForgejoIssueTracker.update")(function* (input) {
+        const { path } = yield* issueTarget("update", input);
+        const change =
+          input.labels && input.labelsBase && issueSetChange(input.labels, input.labelsBase);
+        // Resolved before anything is written, so an unknown label changes nothing.
+        const labels =
+          input.labels && (yield* labelIds(input, "update", change?.add ?? input.labels));
+        // Forgejo only takes the whole set of assignees, so a change goes on top of a fresh read.
+        const assignees =
+          input.assignees && input.assigneesBase
+            ? applyIssueSetChange(
+                ((yield* getIssue(input, "update", path)).assignees ?? []).map(
+                  (user) => user.login,
+                ),
+                issueSetChange(input.assignees, input.assigneesBase),
+              )
+            : input.assignees;
+        if (input.title !== undefined || input.body !== undefined || assignees !== undefined) {
+          yield* write(input, "update", {
+            path,
+            method: "PATCH",
+            body: {
+              ...(input.title === undefined ? {} : { title: input.title }),
+              ...(input.body === undefined ? {} : { body: input.body }),
+              ...(assignees === undefined ? {} : { assignees }),
+            },
+          });
+        }
+        if (change) yield* removeLabels(input, path, change.remove);
+        if (labels && (!change || labels.length > 0)) {
+          yield* write(input, "update", {
+            path: `${path}/labels`,
+            method: change ? "POST" : "PUT",
+            body: { labels },
+          });
+        }
+      }),
 
       setState: (input) => {
         const wanted = ISSUE_STATES.find((state) => state.name === input.state);

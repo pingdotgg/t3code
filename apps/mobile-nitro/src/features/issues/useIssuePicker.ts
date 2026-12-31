@@ -48,18 +48,25 @@ export function useIssuePicker<T>(input: {
 
   const send = () => {
     if (!detail) return;
-    const values = issueWriteAfterPicks(
+    const write = issueWriteAfterPicks(
       input.after(detail, current.draft),
       input.held(detail),
       current.written,
     );
-    if (values === null) return;
-    const sent = { ...current, written: values };
+    if (write === null) return;
+    const sent = { ...current, written: write.values };
     appAtomRegistry.set(input.picksAtom, sent);
     void runAtomCommand(
       appAtomRegistry,
       issues.update,
-      { ...target, input: { ...target.input, [input.field]: values } },
+      {
+        ...target,
+        input: {
+          ...target.input,
+          [input.field]: write.values,
+          [`${input.field}Base`]: write.base,
+        },
+      },
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);

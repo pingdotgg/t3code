@@ -337,6 +337,33 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps a tag and an assignee someone else set since the work item was read", () =>
+    Effect.gen(function* () {
+      const item = {
+        ...WORK_ITEM,
+        fields: {
+          ...WORK_ITEM.fields,
+          "System.Tags": "bug; remote",
+          "System.AssignedTo": { displayName: "Remote", uniqueName: "remote@acme.test" },
+        },
+      };
+      const writes: Array<string[]> = [];
+      const api = yield* tracker((args) => {
+        if (args[0] === "boards" && args[2] === "update") writes.push([...args]);
+        return args[0] === "boards" ? encode(item) : answer(args);
+      });
+      const scope = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App", key: "7" };
+      yield* api.update!({ ...scope, assignees: [], assigneesBase: ["theo@acme.test"] });
+      expect(writes).toEqual([]);
+      yield* api.update!({ ...scope, labels: ["ui"], labelsBase: ["bug"] });
+      yield* api.update!({ ...scope, assignees: [], assigneesBase: ["Remote@acme.test"] });
+      expect(writes.map((args) => args[args.indexOf("--fields") + 1])).toEqual([
+        "System.Tags=remote; ui",
+        "System.AssignedTo=",
+      ]);
+    }),
+  );
+
   it.effect("filters open work items by the project's own finished states", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -161,6 +161,38 @@ describe("TanStackSourceIssueTracker", () => {
     });
   });
 
+  it.effect("keeps labels and assignees someone else added since the issue was read", () => {
+    const { tracker, writes } = withApi({
+      "/repos/TanStack/ai/issues/7": {
+        number: 7,
+        title: "Issue",
+        body: "",
+        state: "open",
+        author: "alice",
+        assignees: ["alice", "remote"],
+        createdAt: 1000,
+        timeline: [],
+        next: null,
+      },
+    });
+    return Effect.gen(function* () {
+      const issues = yield* tracker;
+      yield* issues.update!({
+        ...target,
+        key: "7",
+        labels: ["area/web"],
+        labelsBase: ["needs triage"],
+        assignees: ["bob"],
+        assigneesBase: ["alice"],
+      });
+      assert.deepStrictEqual(writes, [
+        ["DELETE", "/repos/TanStack/ai/issues/7/labels/needs%20triage", undefined],
+        ["POST", "/repos/TanStack/ai/issues/7/labels", { labels: ["area/web"] }],
+        ["PUT", "/repos/TanStack/ai/issues/7/assignees", { assignees: ["remote", "bob"] }],
+      ]);
+    });
+  });
+
   it.effect("sends nothing for a key that is not an issue number", () => {
     const { tracker, paths } = withApi({ "/user": { username: "alice" } });
     return Effect.gen(function* () {

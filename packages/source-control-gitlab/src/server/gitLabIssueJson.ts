@@ -115,6 +115,11 @@ const RawTemplateSchema = Schema.Struct({ content: Schema.optional(Schema.NullOr
 const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
 const decodeIssue = decodeJsonResult(RawIssueSchema);
 const decodeIssueList = decodeJsonResult(Schema.Array(RawIssueSchema));
+const decodeIssueAssignees = decodeJsonResult(
+  Schema.Struct({
+    assignees: Schema.Array(Schema.Struct({ id: Schema.Int, username: Schema.String })),
+  }),
+);
 const decodeIssueEntry = Schema.decodeUnknownExit(RawIssueSchema);
 const decodeNoteEntry = Schema.decodeUnknownExit(RawNoteSchema);
 const decodeLabelEventEntry = Schema.decodeUnknownExit(RawLabelEventSchema);
@@ -206,6 +211,11 @@ export function decodeIssueDetailListJson(
   return Result.map(decodeIssueList(raw), ([issue]) =>
     issue === undefined ? null : { ...toSummary(issue), body: issue.description ?? "" },
   );
+}
+
+/** Who holds an issue, by the id a write names them with and the username a client may. */
+export function decodeIssueAssigneesJson(raw: string) {
+  return Result.map(decodeIssueAssignees(raw), (issue) => issue.assignees);
 }
 
 /** The ids of the users a `/users?username=` lookup answered with: one, or none. */

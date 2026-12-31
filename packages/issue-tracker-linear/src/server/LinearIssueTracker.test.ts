@@ -462,7 +462,7 @@ describe("LinearIssueTracker", () => {
       });
       const api = yield* tracker;
       const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
-      // Both clients remove a picked label from the names in the issue detail, then replace all labels.
+      // A client that sends no base replaces all labels.
       yield* api.update({
         ...target,
         key: "ENG-7",
@@ -471,6 +471,16 @@ describe("LinearIssueTracker", () => {
           .map((label) => label.name),
       });
       expect(updates).toEqual([{ labelIds: labels.slice(1).map((label) => label.id) }]);
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: ["Label 1"],
+        labelsBase: ["Label 0", "Gone since"],
+      });
+      expect(updates.at(-1)).toEqual({
+        addedLabelIds: ["label_1"],
+        removedLabelIds: ["label_0"],
+      });
     }),
   );
 
@@ -480,10 +490,13 @@ describe("LinearIssueTracker", () => {
       const teamStarted = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const pageInfo = { hasNextPage: false, endCursor: null };
+      let holder: typeof THEO | null = null;
       const updates: Array<unknown> = [];
       const { tracker, requests } = fakeLinear(
         {
-          T3Issue: (variables) => ({ issue: bareDetail(String(variables.id)) }),
+          T3Issue: (variables) => ({
+            issue: { ...bareDetail(String(variables.id)), assignee: holder },
+          }),
           T3Team: () => ({
             teams: {
               nodes: [
@@ -539,6 +552,13 @@ describe("LinearIssueTracker", () => {
 
       yield* Fiber.join(updateFiber);
       expect(updates).toEqual([{ labelIds: ["lbl_bug"], assigneeId: "usr_theo" }]);
+
+      // Clearing takes off the person the user saw, not whoever was assigned since.
+      holder = THEO;
+      yield* api.update({ ...target, key: "ENG-7", assignees: [], assigneesBase: ["julius"] });
+      expect(updates).toHaveLength(1);
+      yield* api.update({ ...target, key: "ENG-7", assignees: [], assigneesBase: ["usr_theo"] });
+      expect(updates.at(-1)).toEqual({ assigneeId: null });
     }),
   );
 

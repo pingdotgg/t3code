@@ -21,6 +21,7 @@ import type {
   StandaloneIssueTrackerApi,
   TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import { issueSetChange } from "@t3tools/source-control-core/server/IssueTracker";
 
 import { adfToMarkdown, hasUnwritableContent, markdownToAdf } from "./adf.ts";
 import * as JiraApi from "./JiraApi.ts";
@@ -503,18 +504,35 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             );
           }
         }
-        yield* jira.updateIssue(key, {
+        const labels =
+          input.labels && input.labelsBase && issueSetChange(input.labels, input.labelsBase);
+        // Clearing takes off the person the user saw, not whoever was assigned since.
+        let reassigned = false;
+        if (input.assignees?.length === 0 && input.assigneesBase !== undefined) {
+          const holder = (yield* jira.getIssue(key)).fields.assignee;
+          reassigned =
+            holder != null && !input.assigneesBase.some((named) => matchesUser(holder, named));
+        }
+        const fields = {
           ...(input.title === undefined ? {} : { summary: input.title }),
           ...(input.body === undefined ? {} : { description: markdownToAdf(input.body) }),
-          ...(input.labels === undefined
+          ...(input.labels === undefined || labels
             ? {}
             : { labels: yield* labelNames("update", input.labels) }),
-          ...(input.assignees === undefined
+          ...(input.assignees === undefined || reassigned
             ? {}
             : yield* accountId("update", input.scope, input.assignees).pipe(
                 Effect.map((id) => ({ assignee: id === null ? null : { accountId: id } })),
               )),
-        });
+        };
+        const update = labels && {
+          labels: [
+            ...(yield* labelNames("update", labels.add)).map((label) => ({ add: label })),
+            ...labels.remove.map((label) => ({ remove: label })),
+          ],
+        };
+        if (update !== undefined || Object.keys(fields).length > 0)
+          yield* jira.updateIssue(key, fields, update);
       }),
 
       setState: Effect.fn("JiraIssueTracker.setState")(function* (input) {

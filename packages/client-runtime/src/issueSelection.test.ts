@@ -83,28 +83,27 @@ describe("issue picker picks", () => {
         names(detail),
         current.written,
       );
-      return { write, picks: write === null ? current : { ...current, written: write } };
+      return { write, picks: write === null ? current : { ...current, written: write.values } };
     };
 
     const first = close(pick(noIssuePicks<Label>(), stale, "docs"), stale);
-    expect(first.write).toEqual(["bug", "docs"]);
+    expect(first.write).toEqual({ values: ["bug", "docs"], base: ["bug"] });
     // Reopened before the refreshed detail arrives: the second pick keeps the first.
     const second = close(pick(first.picks, stale, "ui"), stale);
-    expect(second.write).toEqual(["bug", "docs", "ui"]);
+    // Its base leaves out the first pick, so that one still lands if its own write failed.
+    expect(second.write).toEqual({ values: ["bug", "docs", "ui"], base: ["bug"] });
     expect(close(second.picks, stale).write).toBeNull();
     // Taking both back writes the set the stale detail still shows.
     const undone = close(pick(pick(second.picks, stale, "docs"), stale, "ui"), stale);
-    expect(undone.write).toEqual(["bug"]);
+    expect(undone.write).toEqual({ values: ["bug"], base: ["bug", "docs", "ui"] });
 
     const fresh = { labels: [label("bug"), label("docs"), label("ui")] };
     expect(issuePicksFor(second.picks, fresh, false).draft.size).toBe(0);
     // A picker still open over the refresh keeps its picks, which the fresh detail now confirms.
-    expect(close(pick(second.picks, fresh, "p1"), fresh).write).toEqual([
-      "bug",
-      "docs",
-      "ui",
-      "p1",
-    ]);
+    expect(close(pick(second.picks, fresh, "p1"), fresh).write).toEqual({
+      values: ["bug", "docs", "ui", "p1"],
+      base: ["bug", "docs", "ui"],
+    });
   });
 
   it("finds loaded assignees by names typed without their accents", () => {

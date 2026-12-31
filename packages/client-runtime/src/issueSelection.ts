@@ -99,7 +99,7 @@ export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" |
 }
 
 /**
- * An issue write replaces the whole set, so a picker's picks become one write when it closes.
+ * An issue write names the whole set, so a picker's picks become one write when it closes.
  * Both return null when the picks leave the issue as the tracker already has it.
  */
 export function issueLabelsAfterPicks(
@@ -178,7 +178,7 @@ export function noIssuePicks<T>(): IssuePicks<T> {
 }
 
 /**
- * The picks that count against `detail`. A write replaces the whole set and the detail only
+ * The picks that count against `detail`. A write names the whole set and the detail only
  * catches up once it is re-read, so picks outlive their write until then: a picker reopened in
  * between builds on them instead of on the stale set. A newer read forgets them, except in an
  * open picker, whose picks are diffed against that read when it closes.
@@ -204,14 +204,23 @@ export function issuePicksAfterFailedWrite<T>(
   return latest.draft === sent.draft ? noIssuePicks() : { ...latest, written: null };
 }
 
-/** The set a closing picker writes: null when the tracker has it or was already sent it. */
+/**
+ * The set a closing picker writes, and the base the server diffs it against so that only the user's
+ * own picks reach the tracker. Null when the tracker has the set or was already sent it.
+ */
 export function issueWriteAfterPicks(
   after: ReadonlyArray<string> | null,
   held: ReadonlyArray<string>,
   written: ReadonlyArray<string> | null,
-): ReadonlyArray<string> | null {
+): { readonly values: ReadonlyArray<string>; readonly base: ReadonlyArray<string> } | null {
   const target = after ?? held;
   const sent = written ?? held;
   const same = target.length === sent.length && target.every((value) => sent.includes(value));
-  return same ? null : target;
+  if (same) return null;
+  // The last write may still be in flight or fail, so a value counts as unchanged only when both
+  // sets have it, and as removed when either does.
+  const base = [...new Set([...held, ...sent])].filter(
+    (value) => !target.includes(value) || (held.includes(value) && sent.includes(value)),
+  );
+  return { values: target, base };
 }

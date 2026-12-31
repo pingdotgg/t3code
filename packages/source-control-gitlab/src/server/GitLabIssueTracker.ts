@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
+  issueSetChange,
   type IssueInvolvementFilter,
   type IssueTrackerApi,
   type TrackerIssueSummary,
@@ -22,6 +23,7 @@ import {
 import * as GitLabCli from "./GitLabCli.ts";
 import {
   decodeCreatedIssueJson,
+  decodeIssueAssigneesJson,
   decodeUserIdsJson,
   decodeIssueDetailListJson,
   decodeIssueListJson,
@@ -334,6 +336,42 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               ),
             ),
       );
+
+    /** GitLab only takes the whole set of assignees, so a change goes on top of a fresh read. */
+    const changedAssigneeIds = Effect.fn("GitLabIssueTracker.changedAssigneeIds")(function* (
+      input: { readonly cwd: string; readonly host: string },
+      path: string,
+      target: ReadonlyArray<string>,
+      base: ReadonlyArray<string>,
+    ) {
+      const { add, remove } = issueSetChange(target, base);
+      const added = yield* assigneeIds(input, "update", add);
+      const current = yield* read({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "update",
+        path,
+        decode: decodeIssueAssigneesJson,
+      });
+      const removed = new Set(remove.map((assignee) => assignee.toLowerCase()));
+      const kept = current.filter(
+        (user) => !removed.has(String(user.id)) && !removed.has(user.username.toLowerCase()),
+      );
+      return [...new Set([...kept.map((user) => user.id), ...added])];
+    });
+
+    const labelFields = (
+      labels: ReadonlyArray<string> | undefined,
+      base: ReadonlyArray<string> | undefined,
+    ) => {
+      if (labels === undefined) return {};
+      if (base === undefined) return { labels: labels.join(",") };
+      const { add, remove } = issueSetChange(labels, base);
+      return {
+        ...(add.length === 0 ? {} : { add_labels: add.join(",") }),
+        ...(remove.length === 0 ? {} : { remove_labels: remove.join(",") }),
+      };
+    };
 
     const paged = (path: string, page: number) =>
       `${path}?${query([
@@ -775,29 +813,27 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ),
         ),
 
-      update: (input) =>
-        Effect.all([
-          issuePath(input, "update"),
-          input.assignees === undefined
-            ? Effect.void
-            : assigneeIds(input, "update", input.assignees),
-        ]).pipe(
-          Effect.flatMap(([{ path }, assignee_ids]) =>
-            write({
-              cwd: input.cwd,
-              host: input.host,
-              operation: "update",
-              path,
-              method: "PUT",
-              body: {
-                ...(input.title === undefined ? {} : { title: input.title }),
-                ...(input.body === undefined ? {} : { description: input.body }),
-                ...(input.labels === undefined ? {} : { labels: input.labels.join(",") }),
-                ...(assignee_ids === undefined ? {} : { assignee_ids }),
-              },
-            }),
-          ),
-        ),
+      update: Effect.fn("GitLabIssueTracker.update")(function* (input) {
+        const { path } = yield* issuePath(input, "update");
+        const assignee_ids =
+          input.assignees &&
+          (yield* input.assigneesBase
+            ? changedAssigneeIds(input, path, input.assignees, input.assigneesBase)
+            : assigneeIds(input, "update", input.assignees));
+        yield* write({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "update",
+          path,
+          method: "PUT",
+          body: {
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.body === undefined ? {} : { description: input.body }),
+            ...labelFields(input.labels, input.labelsBase),
+            ...(assignee_ids === undefined ? {} : { assignee_ids }),
+          },
+        });
+      }),
 
       setState: (input) => {
         const wanted = ISSUE_STATES.find((state) => state.name === input.state);

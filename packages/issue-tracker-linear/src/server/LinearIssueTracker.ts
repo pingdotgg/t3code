@@ -20,6 +20,7 @@ import type {
   StandaloneIssueTrackerDescriptor,
 } from "@t3tools/contracts/issue";
 import {
+  issueSetChange,
   IssueTrackerError,
   type IssueInvolvementFilter,
   type StandaloneIssueTrackerApi,
@@ -332,6 +333,11 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
+const matchesUser = (user: LinearApi.LinearUser, named: string) =>
+  user.id === named ||
+  user.email?.toLowerCase() === named.toLowerCase() ||
+  user.displayName?.toLowerCase() === named.toLowerCase();
+
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.LinearApi> =
   Effect.gen(function* () {
     const linear = yield* LinearApi.LinearApi;
@@ -396,12 +402,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       if (first === undefined) return Effect.succeed(null);
       if (rest.length > 0)
         return Effect.fail(failed(operation, "A Linear issue has one assignee at most."));
-      const member = scope.team.members.nodes.find(
-        (user) =>
-          user.id === first ||
-          user.email?.toLowerCase() === first.toLowerCase() ||
-          user.displayName?.toLowerCase() === first.toLowerCase(),
-      );
+      const member = scope.team.members.nodes.find((user) => matchesUser(user, first));
       return member === undefined
         ? Effect.fail(failed(operation, `"${first}" is not a member of this Linear team.`))
         : Effect.succeed(member.id);
@@ -558,7 +559,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       update: Effect.fn("LinearIssueTracker.update")(function* (input) {
         // Checked first so a malformed key does not start the team read alongside the issue read.
         yield* requireIdentifier("update", input.key);
-        const [{ identifier }, scope] = yield* Effect.all(
+        const [issue, scope] = yield* Effect.all(
           [
             requireTeamIssue("update", input),
             input.labels !== undefined || input.assignees !== undefined
@@ -567,16 +568,33 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           ],
           { concurrency: "unbounded" },
         );
-        yield* linear.updateIssue(identifier, {
+        const labels =
+          input.labels && input.labelsBase && issueSetChange(input.labels, input.labelsBase);
+        const holder = issue.assignee;
+        // Clearing takes off the person the user saw, not whoever was assigned since.
+        const reassigned =
+          input.assignees?.length === 0 &&
+          input.assigneesBase !== undefined &&
+          holder !== null &&
+          !input.assigneesBase.some((named) => matchesUser(holder, named));
+        const fields = {
           ...(input.title === undefined ? {} : { title: input.title }),
           ...(input.body === undefined ? {} : { description: input.body }),
           ...(scope === null || input.labels === undefined
             ? {}
-            : { labelIds: yield* labelIds("update", scope, input.labels) }),
-          ...(scope === null || input.assignees === undefined
+            : labels
+              ? {
+                  addedLabelIds: yield* labelIds("update", scope, labels.add),
+                  removedLabelIds: issue.labels.nodes.flatMap((label) =>
+                    labels.remove.includes(label.name) ? [label.id] : [],
+                  ),
+                }
+              : { labelIds: yield* labelIds("update", scope, input.labels) }),
+          ...(scope === null || input.assignees === undefined || reassigned
             ? {}
             : { assigneeId: yield* assigneeId("update", scope, input.assignees) }),
-        });
+        };
+        if (Object.keys(fields).length > 0) yield* linear.updateIssue(issue.identifier, fields);
       }),
 
       setState: Effect.fn("LinearIssueTracker.setState")(function* (input) {

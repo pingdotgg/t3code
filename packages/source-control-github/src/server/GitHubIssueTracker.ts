@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
+  issueSetChange,
   type IssueInvolvementFilter,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
@@ -352,8 +353,8 @@ export const make = Effect.gen(function* () {
       const repository = result.repository;
       const raw = repository?.issue;
       if (repository == null || raw == null) return yield* notFound("getIssue");
-      // Editing replaces labels and assignees, and a closing reference can sit past the first
-      // page. Finish their pages before handing the issue to a client.
+      // An older client replaces the labels and assignees it was given, and a closing reference can
+      // sit past the first page. Finish their pages before handing the issue to a client.
       let labels = raw.labels;
       let assignees = raw.assignees;
       let closing = raw.closedByPullRequestsReferences;
@@ -540,31 +541,72 @@ export const make = Effect.gen(function* () {
 
     update: Effect.fn("GitHubIssueTracker.update")(function* (input) {
       const { path } = yield* verifiedIssue(input, "update");
-      const response = yield* api
-        .rest({
-          host: input.host,
-          operation: "update",
-          method: "PATCH",
-          path,
-          body: {
-            ...(input.title === undefined ? {} : { title: input.title }),
-            ...(input.body === undefined ? {} : { body: input.body }),
-            ...(input.labels === undefined ? {} : { labels: input.labels }),
-            ...(input.assignees === undefined ? {} : { assignees: input.assignees }),
-          },
-        })
-        .pipe(Effect.mapError(fail("update")));
+      const send = (method: "PATCH" | "POST" | "DELETE", route: string, body?: unknown) =>
+        api
+          .rest({ host: input.host, operation: "update", method, path: `${path}${route}`, body })
+          .pipe(Effect.mapError(fail("update")));
       // Without triage access GitHub drops labels and assignees and still answers with success.
-      const applied = decodeIssueMetadataJson(response.body);
-      if (
-        Result.isSuccess(applied) &&
-        ((input.labels !== undefined && !sameNames(input.labels, applied.success.labels)) ||
-          (input.assignees !== undefined && !sameNames(input.assignees, applied.success.assignees)))
-      ) {
-        return yield* invalid(
-          "update",
-          "GitHub did not apply the labels or assignees. Changing them needs triage access to the repository.",
+      const dropped = invalid(
+        "update",
+        "GitHub did not apply the labels or assignees. Changing them needs triage access to the repository.",
+      );
+      const labels =
+        input.labels && input.labelsBase && issueSetChange(input.labels, input.labelsBase);
+      const assignees =
+        input.assignees &&
+        input.assigneesBase &&
+        issueSetChange(input.assignees, input.assigneesBase);
+      const replaced = {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.body === undefined ? {} : { body: input.body }),
+        ...(input.labels === undefined || labels ? {} : { labels: input.labels }),
+        ...(input.assignees === undefined || assignees ? {} : { assignees: input.assignees }),
+      };
+      if (Object.keys(replaced).length > 0) {
+        const response = yield* send("PATCH", "", replaced);
+        const applied = decodeIssueMetadataJson(response.body);
+        if (
+          Result.isSuccess(applied) &&
+          ((replaced.labels && !sameNames(replaced.labels, applied.success.labels)) ||
+            (replaced.assignees && !sameNames(replaced.assignees, applied.success.assignees)))
+        ) {
+          return yield* dropped;
+        }
+      }
+      if (labels) {
+        yield* Effect.forEach(
+          labels.remove,
+          (label) =>
+            send("DELETE", `/labels/${encodeURIComponent(label)}`).pipe(
+              // Someone else took it off already.
+              Effect.catchIf(
+                (error) => error.reason === "not-found",
+                () => Effect.void,
+              ),
+            ),
+          { discard: true },
         );
+        if (labels.add.length > 0) yield* send("POST", "/labels", { labels: labels.add });
+      }
+      if (assignees) {
+        // Removed first: GitHub caps how many people an issue holds.
+        for (const [method, logins] of [
+          ["DELETE", assignees.remove],
+          ["POST", assignees.add],
+        ] as const) {
+          if (logins.length === 0) continue;
+          const response = yield* send(method, "/assignees", { assignees: logins });
+          const applied = decodeIssueMetadataJson(response.body);
+          if (
+            Result.isSuccess(applied) &&
+            logins.some(
+              (login) =>
+                applied.success.assignees.includes(login.toLowerCase()) !== (method === "POST"),
+            )
+          ) {
+            return yield* dropped;
+          }
+        }
       }
     }),
 

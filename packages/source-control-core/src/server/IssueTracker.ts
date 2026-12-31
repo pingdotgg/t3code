@@ -180,6 +180,9 @@ export interface IssueTrackerApi {
   /**
    * Rewrites the present fields. Only called with a field the tracker declared it can write
    * (`edit` for title and body, `labels`, `assignees`), and never with all of them absent.
+   *
+   * With a base beside it, a set changes only by its `issueSetChange`: anything else the tracker
+   * holds by now was put there by someone else and stays. Without one it replaces the tracker's.
    */
   readonly update?: (
     input: IssueTarget & {
@@ -187,6 +190,8 @@ export interface IssueTrackerApi {
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
       readonly assignees?: ReadonlyArray<string> | undefined;
+      readonly labelsBase?: ReadonlyArray<string> | undefined;
+      readonly assigneesBase?: ReadonlyArray<string> | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
 
@@ -219,6 +224,31 @@ export interface IssueTrackerApi {
   readonly listCandidates?: (
     input: IssueScopeTarget & { readonly query?: string | undefined },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
+}
+
+export interface IssueSetChange {
+  readonly add: ReadonlyArray<string>;
+  readonly remove: ReadonlyArray<string>;
+}
+
+/** What turning `base` into `target` adds and removes. */
+export function issueSetChange(
+  target: ReadonlyArray<string>,
+  base: ReadonlyArray<string>,
+): IssueSetChange {
+  return {
+    add: target.filter((value) => !base.includes(value)),
+    remove: base.filter((value) => !target.includes(value)),
+  };
+}
+
+/** The set to write on a tracker that only takes a whole one, from what it holds right now. */
+export function applyIssueSetChange(
+  current: ReadonlyArray<string>,
+  { add, remove }: IssueSetChange,
+): ReadonlyArray<string> {
+  const changed = new Set([...add, ...remove].map((value) => value.toLowerCase()));
+  return [...current.filter((value) => !changed.has(value.toLowerCase())), ...add];
 }
 
 /** What a user saved to reach a standalone tracker: the secret, and the descriptor's fields. */
