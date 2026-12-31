@@ -1870,8 +1870,8 @@ private constructor(
       if (langId > 0) {
         val records = T3HighlightsNative.tokenize(code, langId)
         if (records != null && records.size >= 2) {
-          val palette = if (style.isDark) PIERRE_DARK_COLORS else PIERRE_LIGHT_COLORS
-          val styles = if (style.isDark) PIERRE_DARK_FONT_STYLES else PIERRE_LIGHT_FONT_STYLES
+          val palette = if (style.isDark) HighlightsTables.DARK_COLORS else HighlightsTables.LIGHT_COLORS
+          val styles = if (style.isDark) HighlightsTables.DARK_FONT_STYLES else HighlightsTables.LIGHT_FONT_STYLES
           var pos = 0
           var idx = 0
           while (idx + 1 < records.size) {
@@ -1949,115 +1949,8 @@ private constructor(
       "typescript" to "TypeScript", "xml" to "XML", "yaml" to "YAML", "yml" to "YAML", "zsh" to "Zsh",
     )
 
-    private fun languageIdForFence(hint: String): Int {
-      val key = hint.trim().lowercase(Locale.ROOT)
-      if (key.isEmpty()) return 0
-      return FENCE_LANGUAGE_IDS[key] ?: 0
-    }
-
-    private val FENCE_LANGUAGE_IDS = mapOf(
-      "bash" to 11, "sh" to 11, "shell" to 11, "zsh" to 11,
-      "c" to 16, "h" to 16,
-      "cmake" to 19,
-      "c++" to 25, "cc" to 25, "cpp" to 25, "cxx" to 25, "hpp" to 25,
-      "c#" to 26, "cs" to 26, "csharp" to 26,
-      "css" to 27, "postcss" to 27,
-      "dart" to 32,
-      "diff" to 34,
-      "docker" to 35, "dockerfile" to 35,
-      "dotenv" to 36, "env" to 36,
-      "elixir" to 37,
-      "go" to 52, "golang" to 52,
-      "graphql" to 53,
-      "gradle" to 55, "groovy" to 55,
-      "html" to 62,
-      "ini" to 64,
-      "java" to 65,
-      "javascript" to 67, "js" to 67,
-      "json" to 68, "jsonc" to 68,
-      "jsx" to 72,
-      "kotlin" to 76, "kt" to 76, "kts" to 76,
-      "lua" to 84,
-      "make" to 86, "makefile" to 86,
-      "markdown" to 87, "md" to 87,
-      "nix" to 94,
-      "perl" to 100,
-      "php" to 101,
-      "prisma" to 106,
-      "proto" to 109, "protobuf" to 109,
-      "py" to 112, "python" to 112,
-      "r" to 114,
-      "rb" to 119, "ruby" to 119,
-      "rs" to 120, "rust" to 120,
-      "scala" to 123,
-      "scss" to 124,
-      "sql" to 128,
-      "svelte" to 131,
-      "swift" to 132,
-      "hcl" to 134, "terraform" to 134, "tf" to 134,
-      "toml" to 135,
-      "ts" to 136, "typescript" to 136,
-      "tsx" to 139,
-      "vue" to 146,
-      "xml" to 150,
-      "yaml" to 151, "yml" to 151,
-      "zig" to 152,
-    )
-
-    // Exact @pierre/highlights token palette (matching src/lib/highlights.generated.ts).
-    private val PIERRE_LIGHT_COLORS = intArrayOf(
-      0xFF0A0A0A.toInt(), 0xFF18A46C.toInt(), 0xFF18A46C.toInt(), 0xFF1CA1C7.toInt(),
-      0xFF737373.toInt(), 0xFF737373.toInt(), 0xFFD5A910.toInt(), 0xFFD5A910.toInt(),
-      0xFFA631BE.toInt(), 0xFFD52C36.toInt(), 0xFF18A46C.toInt(), 0xFF0A0A0A.toInt(),
-      0xFF0A0A0A.toInt(), 0xFF0A0A0A.toInt(), 0xFF693ACF.toInt(), 0xFF693ACF.toInt(),
-      0xFF693ACF.toInt(), 0xFFD32A61.toInt(), 0xFFD32A61.toInt(), 0xFFD32A61.toInt(),
-      0xFFD32A61.toInt(), 0xFF08C0EF.toInt(), 0xFFD5901C.toInt(), 0xFFD5901C.toInt(),
-      0xFF1CA1C7.toInt(), 0xFF08C0EF.toInt(), 0xFF8A8A8A.toInt(), 0xFFD32A61.toInt(),
-      0xFF009FFF.toInt(), 0xFFD47628.toInt(), 0xFFD47628.toInt(), 0xFF636363.toInt(),
-      0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(),
-      0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(),
-      0xFFD32A61.toInt(), 0xFFD5512F.toInt(), 0xFF18A46C.toInt(), 0xFF693ACF.toInt(),
-      0xFF199F43.toInt(), 0xFF16A994.toInt(), 0xFF17A5AF.toInt(), 0xFF16A994.toInt(),
-      0xFFD5A910.toInt(), 0xFFD5512F.toInt(), 0xFFD5512F.toInt(), 0xFFD5512F.toInt(),
-      0xFF0A0A0A.toInt(), 0xFF199F43.toInt(), 0xFFD5512F.toInt(), 0xFFA631BE.toInt(),
-      0xFFA631BE.toInt(), 0xFFA631BE.toInt(), 0xFFD47628.toInt(), 0xFF636363.toInt(),
-      0xFFD5901C.toInt(), 0xFFA631BE.toInt(), 0xFF737373.toInt(), 0xFFD32A61.toInt(),
-      0xFF009FFF.toInt(), 0xFFD32A61.toInt(), 0xFF08C0EF.toInt(), 0xFFA631BE.toInt(),
-      0xFFA631BE.toInt(), 0xFFD47628.toInt(), 0xFFD5A910.toInt(), 0xFF0A0A0A.toInt(),
-      0xFF0A0A0A.toInt(),
-    )
-
-    private val PIERRE_LIGHT_FONT_STYLES = IntArray(73) { i ->
-      when (i) {
-        12, 26 -> 1
-        13, 54 -> 2
-        else -> 0
-      }
-    }
-
-    private val PIERRE_DARK_COLORS = intArrayOf(
-      0xFFFAFAFA.toInt(), 0xFF60D199.toInt(), 0xFF60D199.toInt(), 0xFF68CDF2.toInt(),
-      0xFF737373.toInt(), 0xFF737373.toInt(), 0xFFFFD452.toInt(), 0xFFFFD452.toInt(),
-      0xFFD568EA.toInt(), 0xFFFF2E3F.toInt(), 0xFF07C480.toInt(), 0xFFFAFAFA.toInt(),
-      0xFFFAFAFA.toInt(), 0xFFFAFAFA.toInt(), 0xFF9D6AFB.toInt(), 0xFF9D6AFB.toInt(),
-      0xFF9D6AFB.toInt(), 0xFFFF678D.toInt(), 0xFFFF678D.toInt(), 0xFFFF678D.toInt(),
-      0xFFFF678D.toInt(), 0xFF08C0EF.toInt(), 0xFFFFAB16.toInt(), 0xFFFFAB16.toInt(),
-      0xFF68CDF2.toInt(), 0xFF08C0EF.toInt(), 0xFF636363.toInt(), 0xFFFF678D.toInt(),
-      0xFF009FFF.toInt(), 0xFFFFA359.toInt(), 0xFFFFA359.toInt(), 0xFF636363.toInt(),
-      0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(),
-      0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(), 0xFF636363.toInt(),
-      0xFFFF678D.toInt(), 0xFFFF855E.toInt(), 0xFF60D199.toInt(), 0xFF9D6AFB.toInt(),
-      0xFF5ECC71.toInt(), 0xFF61D5C0.toInt(), 0xFF64D1DB.toInt(), 0xFF61D5C0.toInt(),
-      0xFFFFD452.toInt(), 0xFFFF855E.toInt(), 0xFFFF855E.toInt(), 0xFFFF855E.toInt(),
-      0xFFFAFAFA.toInt(), 0xFF5ECC71.toInt(), 0xFFFF855E.toInt(), 0xFFD568EA.toInt(),
-      0xFFD568EA.toInt(), 0xFFD568EA.toInt(), 0xFFFFA359.toInt(), 0xFFA3A3A3.toInt(),
-      0xFFFFAB16.toInt(), 0xFFD568EA.toInt(), 0xFF737373.toInt(), 0xFFFF678D.toInt(),
-      0xFF009FFF.toInt(), 0xFFFF678D.toInt(), 0xFF08C0EF.toInt(), 0xFFD568EA.toInt(),
-      0xFFD568EA.toInt(), 0xFFFFA359.toInt(), 0xFFFFD452.toInt(), 0xFFFAFAFA.toInt(),
-      0xFFFAFAFA.toInt(),
-    )
-
-    private val PIERRE_DARK_FONT_STYLES = PIERRE_LIGHT_FONT_STYLES
+    private fun languageIdForFence(hint: String): Int =
+      HighlightsTables.LANGUAGE_IDS[hint.trim().lowercase(Locale.ROOT)] ?: 0
   }
 }
 

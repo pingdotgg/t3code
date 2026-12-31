@@ -24,10 +24,15 @@ const generatedDataPaths = [
   NodePath.join(mobileRoot, "../mobile-nitro/src/lib/highlights.generated.ts"),
 ];
 
+export const nitroKotlinTablesPath = NodePath.join(
+  mobileRoot,
+  "../mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/HighlightsTables.kt",
+);
+
 interface ThemeStyle {
   readonly color?: string;
-  readonly italic?: boolean;
-  readonly weight?: number;
+  /** Bits: italic 1, bold 2, underline 4, strikethrough 8. */
+  readonly fontStyle?: number;
 }
 
 interface PreparedTheme {
@@ -80,7 +85,7 @@ export async function computeHighlightsData() {
       if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) {
         throw new Error(`${name} token ${tokenId} has a color React Native cannot draw: ${color}`);
       }
-      const fontStyle = (style?.italic === true ? 1 : 0) | ((style?.weight ?? 0) >= 600 ? 2 : 0);
+      const fontStyle = (style?.fontStyle ?? 0) & 3;
       return [color, fontStyle] as const;
     });
   }
@@ -96,6 +101,51 @@ function renderHighlightsData(data: Awaited<ReturnType<typeof computeHighlightsD
     "",
     "/** `[color, fontStyle]` by token ID. fontStyle bits: italic 1, bold 2. */",
     `export const HIGHLIGHTS_THEME_STYLES: Readonly<Record<"light" | "dark", ReadonlyArray<readonly [string, number]>>> = ${JSON.stringify(data.themeStyles)};`,
+    "",
+  ].join("\n");
+}
+
+// Nitro's Android Markdown view lexes fences without going through JavaScript.
+export function renderKotlinTables(
+  data: Awaited<ReturnType<typeof computeHighlightsData>>,
+): string {
+  const rows = (values: ReadonlyArray<string>, perRow: number) =>
+    Array.from(
+      { length: Math.ceil(values.length / perRow) },
+      (_, row) => `    ${values.slice(row * perRow, (row + 1) * perRow).join(", ")},`,
+    );
+  const argb = (color: string) =>
+    `0x${(color.slice(7) || "ff").toUpperCase()}${color.slice(1, 7).toUpperCase()}.toInt()`;
+  const palettes = Object.entries(data.themeStyles).flatMap(([scheme, styles]) => [
+    "",
+    `  val ${scheme.toUpperCase()}_COLORS = intArrayOf(`,
+    ...rows(
+      styles.map(([color]) => argb(color)),
+      4,
+    ),
+    "  )",
+    "",
+    "  /** Bits: italic 1, bold 2. */",
+    `  val ${scheme.toUpperCase()}_FONT_STYLES = intArrayOf(`,
+    ...rows(
+      styles.map(([, fontStyle]) => String(fontStyle)),
+      16,
+    ),
+    "  )",
+  ]);
+  return [
+    `// ${generatedBanner(data.source)}`,
+    "package com.margelo.nitro.app.t3markdown",
+    "",
+    "internal object HighlightsTables {",
+    "  val LANGUAGE_IDS: Map<String, Int> = mapOf(",
+    ...rows(
+      Object.entries(data.languageIds).map(([name, id]) => `${JSON.stringify(name)} to ${id}`),
+      4,
+    ),
+    "  )",
+    ...palettes,
+    "}",
     "",
   ].join("\n");
 }
@@ -184,8 +234,9 @@ async function generate() {
   }
 
   NodeFS.writeFileSync(NodePath.join(moduleRoot, "cpp/generated/id_ranges.inc"), renderIdRanges());
-  const highlightsData = renderHighlightsData(await computeHighlightsData());
-  for (const path of generatedDataPaths) NodeFS.writeFileSync(path, highlightsData);
+  const data = await computeHighlightsData();
+  for (const path of generatedDataPaths) NodeFS.writeFileSync(path, renderHighlightsData(data));
+  NodeFS.writeFileSync(nitroKotlinTablesPath, renderKotlinTables(data));
   NodeChildProcess.execFileSync("vp", ["fmt", ...generatedDataPaths], { stdio: "inherit" });
 }
 
