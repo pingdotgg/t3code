@@ -1,6 +1,18 @@
+import {
+  createSettingsSaveQueue,
+  pendingModelWritesAtom,
+  saveScopedWrites,
+  withPendingModelWrites,
+} from "@t3tools/client-runtime/settings-save-queue";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import { describe, expect, it } from "vite-plus/test";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
 import {
@@ -61,6 +73,62 @@ function environment(environmentId: EnvironmentId, settings: ServerSettings): Se
     },
   } as SettingsTarget;
 }
+
+it("keeps a reopened model picker on the latest choice across delayed project settings updates", async () => {
+  const registry = AtomRegistry.make();
+  onTestFinished(() => registry.dispose());
+  const settings = Atom.make(DEFAULT_SERVER_SETTINGS).pipe(Atom.keepAlive);
+  const queue = createSettingsSaveQueue(() => registry.get(settings));
+  const members = [firstProject, secondProject].map((id) => ({ environmentId: firstId, id }));
+  const targets = () =>
+    resolveMobileSettingsTargets([environment(firstId, registry.get(settings))], members);
+  const displayed = () =>
+    withPendingModelWrites(targets(), registry.get(pendingModelWritesAtom)).map(
+      ({ settings }) => settings.defaultModelSelection,
+    );
+  const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  const replies: ServerSettings[] = [];
+  const pick = (defaultModelSelection: typeof model | null, reject = false) =>
+    saveScopedWrites(
+      targets().slice(0, 1),
+      (current) => planMobileScopedSettingsPatch(current, true, { defaultModelSelection }),
+      queue,
+      registry,
+      () => settings,
+      async (_, patch) => {
+        if (reject) return AsyncResult.failure(Cause.interrupt());
+        const saved = applyServerSettingsPatch(replies.at(-1) ?? DEFAULT_SERVER_SETTINGS, patch);
+        replies.push(saved);
+        return AsyncResult.success(saved);
+      },
+    );
+
+  const first = pick(model);
+  expect(displayed()).toEqual([model, null]);
+  const second = pick(null);
+  expect(displayed()).toEqual([null, null]);
+  await Promise.all([first, second]);
+  const earlier = replies[0]!;
+  const saved = replies[1]!;
+  expect(earlier.projectSettingsOverrides[firstProject]?.defaultModelSelection).toEqual(model);
+
+  // An unrelated star can reach the same settings stream before either model update.
+  registry.set(settings, {
+    ...DEFAULT_SERVER_SETTINGS,
+    favorites: [{ provider: model.instanceId, model: model.model }],
+  });
+  registry.set(settings, earlier);
+  expect(displayed()).toEqual([null, null]);
+  registry.set(settings, saved);
+  expect(registry.get(pendingModelWritesAtom)).toHaveLength(0);
+
+  const rejected = pick(model, true);
+  expect(displayed()).toEqual([model, null]);
+  await rejected;
+  expect(displayed()).toEqual([null, null]);
+  registry.set(settings, earlier);
+  expect(displayed()).toEqual([model, null]);
+});
 
 describe("mobile project settings scope", () => {
   it("edits each checkout's own override without changing either environment default", () => {

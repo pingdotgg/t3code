@@ -1,7 +1,10 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-i18n";
 
@@ -11,6 +14,7 @@ import {
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { replanScopedWrite } from "./scopedSettings.ts";
+import type { SettingTarget } from "./settingSwitch.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
@@ -135,6 +139,109 @@ export function droppedSettingKeys(
   });
 }
 
+const MODEL_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const;
+
+interface ModelWrite {
+  readonly environmentId: EnvironmentId;
+  readonly apply: (settings: ServerSettings) => ServerSettings;
+  readonly saved?: ServerSettings;
+}
+
+/** A mobile picker closes on selection. Its row and the next picker share the queued picks. */
+export const pendingModelWritesAtom = Atom.make<readonly ModelWrite[]>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("settings:pending-model-writes"),
+);
+
+export function withPendingModelWrites<T extends SettingTarget>(
+  targets: readonly T[],
+  writes: readonly ModelWrite[],
+): readonly T[] {
+  if (writes.length === 0) return targets;
+  return targets.map((target) => {
+    const { environmentId, serverConfig } = target.environment;
+    let settings = serverConfig.settings;
+    for (const write of writes) {
+      if (write.environmentId === environmentId) settings = write.apply(settings);
+    }
+    return settings === serverConfig.settings
+      ? target
+      : { ...target, settings: resolveProjectSettings(settings, target.projectId).settings };
+  });
+}
+
+function previewModelWrite(
+  registry: AtomRegistry.AtomRegistry,
+  settingsAtom: Atom.Atom<ServerSettings | null>,
+  write: { readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch },
+  plan: (settings: ServerSettings) => ServerSettingsPatch,
+) {
+  const { environmentId, patch } = write;
+  const keys = MODEL_KEYS.filter((key) => Object.hasOwn(patch, key));
+  const projects = Object.entries(patch.projectSettingsOverrides ?? {}).flatMap(([id, overrides]) =>
+    overrides
+      ? MODEL_KEYS.filter((key) => Object.hasOwn(overrides, key)).map((key) => ({ id, key }))
+      : [],
+  );
+  if (keys.length === 0 && projects.length === 0) return;
+  // A star update on the same connection says nothing about a pending model change.
+  const models = (settings: ServerSettings) => [
+    ...keys.map((key) => settings[key]),
+    ...projects.map(
+      ({ id, key }) => resolveProjectSettings(settings, id as ProjectId).settings[key],
+    ),
+  ];
+  const entry: ModelWrite = {
+    environmentId,
+    apply: (settings) => applyServerSettingsPatch(settings, plan(settings)),
+  };
+  registry.update(pendingModelWritesAtom, (writes) => [...writes, entry]);
+  return (saved?: ServerSettings) => {
+    const remove = () =>
+      registry.update(pendingModelWritesAtom, (writes) =>
+        writes.filter((item) => item.apply !== entry.apply),
+      );
+    if (!saved) return remove();
+    const selections = Atom.make((get) => {
+      const current = get(settingsAtom);
+      return current && models(current);
+    }).pipe(Atom.withEquality(Equal.equals));
+    const copy = registry.get(selections);
+    if (!copy) return remove();
+    // Two quick picks can bring us back to the original model before either
+    // config update arrives. Remember earlier replies even after their views clear.
+    const earlier = registry
+      .get(pendingModelWritesAtom)
+      .flatMap((item) =>
+        item.environmentId === environmentId && item.saved ? [models(item.saved)] : [],
+      );
+    if (
+      Equal.equals(models(saved), copy) &&
+      earlier.every((previous) => Equal.equals(previous, copy))
+    ) {
+      return remove();
+    }
+    registry.update(pendingModelWritesAtom, (writes) =>
+      writes.map((item) => (item === entry ? { ...entry, saved } : item)),
+    );
+    const stop = registry.subscribe(selections, (current) => {
+      const index = earlier.findIndex((previous) => Equal.equals(previous, current));
+      if (index >= 0) {
+        earlier.splice(0, index + 1);
+        return;
+      }
+      stop();
+      remove();
+    });
+  };
+}
+
 /** Saves what `plan` makes of the targets, planned again from the newest settings when its turn comes. */
 export function saveScopedWrites<
   Target extends {
@@ -149,6 +256,8 @@ export function saveScopedWrites<
     readonly patch: ServerSettingsPatch;
   }>,
   queue: ReturnType<typeof createSettingsSaveQueue>,
+  registry: AtomRegistry.AtomRegistry,
+  settingsAtom: (id: EnvironmentId) => Atom.Atom<ServerSettings | null>,
   persist: (
     environmentId: EnvironmentId,
     patch: ServerSettingsPatch,
@@ -162,19 +271,25 @@ export function saveScopedWrites<
     write,
   }));
   return writeToEnvironments(environments, async ({ environmentId, write }) => {
+    const replan = (settings: ServerSettings | null) =>
+      replanScopedWrite(targets, plan, write, settings);
+    const settle = previewModelWrite(registry, settingsAtom(environmentId), write, replan);
     let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
     const result = await queue(
       environmentId,
       (settings) => {
-        const patch = replanScopedWrite(targets, plan, write, settings);
+        const patch = replan(settings);
         sent = settings && { patch, previous: settings };
         return patch;
       },
       (patch) => persist(environmentId, patch),
     );
-    return result._tag === "Success" &&
+    const refused =
+      result._tag === "Success" &&
       sent !== null &&
-      droppedSettingKeys(sent, result.value).length > 0
+      droppedSettingKeys(sent, result.value).length > 0;
+    settle?.(result._tag === "Success" && !refused ? result.value : undefined);
+    return refused
       ? { refused: msg("This environment does not support this setting. Update T3 Code on it.") }
       : result;
   });

@@ -25,13 +25,19 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
     readonly patch: ServerSettingsPatch;
   }>,
 ) {
-  const outcome = await saveScopedWrites(targets, plan, queueSettingsSave, (environmentId, patch) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
-      { reportFailure: false },
-    ),
+  const outcome = await saveScopedWrites(
+    targets,
+    plan,
+    queueSettingsSave,
+    appAtomRegistry,
+    serverEnvironment.settingsValueAtom,
+    (environmentId, patch) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.updateSettings,
+        { environmentId, input: { patch } },
+        { reportFailure: false },
+      ),
   );
   const failure = environmentWriteFailure(outcome, m);
   // A write to one of several selected environments, such as revoking an approval, names it.
