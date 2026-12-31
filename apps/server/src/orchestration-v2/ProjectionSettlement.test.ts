@@ -978,7 +978,22 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
         Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
       );
       assert.isNotNull((yield* store.getThread(untouched)).settledAt);
-      assert.isNull((yield* store.getThread(answered)).settledAt);
+      const unread = yield* store.getThread(answered);
+      assert.isNull(unread.settledAt);
+      // Opening the thread releases it to the next sweep.
+      yield* store.apply({
+        id: EventId.make("event:settlement:visit"),
+        type: "thread.metadata-updated",
+        threadId: answered,
+        occurredAt: now,
+        payload: { ...unread, lastVisitedAt: now },
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* store.getThread(answered).pipe(
+        Effect.tap(() => service.drain),
+        Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
+      );
+      assert.isNotNull((yield* store.getThread(answered)).settledAt);
     }).pipe(Effect.provide(dependencies));
   }),
 );

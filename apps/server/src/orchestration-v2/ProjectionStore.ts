@@ -318,6 +318,8 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
+    /** A delegated thread's latest run answers a message a person wrote, unopened since it ended. */
+    readonly hasUnseenAnswerToPerson?: boolean;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -2005,6 +2007,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly unseen_permission_denial: number | null;
+  readonly unseen_answer_to_person: number | null;
   readonly latest_resuming_message_at: string | null;
 };
 
@@ -14152,6 +14155,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
               ) AS unseen_permission_denial,
+              -- Matches the client's hasUnseenCompletion. Only a delegated thread opened before
+              -- its latest run ended looks up the message that started the run.
+              CASE WHEN (
+                json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+                OR ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
+              )
+                AND r.status NOT IN ('interrupted', 'cancelled')
+                AND julianday(json_extract(t.payload_json, '$.lastVisitedAt'))
+                  < julianday(r.completed_at)
+              THEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages asked
+                WHERE asked.message_id = json_extract(r.payload_json, '$.userMessageId')
+                  AND json_extract(asked.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(asked.payload_json, '$.scheduledTaskId') IS NULL
+              ) END AS unseen_answer_to_person,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -14304,6 +14322,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
+                  hasUnseenAnswerToPerson: row.unseen_answer_to_person === 1,
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

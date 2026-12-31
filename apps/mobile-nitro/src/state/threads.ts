@@ -26,6 +26,8 @@ import {
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -507,21 +509,16 @@ export function sendMessage(
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }
 
-/** Marks the thread seen so its row stops showing an unseen completion. */
-export function visitThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), opened: true },
-    },
-    { reportFailure: false },
-  );
-}
+/**
+ * While mounted, the thread counts as on screen: its row stops showing an unseen completion,
+ * for a result that arrives while the user watches as well.
+ */
+export const threadVisitTracker = createThreadVisitTracker({
+  threadOpens: appThreadOpens,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+  visit: threadEnvironment.visit,
+});
 
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while
