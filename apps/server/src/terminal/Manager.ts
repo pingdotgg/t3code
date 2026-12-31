@@ -52,7 +52,6 @@ import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/she
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
-import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -672,25 +671,19 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   session.omittedQueries = queries;
 }
 
-/** The cursor position report for a shell that no viewer draws, read from its recent output. */
-function cursorPositionReport(session: TerminalSessionState): string {
-  const { history } = session.history.tail(CURSOR_REPORT_HISTORY_BYTES);
-  const moved = [...history.matchAll(/\u001b\[(\d*)(?:;(\d*))?H/g)].at(-1);
-  let row = Number(moved?.[1] || 1);
-  let column = Number(moved?.[2] || 1);
-  const lines = terminalOutputPlainText(
-    moved ? history.slice(moved.index + moved[0].length) : history,
-  ).split("\n");
-  for (const [index, line] of lines.entries()) {
-    if (index > 0) {
-      row += 1;
-      column = 1;
-    }
-    const end = column - 1 + line.length;
-    const wrapped = Math.max(0, Math.ceil(end / session.cols) - 1);
-    row += wrapped;
-    column = Math.min(end - wrapped * session.cols + 1, session.cols);
-  }
+/** The cursor position after output of plain lines only; null when anything else could move it. */
+function cursorPositionReport(session: TerminalSessionState): string | null {
+  const text = session.history
+    .value()
+    .replace(/\u001b(?:=|\[\?1h|\[[\d;]*m|\]0;[^\u0007\u001b]*\u0007)/g, "");
+  if (!/^(?:[\x20-\x7e]|\r\n)*$/.test(text)) return null;
+  const lines = text.split("\r\n").map((line) => line.length);
+  const row = lines.reduce(
+    (rows, length) => rows + Math.max(1, Math.ceil(length / session.cols)),
+    0,
+  );
+  const last = lines.at(-1)!;
+  const column = last === 0 ? 1 : Math.min(((last - 1) % session.cols) + 2, session.cols);
   return `\u001b[${Math.min(row, session.rows)};${column}R`;
 }
 
@@ -1744,7 +1737,6 @@ const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 const MAX_HELD_ESCAPE_LENGTH = 5;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
-const CURSOR_REPORT_HISTORY_BYTES = 16 * 1024;
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
 // introducer is still held, with a final ESC or high surrogate that may begin its end. Other held
 // text starts with ESC.
@@ -3485,11 +3477,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
-          const sanitized = sanitizeTerminalHistoryChunk(
-            session.pendingHistoryControlSequence,
-            nextEvent.data,
-            omitted,
-          );
+          const held = session.pendingHistoryControlSequence;
+          const sanitized = sanitizeTerminalHistoryChunk(held, nextEvent.data, omitted);
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
@@ -3497,17 +3486,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
-            // PowerShell on Linux and macOS waits for the cursor position before every prompt and
-            // reads typed commands as the answer. A viewer that attaches later never gets the query.
-            if (
+            // PowerShell on Linux and macOS waits for the cursor position as it starts and reads typed
+            // commands as the answer. A viewer that attaches later never gets the query. After any
+            // input the asker may be another program, so only a viewer answers.
+            const report =
               platform !== "win32" &&
+              session.inputCount === 0 &&
               omitted.at(-1) === CURSOR_QUERY &&
-              nextEvent.data.endsWith(CURSOR_QUERY) &&
+              `${held}${nextEvent.data}`.endsWith(CURSOR_QUERY) &&
               /(?:^|\/)pwsh[^/]*$/.test(session.shell ?? "") &&
               !terminalViewers.has(toSessionKey(session.threadId, session.terminalId))
-            ) {
+                ? cursorPositionReport(session)
+                : null;
+            if (report !== null) {
               try {
-                session.process.write(cursorPositionReport(session));
+                session.process.write(report);
               } catch {
                 // The PTY is closing, so nothing waits for the answer.
               }

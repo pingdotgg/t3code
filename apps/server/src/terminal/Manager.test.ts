@@ -916,11 +916,14 @@ it.layer(
         yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
       });
 
-      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6n");
+      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
+      yield* emitAndWait("n");
       expect(process.writes).toEqual(["\u001b[3;8R"]);
+      yield* emitAndWait("\r\u001b[6n");
+      expect(process.writes).toHaveLength(1);
 
       const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
-      yield* emitAndWait("\r\nPS /b> \u001b[6n");
+      yield* emitAndWait("\nPS /b> \u001b[6n");
       stop();
       expect(process.writes).toHaveLength(1);
     }),
