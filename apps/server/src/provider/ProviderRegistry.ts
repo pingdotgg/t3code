@@ -1716,7 +1716,7 @@ export const layer = Layer.effect(
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 
-    const codexModelRefresh = yield* Semaphore.make(1);
+    const runningCodexChecks = new Set<ProviderInstance>();
     // Codex can list a model before the manifest does, and a healthy CLI is never rechecked.
     const refreshStaleCodexModels = Effect.gen(function* () {
       const staleBefore = DateTime.toEpochMillis(yield* DateTime.now) - CODEX_MODELS_TTL_MS;
@@ -1724,16 +1724,21 @@ export const layer = Layer.effect(
         yield* instanceRegistry.listInstances,
         Effect.fnUntraced(function* (instance) {
           if (instance.driverKind !== ProviderDriverKind.make("codex")) return;
-          const { enabled, installed, auth, checkedAt } = yield* instance.snapshot.getSnapshot;
-          if (!enabled || !installed || auth.status === "unauthenticated") return;
-          if (Date.parse(checkedAt) > staleBefore) return;
-          yield* refreshInstance(instance.instanceId).pipe(
+          if (runningCodexChecks.has(instance)) return;
+          runningCodexChecks.add(instance);
+          yield* Effect.gen(function* () {
+            const { enabled, installed, auth, checkedAt } = yield* instance.snapshot.getSnapshot;
+            if (!enabled || !installed || auth.status === "unauthenticated") return;
+            if (Date.parse(checkedAt) > staleBefore) return;
+            yield* refreshInstance(instance.instanceId);
+          }).pipe(
             Effect.catchCause(recoverRefreshFailure),
+            Effect.ensuring(Effect.sync(() => runningCodexChecks.delete(instance))),
           );
         }),
         { concurrency: "unbounded", discard: true },
       );
-    }).pipe(codexModelRefresh.withPermitsIfAvailable(1));
+    });
 
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
