@@ -45,6 +45,19 @@ describe("injectMcpAppCsp", () => {
 });
 
 describe("injectMcpAppDocumentBootstrap", () => {
+  it("preserves legacy doctypes and captured CSP before the bootstrap", () => {
+    const saved = injectMcpAppCsp(
+      '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html><body>App</body></html>',
+      undefined,
+    );
+    const html = injectMcpAppDocumentBootstrap(
+      injectMcpAppCookieBootstrap(saved),
+      "document-proof",
+    );
+    expect(html.match(/<!doctype/gi)).toHaveLength(1);
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
+  });
+
   it("stops processing port messages once the document's listeners are cleared", () => {
     const html = injectMcpAppDocumentBootstrap("<p>App</p>", "document-proof");
     const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
