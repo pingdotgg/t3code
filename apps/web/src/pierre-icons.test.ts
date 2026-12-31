@@ -41,4 +41,17 @@ describe("Pierre file icons", () => {
       "file-tree-builtin-json",
     );
   });
+
+  it.each([
+    "src/app.ts:42",
+    "src/app.ts:42:5",
+    "src/app.ts:42-64",
+    "src/app.ts:42–64",
+    "src/app.ts#L42",
+    "src/app.ts#L42-L64",
+    "src/app.ts#L42–L64",
+    "src/app.ts#L42C5-L64C2",
+  ])("resolves positioned TypeScript paths %s", (path) => {
+    expect(resolvePierreIconForEntry(path, "file")?.token).toBe("typescript");
+  });
 });
