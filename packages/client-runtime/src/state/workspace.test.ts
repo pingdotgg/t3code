@@ -1,7 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { leftOutEnvironmentIds, type WorkspaceEnvironment } from "./workspace.ts";
+import {
+  leftOutEnvironmentIds,
+  projectWorkspaceState,
+  type WorkspaceEnvironment,
+  workspaceConnectionStatusPresentation,
+} from "./workspace.ts";
 
 function machine(id: string, overrides: Partial<WorkspaceEnvironment>): WorkspaceEnvironment {
   return {
@@ -30,5 +35,21 @@ describe("leftOutEnvironmentIds", () => {
   it("keeps an expected-offline machine when the other one awaits approval", () => {
     const pending = machine("server", { connectionState: "reconnecting", awaitingApproval: true });
     expect(leftOutEnvironmentIds([laptop, pending])).toEqual(new Set());
+  });
+});
+
+describe("workspaceConnectionStatusPresentation", () => {
+  it("reports a connected machine's sync only while the list waits for it", () => {
+    const state = projectWorkspaceState({
+      isReady: true,
+      networkStatus: "online",
+      environments: [machine("server", { connectionState: "connected" })],
+      shellSummary: { hasSnapshot: true, hasSynchronizingShell: true, firstError: null },
+      hasSyncingConnectedEnvironment: true,
+    });
+    const status = (quietSync: boolean) =>
+      workspaceConnectionStatusPresentation(state, undefined, false, quietSync);
+    expect(status(false)?.label).toBe("Syncing threads...");
+    expect(status(true)).toBeNull();
   });
 });

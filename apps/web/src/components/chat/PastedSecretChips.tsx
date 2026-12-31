@@ -2,7 +2,7 @@ import {
   pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
-import type { SecretReference } from "@t3tools/contracts";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -56,7 +56,9 @@ export function PastedSecretChips(props: PastedSecretChipsProps) {
               }
             >
               <Icon aria-hidden className="text-warning-foreground" />
-              <span className="max-w-[min(55vw,14rem)] truncate">{item.name}</span>
+              <span dir="auto" className="max-w-[min(55vw,14rem)] truncate">
+                {item.name}
+              </span>
               <ChevronDownIcon aria-hidden />
             </PopoverTrigger>
             <PopoverPopup

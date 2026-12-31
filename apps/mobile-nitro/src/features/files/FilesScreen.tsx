@@ -1,16 +1,12 @@
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
-import type {
-  EnvironmentId,
-  ProjectEntry,
-  ProjectListEntriesResult,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
-import { AsyncResult } from "effect/reactivity";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -27,6 +23,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -402,10 +399,28 @@ function ThreadFilesBrowser(props: {
           input: { cwd: readable, query: search, limit: SEARCH_LIMIT },
         });
   const searchResult = useOptionalAtomValue(searchAtom);
-  const [rows] = useState(() => new ListDataSource<Rows>());
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        // Everything EntryRow reads, since each publish rebuilds the nodes.
+        isContentEqualByType: {
+          entry: (left, right) =>
+            left.data.node.path === right.data.node.path &&
+            left.data.node.name === right.data.node.name &&
+            left.data.node.kind === right.data.node.kind &&
+            left.data.node.ignored === right.data.node.ignored &&
+            left.data.depth === right.data.depth &&
+            left.data.expanded === right.data.expanded &&
+            left.data.loading === right.data.loading &&
+            left.data.selected === right.data.selected,
+        },
+      }),
+  );
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
+      // Results always show folders open, so a toggle would only show after the search.
+      if (search !== "") return;
       if (expand) loadDirectory(path);
       setTreeState((current) => {
         const next = new Set(current.expandedPaths);
@@ -416,6 +431,14 @@ function ThreadFilesBrowser(props: {
     },
     onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
   };
+  const handlersRef = useRef(handlers);
+  useLayoutEffect(() => {
+    handlersRef.current = handlers;
+  });
+  const [rowHandlers] = useState<FileTreeHandlers>(() => ({
+    onToggleDirectory: (path, expand) => handlersRef.current.onToggleDirectory(path, expand),
+    onOpenFile: (path) => handlersRef.current.onOpenFile(path),
+  }));
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -534,11 +557,14 @@ function ThreadFilesBrowser(props: {
     props.selectedPath,
   ]);
 
-  const refresh = () => {
-    if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
-    if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
+  const pull = usePullRefresh(async () => {
     for (const dir of expandedPaths) loadDirectory(dir, true);
-  };
+    const options = { refresh: true, reportFailure: false, reportDefect: false };
+    await Promise.all([
+      rootAtom === null ? null : executeAtomQuery(appAtomRegistry, rootAtom, options),
+      searchAtom === null ? null : executeAtomQuery(appAtomRegistry, searchAtom, options),
+    ]);
+  });
 
   const title =
     props.initialDirectory !== "" && inspectorPane === null
@@ -550,14 +576,19 @@ function ThreadFilesBrowser(props: {
       : projectName;
 
   return (
-    <FileTreeHandlersContext.Provider value={handlers}>
+    <FileTreeHandlersContext.Provider value={rowHandlers}>
       <View
         layout={{ flex: 1 }}
         style={{ background: inspectorPane !== null ? theme.sheet : theme.screen }}
       >
         <NavigationBar
           title={{ text: title, subtitle }}
-          search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+          search={{
+            placeholder: m(msg("Search files")),
+            onChange: setQuery,
+            debounceMs: 200,
+            clearsAtOnce: true,
+          }}
         />
         <List
           dataSource={rows}
@@ -570,7 +601,7 @@ function ThreadFilesBrowser(props: {
             // Android screens draw under the navigation bar; iOS lists inset themselves.
             bottom: listBottomPadding,
           }}
-          refreshControl={{ refreshing: false, onRefresh: refresh }}
+          refreshControl={pull}
           layout={{ flex: 1 }}
         />
       </View>

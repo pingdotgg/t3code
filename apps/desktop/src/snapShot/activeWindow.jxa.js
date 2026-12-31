@@ -4,7 +4,7 @@ ObjC.import("AppKit");
 function run() {
   const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
   if (app.isNil()) return "";
-  const pid = app.processIdentifier;
+  let pid = app.processIdentifier;
   let ownerName = String(app.localizedName.js || "");
   const list = $.CGWindowListCopyWindowInfo(
     $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements,
@@ -15,8 +15,13 @@ function run() {
   const windows = [];
   for (let i = 0; i < count; i++) {
     const w = ObjC.castRefToObject($.CFArrayGetValueAtIndex(list, i));
-    if (w.objectForKey("kCGWindowOwnerPID").js !== pid) continue;
     if (w.objectForKey("kCGWindowLayer").js !== 0) continue;
+    const ownerPid = w.objectForKey("kCGWindowOwnerPID").js;
+    if (pid === -1) {
+      const owner = $.NSRunningApplication.runningApplicationWithProcessIdentifier(ownerPid);
+      if (owner.isNil() || !owner.isEqual(app)) continue;
+      pid = ownerPid;
+    } else if (ownerPid !== pid) continue;
     if (!ownerName) {
       ownerName = String(ObjC.unwrap(w.objectForKey("kCGWindowOwnerName")) || "");
     }

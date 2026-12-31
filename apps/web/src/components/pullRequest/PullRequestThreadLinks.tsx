@@ -4,7 +4,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { MessageSquareIcon } from "lucide-react";
 import { useMessages, Select, msg, T, useGT, select, plural, part } from "gt-react";
 import { useState } from "react";
@@ -165,9 +167,11 @@ function EnabledPullRequestThreadLinks({
           },
         )}`
       : gt`Linked threads`;
+  const relationsKnown = (relations.data ?? lastRelations) !== null;
   return (
     <>
-      {display === "count" && (linkedThreads.length > 0 || relations.error !== null) ? (
+      {display === "count" &&
+      (linkedThreads.length > 0 || (!relationsKnown && relations.error !== null)) ? (
         <SharedTooltipTrigger
           render={
             <Button
@@ -177,9 +181,9 @@ function EnabledPullRequestThreadLinks({
               onClick={() =>
                 openCommandPalette({
                   query: url,
-                  ...((relations.data ?? lastRelations) === null
-                    ? {}
-                    : { linkedThreads: { environmentId, threads: linkedThreads } }),
+                  ...(relationsKnown
+                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
+                    : {}),
                 })
               }
             >
