@@ -134,6 +134,49 @@ function checkout(options: {
   return { run, git, config };
 }
 
+describe("TanStackSourceSourceControlProvider.listChangeRequests", () => {
+  const closed = { ...PULL, number: 43, state: "closed" };
+  const merged = { ...PULL, number: 44, state: "merged", mergedAt: 2_000 };
+  const all = [PULL, closed, merged];
+  const api = TanStackSourceApi.TanStackSourceApi.of({
+    request: ({ path }) => {
+      const detail = all.find((pull) => path === `/repos/acme/web/pulls/${pull.number}`);
+      if (detail) return Effect.succeed(JSON.stringify(detail));
+      const { pathname, searchParams } = new URL(path, REMOTE);
+      if (pathname !== "/repos/acme/web/pulls" || searchParams.get("head") !== PULL.head)
+        return Effect.die(`unexpected ${path}`);
+      const state = searchParams.get("state") ?? "open";
+      const items = state === "all" ? all : state === "closed" ? [closed, merged] : [PULL];
+      return Effect.succeed(JSON.stringify({ items, next: null }));
+    },
+    response: () => Effect.die("unexpected response read"),
+  });
+
+  it.effect.each([
+    ["all", ["open", "closed", "merged"]],
+    ["merged", ["merged"]],
+    ["closed", ["closed"]],
+    ["open", ["open"]],
+  ] as const)("finds %s pull requests on a reused branch", ([state, expected]) =>
+    Effect.gen(function* () {
+      const provider = yield* TanStackSourceSourceControlProvider.make;
+      const pulls = yield* provider.listChangeRequests({
+        cwd: "/repo",
+        repository: "acme/web",
+        headSelector: PULL.head,
+        state,
+      });
+      assert.deepStrictEqual(
+        pulls.map((pull) => pull.state),
+        [...expected],
+      );
+    }).pipe(
+      Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
+      Effect.provide(Layer.merge(TestSourceControlHost.layer(), FileSystem.layerNoop({}))),
+    ),
+  );
+});
+
 describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
   it.effect(
     "refuses a pr-<n> branch T3 did not make for this pull request, and leaves it alone",
