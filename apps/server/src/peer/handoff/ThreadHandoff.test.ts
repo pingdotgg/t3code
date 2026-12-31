@@ -2377,3 +2377,56 @@ it.live("moves a thread whose title is longer than the import accepts", () =>
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("a moved thread's replies still show the images they embed from outside the checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const screenshot = path.join(root, "laptop-only", "shot.png");
+      const pixels = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+      yield* fileSystem.makeDirectory(path.dirname(screenshot));
+      yield* fileSystem.writeFile(screenshot, pixels);
+      const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+      const reply = seeded.turnItems.find((item) => item.type === "assistant_message")!;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:screenshot"),
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...reply,
+              id: TurnItemId.make("turn-item:screenshot"),
+              messageId: MessageId.make("message:screenshot"),
+              text: `SCREENSHOT ![shot](${screenshot})`,
+              ordinal: Math.max(...seeded.turnItems.map((item) => item.ordinal)) + 1,
+            },
+          },
+        ],
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      // Both machines share this disk, so take away the file only the laptop has.
+      yield* fileSystem.remove(path.dirname(screenshot), { recursive: true });
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const shown = there.messages.find(({ text }) => text.startsWith("SCREENSHOT "))!;
+      const embedded = /!\[shot\]\(<?(.+?)>?\)/.exec(shown.text)![1]!;
+      expect(
+        yield* fileSystem.exists(embedded),
+        `the moved reply embeds ${path.basename(embedded)}, which the box does not have`,
+      ).toBe(true);
+      expect(new Uint8Array(yield* fileSystem.readFile(embedded))).toEqual(pixels);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
