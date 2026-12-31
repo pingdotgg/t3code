@@ -230,6 +230,20 @@ async function restoreStart(
   }
 }
 
+const statIfPresent = (filePath: string) =>
+  NodeFSP.lstat(filePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+
+const isSameFile = (current: NodeFS.Stats | null, original: NodeFS.Stats) =>
+  current?.dev === original.dev && current.ino === original.ino;
+
+const hasSameText = (current: NodeFS.Stats | null, original: NodeFS.Stats) =>
+  isSameFile(current, original) &&
+  current?.size === original.size &&
+  current.mtimeMs === original.mtimeMs;
+
 // Writes a copy beside the file and renames it over, so a killed server leaves the old text whole.
 // Every failure comes before the rename and leaves the file as it was, for the caller to write in place.
 async function swapContents(
@@ -255,20 +269,12 @@ async function swapContents(
     } finally {
       await copy.close();
     }
-    const current = await NodeFSP.lstat(filePath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    const sameFile = current?.dev === original.dev && current.ino === original.ino;
-    if (
-      keepsChanges &&
-      (!sameFile || current.size !== original.size || current.mtimeMs !== original.mtimeMs)
-    ) {
-      return "changed";
-    }
+    const current = await statIfPresent(filePath);
+    if (keepsChanges && !hasSameText(current, original)) return "changed";
     // A chmod, chown or hard link made meanwhile, which the copy lacks.
     if (
-      sameFile &&
+      current &&
+      isSameFile(current, original) &&
       (current.mode !== original.mode ||
         current.uid !== original.uid ||
         current.gid !== original.gid ||
@@ -313,6 +319,8 @@ async function replaceContents(
       await handle.close();
       const swap = await swapContents(filePath, contents, original, keepsChanges);
       if (swap !== "unavailable") return swap === "swapped";
+      // Making the copy took time, in which another program can have changed the file.
+      if (keepsChanges && !hasSameText(await statIfPresent(filePath), original)) return false;
       handle = await openForSave(filePath);
     }
     const { size } = await handle.stat();

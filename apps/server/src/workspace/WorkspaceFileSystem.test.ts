@@ -745,6 +745,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
               await writeFile(target, contents, ...rest);
               onDisk = await readFile(file, "utf8");
               if (contents !== "replacement") await writeFile(file, "from an agent");
+              if (contents === "no space") throw new Error("ENOSPC");
             };
             NodeModule.syncBuiltinESMExports();
           }),
@@ -761,9 +762,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(yield* fileSystem.readFileString(file)).toBe("replacement");
         expect((yield* fileSystem.stat(file)).mode).toBe(mode);
 
-        const refused = yield* Effect.flip(save("mine", [fileContentRevision("replacement")]));
-        expect(refused._tag).toBe("WorkspaceFileChangedError");
-        expect(yield* fileSystem.readFileString(file)).toBe("from an agent");
+        for (const contents of ["mine", "no space"]) {
+          yield* writeTextFile(cwd, "notes.md", "replacement");
+          const refused = yield* Effect.flip(save(contents, [fileContentRevision("replacement")]));
+          expect(refused._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* fileSystem.readFileString(file)).toBe("from an agent");
+        }
 
         // Without `ifRevisions` a save replaces whatever is there.
         yield* save("mine");
