@@ -3103,6 +3103,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 }
                 turn.interrupted = true;
                 turn.preserveBackgroundAgents = !stopsAll;
+                for (const { request, lane, agent } of pendingRequests.values()) {
+                  if (
+                    lane === turn.lane &&
+                    agent?.background !== true &&
+                    request.item.type === "approval_request" &&
+                    request.toolCallId !== undefined
+                  ) {
+                    projection.markStoppedAwaitingApproval(agent?.lane ?? lane, request.toolCallId);
+                  }
+                }
                 yield* cancelTurnRequests(turn);
                 // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
                 if (turn.prompted) yield* interruptAnswer(session, turn);

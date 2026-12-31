@@ -28,8 +28,11 @@ const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
-// 250 SHA-256 ids are about 16,000 characters, well under Windows' 32,767-character command line.
-const LFS_GREP_BATCH = 250;
+
+const isLfsPointer = (blob: string) =>
+  /(?:^|\n)version https:\/\/(?:git-lfs|hawser)\.github\.com\/spec\/v1\r?(?:\n|$)/.test(blob) &&
+  /(?:^|\n)oid sha256:[0-9a-f]{64}\r?(?:\n|$)/.test(blob) &&
+  /(?:^|\n)size [0-9]+\r?(?:\n|$)/.test(blob);
 
 const NON_INTERACTIVE_ENV: NodeJS.ProcessEnv = {
   GCM_INTERACTIVE: "never",
@@ -783,7 +786,7 @@ const make = Effect.gen(function* () {
     blobCache?: Map<string, boolean>,
   ) {
     const pointers = new Set<string>();
-    const uncached = new Set<string>();
+    const uncached = new Map<string, number>();
     for (const tree of new Set(trees)) {
       yield* streamNullRecords(
         repoRoot,
@@ -797,51 +800,55 @@ const make = Effect.gen(function* () {
           if (cached === true) {
             pointers.add(oid);
           } else if (cached === undefined) {
-            uncached.add(oid);
+            uncached.set(oid, Number(size));
           }
         },
       );
     }
-    const blobs = [...uncached];
-    for (let start = 0; start < blobs.length; start += LFS_GREP_BATCH) {
-      const batch = blobs.slice(start, start + LFS_GREP_BATCH);
-      const lfs = yield* git(
-        repoRoot,
-        [
-          "grep",
-          "--name-only",
-          "-z",
-          "--all-match",
-          "--extended-regexp",
-          "-e",
-          "^version https://(git-lfs[.]github[.]com|hawser[.]github[.]com)/spec/v1\r?$",
-          "-e",
-          "^oid sha256:[0-9a-f]{64}\r?$",
-          "-e",
-          "^size [0-9]+\r?$",
-          ...batch,
-          "--",
-        ],
-        { allowNonZeroExit: true },
-      );
-      if (lfs.exitCode > 1 || lfs.stdoutTruncated) {
-        return yield* new HandoffGitStepError({
-          step: "grep",
-          detail: "The checkout could not be checked for Git LFS files.",
-        });
-      }
-      const found = new Set<string>();
-      for (const blob of lfs.stdout.split("\0")) {
-        if (blob !== "") {
-          found.add(blob);
-          pointers.add(blob);
+    if (uncached.size === 0) return pointers;
+
+    // cat-file exits 0 even when it reports a blob missing, so check every reply, in input
+    // order, against the id and size ls-tree gave.
+    const entries = uncached.entries();
+    let expected = entries.next();
+    let partial = "";
+    let invalid = false;
+    yield* git(repoRoot, ["cat-file", "--batch", "--buffer"], {
+      stdin: [...uncached.keys()].join("\n") + "\n",
+      onStdoutChunk: (chunk) => {
+        if (invalid) return;
+        // Latin-1 keeps one character per byte, including across chunk boundaries.
+        const data = partial + Buffer.from(chunk).toString("latin1");
+        let offset = 0;
+        while (offset < data.length) {
+          if (expected.done) {
+            invalid = true;
+            return;
+          }
+          const [oid, size] = expected.value;
+          const header = `${oid} blob ${size}\n`;
+          const start = offset + header.length;
+          const end = start + size;
+          if (end >= data.length) break;
+          if (!data.startsWith(header, offset) || data[end] !== "\n") {
+            invalid = true;
+            return;
+          }
+          if (isLfsPointer(data.slice(start, end))) pointers.add(oid);
+          offset = end + 1;
+          expected = entries.next();
         }
-      }
-      if (blobCache !== undefined) {
-        for (const oid of batch) {
-          blobCache.set(oid, found.has(oid));
-        }
-      }
+        partial = data.slice(offset);
+      },
+    });
+    if (invalid || !expected.done) {
+      return yield* new HandoffGitStepError({
+        step: "cat-file",
+        detail: "The checkout could not be checked for Git LFS files.",
+      });
+    }
+    if (blobCache) {
+      for (const oid of uncached.keys()) blobCache.set(oid, pointers.has(oid));
     }
     return pointers;
   });
@@ -854,7 +861,7 @@ const make = Effect.gen(function* () {
           ? Effect.void
           : Effect.fail(
               new HandoffGitStepError({
-                step: "grep",
+                step: "lfs",
                 detail: "Thread moves do not support Git LFS files inside submodules.",
               }),
             ),
@@ -2377,8 +2384,27 @@ const make = Effect.gen(function* () {
           }
           const worktreePath = yield* folderLock.withPermit(
             Effect.gen(function* () {
+              // Git keeps a worktree whose folder was deleted or is on an unplugged drive. Its path
+              // is refused, and the removal below would drop that record with its only commit.
+              const parent = path.dirname(input.worktreePath);
+              yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
+              const realParent = yield* fileSystem
+                .realPath(parent)
+                .pipe(Effect.orElseSucceed(() => parent));
+              const registered = new Set<string>();
+              yield* streamNullRecords(
+                repoRoot,
+                ["worktree", "list", "--porcelain"],
+                (line) => {
+                  if (line.startsWith("worktree "))
+                    registered.add(path.resolve(line.slice("worktree ".length)).toLowerCase());
+                },
+                { separator: "\n" },
+              );
               const taken = (target: string) =>
-                fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+                registered.has(path.join(realParent, path.basename(target)).toLowerCase())
+                  ? Effect.succeed(true)
+                  : fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
               // Chosen under the lock: another move of the same branch may have just taken the folder.
               const worktreePath = (yield* taken(input.worktreePath))
                 ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`

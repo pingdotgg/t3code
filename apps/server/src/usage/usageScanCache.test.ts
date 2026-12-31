@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   decodeScanCache,
+  makeScanCacheReader,
   makeScanCacheWriter,
   scanCacheBase,
   ownRecords,
@@ -63,6 +64,30 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("reads a document split at any byte, and rejects one cut short", () => {
+    const path = '/é/{"files":[,]}\\';
+    const cache = cacheWith([
+      [path, 1, [record({ dedupeKey: 'a"},{:\\' })]],
+      ["/b", 2, [record({ sessionId: "session-b" })]],
+    ]);
+    const extra = { baseId: "base", order: [[0, 2]], sources: { files: { dir: "/x" } } };
+    const json = [...makeScanCacheWriter()(cache, extra)].join("");
+    const read = (bytes: Buffer, size: number) => {
+      const reader = makeScanCacheReader();
+      for (let at = 0; at < bytes.length; at += size) reader.push(bytes.subarray(at, at + size));
+      return reader.end();
+    };
+    for (const text of [json, JSON.stringify(JSON.parse(json), null, 1)]) {
+      const bytes = Buffer.from(text);
+      for (const size of [1, 2, 3, 7, 64, bytes.length]) {
+        const document = read(bytes, size);
+        expect(document).toEqual(JSON.parse(text));
+        expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
+      }
+      expect(() => read(bytes.subarray(0, -1), 64)).toThrow();
+    }
+  });
+
   it("compacts when removals reach a quarter of the snapshot rows", () => {
     const files = cacheWith([
       ["/small", 100, []],
