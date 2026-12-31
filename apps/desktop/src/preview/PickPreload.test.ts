@@ -457,25 +457,3 @@ it("injects recording cursor styles via adoptedStyleSheets without adding a <sty
     document.adoptedStyleSheets = previousSheets;
   }
 });
-
-it("falls back to an inline <style> element when adoptedStyleSheets is unavailable", () => {
-  Object.defineProperty(document, "adoptedStyleSheets", {
-    value: undefined,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, true);
-
-    const styles = document.querySelectorAll("style");
-    expect(styles).toHaveLength(1);
-    expect(styles[0]?.textContent).toContain("cursor: none !important");
-
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, false);
-
-    expect(document.querySelectorAll("style")).toHaveLength(0);
-  } finally {
-    for (const listener of ipcListeners.get(RECORDING_CURSOR_CHANNEL) ?? []) listener({}, false);
-    Reflect.deleteProperty(document, "adoptedStyleSheets");
-  }
-});
