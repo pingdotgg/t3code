@@ -3534,30 +3534,51 @@ function claudeToolSwitchSettings(tools: McpProviderSession.McpProviderSessionTo
 
 /**
  * The tool switches as a running process takes them. A server that is already connected ignores
- * a new denial, so a deny rule takes its tools away as well.
+ * a new denial, so a deny rule takes its tools away as well. What the process was launched with
+ * stays underneath: a skill it started with off needs an explicit value to come back.
  */
 function claudeLiveToolSwitchFlagSettings(
-  launch: ClaudeSdkSettings | undefined,
+  launchArgs: ClaudeSdkSettings | undefined,
+  launchSwitches: ClaudeSdkSettings | undefined,
   switches: ClaudeSdkSettings | undefined,
 ): ClaudeFlagSettings {
-  const merged = withThreadSkillSettings(launch, switches);
+  const skillOverrides = {
+    ...launchArgs?.skillOverrides,
+    ...Object.fromEntries(
+      Object.keys(launchSwitches?.skillOverrides ?? {}).map((name) => [
+        name,
+        launchArgs?.skillOverrides?.[name] ?? ("on" as const),
+      ]),
+    ),
+    ...switches?.skillOverrides,
+  };
   const denyRules = (switches?.deniedMcpServers ?? []).flatMap((server) =>
     server.serverName === undefined
       ? []
       : [`mcp__${server.serverName.replace(/[^a-zA-Z0-9_-]/g, "_")}`],
   );
-  // Each key replaces its value in the flag layer, so what --settings put there goes along.
   return {
-    skillOverrides: merged?.skillOverrides ?? null,
-    deniedMcpServers: merged?.deniedMcpServers ?? null,
+    skillOverrides: Object.keys(skillOverrides).length === 0 ? null : skillOverrides,
+    deniedMcpServers: withThreadSkillSettings(launchArgs, switches)?.deniedMcpServers ?? null,
     permissions:
       denyRules.length === 0
-        ? (launch?.permissions ?? null)
+        ? (launchArgs?.permissions ?? null)
         : {
-            ...launch?.permissions,
-            deny: [...(launch?.permissions?.deny ?? []), ...denyRules],
+            ...launchArgs?.permissions,
+            deny: [...(launchArgs?.permissions?.deny ?? []), ...denyRules],
           },
   };
+}
+
+/** A server denied when the process started stays out of it, whatever is applied later. */
+function reopensClaudeLaunchDenial(
+  launchSwitches: ClaudeSdkSettings | undefined,
+  switches: ClaudeSdkSettings | undefined,
+): boolean {
+  return (launchSwitches?.deniedMcpServers ?? []).some(
+    (denied) =>
+      !(switches?.deniedMcpServers ?? []).some((server) => server.serverName === denied.serverName),
+  );
 }
 
 function claudeUserMcpServers(
@@ -6768,9 +6789,13 @@ interface ClaudeLiveQueryContext {
   queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   backgroundWorkPolicyKey: string;
-  /** The skill and denied-server switches in force in the process. */
+  /** The skill and denied-server switches the two keys were built with. */
   toolSwitches: ClaudeSdkSettings | undefined;
-  readonly mcpToolsFingerprint: string | undefined;
+  readonly launchToolSwitches: ClaudeSdkSettings | undefined;
+  /** The background-work key of the switches last applied to the running process. */
+  appliedToolSwitchKey: string;
+  /** Follows a tool switch only once nothing else separates the process from the session. */
+  mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -17485,12 +17510,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A skill or denied-server switch would end pending work if it took a new process, and
           // must not wait for that work either: the running process takes it.
           let toolSwitchFoundNoWork = false;
+          // The process could not be brought in step: it runs this message or refuses it, and
+          // must not be replaced under scheduled work.
+          let toolSwitchOutOfStep = false;
+          let keptOutOfStep = false;
           if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
-            existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint &&
             existing.backgroundWorkPolicyKey !== backgroundWorkPolicyKey &&
             // Only the switches differ: anything else still needs a new process.
             existing.backgroundWorkPolicyKey ===
@@ -17512,33 +17540,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* liveProcessRunsBackgroundWork(existing)) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0
             ) {
-              const applied = yield* existing.query
-                .applyFlagSettings(
-                  claudeLiveToolSwitchFlagSettings(
-                    existing.launchArgSettings === undefined
-                      ? undefined
-                      : claudeSdkLaunchArgSettings(existing.launchArgSettings),
-                    mcpOverrides.sdkSettings,
-                  ),
-                )
-                .pipe(
-                  Effect.as(true),
-                  Effect.timeoutOrElse({
-                    duration: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
-                    orElse: () => Effect.succeed(false),
-                  }),
-                  Effect.catchTags({
-                    ClaudeAgentSdkQueryRunnerError: (cause) =>
-                      Effect.logWarning("orchestration-v2.claude-live-tool-switch-refused", {
-                        cause,
-                      }).pipe(Effect.as(false)),
-                  }),
-                );
-              // Left as it was, the process is refused below instead of running with the old tools.
+              const applied =
+                existing.appliedToolSwitchKey === backgroundWorkPolicyKey ||
+                (yield* existing.query
+                  .applyFlagSettings(
+                    claudeLiveToolSwitchFlagSettings(
+                      existing.launchArgSettings === undefined
+                        ? undefined
+                        : claudeSdkLaunchArgSettings(existing.launchArgSettings),
+                      existing.launchToolSwitches,
+                      mcpOverrides.sdkSettings,
+                    ),
+                  )
+                  .pipe(
+                    Effect.as(true),
+                    Effect.timeoutOrElse({
+                      duration: CLAUDE_LIVE_SELECTION_TIMEOUT_MS,
+                      orElse: () => Effect.succeed(false),
+                    }),
+                    Effect.catchTags({
+                      ClaudeAgentSdkQueryRunnerError: (cause) =>
+                        Effect.logWarning("orchestration-v2.claude-live-tool-switch-refused", {
+                          cause,
+                        }).pipe(Effect.as(false)),
+                    }),
+                  ));
+              toolSwitchOutOfStep = true;
               if (applied) {
-                existing.toolSwitches = mcpOverrides.sdkSettings;
-                existing.backgroundWorkPolicyKey = backgroundWorkPolicyKey;
-                existing.queryPolicyKey = claudeEffectiveQueryPolicyKey(
+                existing.appliedToolSwitchKey = backgroundWorkPolicyKey;
+                const inStepKey = claudeEffectiveQueryPolicyKey(
                   queryPolicy,
                   {
                     ...mcpOverrides,
@@ -17548,6 +17578,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   },
                   existing.runtimePolicy.workspace,
                 );
+                if (
+                  reopensClaudeLaunchDenial(existing.launchToolSwitches, mcpOverrides.sdkSettings)
+                ) {
+                  // What was switched off is off; the server that came back needs a new process,
+                  // which the first message after the work ends starts.
+                  keptOutOfStep = inStepKey === openedQueryPolicyKey;
+                } else {
+                  existing.toolSwitches = mcpOverrides.sdkSettings;
+                  existing.backgroundWorkPolicyKey = backgroundWorkPolicyKey;
+                  existing.queryPolicyKey = inStepKey;
+                  if (inStepKey === openedQueryPolicyKey) {
+                    existing.mcpToolsFingerprint = mcpSession?.tools?.fingerprint;
+                    toolSwitchOutOfStep = false;
+                  }
+                }
               }
             } else {
               // Nothing can start work before the guard below, which would walk the same lists.
@@ -17561,10 +17606,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
-            existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              openAppToolCalls.size > 0 ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+            (keptOutOfStep ||
+              (existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
+                ((yield* liveProcessRunsBackgroundWork(existing)) ||
+                  openAppToolCalls.size > 0 ||
+                  (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)))
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
@@ -17714,6 +17760,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !toolSwitchFoundNoWork &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               ((existing.query.lostStdioRoute?.() ||
+                toolSwitchOutOfStep ||
                 existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
@@ -17975,6 +18022,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
             toolSwitches: mcpOverrides.sdkSettings,
+            launchToolSwitches: mcpOverrides.sdkSettings,
+            appliedToolSwitchKey: backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,

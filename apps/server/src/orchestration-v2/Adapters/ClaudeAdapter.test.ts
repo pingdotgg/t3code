@@ -11257,9 +11257,64 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.startTurn("And now?", { providerTurnOrdinal: 3 });
         yield* h.finishTurn("Later.");
         assert.lengthOf(h.claude.selectionWrites(), 1);
+
+        // Switching back is applied the same way, and must not cost the pending work either.
+        yield* sessions.set(makeMcpSession(h.threadId, { tools: agentTools([], []) }));
+        yield* h.startTurn("And back?", { providerTurnOrdinal: 4 });
+        yield* h.finishTurn("Back.");
+        assert.deepEqual(h.claude.selectionWrites()[1], {
+          skillOverrides: null,
+          deniedMcpServers: null,
+          permissions: null,
+        });
         assert.strictEqual(h.claude.latestOptions(), originalOpts);
         assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
         if (work !== "wakeup") return;
+
+        yield* TestClock.adjust("60 seconds");
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 5 });
+        yield* h.claude.emitAndWait(F.assistantText("WOKE"));
+        yield* h.finishTurn("WOKE");
+        assert.equal(h.harness.terminals()[4]?.status, "completed");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([{ back: "skill" }, { back: "server" }] as const)(
+    "a $back that was off when the process started comes back on while work is pending",
+    ({ back }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const server = "plugin:vercel:vercel";
+        yield* sessions.set(
+          makeMcpSession(h.threadId, { tools: agentTools([], ["grill-me"], [server]) }),
+        );
+        yield* startScheduleWakeupTurn(h);
+
+        yield* sessions.set(
+          makeMcpSession(h.threadId, {
+            tools: back === "skill" ? agentTools([], [], [server]) : agentTools([], ["grill-me"]),
+          }),
+        );
+        for (const ordinal of [2, 3]) {
+          yield* h.startTurn("What time is it?", { providerTurnOrdinal: ordinal });
+          yield* h.finishTurn("Noon.");
+        }
+        // A skill takes an explicit value; a server denied at launch cannot come back here.
+        assert.deepEqual(h.claude.selectionWrites(), [
+          back === "skill"
+            ? {
+                skillOverrides: { "grill-me": "on" },
+                deniedMcpServers: [{ serverName: server }],
+                permissions: { deny: ["mcp__plugin_vercel_vercel"] },
+              }
+            : { skillOverrides: { "grill-me": "off" }, deniedMcpServers: null, permissions: null },
+        ]);
+        assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
 
         yield* TestClock.adjust("60 seconds");
         yield* h.claude.emitAndWait(wakeTurnInit);
@@ -11268,6 +11323,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.claude.emitAndWait(F.assistantText("WOKE"));
         yield* h.finishTurn("WOKE");
         assert.equal(h.harness.terminals()[3]?.status, "completed");
+
+        // With the work over, the server needs the process main would have started.
+        yield* h.startTurn("Go on.", { providerTurnOrdinal: 5 });
+        assert.equal(h.claude.processCount(), back === "skill" ? 1 : 2);
+        if (back === "server") {
+          assert.notProperty(h.claude.latestOptions()?.settings, "deniedMcpServers");
+        }
+        yield* h.finishTurn();
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
