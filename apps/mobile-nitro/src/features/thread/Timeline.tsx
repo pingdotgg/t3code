@@ -34,6 +34,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -95,6 +96,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -1106,19 +1108,10 @@ const RunFold = memo(function RunFold(props: {
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
   const activity = useContext(TimelineActivityContext);
-  const active = activity.detailLive && !entry.expanded && entry.agents?.active;
-  const count = !entry.expanded && (active || entry.agents?.total);
-  const agentsLabel = entry.agentsOnly
-    ? entry.label
-    : !count
-      ? null
-      : active
-        ? m(
-            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-          )
-        : m(
-            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-          );
+  const agentsLink = runFoldAgentsLink(
+    activity.detailLive ? entry : { ...entry, threadActiveAgents: 0 },
+    m,
+  );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const current = activity.workingSince === workingSince;
@@ -1153,6 +1146,7 @@ const RunFold = memo(function RunFold(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
             <Text
+              {...(working ? { font: TABULAR_FONT } : {})}
               fontSize={14}
               fontWeight="medium"
               color={theme.muted}
@@ -1167,7 +1161,7 @@ const RunFold = memo(function RunFold(props: {
             )}
           </Pressable>
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <>
             {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
             <Pressable
@@ -1180,15 +1174,16 @@ const RunFold = memo(function RunFold(props: {
                 gap: 4,
               }}
             >
+              {agentsLink.active ? <SubagentStatusDot tone="working" /> : null}
               <Text
                 fontSize={14}
                 fontWeight="medium"
-                color={theme.muted}
+                color={agentsLink.active ? theme.foreground : theme.muted}
                 numberOfLines={1}
                 iosRenderer="core-text"
                 layout={FLEX_SHRINK}
               >
-                {agentsLabel}
+                {agentsLink.label}
               </Text>
               <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
             </Pressable>
