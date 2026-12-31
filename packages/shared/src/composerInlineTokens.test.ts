@@ -274,6 +274,12 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("keeps a pasted file link whose path has a raw opening parenthesis", () => {
+    expect(collectComposerInlineTokens("[b.md](C:\\work\\(draft\\b.md) ")).toMatchObject([
+      { type: "mention", value: "C:\\work\\(draft\\b.md" },
+    ]);
+  });
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },

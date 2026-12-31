@@ -110,17 +110,16 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
-const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|,|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
-  "gu",
-);
+const fileLinkOpen = (boundary: string) =>
+  `((?:${boundary}|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})`;
+const FILE_LINK_OPEN_REGEX = new RegExp(`${fileLinkOpen("^|\\s")}\\]\\(`, "gu");
+// Reads back from the `](` of a link inside an unclosed one, where a comma also separates the two.
+const NESTED_FILE_LINK_REGEX = new RegExp(`(?<=${fileLinkOpen(",")})\\]\\(`, "uy");
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^()\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
-// A label character takes up to five (`&#91;`), and the rest covers the markers before the label.
-const MAX_FILE_LINK_OPEN_LENGTH = MAX_FILE_LINK_LABEL_LENGTH * 6;
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -155,40 +154,42 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
-// Composer links percent-encode parentheses, so a raw `(` means the link is unclosed. Up to the next
-// `)` or whitespace only the last link can then be closed, so the search resumes just before it.
-// A comma starts a link only in that stretch, as in `[a.md](draft,[b.md](b.md)`.
+// Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
+// to the same `)` or whitespace from every mark. A destination that failed there fails the same
+// way for each later link whose destination starts before it, so those are skipped.
 function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
-  let unclosedThrough = -1;
+  let failedThrough = -1;
   for (let match = open.exec(text); match; match = open.exec(text)) {
-    if (match[0].startsWith(",") && match.index >= unclosedThrough) {
+    const destinationStart = match.index + match[0].length;
+    FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
+    const destination =
+      destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
+    if (!destination) {
+      if (destinationStart > failedThrough) {
+        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
+        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
+        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+      }
       open.lastIndex = match.index + 1;
       continue;
     }
-    const destinationStart = match.index + match[0].length;
-    FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
-    const destination = FILE_LINK_DESTINATION_REGEX.exec(text);
-    if (!destination) {
-      open.lastIndex = destinationStart;
-      if (destinationStart > unclosedThrough) {
-        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
-        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
-        unclosedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
-        const lastOpenEnd = text.lastIndexOf("](", unclosedThrough);
-        open.lastIndex = Math.max(destinationStart, lastOpenEnd - MAX_FILE_LINK_OPEN_LENGTH);
-      }
-      continue;
-    }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
-    yield {
-      index: match.index,
-      prefix: match[1] ?? "",
-      label: match[2] ?? "",
-      encodedPath: destination[1] ?? "",
-      end: open.lastIndex,
-    };
+    let index = match.index;
+    let [, prefix = "", label = ""] = match;
+    let encodedPath = destination[1] ?? "";
+    // A `](` in the destination means this link is unclosed and the `)` belongs to the last one.
+    const nested = encodedPath.lastIndexOf("](");
+    if (nested >= 0) {
+      NESTED_FILE_LINK_REGEX.lastIndex = destinationStart + nested;
+      const nestedMatch = NESTED_FILE_LINK_REGEX.exec(text);
+      if (!nestedMatch) continue;
+      [, prefix = "", label = ""] = nestedMatch;
+      index = nestedMatch.index - label.length - 1 - prefix.length;
+      encodedPath = encodedPath.slice(nested + 2);
+    }
+    yield { index, prefix, label, encodedPath, end: open.lastIndex };
   }
 }
 
