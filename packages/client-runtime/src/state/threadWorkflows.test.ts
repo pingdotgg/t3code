@@ -62,7 +62,8 @@ describe("thread workflows", () => {
     // A provider's own wake starts on the model it was queued with.
     expect(named(old, queue({ notification, creationSource: "provider" }))).toBe(old);
     expect(named(old, null, [{ modelSelection: other }, {}])).toBe(old);
-    expect(named(old, queue(), [{ modelSelection: old }])).toBeUndefined();
+    expect(named(old, null, [{ modelSelection: other }, { modelSelection: old }])).toBe(old);
+    expect(named(old, null, [{ modelSelection: old }])).toBeUndefined();
   });
 
   it.each([

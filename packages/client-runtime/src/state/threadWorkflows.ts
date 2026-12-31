@@ -248,10 +248,6 @@ export function getUserQueuedThreadRuns(
   );
 }
 
-const inDeliveryOrder = (left: Run, right: Run) =>
-  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-  left.ordinal - right.ordinal;
-
 /** As the server decides it: such a queued message starts on the thread's model, not its run's. */
 const followsThreadModel = (message: Message | undefined) =>
   message?.followsThreadSelection === true ||
@@ -261,31 +257,31 @@ const followsThreadModel = (message: Message | undefined) =>
 /**
  * The model a message to an existing thread names. A named model is pinned: a queued message
  * starts on it and moves the thread back to it. So a message on the thread's own model names none
- * and follows later picks, unless a message ahead of it moves the thread to another model first.
+ * and follows later picks, unless a message ahead of it is pinned to another model. Any such
+ * message counts, whichever the server delivers last.
  */
 export function messageModelSelection(input: {
   readonly selection: ModelSelection;
   readonly thread: ModelSelection;
   readonly projection: Pick<Projection, "runs" | "messages"> | null | undefined;
-  /** Earlier messages of this client that `projection` does not show yet, in send order. */
+  /** Earlier messages of this client that `projection` does not show yet. */
   readonly unsent?: ReadonlyArray<{ readonly modelSelection?: ModelSelection }>;
 }): ModelSelection | undefined {
   const { selection, thread, projection, unsent = [] } = input;
   if (!draftModelPickMatchesThread(selection, thread)) return selection;
-  const pinnedAhead =
-    unsent.findLast((message) => message.modelSelection !== undefined)?.modelSelection ??
-    copySorted(
-      projection?.runs.filter((run) => run.status === "queued") ?? [],
-      inDeliveryOrder,
-    ).findLast(
+  const movesThread = (pinned: ModelSelection | undefined) =>
+    pinned !== undefined && !draftModelPickMatchesThread(selection, pinned);
+  const movedAhead =
+    unsent.some((message) => movesThread(message.modelSelection)) ||
+    projection?.runs.some(
       (run) =>
+        run.status === "queued" &&
+        movesThread(run.modelSelection) &&
         !followsThreadModel(
-          projection?.messages.find((message) => message.id === run.userMessageId),
+          projection.messages.find((message) => message.id === run.userMessageId),
         ),
-    )?.modelSelection;
-  return pinnedAhead === undefined || draftModelPickMatchesThread(selection, pinnedAhead)
-    ? undefined
-    : selection;
+    );
+  return movedAhead ? selection : undefined;
 }
 
 export function deriveThreadQueueWorkflowState(
@@ -309,7 +305,12 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
-  const queuedRuns = copySorted(getUserQueuedThreadRuns(projection), inDeliveryOrder).map((run) => {
+  const queuedRuns = copySorted(
+    getUserQueuedThreadRuns(projection),
+    (left, right) =>
+      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      left.ordinal - right.ordinal,
+  ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,
