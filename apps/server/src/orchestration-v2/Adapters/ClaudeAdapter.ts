@@ -4130,6 +4130,8 @@ const NEWLINE = new Uint8Array([0x0a]);
 
 const CLAUDE_ATTACHMENT_MAX_BYTES = 28 * 1024 * 1024;
 const CLAUDE_ATTACHMENT_MAX_PAGES = 100;
+// Below this a compaction leaves the count alone: too little to displace a file, so not worth a read.
+const CLAUDE_ATTACHMENT_RECOUNT_BYTES = 1024 * 1024;
 
 function claudeRetainedBudget(entries: ReadonlyArray<object>) {
   let bytesUsed = 0;
@@ -14992,6 +14994,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? { bytesUsed: 0, pagesUsed: 0 }
                   : yield* attachmentsKeptByCompaction(
                       context,
+                      compacted,
                       preserved_messages?.uuids[0] ?? preserved_segment?.head_uuid,
                     );
               // Keep the whole count when the transcript cannot tell what is left.
@@ -19128,36 +19131,55 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Claude keeps the messages from `firstKeptUuid` on, and can keep what the running turn sent.
         // A turn without files does not matter here, and Claude stores a /compact after the boundary.
         const attachmentsKeptByCompaction = Effect.fn("ClaudeAdapter.attachmentsKeptByCompaction")(
-          function* (context: ActiveClaudeTurnContext, firstKeptUuid: string | undefined) {
+          function* (
+            context: ActiveClaudeTurnContext,
+            compacted: { readonly pages: number; readonly bytes: number },
+            firstKeptUuid: string | undefined,
+          ) {
+            if (compacted.pages === 0 && compacted.bytes < CLAUDE_ATTACHMENT_RECOUNT_BYTES) {
+              return undefined;
+            }
             const transcriptPath = yield* locateClaudeTranscript(context.nativeThreadId);
             if (transcriptPath === undefined || firstKeptUuid === undefined) return undefined;
-            const missing = new Set([firstKeptUuid]);
+            const startUuids = [firstKeptUuid];
             if (
               context.promptUuid !== null &&
               (context.input.message.attachments.length > 0 ||
                 context.steerUuids.size > context.pendingSteers.size)
             ) {
-              missing.add(context.promptUuid);
+              startUuids.push(context.promptUuid);
             }
-            const kept = { bytesUsed: 0, pagesUsed: 0 };
-            let counting = false;
-            const count = (line: string) => {
-              if (!counting && !missing.values().some((uuid) => line.includes(uuid))) return;
-              const entry = Option.getOrUndefined(decodeClaudeTranscriptEntry(line));
-              if (typeof entry !== "object" || entry === null) return;
-              const uuid = field(entry, "uuid");
-              if (typeof uuid === "string" && missing.delete(uuid)) counting = true;
-              if (!counting) return;
-              const { bytesUsed, pagesUsed } = claudeRetainedBudget([entry]);
-              kept.bytesUsed += bytesUsed;
-              kept.pagesUsed += pagesUsed;
+            const makeCounter = () => {
+              const missing = new Set(startUuids);
+              const kept = { bytesUsed: 0, pagesUsed: 0 };
+              let counting = false;
+              return {
+                push(line: string) {
+                  if (!counting && !startUuids.some((uuid) => line.includes(uuid))) return;
+                  const entry = Option.getOrUndefined(decodeClaudeTranscriptEntry(line));
+                  if (typeof entry !== "object" || entry === null) return;
+                  const uuid = field(entry, "uuid");
+                  if (typeof uuid === "string" && missing.delete(uuid)) counting = true;
+                  if (!counting) return;
+                  const { bytesUsed, pagesUsed } = claudeRetainedBudget([entry]);
+                  kept.bytesUsed += bytesUsed;
+                  kept.pagesUsed += pagesUsed;
+                },
+                result: () => (missing.size === 0 ? kept : undefined),
+              };
             };
+            // The kept messages are the newest ones, so the end of the file usually holds them all.
+            const newest = makeCounter();
+            for (const line of yield* newestTranscriptLines(transcriptPath)) newest.push(line);
+            const keptInNewest = newest.result();
+            if (keptInNewest !== undefined) return keptInNewest;
+            const whole = makeCounter();
             yield* fileSystem.stream(transcriptPath).pipe(
               Stream.decodeText(),
               Stream.splitLines,
-              Stream.runForEach((line) => Effect.sync(() => count(line))),
+              Stream.runForEach((line) => Effect.sync(() => whole.push(line))),
             );
-            return missing.size === 0 ? kept : undefined;
+            return whole.result();
           },
           Effect.orElseSucceed(() => undefined),
         );
