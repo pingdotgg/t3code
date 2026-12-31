@@ -61,19 +61,16 @@ declare global {
 
 /**
  * Chromium keeps macOS Secure Event Input on, which blocks other apps' shortcuts, when a guest goes
- * away under a focused password field, until a text field takes focus: https://crbug.com/567613584.
- * The guest is gone by now, so no key meant for its page can land in this field. A focused text
- * field of the app has already released it.
+ * away after a password field had focus, until a text field takes focus: https://crbug.com/567613584.
+ * Only when nothing has focus, as after the guest or its tab's close button: a control would lose it.
  */
 function releaseSecureInput(): void {
-  const focused = document.activeElement;
-  if (focused?.matches("input, textarea, [contenteditable]")) return;
+  if (document.activeElement !== document.body) return;
   const field = document.createElement("input");
   field.className = "fixed top-0 left-0 size-px opacity-0";
   document.body.append(field);
   field.focus({ preventScroll: true });
   field.remove();
-  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 }
 
 export function HostedBrowserWebview(props: {
@@ -292,7 +289,8 @@ export function HostedBrowserWebview(props: {
   useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
     return () => {
-      if (guestFocusedRef.current) releaseSecureInput();
+      // The tab's close button leaves the page in a later commit than this one can be.
+      if (guestFocusedRef.current) requestAnimationFrame(releaseSecureInput);
     };
   }, []);
 
