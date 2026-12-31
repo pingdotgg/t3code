@@ -256,6 +256,7 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
       radius="none"
       scrollFade
       overflowEdgeThreshold={1}
+      aria-keyshortcuts="Space Shift+Space"
       className={cn("h-auto", scrollMaxHeight, className)}
       {...props}
     >
