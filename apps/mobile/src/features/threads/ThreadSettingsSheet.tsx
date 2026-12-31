@@ -9,6 +9,7 @@ import { createV5StackNavigator as createNativeStackNavigator } from "../../nati
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -25,6 +26,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -66,8 +68,8 @@ import {
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
-  withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
@@ -300,6 +302,8 @@ type ThreadSettingsSessionProps = {
   readonly cwd: string | null;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  /** Leaves out providers the model can't come from, as `providerGroups` already does. */
+  readonly offersProvider?: (provider: ServerProvider) => boolean;
   readonly selectedModel: ModelSelection | null;
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
@@ -387,11 +391,17 @@ function ThreadSettingsSessionProvider(
     option.selection.model === props.selectedModel.model;
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
+  const { offersProvider } = props;
   const providerGroups =
     needsHiddenSelection && config
       ? groupByProvider(
           buildModelOptions(
-            serverConfigForCwd(config, props.cwd),
+            serverConfigForCwd(
+              offersProvider
+                ? { ...config, providers: config.providers.filter(offersProvider) }
+                : config,
+              props.cwd,
+            ),
             props.selectedModel,
             props.lockedProviderInstanceId,
             props.projectId,
@@ -581,7 +591,15 @@ function ThreadSettingsSessionProvider(
     }
     void Haptics.selectionAsync();
     if (selection) {
-      props.onSelectModel(selection);
+      props.onSelectModel({
+        ...selection,
+        selection: normalizeSelectionOptions(
+          selection.selection,
+          selection.providerDriver,
+          selection.capabilities,
+          props.selectedModel,
+        ),
+      });
       if (props.runtimeMode) {
         const mode = compatibleRuntimeModeForChoices(
           props.runtimeMode,
@@ -1413,12 +1431,14 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
+      onSelectModel={({ selection }) => {
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      restoreSelection={withRememberedModelOptions}
+      // Rows built after a pick on another model carry no options for the thread's own model.
+      restoreSelection={(pick) =>
+        withStoredModelOptions(withRememberedModelOptions(pick), selectedThread.modelSelection)
+      }
       onUpdateOptionSelections={(options) => {
         const selection = { ...modelSelection, options };
         rememberModelOptions(selection);
