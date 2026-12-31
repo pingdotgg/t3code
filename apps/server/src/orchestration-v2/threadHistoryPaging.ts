@@ -185,7 +185,7 @@ export type BoundedProjectionResult = {
   readonly historyGapCursor?: string;
 };
 
-/** The newest user turn's prompt, for a window that starts after it or is cut to. */
+/** The newest user turn's prompt, read on its own because the opening window can start after it. */
 export type DetachedPrompt = {
   readonly item: OrchestrationV2TurnItem;
   /** Rows come before the prompt. */
@@ -1502,11 +1502,12 @@ export function buildBoundedThreadProjection(input: {
       : undefined;
   };
   // Without its prompt, the window keeps the whole budget and the prompt stays behind the top cursor.
-  const window: BoundedWindow =
-    (input.detachedPrompt === undefined ||
-    whole.items.some((row) => isThreadHistoryUserTurn(row.item))
+  const holdsUserTurn = whole.items.some((row) => isThreadHistoryUserTurn(row.item));
+  const promptWindow =
+    input.detachedPrompt === undefined || holdsUserTurn
       ? undefined
-      : openWithPrompt(input.detachedPrompt)) ?? whole;
+      : openWithPrompt(input.detachedPrompt);
+  const window: BoundedWindow = promptWindow ?? whole;
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1578,10 +1579,6 @@ export function buildBoundedThreadProjection(input: {
   };
 }
 
-/**
- * Puts the prompt before a window of rows from later in its turn. The window's cursor then
- * loads the rows between them, and the top cursor starts at the prompt.
- */
 function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
   return {
     position: 0,
@@ -1596,7 +1593,11 @@ type BoundedWindow = Pick<SelectTimelinePageResult, "items" | "nextCursor" | "ha
   readonly gapCursor?: string;
 };
 
-/** Undefined when the prompt did not start the turn the window is inside. */
+/**
+ * Puts the prompt before a window of rows from later in its turn. The window's cursor then
+ * loads the rows between them, and the top cursor starts at the prompt. Undefined when the
+ * prompt did not start the turn the window is inside.
+ */
 function withDetachedPrompt(
   window: SelectTimelinePageResult,
   prompt: DetachedPrompt,
@@ -1605,8 +1606,8 @@ function withDetachedPrompt(
   snapshotSequence: number,
 ): BoundedWindow | undefined {
   const oldest = window.items[0];
-  // The store checks turn starts against its wider window; this window can start later, on
-  // another run's opening notification, so the prompt must share the window's first run.
+  // The store does not check turn starts after the prompt's own rows. This window can start in
+  // a later run, such as a wake's, so the prompt must share the window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (
     oldest === undefined ||

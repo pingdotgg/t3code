@@ -1438,7 +1438,7 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
-      /** Look up the prompt of the turn the window ends in; see `detachedPrompt`. */
+      /** Look up the newest user turn's prompt; see `detachedPrompt`. */
       readonly detachPrompt?: boolean | undefined;
     },
   ) => Effect.Effect<
@@ -1448,7 +1448,8 @@ export interface ProjectionStoreV2Shape {
       readonly projection: OrchestrationV2ThreadProjection;
       /**
        * The newest user turn's prompt, for when the window lacks it or the byte budget cuts
-       * it. Set only with `detachPrompt`, on a thread of its own rows.
+       * it. The window can end in a later turn; `buildBoundedThreadProjection` decides whether
+       * the prompt applies. Set only with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
     },
@@ -13199,9 +13200,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
-      // The prompt must start the turn the window is inside. A later turn start, such as a
-      // wake's notification or another user turn, means the window belongs to a different turn,
-      // including one that starts at the window's first row.
+      // The prompt must start the turn `first` is in. A later turn start up to `first`, such as
+      // a wake's notification or another user turn, means `first` belongs to a different turn.
+      // Turn starts after `first` are left to `withDetachedPrompt`.
       const rows = yield* sql<{
         // Null when the prompt is over the byte cap, so an oversized payload never leaves SQL.
         readonly payload_json: string | null;
