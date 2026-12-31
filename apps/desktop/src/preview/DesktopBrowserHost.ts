@@ -117,27 +117,20 @@ const trackFrameSession = (
 };
 
 /**
- * While Network is enabled Chromium keeps a record of every request a document makes (about
- * 2 KB each) until it navigates, so a page that polls grows its renderer without limit. The
- * client only listens to the events, so the records are cleared each time this many requests end.
- */
-export const NETWORK_RECORDS_LIMIT = 5000;
-
-/** Settings `Network.disable` resets, which clearing the records would silently undo. */
-const NETWORK_SETTING =
-  /^Network\.(?:set(?!Cookies?$)|emulate|override|enableReportingApi|streamResourceContent)/;
-
-/**
  * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
  * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
  * focus hold takes it again, so holding focus for these kept the display awake beside idle pages.
+ * The server also turns Network off and on for an idle page that polls, to drop request records.
  */
+const NETWORK_SWITCH: ReadonlySet<string> = new Set(["Network.enable", "Network.disable"]);
+
 const mayWaitOnFrame = (
   frameSessions: ReadonlyMap<string, string>,
   method: string,
   sessionId: string | undefined,
 ) =>
   !method.startsWith("Target.") &&
+  !NETWORK_SWITCH.has(method) &&
   (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
 
 const watchFrameDetach =
@@ -210,14 +203,6 @@ interface AttachedTab {
   readonly frameSessions: Map<string, string>;
   /** Input sent to a frame session, waiting to learn if the frame detaches first. */
   readonly frameDetachListeners: Map<string, Set<() => void>>;
-  /**
-   * Each Chromium session the client enabled Network on ("" is the page's), with the enable to
-   * repeat and the requests ended since its records were last cleared. `settings` rules it out.
-   */
-  readonly networkRecords: Map<
-    string,
-    { params: Record<string, unknown>; ended: number; settings: boolean }
-  >;
   nudging: Fiber.Fiber<void> | null;
   /** The document has not been prodded, so while hidden it has probably drawn nothing. */
   undrawn: boolean;
@@ -656,39 +641,6 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const noteNetworkCommand = (
-    tab: AttachedTab,
-    method: string,
-    params: Record<string, unknown>,
-    sessionId: string | undefined,
-  ) => {
-    const id = sessionId ?? "";
-    if (method === "Network.disable") {
-      tab.networkRecords.delete(id);
-      return;
-    }
-    const records = tab.networkRecords.get(id) ?? { params: {}, ended: 0, settings: false };
-    if (method === "Network.enable") records.params = params;
-    else if (NETWORK_SETTING.test(method)) records.settings = true;
-    else return;
-    tab.networkRecords.set(id, records);
-  };
-
-  /**
-   * Disabling is the only way to clear Chromium's request records. The enable follows in the same
-   * tick and Chromium still reports how requests in flight end, but an event falling between the
-   * two is lost, so this runs as a request ends: a page that polls is then between requests.
-   */
-  const countEndedRequest = (tab: AttachedTab, sessionId: string) => {
-    const records = tab.networkRecords.get(sessionId);
-    if (!records || records.settings || ++records.ended < NETWORK_RECORDS_LIMIT) return;
-    records.ended = 0;
-    const session = sessionId === "" ? undefined : sessionId;
-    const { debugger: debuggee } = tab.debuggee;
-    void debuggee.sendCommand("Network.disable", {}, session).catch(() => undefined);
-    void debuggee.sendCommand("Network.enable", records.params, session).catch(() => undefined);
-  };
-
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -808,7 +760,6 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          if (method.startsWith("Network.")) noteNetworkCommand(tab, method, params, sessionId);
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
             if (fromAgent(owner)) {
@@ -1018,7 +969,6 @@ export const make = Effect.gen(function* () {
       frameWaits: new Set(),
       frameSessions: new Map(),
       frameDetachListeners: new Map(),
-      networkRecords: new Map(),
       nudging: null,
       undrawn: true,
       frameStalled: false,
@@ -1058,13 +1008,7 @@ export const make = Effect.gen(function* () {
         }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
-          if (typeof detached === "string") {
-            dropTargetHolds(tab, detached);
-            tab.networkRecords.delete(detached);
-          }
-        }
-        if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
-          countEndedRequest(tab, sessionId);
+          if (typeof detached === "string") dropTargetHolds(tab, detached);
         }
         tab.relay?.event(method, params, sessionId);
       },

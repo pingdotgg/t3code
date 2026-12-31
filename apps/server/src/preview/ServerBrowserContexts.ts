@@ -204,6 +204,37 @@ const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
 };
 
 /**
+ * Chromium records every request of a document while Network is on, and only `Network.disable`
+ * drops the records. It still reports how requests in flight end, but an event between the two
+ * commands is lost, so the caller picks its moment. Settings a disable would reset rule it out.
+ */
+export const clearNetworkRecords = (page: Page) => {
+  const network = implOf<{
+    readonly delegate?: {
+      readonly _networkManager?: {
+        /** The page's own session, and those of its cross-site frames and workers. */
+        readonly _sessions?: ReadonlyMap<CdpSession, unknown>;
+        readonly _offline?: boolean;
+        readonly _extraHTTPHeaders?: ReadonlyArray<unknown>;
+        readonly _protocolRequestInterceptionEnabled?: boolean;
+      };
+    };
+  }>(page)?.delegate?._networkManager;
+  if (
+    !network?._sessions ||
+    network._offline ||
+    network._protocolRequestInterceptionEnabled ||
+    (network._extraHTTPHeaders?.length ?? 0) > 0
+  ) {
+    return;
+  }
+  for (const session of network._sessions.keys()) {
+    void session.send("Network.disable").catch(Function.constVoid);
+    void session.send("Network.enable").catch(Function.constVoid);
+  }
+};
+
+/**
  * Stops and starts the frames of a headless page by hiding it like a background tab, so its timers
  * and sockets go on. Chromium counts the focus emulation Playwright turns on for each page as
  * someone watching it, and only the session that turned it on can turn it off. Without that session

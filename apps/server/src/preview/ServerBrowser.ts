@@ -105,6 +105,7 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import {
   grantPreviewPermissions,
+  clearNetworkRecords,
   pagePainting,
   presentAsChrome,
   ServerBrowserContexts,
@@ -462,6 +463,8 @@ interface ServerTab {
   onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  /** Requests ended since Chromium's records of them were last dropped. */
+  endedRequests: number;
   /** Requests the page made before the server listened, as last read from the page. */
   earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
@@ -581,6 +584,11 @@ const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
+/** Chromium keeps about 3 KB for each request of a document; they are dropped this often. */
+const NETWORK_RECORDS_LIMIT = 5000;
+/** How many more requests end before a clear a turn held back is considered again. */
+const NETWORK_RECORDS_RECHECK = 100;
+
 const pushBounded = <A>(
   buffer: Array<A>,
   entry: A,
@@ -654,6 +662,8 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
+  /** Threads whose agent turn runs. */
+  const turnThreads = new Set<string>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
@@ -1397,6 +1407,7 @@ const make = Effect.gen(function* () {
       onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
+      endedRequests: 0,
       earlierRequests: [],
       actionTimeline: [],
       control,
@@ -1607,7 +1618,20 @@ const make = Effect.gen(function* () {
     });
     // An adopted popup's frames may have loaded before the tab listened.
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
+    // As a request ends, when a page that polls is most likely between requests. The clear can
+    // lose an event, so it waits out a turn, whose agent may be reading the page's requests.
+    const countEndedRequest = () => {
+      if (++tab.endedRequests < NETWORK_RECORDS_LIMIT) return;
+      if (turnThreads.has(tab.threadId)) {
+        tab.endedRequests -= NETWORK_RECORDS_RECHECK;
+        return;
+      }
+      tab.endedRequests = 0;
+      clearNetworkRecords(page);
+    };
+    page.on("requestfinished", countEndedRequest);
     page.on("requestfailed", (request) => {
+      countEndedRequest();
       const errorText = request.failure()?.errorText ?? "";
       pushBounded(tab.networkEntries, {
         url: ServerBrowserPage.withoutDataPayload(request.url()),
@@ -4552,7 +4576,11 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
+    Stream.runForEach((change) => {
+      if (change.active) turnThreads.add(change.threadId);
+      else turnThreads.delete(change.threadId);
+      return desktopChannel.turn(change.threadId, change.active);
+    }),
     Effect.forkScoped,
   );
   // Reconnect returned pages immediately so all clients keep receiving URL and title changes.
