@@ -3626,8 +3626,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...activeSeq(),
-            ...(server === "exited" ? dirModels(WORK) : msgList([], { limit: "50" })),
+            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
             execOk(),
@@ -3824,6 +3823,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const wake = yield* startContinuation(thread, yield* Deferred.await(offer));
       const { providerTurnId } = yield* wake.awaitTerminal();
       assert.deepEqual(asstTexts(harness, providerTurnId), ["FINAL CHILD_OK"]);
+    }),
+  );
+
+  it.effect("[#70076] forks a thread whose woken run ended while its history was read", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const offer =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          ...launchedAndRunning.slice(promptSeq().length),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          ...msgList(historyAfterWake, { limit: "50" }),
+          ...openRequests(),
+          // The new stream repeats the end that history already showed.
+          execOk(),
+          ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: FORK })),
+          ...req("session.update", "<any>"),
+        ],
+        { processExit: Effect.never },
+      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
+      yield* thread.turn("hi");
+      const wake = yield* startContinuation(thread, yield* Deferred.await(offer));
+      assert.equal((yield* wake.awaitTerminal()).status, "completed");
+      const forked = yield* thread.fork();
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
     }),
   );
 

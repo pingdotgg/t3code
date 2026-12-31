@@ -5167,16 +5167,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // Without this turn's start in history, all retrieved turns are older.
           const found = start === null || read.at(-1)?.id === start;
           if (!found) return undefined;
-          const history = (
-            before !== undefined && before !== null ? read.slice(0, -1) : read
-          ).toReversed();
-          const length = turnLength(state, turn, history);
-          const recent = history.slice(0, length).toReversed();
+          let recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
+          let later: ReadonlyArray<HistoryMessage> = [];
+          // Only messages after an idle one can belong to a later run.
+          if (recent.findLastIndex((message) => message.type === "idle") > 0) {
+            const history = recent.toReversed();
+            const length = turnLength(state, turn, history);
+            recent = recent.slice(history.length - length);
+            later = history.slice(length);
+          }
           const idle = recent.find((message) => message.type === "idle");
           yield* showHistory(state, turn, recent);
-          return idle === undefined
-            ? undefined
-            : { outcome: idle.outcome, idleID: idle.id, later: history.slice(length) };
+          return idle === undefined ? undefined : { outcome: idle.outcome, idleID: idle.id, later };
         }),
       );
     });
@@ -5262,28 +5264,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           : { status: "interrupted" };
 
-    const jobsOf = (state: ThreadState) => [
-      ...[...shells].flatMap(([id, shell]) => (shell.running && shell.state === state ? [id] : [])),
-      ...state.scriptJobs,
-      ...[...state.imageJobs].flatMap(([id, job]) => (job.status === "running" ? [id] : [])),
-    ];
-    /** Sessions whose background job ended in a gap, until their history is read. */
-    const jobEnded = new Set<ThreadState>();
-    const noteEndedJobs = <A, E, R>(state: ThreadState, recover: Effect.Effect<A, E, R>) =>
-      Effect.suspend(() => {
-        const before = sessionsOf(state).map((session) => [session, jobsOf(session)] as const);
-        return recover.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              for (const [session, jobs] of before) {
-                const left = jobsOf(session);
-                if (jobs.some((id) => !left.includes(id))) jobEnded.add(session);
-              }
-            }),
-          ),
-        );
-      });
-
     // OpenCode answers a background report in a run of its own, which a gap can hide.
     const readMissedRuns = Effect.fnUntraced(function* (state: ThreadState) {
       const { historyEnd, lastTurnStart } = state;
@@ -5330,6 +5310,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const newest = history.at(-1);
       if (newest !== undefined) {
         state.recoveredThrough = DateTime.toEpochMillis(newest.time.created);
+        if (newest.type === "idle") {
+          // The stream's copy of this end is dropped, so it settles here.
+          busy.delete(state.sessionId);
+          state.unsettled = false;
+        }
         state.historyEnd =
           history.findLast((message) => message.type === "idle")?.id ?? state.historyEnd;
       }
@@ -5409,8 +5394,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         background.length === 0 &&
         busy.size === 0 &&
         !marked &&
-        strays.size === 0 &&
-        jobEnded.size === 0
+        strays.size === 0
       ) {
         return;
       }
@@ -5420,11 +5404,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.unsettled && !(state.sessionId in active)) state.unsettledStarted = true;
       }
       for (const childId of strays.keys()) if (!(childId in active)) strays.delete(childId);
-      // A server's exit takes its jobs with it, so none of them can have reported.
-      if (serverExited) jobEnded.clear();
       const historyRead = new Set<ThreadState>();
       const recovered = new Set<ThreadState>();
-      const recoverJobsOf = Effect.fnUntraced(function* (state: ThreadState) {
+      const recoverJobs = Effect.fnUntraced(function* (state: ThreadState) {
+        if (recovered.has(state)) return;
+        recovered.add(state);
         if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
           yield* recoverScripts(state);
         }
@@ -5432,11 +5416,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
           .pipe(Effect.ignore({ log: true }));
       });
-      const recoverJobs = (state: ThreadState) => {
-        if (recovered.has(state)) return Effect.void;
-        recovered.add(state);
-        return noteEndedJobs(state, recoverJobsOf(state));
-      };
       const settleLost = Effect.fnUntraced(function* (state: ThreadState, ending?: ActiveTurn) {
         const roster = state.providerThread.pendingBackgroundTasks ?? [];
         const lost = runningCalls(state).filter((call) => {
@@ -5512,7 +5491,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       for (const state of threads.values()) yield* recoverJobs(state);
-      for (const state of new Set([...background.flatMap(sessionsOf), ...jobEnded])) {
+      for (const state of background.flatMap(sessionsOf)) {
         const lost = () =>
           [...state.calls.values()].some(
             (call) => call.background && !((call.child?.sessionId ?? "") in active),
@@ -5521,7 +5500,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.active === undefined &&
           !historyRead.has(state) &&
           (lost() ||
-            jobEnded.has(state) ||
             state.sessionId in active ||
             state.reports.size > 0 ||
             state.wakes.at(-1)?.running === true)
@@ -5532,7 +5510,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.active === undefined ? recoverRuns(state, history, now) : Effect.void,
           );
         }
-        jobEnded.delete(state);
         // A busy agent reads a report only at its next step; until then it waits in the inbox.
         if (!(state.sessionId in active) || !lost()) continue;
         const inbox = yield* client.session.inbox
@@ -5655,7 +5632,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       if (serverExited) for (const shell of shells.values()) shell.serverExited = true;
       for (const state of threads.values()) {
-        yield* noteEndedJobs(state, recoverShells(state).pipe(Effect.ignore({ log: true })));
+        yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
       }
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
