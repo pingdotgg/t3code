@@ -106,8 +106,16 @@ const make = Effect.gen(function* () {
   };
   const flush = () => {
     if (!queued || !listening) return;
-    send({ type: "activated", target: queued });
-    queued = null;
+    if (listening.isDestroyed()) {
+      stopListening();
+      return;
+    }
+    try {
+      listening.send(THREAD_NOTIFICATION_EVENT_CHANNEL, { type: "activated", target: queued });
+      queued = null;
+    } catch {
+      stopListening();
+    }
   };
   const activate = (target: DesktopThreadNotificationTarget) => {
     if (activated.has(target.id)) return;
