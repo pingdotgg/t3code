@@ -4,9 +4,21 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 
+interface CitationChipRange {
+  readonly current: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The draft and caret after removing the citation chip at `range` and the space it was added with. */
+export function removeCitationChip({ current, start, end }: CitationChipRange) {
+  const after = current[end] === " " ? end + 1 : end;
+  return { text: current.slice(0, start) + current.slice(after), caret: start };
+}
+
 /** The draft and caret after setting the comment of the citation chip at `range`. */
 export function commentOnCitationChip(
-  range: { readonly current: string; readonly start: number; readonly end: number },
+  range: CitationChipRange,
   citation: AssistantCitation,
   comment: string,
 ) {

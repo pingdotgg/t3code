@@ -1,4 +1,7 @@
-import { commentOnCitationChip } from "@t3tools/client-runtime/composer-editor/citation-chip";
+import {
+  commentOnCitationChip,
+  removeCitationChip,
+} from "@t3tools/client-runtime/composer-editor/citation-chip";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
 
@@ -35,9 +38,8 @@ export function InsertedCitationSheet(props: {
         onRemove: () => {
           const range = liveRange();
           if (range) {
-            const { current, start, end } = range;
-            const after = current[end] === " " ? end + 1 : end;
-            write(current.slice(0, start) + current.slice(after), start);
+            const { text, caret } = removeCitationChip(range);
+            write(text, caret);
           }
           props.onClose();
         },

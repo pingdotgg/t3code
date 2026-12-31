@@ -1,4 +1,7 @@
-import { commentOnCitationChip } from "@t3tools/client-runtime/composer-editor/citation-chip";
+import {
+  commentOnCitationChip,
+  removeCitationChip,
+} from "@t3tools/client-runtime/composer-editor/citation-chip";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -1841,11 +1844,8 @@ export const Composer = memo(function Composer(props: {
         onRemove: () => {
           const range = liveRange();
           if (!range) return;
-          const after = range.current[range.end] === " " ? range.end + 1 : range.end;
-          replaceDraft(
-            range.current.slice(0, range.start) + range.current.slice(after),
-            range.start,
-          );
+          const { text, caret } = removeCitationChip(range);
+          replaceDraft(text, caret);
         },
         onCommentChange: (comment) => {
           const change = withComment(comment);
