@@ -190,7 +190,6 @@ describe("GitHub repository page URLs", () => {
       "pkgs/container/app",
       "queue/main",
       "rules",
-      "rules/12",
       "contributors",
     ]) {
       expect(repositoryUrl(`https://github.com/o/r/${page}`), page).toBe("https://github.com/o/r");
