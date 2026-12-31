@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -29,6 +29,7 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  readonly signInMissing?: true;
 }
 
 /**
@@ -48,11 +49,12 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?.failureCause === "sign_in_missing" ? { signInMissing: true } : {}),
   };
 }
 
@@ -146,6 +148,35 @@ export function connectionStatusTitle(
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
+}
+
+/** An environment's status in a list: one short line. Its own page says what went wrong. */
+export function connectionListStatus(
+  connection: Pick<EnvironmentConnectionPresentation, "phase"> & {
+    readonly error: string | null;
+    readonly awaitingApproval?: boolean | undefined;
+  },
+  enabled: boolean,
+  resolve: M = mSource,
+): string {
+  if (!enabled && connection.phase !== "unsupported") {
+    return resolve(msg({ context: "environment is switched off" })`Off`);
+  }
+  if (connection.error !== null && connection.awaitingApproval !== true) {
+    if (connection.phase === "connecting" || connection.phase === "reconnecting") {
+      return resolve(msg("Can't connect · trying again"));
+    }
+    if (connection.phase === "error") return resolve(msg("Can't connect"));
+  }
+  return connectionStatusTitle(
+    {
+      phase: connection.phase,
+      error: null,
+      traceId: null,
+      ...(connection.awaitingApproval === true ? { awaitingApproval: true } : {}),
+    },
+    resolve,
+  );
 }
 
 /**

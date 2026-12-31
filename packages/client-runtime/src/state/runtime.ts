@@ -14,12 +14,13 @@ import {
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
-  type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
-  OrchestrationV2DispatchCommandError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ClientGuardedRpcTag } from "@t3tools/contracts/clientRpcPermissions";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
+import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
@@ -29,7 +30,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { ConnectionAttemptError } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -51,7 +54,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
-const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
@@ -144,6 +147,11 @@ interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
   readonly completedTtlMs?: number;
+  /** Each change of the returned signal ends the subscription and starts it again. */
+  readonly restartTrigger?: (target: {
+    readonly environmentId: EnvironmentIdType;
+    readonly input: Input;
+  }) => Atom.Atom<unknown>;
 }
 
 export type SettledAsyncResult<A, E> = AsyncResult.Success<A, E> | AsyncResult.Failure<A, E>;
@@ -613,15 +621,20 @@ const refreshOnSignalWhileRead =
       (get) => {
         const current = get(signal);
         const cacheAtom = self.initialValueTarget ?? self;
-        const wasLive = get.registry.getNodes().has(cacheAtom);
-        get.subscribe(self, (value) => get.setSelf(value));
+        // The held value, without building: an idle query can be stale already, and building it
+        // here to refresh it right after would start two reads.
+        const held = get.registry.getNodes().get(cacheAtom)?.valueOption() as
+          | Option.Option<A>
+          | undefined;
         const changed =
-          wasLive &&
+          held !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) get.refresh(self);
-        return get.once(self);
+        if (changed && !Option.exists(held, isFinal)) get.refresh(self);
+        // A dependency, not a subscription: that would keep `self` observed, and polling, for as
+        // long as an idle reader above holds this node.
+        return get(self);
       },
       { initialValueTarget: self },
     );
@@ -690,6 +703,10 @@ export const revalidateOnMount =
  */
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
+
+/** Reading with no failure to show. A retry after a failure is `waiting` too, but keeps its error. */
+export const isAwaitingAnswer = <A, E>(result: AsyncResult.AsyncResult<A, E>): boolean =>
+  result.waiting && !AsyncResult.isFailure(result);
 
 const connectionAtomsByRuntime = new WeakMap<
   object,
@@ -887,18 +904,24 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               if (connectionState.lastFailure !== null) {
                 return Effect.fail(connectionState.lastFailure);
               }
-              return Effect.fail(
-                new EnvironmentRpcUnavailableError({
+              return Effect.gen(function* () {
+                const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+                const entry = (yield* SubscriptionRef.get(registry.entries)).get(
+                  target.environmentId,
+                );
+                const environmentName = entry?.target.label.trim() || target.environmentId;
+                // The variable stays `environmentId`: its name is part of the translation key.
+                return yield* new EnvironmentRpcUnavailableError({
                   environmentId: target.environmentId,
                   ...translatableMessage(
                     connectionState.phase === "offline"
-                      ? msg`Environment ${{ environmentId: target.environmentId }} is offline.`
+                      ? msg`Environment ${{ environmentId: environmentName }} is offline.`
                       : connectionState.phase === "blocked"
-                        ? msg`Environment ${{ environmentId: target.environmentId }} is blocked.`
-                        : msg`Environment ${{ environmentId: target.environmentId }} is not connected.`,
+                        ? msg`Environment ${{ environmentId: environmentName }} is blocked.`
+                        : msg`Environment ${{ environmentId: environmentName }} is not connected.`,
                   ),
-                }),
-              );
+                });
+              });
           }
         };
         const onAnswer = options.onAnswer;
@@ -976,6 +999,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   };
 }
 
+// Atom closes its stream scope with the raw `Cause.Done`, which marks the RPC span of a completed
+// subscription as failed. `Stream.scoped` does not help: `Stream.unwrap` still gets the outer scope.
+const closeScopeOnDone = <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
+  Stream.fromChannel(
+    Channel.fromTransformBracket((upstream, _scope, forkedScope) =>
+      Channel.toTransform(stream.channel)(upstream, forkedScope),
+    ),
+  );
+
 export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: EnvironmentSubscriptionAtomOptions<
@@ -992,15 +1024,20 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
       : `${options.label}:${key}`;
   const live = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
+    const restartTrigger = options.restartTrigger?.(target);
     return runtime
-      .atom(
-        Stream.suspend(() =>
+      .atom((get) => {
+        if (restartTrigger !== undefined) get(restartTrigger);
+        const stream = Stream.suspend(() =>
           followStreamInEnvironment(
             target.environmentId,
             options.subscribe(target.input, target.environmentId),
           ),
-        ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
-      )
+        );
+        return options.completeWhen
+          ? closeScopeOnDone(stream.pipe(Stream.takeUntil(options.completeWhen)))
+          : stream;
+      })
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));
   });
   const { completeWhen, completedTtlMs } = options;
@@ -1140,6 +1177,10 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
     readonly idleTtlMs?: number;
     readonly completeWhen?: (value: B) => boolean;
     readonly completedTtlMs?: number;
+    readonly restartTrigger?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => Atom.Atom<unknown>;
     readonly transform?: (
       stream: Stream.Stream<
         EnvironmentRpcStreamValue<TTag>,
@@ -1158,6 +1199,7 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
     ...(options.completeWhen === undefined ? {} : { completeWhen: options.completeWhen }),
     ...(options.completedTtlMs === undefined ? {} : { completedTtlMs: options.completedTtlMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.restartTrigger === undefined ? {} : { restartTrigger: options.restartTrigger }),
     subscribe: (input: EnvironmentRpcInput<TTag>) => {
       const stream = subscribe(options.tag, input);
       return options.transform === undefined

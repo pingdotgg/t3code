@@ -3,7 +3,7 @@ import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
@@ -115,7 +115,7 @@ export function usageLimitBlockedRun(
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
-const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
+export const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
 /** A usage-limit failure's reset when it is after the run ended; null when not limited. */
 function laterUsageLimitReset(
@@ -157,6 +157,17 @@ export function usageLimitRecoveryResetAt(
 export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
+}
+
+/** Whether `resetAt` is a backoff after the provider refused `run`, not a reset it reported. */
+export function isRefusedContinuationRetry(run: OrchestrationV2Run, resetAt: string): boolean {
+  return (
+    run.usageLimitContinuationOfRunId !== undefined &&
+    REFUSED_CONTINUATION_BACKOFF_MINUTES.some(
+      (_, index) =>
+        refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, index + 1) === resetAt,
+    )
+  );
 }
 
 /**
@@ -217,13 +228,15 @@ export function usageLimitRunPresentedAsLatest(
 export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
-  let latest: OrchestrationV2Run | null = null;
-  for (const run of runs) {
-    if (run.status === "queued" && run.queueHeld === true) continue;
-    if (outlivedBeforeStart(run, runs)) continue;
-    if (latest === null || run.ordinal > latest.ordinal) latest = run;
-  }
-  return latest;
+  // Newest first, since each skipped run is checked against every other run.
+  return (
+    [...runs]
+      .sort((left, right) => right.ordinal - left.ordinal)
+      .find(
+        (run) =>
+          !(run.status === "queued" && run.queueHeld === true) && !outlivedBeforeStart(run, runs),
+      ) ?? null
+  );
 }
 
 // Steering a queued message cancels its run before it starts and hands the message to the

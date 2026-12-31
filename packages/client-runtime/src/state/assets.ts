@@ -1,11 +1,14 @@
-import {
-  type AssetCreateUrlInput,
-  type AssetCreateUrlResult,
-  type AssetImageDimensions,
-  type AssetResource,
-  EnvironmentId,
-  type ProjectCloneSnapshot,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import { nativeAppLinkTargets, type AppLinkContext } from "../appLinks.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+import type {
+  AssetCreateUrlInput,
+  AssetCreateUrlResult,
+  AssetImageDimensions,
+  AssetResource,
+} from "@t3tools/contracts/assets";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import {
@@ -18,7 +21,9 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -250,6 +255,21 @@ export function retainShownAssetUrl(
   return refused ? null : kept;
 }
 
+export interface OpenAssetUrl {
+  readonly url: string | null;
+  readonly isLoaded: boolean;
+}
+
+/**
+ * The URL an open file uses. One minted again, as after a reconnect, replaces it only while the
+ * file has not loaded, so what is on screen does not load a second time.
+ */
+export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null): OpenAssetUrl {
+  return latest === null || latest === open.url || open.isLoaded
+    ? open
+    : { url: latest, isLoaded: false };
+}
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };
@@ -424,8 +444,42 @@ export function createAssetEnvironmentAtoms<R, E>(
     );
   });
 
+  const session = createEnvironmentSessionAtoms(runtime);
+  const emptyIcons: ReadonlyMap<string, string> = new Map();
+  const noIcons = Atom.make(emptyIcons);
+  const appIcons = Atom.family(
+    ({
+      environmentId,
+      targets,
+    }: {
+      environmentId: EnvironmentId;
+      targets: ReturnType<typeof nativeAppLinkTargets>;
+    }) =>
+      Atom.make((get) => {
+        const os = get(session.initialConfigValueAtom(environmentId))?.environment.platform.os;
+        if (os !== "darwin") return emptyIcons;
+        const auth = get(session.sessionStateValueAtom(environmentId));
+        if (!auth || !sessionGrantsScope(auth, AuthFilesystemReadScope)) return emptyIcons;
+        const connection = get(session.preparedConnectionValueAtom(environmentId));
+        if (Option.isNone(connection)) return emptyIcons;
+        const icons = new Map<string, string>();
+        for (const { href, path } of targets) {
+          const resource = { _tag: "native-app-icon", app: { _tag: "app-path", path } } as const;
+          const result = get(createUrl({ environmentId, input: { resource } }));
+          const asset = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+          if (asset._tag === "Success") icons.set(href, asset.url);
+        }
+        return icons;
+      }).pipe(Atom.withLabel("markdown-app-icons")),
+  );
+
   return {
     createUrl,
+    appLinkIcons: (context: AppLinkContext | undefined, urls: Iterable<string>) => {
+      if (!context) return noIcons;
+      const targets = nativeAppLinkTargets(urls, context.cwd);
+      return targets.length ? appIcons({ environmentId: context.environmentId, targets }) : noIcons;
+    },
     createUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;

@@ -1,3 +1,4 @@
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -5,7 +6,9 @@ import {
   resolveWorkspaceAssetPreview,
   type ShownWorkspaceAssetPreview,
 } from "@t3tools/client-runtime/state/assets";
-import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
@@ -22,7 +25,8 @@ import {
 } from "@t3tools/shared/reviewCommentFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -50,7 +54,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { useFloatingBottom, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -79,7 +83,7 @@ import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
-import { isZipFile } from "./zipTree.ts";
+import { isZipFile } from "./zipFile.ts";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
@@ -297,6 +301,7 @@ interface FileProps {
 
 /** A binary, media, archive, or document file shown through its signed URL. */
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
+  const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
   const { url, contentKey, refused, refresh } = useWorkspaceAssetUrl(
@@ -334,6 +339,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               url,
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              player,
             ),
           ],
         }}
@@ -354,16 +360,22 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "video" ? (
         <VideoFilePreview
           key={contentKey ?? "pending"}
+          playerRef={setPlayer}
           url={url}
           media={{ name: props.title }}
           onRetry={refresh}
         />
       ) : props.view === "audio" ? (
-        <AudioFilePreview url={url} onRetry={refresh} />
+        <AudioFilePreview key={contentKey ?? "pending"} url={url} onRetry={refresh} />
       ) : props.view === "epub" ? (
         <EpubFilePreview key={contentKey ?? "pending"} url={url} name={props.title} />
       ) : (
-        <ZipArchiveView name={props.title} url={url} onRetry={refresh} />
+        <ZipArchiveView
+          key={contentKey ?? "pending"}
+          name={props.title}
+          url={url}
+          onRetry={refresh}
+        />
       )}
     </View>
   );
@@ -375,6 +387,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const insets = useSafeArea("left", "right");
+  const markdownBottomPadding = useListBottomPadding(32);
   const sourceBarBottom = useFloatingBottom(12);
   const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
@@ -597,7 +610,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           <ScrollViewContent
             layout={{
               paddingTop: 12,
-              paddingBottom: 32,
+              paddingBottom: markdownBottomPadding,
               paddingLeft: insets.left + 16,
               paddingRight: insets.right + 16,
             }}
@@ -691,6 +704,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             </Text>
             <Pressable
               onPress={clearSelection}
+              accessibilityTitle={m(msg("Clear line selection"))}
               layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
             >
               <Icon name="xmark" size={14} color={theme.secondary} />

@@ -4,8 +4,10 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { PdfView } from "../../ui/PdfView.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
@@ -24,10 +26,45 @@ export function PdfFilePreview(props: {
   readonly contentKey?: string | null;
   readonly onRetry?: () => void;
 }) {
-  const theme = useTheme();
-  const m = useMessages();
   // Kept across URL reloads so an edited encrypted PDF unlocks without re-prompting.
   const [password, setPassword] = useState("");
+  return (
+    <OpenPdfFile
+      key={props.contentKey}
+      url={props.url}
+      password={password}
+      onPasswordSubmit={setPassword}
+      onRetry={props.onRetry}
+    />
+  );
+}
+
+interface PdfFileSessionProps {
+  readonly password: string;
+  readonly onPasswordSubmit: (password: string) => void;
+  readonly onRetry: (() => void) | undefined;
+}
+
+function OpenPdfFile(props: PdfFileSessionProps & { readonly url: string | null }) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <PdfDocument key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function PdfDocument(
+  props: PdfFileSessionProps & {
+    readonly url: string | null;
+    readonly onLoaded: (loaded: boolean) => void;
+  },
+) {
+  const theme = useTheme();
+  const m = useMessages();
+  const bottomInset = useUnadjustedBottomInset();
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [passwordPrompt, setPasswordPrompt] = useState<{ readonly incorrect: boolean } | null>(
+    null,
+  );
 
   if (props.url === null) {
     return (
@@ -42,34 +79,6 @@ export function PdfFilePreview(props: {
       </View>
     );
   }
-
-  return (
-    <PdfFilePreviewSession
-      key={props.contentKey ?? props.url}
-      url={props.url}
-      password={password}
-      onPasswordSubmit={setPassword}
-      onRetry={props.onRetry}
-    />
-  );
-}
-
-function PdfFilePreviewSession(props: {
-  readonly url: string;
-  readonly password: string;
-  readonly onPasswordSubmit: (password: string) => void;
-  readonly onRetry: (() => void) | undefined;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  // Hold the initial URL for this contentKey so hourly URL re-signs do not reset the page.
-  const [loadedUrl] = useState(props.url);
-  const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [passwordPrompt, setPasswordPrompt] = useState<{ readonly incorrect: boolean } | null>(
-    null,
-  );
 
   if (error !== null) {
     return (
@@ -109,22 +118,25 @@ function PdfFilePreviewSession(props: {
   }
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.card }}>
+    <View layout={{ flex: 1, paddingBottom: bottomInset }} style={{ background: theme.card }}>
       <PdfView
-        key={`${loadedUrl}:${attempt}`}
-        url={loadedUrl}
+        key={`${props.url}:${attempt}`}
+        url={props.url}
         password={props.password}
-        initialPage={pdfInitialPage(loadedUrl)}
+        initialPage={pdfInitialPage(props.url)}
         layout={{ flex: 1 }}
         onLoadEnd={() => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt(null);
         }}
         onPasswordRequired={(incorrect) => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt({ incorrect });
         }}
         onError={(message) => {
+          props.onLoaded(false);
           setLoading(false);
           setError(message || m(msg("The PDF could not be loaded.")));
         }}

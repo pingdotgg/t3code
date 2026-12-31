@@ -3,9 +3,10 @@ import {
   resolveWorkspaceAssetPreview,
   type ShownWorkspaceAssetPreview,
 } from "@t3tools/client-runtime/state/assets";
-import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo, useState } from "react";
 
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
@@ -51,7 +52,6 @@ export function useWorkspaceFileAssetUrlState(props: {
     if (draftCwd === null) return null;
     return { _tag: "draft-workspace-file", cwd: draftCwd, path: relativePath };
   }, [absolutePath, relativePath, props.threadId, draftCwd]);
-
   const workspaceMutationId = useAtomValue(
     props.environmentId !== null && props.threadId !== null
       ? environmentThreadDetails.workspaceMutationIdAtom({
@@ -79,6 +79,8 @@ export function useWorkspaceFileAssetUrlState(props: {
       ? undefined
       : `${workspaceMutationId ?? ""}:open:${openRevision}:${visit}:${refreshRevision}`;
 
+  // Keep the revisioned URL through disconnects below. Reusing an earlier grant here
+  // would make a pending refresh look settled before the host answers.
   const state = useAssetUrlState(props.environmentId, resource, requestRevision);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   const [shown, setShown] = useState<ShownWorkspaceAssetPreview | null>(null);

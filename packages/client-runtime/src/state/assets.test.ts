@@ -3,10 +3,9 @@ import {
   type AssetCreateUrlResult,
   type AssetResource,
   AssetWorkspaceAssetNotFoundError,
-  EnvironmentId,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +13,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -37,6 +38,71 @@ import {
   resolveWorkspaceAssetPreview,
   retainShownAssetUrl,
 } from "./assets.ts";
+
+it.effect(
+  "shares a host icon across app links and skips sites, network paths and other platforms",
+  () => {
+    const remote = Story.Host.define("mac", {
+      label: "Remote",
+      httpBaseUrl: "https://remote.example.test",
+    });
+    const requests: unknown[] = [];
+    return Story.make({ name: "markdown-app-icons", hosts: [remote] })(
+      Story.do("serve icons", (state) =>
+        Effect.sync(() => {
+          state.host(remote).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
+            Effect.sync(() => {
+              requests.push(request.payload);
+              socket.sendExitSuccess(request.id, {
+                relativeUrl: "/api/assets/abc/icon.png",
+                expiresAt: 4e12,
+              });
+            }),
+          );
+        }),
+      ),
+      Story.Client.registerBearer(remote),
+      Story.Client.awaitConnected(remote),
+      Story.do("render file links", (state) =>
+        Effect.gen(function* () {
+          const assets = createAssetEnvironmentAtoms(
+            yield* makeAtomRuntime(state, AssetUrlMinter.layer),
+          );
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const links = ["./Game%20XL.app", "file:///build/Game%20XL.app"];
+          const icons = assets.appLinkIcons(
+            { environmentId: remote.environmentId, cwd: "/build" },
+            [
+              ...links,
+              "https://example.app",
+              "//server/share/Game.app",
+              "./Game.exe",
+              "./Game.app/Contents/Info.plist",
+            ],
+          );
+          const result = yield* Stream.runHead(
+            AtomRegistry.toStream(registry, icons).pipe(Stream.filter((map) => map.size > 0)),
+          );
+          expect(Option.getOrThrow(result)).toEqual(
+            new Map(
+              links.map((link) => [link, "https://remote.example.test/api/assets/abc/icon.png"]),
+            ),
+          );
+          expect(requests).toEqual([
+            {
+              resource: {
+                _tag: "native-app-icon",
+                app: { _tag: "app-path", path: "/build/Game XL.app" },
+              },
+            },
+          ]);
+        }),
+      ),
+    );
+  },
+);
 
 describe("project favicon URLs", () => {
   it.effect("mints one URL per environment, folder and icon path, shared by its readers", () => {
