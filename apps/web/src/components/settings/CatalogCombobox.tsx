@@ -1,5 +1,5 @@
 import { foldSearchText } from "@t3tools/shared/path";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import {
   Combobox,
   ComboboxEmpty,
@@ -24,10 +24,12 @@ type CatalogEntry = { readonly id: string; readonly name: string };
 
 function VirtualizedCatalogList({
   controller,
+  searchQuery,
   selectedIndex,
   renderItem,
 }: {
   controller: VirtualizedComboboxController;
+  searchQuery: string;
   selectedIndex: number;
   renderItem: (entryId: string, index: number) => ReactNode;
 }) {
@@ -35,6 +37,7 @@ function VirtualizedCatalogList({
     <VirtualizedComboboxList
       items={useComboboxFilteredItems<string>()}
       controller={controller}
+      searchQuery={searchQuery}
       initialSelectedIndex={selectedIndex}
       renderItem={renderItem}
     />
@@ -70,6 +73,7 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
   const nameOf = (entryId: string) => names.get(entryId) ?? entryId;
   const ids = [...names.keys()];
   const virtualized = ids.length > VIRTUALIZE_ABOVE;
+  const [searchQuery, setSearchQuery] = useState("");
   const controller = useVirtualizedCombobox();
   const renderItem = (entryId: string, index: number) => (
     <ComboboxItem key={entryId} value={entryId} {...(virtualized ? { index } : {})}>
@@ -85,6 +89,7 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
     <Combobox
       items={ids}
       virtualized={virtualized}
+      onInputValueChange={virtualized ? setSearchQuery : undefined}
       onItemHighlighted={(entryId, details) => {
         if (virtualized) controller.onItemHighlighted(true, entryId, details);
       }}
@@ -108,6 +113,7 @@ export function CatalogCombobox<Entry extends CatalogEntry>({
         {virtualized ? (
           <VirtualizedCatalogList
             controller={controller}
+            searchQuery={searchQuery}
             selectedIndex={ids.indexOf(value)}
             renderItem={renderItem}
           />
