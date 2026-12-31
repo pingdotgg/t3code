@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -339,6 +340,19 @@ const pickedCandidate = (
   );
 
 /**
+ * client-runtime's handoffTargetProjects: the projects on `targetId` that can receive a Git
+ * checkout. Its No project folder, under `scratchRoot`, is not a repository.
+ */
+const handoffTargetProjects = (
+  projects: ReadonlyArray<ProjectItem>,
+  targetId: EnvironmentId | undefined,
+  scratchRoot: string | null | undefined,
+) =>
+  projects.filter(
+    (project) => project.environmentId === targetId && !isScratchProject(project, scratchRoot),
+  );
+
+/**
  * apps/web useHandoffProject: the project the thread joins on `targetId`, the ones to pick from,
  * and whether the thread's project can be cloned there instead (useAddProjectTargets: a machine
  * without that repository, which this session may clone on).
@@ -392,6 +406,8 @@ export const ThreadHandoffDialogProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   sourceProjectId: Schema.NullOr(ProjectId),
   machines: Schema.ReadonlyMap(EnvironmentId, EnvironmentMachineKind),
+  /** Each machine's No project folder, which a moved Git thread cannot join. */
+  scratchRoots: Schema.ReadonlyMap(EnvironmentId, Schema.String),
 });
 export type ThreadHandoffDialogProps = typeof ThreadHandoffDialogProps.Type;
 
@@ -439,7 +455,11 @@ function dialogTarget(
     ...handoffProject({
       needsProject,
       targetId,
-      targetProjects: props.projects.filter((project) => project.environmentId === targetId),
+      targetProjects: handoffTargetProjects(
+        props.projects,
+        targetId,
+        targetId === undefined ? undefined : props.scratchRoots.get(targetId),
+      ),
       source: sourceProjectOf(props),
       choices: chosen?.projectChoices,
       picked: pickedProject,
@@ -834,8 +854,10 @@ function cardTarget(
   const projects = handoffProject({
     needsProject: machine.needsProject,
     targetId,
-    targetProjects: (targetShell?.projects ?? []).filter(
-      (project) => project.environmentId === targetId,
+    targetProjects: handoffTargetProjects(
+      targetShell?.projects ?? [],
+      targetId,
+      targetConfig?.scratchWorkspaceRoot,
     ),
     source,
     choices: machine.chosen?.projectChoices,

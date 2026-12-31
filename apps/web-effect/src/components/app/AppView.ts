@@ -1983,6 +1983,7 @@ function threadHandoffDialog(h: Html.H<AppMessage>, model: AppState) {
       projects: model.projects,
       sourceProjectId: shell?.projectId ?? null,
       machines: model.environmentMachines,
+      scratchRoots: model.scratchRoots,
     },
     onEmit: (event) => {
       switch (event._tag) {

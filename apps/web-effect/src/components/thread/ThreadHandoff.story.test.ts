@@ -41,6 +41,7 @@ const dialogProps = {
   projects: [],
   sourceProjectId: null,
   machines: new Map(),
+  scratchRoots: new Map(),
 };
 
 describe("ThreadHandoffDialog", () => {
@@ -81,6 +82,33 @@ describe("ThreadHandoffDialog", () => {
             projectId: project,
           }),
         );
+    }),
+  );
+
+  it.effect("a Git thread can't move into the machine's No project folder, as apps/web's", () =>
+    Effect.gen(function* () {
+      const scratch = ProjectId.make("scratch");
+      const s = yield* Story.make(ThreadHandoffDialogNoDeps, {
+        ...dialogProps,
+        projects: [
+          {
+            id: scratch,
+            environmentId: studio,
+            title: "No project",
+            workspaceRoot: "/home/me/.t3/scratch",
+            defaultProvider: null,
+            defaultModel: null,
+          },
+        ],
+        scratchRoots: new Map([[studio, "/home/me/.t3/scratch"]]),
+      });
+      s.loaded("options", [
+        { ...option(studio, "Studio", "Pick a project there"), projectSelectionRequired: true },
+      ])
+        .loaded("cloneAccess", [])
+        .send(ThreadHandoffDialogMessage.PickedProject({ value: scratch }))
+        .send(ThreadHandoffDialogMessage.PressedMove())
+        .check((current) => assert.deepStrictEqual(current.emitted, []));
     }),
   );
 
