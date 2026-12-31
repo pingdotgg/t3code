@@ -589,6 +589,7 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      /** Answer with a live `headSha`, even at the cost of a read. Without it, only if free. */
       readonly includeHead?: boolean;
       /** The review thread about to be written to, for a host that can check it in this read. */
       readonly threadId?: string;

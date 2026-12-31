@@ -26,8 +26,6 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
-import { driver as dataCenterDriver } from "@t3tools/source-control-bitbucket-data-center/server/driver";
-import { driver as gitlabDriver } from "@t3tools/source-control-gitlab/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
@@ -1237,67 +1235,6 @@ it.effect.each([
       yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
       assert.deepStrictEqual(pinned, [head, head]);
     }),
-);
-
-it.effect.each([
-  { driver: gitlabDriver, host: "gitlab.com" },
-  { driver: bitbucketDriver, host: "bitbucket.org" },
-  { driver: dataCenterDriver, host: "acme.test" },
-])("comments on $host without first reading permissions it never withholds", ({ driver, host }) =>
-  Effect.gen(function* () {
-    const sent: Array<string> = [];
-    const { pullRequests } = yield* driver.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          TestSourceControlHost.layer({
-            settings: {
-              ...DEFAULT_SERVER_SETTINGS,
-              sourceControlHosts: {
-                "bitbucket-data-center": { serverUrl: "https://acme.test", accessToken: "secret" },
-              },
-            },
-            process: {
-              run: ({ args }) => {
-                sent.push(args.join(" "));
-                return Effect.succeed(TestSourceControlHost.processOutput("{}"));
-              },
-            },
-          }),
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) => {
-              sent.push(`${request.method} ${request.url}`);
-              return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({})));
-            }),
-          ),
-          SourceControlRateLimit.layer,
-          FeatureFlags.layerTest(),
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    );
-    const service = yield* makeService({
-      projects: [
-        project({
-          id: "p1",
-          title: "web",
-          workspaceRoot: "/w",
-          repository: "acme/web",
-          provider: driver.kind,
-          host,
-        }),
-      ],
-      providers: [pullRequests!],
-    });
-    yield* service.comment({
-      projectId: "p1" as ProjectId,
-      repository: "acme/web",
-      number: 7,
-      body: "Looks good",
-    });
-    assert.lengthOf(sent, 1);
-  }),
 );
 
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>

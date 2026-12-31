@@ -86,12 +86,23 @@ const RESPONSES: Record<string, unknown> = {
   "/user": { username: "alice" },
 };
 
+const MERGE_REFUSED = new TanStackSourceApi.TanStackSourceApiError({
+  operation: "merge",
+  host: HOST,
+  reason: "failed",
+  status: 409,
+  detail: "Not mergeable.",
+});
+
 const writes: Array<unknown> = [];
 const api = TanStackSourceApi.TanStackSourceApi.of({
   request: (input) => {
     if (input.method !== undefined) {
       writes.push([input.method, input.path, input.body]);
-      return Effect.succeed("{}");
+      return input.path === "/repos/acme/web/pulls/43/merge" ||
+        input.path === "/repos/acme/web/pulls/44/merge"
+        ? Effect.fail(MERGE_REFUSED)
+        : Effect.succeed("{}");
     }
     return input.path in RESPONSES
       ? Effect.succeed(JSON.stringify(RESPONSES[input.path]))
@@ -192,4 +203,21 @@ it.effect("merges and approves the head already checked without reading it again
       ["POST", "/repos/acme/web/pulls/99/reviews", { verdict: "approved" }],
     ]);
   }),
+);
+
+it.effect("fails a refused merge only when nobody else merged it", () =>
+  Effect.gen(function* () {
+    const { runAction } = yield* provider;
+    const merge = (number: number) =>
+      runAction({
+        host: HOST,
+        repository: "acme/web",
+        number,
+        cwd: "/repo",
+        action: "merge",
+        expectedHeadSha: "c".repeat(40),
+      });
+    yield* merge(MERGED_PULL.number);
+    assert.strictEqual((yield* Effect.flip(merge(CLOSED_PULL.number))).operation, "merge");
+  }).pipe(Effect.ensuring(Effect.sync(() => writes.splice(0)))),
 );

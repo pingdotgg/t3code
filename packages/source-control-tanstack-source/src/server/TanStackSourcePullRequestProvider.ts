@@ -383,7 +383,21 @@ export const make = Effect.gen(function* () {
       method: "PUT",
       path: `${path}/merge`,
       body: { merge_method: input.mergeMethod === "squash" ? "squash" : "merge", sha },
-    });
+    }).pipe(
+      // Somebody else may have merged it since the head was checked, which is no failure.
+      Effect.catchTags({
+        PullRequestProviderError: (error) =>
+          error.reason === "rate-limited"
+            ? Effect.fail(error)
+            : readPull("merge", input).pipe(
+                Effect.mapError(() => error),
+                Effect.filterOrFail(
+                  (pull) => pull.state === "merged",
+                  () => error,
+                ),
+              ),
+      }),
+    );
   });
 
   const provider: PullRequestProviderApi = {

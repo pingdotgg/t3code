@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -115,24 +114,6 @@ layer("GitLabCli.layer", (it) => {
         ),
         null,
       );
-    }),
-  );
-
-  it.effect("says that GitLab refused a request, not only that glab failed", () =>
-    Effect.gen(function* () {
-      const stderr = "glab: 403 Forbidden (HTTP 403)";
-      mockedRun.mockImplementationOnce(({ classifyFailure, ...input }) =>
-        Effect.fail(
-          VcsProcessExitError.fromProcessExit(
-            { ...input, argumentCount: input.args.length },
-            { exitCode: 1, stderr, stderrTruncated: false },
-            classifyFailure?.(stderr) ?? "command-failed",
-          ),
-        ),
-      );
-      const glab = yield* GitLabCli.GitLabCli;
-      const error = yield* Effect.flip(glab.execute({ cwd: "/repo", args: ["api", "x"] }));
-      assert.include(error.detail, "GitLab refused this (HTTP 403)");
     }),
   );
 

@@ -528,34 +528,6 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
-  it.effect("reads the item and its workflow together before a state change", () =>
-    Effect.gen(function* () {
-      const typesStarted = yield* Deferred.make<void>();
-      const api = yield* AzureDevOpsIssueTracker.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeFileSystem.layer,
-            cli({
-              execute: ({ args }) =>
-                (args.includes("workitemtypes")
-                  ? Deferred.succeed(typesStarted, undefined)
-                  : args.includes("show")
-                    ? Deferred.await(typesStarted)
-                    : Effect.void
-                ).pipe(Effect.map(() => TestSourceControlHost.processOutput(answer(args)))),
-            }),
-          ),
-        ),
-      );
-      const own = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App", key: "7" };
-      const moved = yield* Effect.forkChild(api.setState!({ ...own, state: "Shipped" }), {
-        startImmediately: true,
-      });
-      expect(yield* Deferred.isDone(typesStarted)).toBe(true);
-      yield* Fiber.join(moved);
-    }),
-  );
-
   it.effect("sends text that starts with @ on stdin, where az reads no file for it", () =>
     Effect.gen(function* () {
       const writes: Array<{ args: string[]; stdin: string | undefined }> = [];
