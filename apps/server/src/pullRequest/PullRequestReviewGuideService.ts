@@ -117,14 +117,16 @@ const make = Effect.gen(function* () {
     const shells = yield* projects.listShells().pipe(Effect.orElseSucceed(() => []));
     for (const candidate of [
       project,
-      ...shells.filter((shell) => shell.id !== project.id && shell.archivedAt == null),
+      ...(input.host === undefined
+        ? []
+        : shells.filter((shell) => shell.id !== project.id && shell.archivedAt == null)),
     ]) {
       for (const workspaceRoot of [
         candidate.workspaceRoot,
         ...(candidate.trackedFolders ?? []).map((folder) => folder.path),
       ]) {
         const identity =
-          workspaceRoot === candidate.workspaceRoot && candidate.repositoryIdentity !== undefined
+          workspaceRoot === candidate.workspaceRoot && candidate.repositoryIdentity != null
             ? candidate.repositoryIdentity
             : yield* repositoryIdentityResolver
                 .resolve(workspaceRoot)
@@ -137,7 +139,7 @@ const make = Effect.gen(function* () {
               own.key.host === candidateKey.host && own.key.repository === candidateKey.repository,
           )
         ) {
-          return { key: candidateKey, workspaceRoot, identity };
+          return { key: candidateKey, workspaceRoot, identity, projectId: candidate.id };
         }
       }
     }
@@ -147,7 +149,12 @@ const make = Effect.gen(function* () {
         detail: "Could not identify this pull request's host.",
       });
     }
-    return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
+    return {
+      key,
+      workspaceRoot: project.workspaceRoot,
+      identity: project.repositoryIdentity,
+      projectId: project.id,
+    };
   });
 
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
@@ -486,6 +493,7 @@ const make = Effect.gen(function* () {
 
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
     input: PullRequestRef,
+    projectId: PullRequestRef["projectId"],
     key: ThreadPullRequestKey,
     workspaceRoot: string,
     locator: RepositoryIdentity["locator"],
@@ -503,11 +511,11 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const projectSettings = resolveProjectSettings(settings, input.projectId).settings;
+    const projectSettings = resolveProjectSettings(settings, projectId).settings;
     const modelSelection = ServerSettings.resolveReviewGuideModelSelection(
       projectSettings,
       providers,
-      input.projectId,
+      projectId,
     );
     const { generated, change } = yield* checkoutHead(
       workspaceRoot,
@@ -526,7 +534,7 @@ const make = Effect.gen(function* () {
               cwd: checkout.path,
               projectCwd: workspaceRoot,
               modelSelection,
-              projectId: input.projectId,
+              projectId,
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,
             }),
@@ -577,7 +585,7 @@ const make = Effect.gen(function* () {
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
-    const { key, workspaceRoot, identity } = yield* keyFor(input);
+    const { key, workspaceRoot, identity, projectId } = yield* keyFor(input);
     const locator = yield* requireOwnRepository(key, identity);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
@@ -630,7 +638,17 @@ const make = Effect.gen(function* () {
       });
     // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
     const runId = yield* random.uuidV4();
-    yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
+    yield* write(
+      input,
+      projectId,
+      key,
+      workspaceRoot,
+      locator,
+      detail,
+      currentHeadSha,
+      runId,
+      owns,
+    ).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

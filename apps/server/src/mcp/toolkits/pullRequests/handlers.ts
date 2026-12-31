@@ -361,13 +361,22 @@ function projectForPullRequest(
       ...projects.filter((project) => project.id !== preferred?.id),
     ];
     for (const project of candidates) {
-      if (matches(project)) return project;
-      for (const folder of project.trackedFolders ?? []) {
+      const projectWithIdentity =
+        project.repositoryIdentity == null
+          ? yield* resolveRepositoryIdentity(project.workspaceRoot).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((identity) =>
+                identity === null ? project : { ...project, repositoryIdentity: identity },
+              ),
+            )
+          : project;
+      if (matches(projectWithIdentity)) return projectWithIdentity;
+      for (const folder of projectWithIdentity.trackedFolders ?? []) {
         const identity = yield* resolveRepositoryIdentity(folder.path).pipe(
           Effect.orElseSucceed(() => null),
         );
-        if (identity !== null && matches(project, identity)) {
-          return { ...project, repositoryIdentity: identity };
+        if (identity !== null && matches(projectWithIdentity, identity)) {
+          return { ...projectWithIdentity, repositoryIdentity: identity };
         }
       }
     }
