@@ -696,6 +696,24 @@ export const revalidateOnMount =
     );
 
 /**
+ * For a reader with an idle TTL that keeps `query` mounted after its views close, which skips the
+ * query's own check on mount. Retries a failed `query` when a view of the reader returns.
+ */
+export const retryFailedQueryOnMount = <A, E>(query: Atom.Atom<AsyncResult.AsyncResult<A, E>>) => {
+  const retried = query.pipe(revalidateOnMount(Number.POSITIVE_INFINITY));
+  return <B>(reader: Atom.Atom<B>): Atom.Atom<B> =>
+    Atom.transform(
+      reader,
+      (get) => {
+        const value = get(reader);
+        get(retried);
+        return value;
+      },
+      { initialValueTarget: reader },
+    );
+};
+
+/**
  * A query result's data alone. A refetch always publishes a new result (a new
  * timestamp, `waiting` on and off), while equal data keeps its identity, so a
  * reader of only this skips the refetches that changed nothing.

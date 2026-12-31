@@ -327,6 +327,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
+  // No idle TTL: it would keep each `createUrl` built, which skips that query's check on mount.
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
     return Atom.make((get) =>
@@ -338,10 +339,7 @@ export function createAssetEnvironmentAtoms<R, E>(
           }),
         ),
       ),
-    ).pipe(
-      Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS),
-      Atom.withLabel(`environment-data:assets:create-urls:${key}`),
-    );
+    ).pipe(Atom.withLabel(`environment-data:assets:create-urls:${key}`));
   });
 
   const session = createEnvironmentSessionAtoms(runtime);

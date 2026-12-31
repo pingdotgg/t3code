@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
+import { retryFailedQueryOnMount } from "@t3tools/client-runtime/state/runtime";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -133,6 +134,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   }).pipe(
     Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
     Atom.withLabel(`mobile-preview-tabs:${threadKey}`),
+    retryFailedQueryOnMount(listAtom),
   );
 });
 

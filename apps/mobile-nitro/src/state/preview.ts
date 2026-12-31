@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
+import { retryFailedQueryOnMount } from "@t3tools/client-runtime/state/runtime";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -140,6 +141,7 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   }).pipe(
     Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
     Atom.withLabel(`nitro-preview-tabs:${threadKey}`),
+    retryFailedQueryOnMount(listAtom),
   );
 });
 
