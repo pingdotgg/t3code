@@ -1026,7 +1026,7 @@ function toolStatus(part: ToolPart): {
       return { node: "running", item: "running" };
     case "completed":
       if (part.tool === "bash" && part.state.metadata["exit"] === null) {
-        const note = OPENCODE_BASH_END_NOTE.exec(part.state.output);
+        const note = OPENCODE_BASH_END_NOTE.exec(part.state.output.slice(-1_000));
         if (note?.groups?.["aborted"]) return { node: "interrupted", item: "interrupted" };
         if (note) return { node: "failed", item: "failed" };
       }
@@ -2313,7 +2313,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           const input = toolInput(part);
           const output = toolOutput(part);
           const isNativeTool = part.tool === "code_search" || part.tool === "apply_patch";
-          if (!isNativeTool && part.tool.includes("_") && turn.mcpServerNames === undefined) {
+          // Ending a turn must not wait on OpenCode; its open tools keep the kind they were sent with.
+          if (
+            !isNativeTool &&
+            part.tool.includes("_") &&
+            turn.mcpServerNames === undefined &&
+            !turn.finalized
+          ) {
             const serverNames = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.status", (signal) =>
               client.mcp.status(undefined, { signal, throwOnError: true }),
             ).pipe(
@@ -2818,7 +2824,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 }
               }
               // OpenCode 1 ends an aborted session before it reports how the running tool ended.
-              for (const part of Array.from(turn.openTools.values())) {
+              for (const part of turn.openTools.values()) {
                 const end = DateTime.toEpochMillis(completedAt);
                 yield* emitToolCall(state, turn, {
                   ...part,
