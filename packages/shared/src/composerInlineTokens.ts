@@ -110,16 +110,14 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
+const FILE_LINK_PREFIX = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)`;
 const FILE_LINK_LABEL = String.raw`\[((?:\\.|&#9[13];|&(?!#9[13];)|[^[\]\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\]\(`;
-const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)${FILE_LINK_LABEL}`,
-  "gu",
-);
+const FILE_LINK_OPEN_REGEX = new RegExp(`${FILE_LINK_PREFIX}${FILE_LINK_LABEL}`, "gu");
+const NESTED_FILE_LINK_OPEN_REGEX = new RegExp(`(?<=${FILE_LINK_PREFIX}?)${FILE_LINK_LABEL}`, "uy");
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
   `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const NESTED_LINK_OPEN_REGEX = new RegExp(`(?<!\\\\)${FILE_LINK_LABEL}`, "gu");
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
@@ -176,54 +174,71 @@ function* fileLinkMatches(text: string) {
       open.lastIndex = match.index + 1;
       continue;
     }
-    // Another link opening inside the destination means this one is unclosed. Every link before the
-    // last such opening is too, so those are skipped the same way.
-    const encodedPath = destination[1] ?? "";
-    const nested = encodedPath.includes("](")
-      ? [...encodedPath.matchAll(NESTED_LINK_OPEN_REGEX)].at(-1)
-      : undefined;
-    if (nested) {
-      failedThrough = destinationStart + nested.index;
-      open.lastIndex = match.index + 1;
-      continue;
-    }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
     yield {
       index: match.index,
       prefix: match[1] ?? "",
       label: match[2] ?? "",
-      encodedPath,
+      encodedPath: destination[1] ?? "",
       end: open.lastIndex,
     };
   }
+}
+
+/** The file a link names, or `undefined` when its label is not that file's name. */
+function fileLinkPath(link: { readonly label: string; readonly encodedPath: string }) {
+  const { encodedPath } = link;
+  if (encodedPath.startsWith("//")) return undefined;
+  const label = link.label.replace(
+    /\\(.)|&#9(1|3);/g,
+    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+  );
+  let path = encodedPath;
+  try {
+    path = decodeURIComponent(encodedPath);
+  } catch {}
+  const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
+  path = composerFileLinkPath(encodedPath, path);
+  const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
+  return !path || hasExternalScheme || label !== basename ? undefined : path;
+}
+
+/** The last link that opens inside a destination; `prefix` is missing where no file link may start. */
+function nestedFileLink(text: string, encodedPath: string, end: number) {
+  let bracket = encodedPath.lastIndexOf("](");
+  if (bracket === -1) return undefined;
+  do bracket = encodedPath.lastIndexOf("[", bracket - 1);
+  while (encodedPath[bracket - 1] === "\\");
+  if (bracket === -1) return undefined;
+  const start = end - 1 - encodedPath.length + bracket;
+  NESTED_FILE_LINK_OPEN_REGEX.lastIndex = start;
+  const match = NESTED_FILE_LINK_OPEN_REGEX.exec(text);
+  if (!match) return undefined;
+  return {
+    start,
+    prefix: match[1],
+    label: match[2] ?? "",
+    encodedPath: text.slice(NESTED_FILE_LINK_OPEN_REGEX.lastIndex, end - 1),
+  };
 }
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
   for (const match of fileLinkMatches(text)) {
-    const { prefix } = match;
-    const label = match.label.replace(
-      /\\(.)|&#9(1|3);/g,
-      (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
-    );
-    const { encodedPath } = match;
-    if (encodedPath.startsWith("//")) {
-      continue;
-    }
-    let path = encodedPath;
-    try {
-      path = decodeURIComponent(encodedPath);
-    } catch {}
-    const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
-    path = composerFileLinkPath(encodedPath, path);
-    const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
-    if (!path || hasExternalScheme || label !== basename) {
-      continue;
-    }
-    const start = match.index + prefix.length;
     const { end } = match;
+    let start = match.index + match.prefix.length;
+    // A file link opening inside the destination owns the `)`, so the link around it is unclosed.
+    const nested = nestedFileLink(text, match.encodedPath, end);
+    let path = nested && fileLinkPath(nested);
+    if (nested && path) {
+      if (nested.prefix === undefined) continue;
+      start = nested.start;
+    } else {
+      path = fileLinkPath(match);
+    }
+    if (!path) continue;
     matches.push({
       type: "mention",
       value: path,
