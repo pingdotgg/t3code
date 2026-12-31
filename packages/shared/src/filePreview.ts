@@ -183,15 +183,19 @@ const OFFICE_FORMAT_ALIASES: {
   docx: {
     ".docm": "application/vnd.ms-word.document.macroenabled.12",
     ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    ".dotm": "application/vnd.ms-word.template.macroenabled.12",
   },
   xlsx: {
     ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
     ".xltx": "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+    ".xltm": "application/vnd.ms-excel.template.macroenabled.12",
   },
   pptx: {
     ".pptm": "application/vnd.ms-powerpoint.presentation.macroenabled.12",
     ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    ".ppsm": "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
     ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
+    ".potm": "application/vnd.ms-powerpoint.template.macroenabled.12",
   },
 };
 
