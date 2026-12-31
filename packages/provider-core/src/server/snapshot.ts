@@ -11,6 +11,8 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
   readonly authLabel?: string;
   /** A full reading replaces sparse windows and clears a previous probe failure. */
   readonly complete?: boolean;
+  /** The reading says nothing about the plan, so a complete one must not clear its label. */
+  readonly keepAuthLabel?: true;
   /** The user withdrew usage access: drop every window and ask for access again. */
   readonly needsUsageAccess?: true;
 };

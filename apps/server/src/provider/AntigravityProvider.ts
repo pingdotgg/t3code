@@ -479,7 +479,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const published = yield* managed.getSnapshot;
     if (usageLimits?.windows.length && auth.email === published.auth.email) {
       const { checkedAt, windows } = usageLimits;
-      yield* managed.applyUsageLimits({ checkedAt, windows, complete: true });
+      yield* managed.applyUsageLimits({
+        checkedAt,
+        windows,
+        complete: true,
+        keepAuthLabel: true,
+      });
     }
   });
   const resetUsage = Effect.gen(function* () {
