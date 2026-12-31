@@ -76,6 +76,10 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
+          "env:overlap": {
+            text: "/side Why?",
+            remaining: [{ text: "Earlier question", records: [] }],
+          },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -115,6 +119,7 @@ const {
   composerDraftContext,
   flushComposerDrafts,
   keepUnsentMessage,
+  moveComposerDraft,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -251,6 +256,15 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
 });
 
 it("saves the side command and context only until dispatch, separate from newer text", async () => {
+  await waitForComposerDraftsLoaded();
+  expect(readComposerDraft("env:overlap").text).toBe("/side Why?");
+  moveComposerDraft("env:overlap", "env:moved");
+  expect(readComposerDraft("env:overlap").text).toBe("");
+  clearComposerDraft("env:moved");
+  setComposerDraftText("env:moved", "Linked prompt");
+  clearComposerDraft("env:moved", { showNext: true });
+  expect(readComposerDraft("env:moved")).toEqual({ text: "Earlier question", records: [] });
+
   const key = "env:side";
   const record = threadContextRecord(ref, "Build");
   const text = `/side Check ${formatComposerContextReference(record)}`;
@@ -260,14 +274,30 @@ it("saves the side command and context only until dispatch, separate from newer 
   };
   setComposerDraftText(key, text);
   clearComposerDraft(key);
-  const sent = keepUnsentMessage(key, text, [record], { onlyIfEmpty: true });
+  const olderSent = keepUnsentMessage(key, "Earlier question", []);
+  const sent = keepUnsentMessage(key, text, [record]);
   expect(readComposerDraft(key).text).toBe("");
+  expect(await saved()).toMatchObject({
+    text,
+    context: { records: [record] },
+    remaining: [{ text: "Earlier question", records: [] }],
+  });
+  olderSent();
   expect(await saved()).toMatchObject({ text, context: { records: [record] } });
+  expect((await saved()).remaining).toBeUndefined();
   setComposerDraftText(key, "Next question");
-  expect(await saved()).toEqual({ text: "Next question" });
+  expect(await saved()).toEqual({
+    text: "Next question",
+    remaining: [{ text, records: [record] }],
+  });
   clearComposerDraft(key);
   sent();
   expect(await saved()).toBeUndefined();
+  setComposerDraftText(key, "New text");
+  restoreComposerDraft(key, text, [record]);
+  expect(readComposerDraft(key)).toMatchObject({ text, records: [record] });
+  clearComposerDraft(key, { showNext: true });
+  expect(readComposerDraft(key)).toEqual({ text: "New text", records: [] });
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

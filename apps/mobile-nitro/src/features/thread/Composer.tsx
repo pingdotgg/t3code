@@ -895,8 +895,8 @@ export const Composer = memo(function Composer(props: {
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
-    replaceDraft("");
-    clearComposerDraft(draftKey);
+    clearComposerDraft(draftKey, { showNext: true });
+    replaceDraft(readComposerDraft(draftKey).text);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (
@@ -1509,9 +1509,7 @@ export const Composer = memo(function Composer(props: {
         records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
-      messageSent = keepUnsentMessage(draftKey, reviewComments.text, sideRecords, {
-        onlyIfEmpty: true,
-      });
+      messageSent = keepUnsentMessage(draftKey, reviewComments.text, sideRecords);
       if (reviewComments.context !== undefined) void flushComposerDrafts();
       const prompt = parseSideChatCommand(reviewComments.text)?.prompt ?? sideChat.prompt;
       const started = await startSideChat({

@@ -790,7 +790,7 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        const onSent = keepUnsentSideChat(threadKey, draft);
+        const pending = keepUnsentSideChat(threadKey, draft);
         const starting = settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
@@ -814,7 +814,7 @@ export function useThreadComposerState(input: {
               ),
               attachments: prepared.attachments,
               draftAttachments: attachments,
-              onSent,
+              onSent: pending.onSent,
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments },
                 resolve,
@@ -830,8 +830,9 @@ export function useThreadComposerState(input: {
         clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
         const started = await starting;
         if (AsyncResult.isSuccess(started) && started.value) {
+          pending.onSent();
           scheduleUnusedComposerAttachmentCleanup(attachments);
-        } else {
+        } else if (!pending.restoreArchived()) {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
           // A failed disk write still leaves the merged draft in memory, and the append saves again.
           await mergeComposerDraftContent(threadKey, {
@@ -840,6 +841,7 @@ export function useThreadComposerState(input: {
             attachments: [],
           }).catch(() => undefined);
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
+          pending.onSent();
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
             const m = await getMessages();
@@ -849,7 +851,6 @@ export function useThreadComposerState(input: {
             );
           }
         }
-        onSent();
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
       }

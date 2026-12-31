@@ -1033,24 +1033,61 @@ async function loadPersistedComposerState(): Promise<
 
 // Side chats bypass the outbox. Keep the command on disk while the fork is pending,
 // without putting it back in the editor or combining it with a new message.
-const unsentSideChats = new Map<string, ComposerDraft>();
+interface UnsentSideChat {
+  readonly draft: ComposerDraft;
+  archived?: { readonly owner: string; readonly copy: ComposerDraft | undefined };
+}
+const unsentSideChats = new Map<string, UnsentSideChat>();
 
-export function keepUnsentSideChat(key: string, draft: ComposerDraft): () => void {
-  unsentSideChats.set(key, draft);
-  return () => {
-    if (unsentSideChats.get(key) !== draft) return;
-    unsentSideChats.delete(key);
+export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
+  const pending: UnsentSideChat = { draft };
+  unsentSideChats.set(key, pending);
+  const settle = (sent: boolean) => {
+    if (pending.archived) {
+      const { owner, copy } = pending.archived;
+      const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+      const saved = cloud.signedOut[owner];
+      const drafts = saved?.drafts ?? appAtomRegistry.get(composerDraftsAtom);
+      const current = drafts[key];
+      // A replacement can have the same text. Only clear the snapshot we archived.
+      // Dispatch can still be rejected, in which case the owner gets the question back.
+      if (sent && (!copy || current !== copy)) return;
+      if (!sent && copy && current === copy) return;
+      const next = sent
+        ? clearComposerDraftContentState(drafts, key)
+        : { ...drafts, [key]: current ? mergeSavedComposerDraft(current, draft) : draft };
+      if (saved) {
+        appAtomRegistry.set(composerCloudDraftsAtom, {
+          ...cloud,
+          signedOut: { ...cloud.signedOut, [owner]: { ...saved, drafts: next } },
+        });
+      } else if (cloud.accountId === owner) {
+        // The owner signed back in before dispatch.
+        appAtomRegistry.set(composerDraftsAtom, next);
+      } else return;
+    } else {
+      if (unsentSideChats.get(key) !== pending) return;
+      unsentSideChats.delete(key);
+    }
     schedulePersistComposerState();
     void flushComposerDrafts().catch((error) => {
       console.warn("[composer-drafts] failed to persist a sent draft", error);
     });
+  };
+  return {
+    onSent: () => settle(true),
+    restoreArchived: () => {
+      if (!pending.archived) return false;
+      settle(false);
+      return true;
+    },
   };
 }
 
 function draftsForPersistence(drafts: Record<string, ComposerDraft>) {
   if (unsentSideChats.size === 0) return drafts;
   const saved = { ...drafts };
-  for (const [key, draft] of unsentSideChats) {
+  for (const [key, { draft }] of unsentSideChats) {
     const live = drafts[key];
     if (!live?.text && !live?.attachments.length && !live?.context?.records.length) {
       saved[key] = {
@@ -1469,6 +1506,10 @@ export async function archiveCloudComposerDrafts(
     const environmentId = composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft);
     if (environmentId !== null && environmentIds.has(environmentId)) {
       savedDrafts[key] = draft;
+      const pending = unsentSideChats.get(key);
+      if (pending) {
+        pending.archived = { owner, copy: draft === current[key] ? undefined : draft };
+      }
       unsentSideChats.delete(key);
       delete remaining[key];
     }
@@ -1603,12 +1644,11 @@ export async function removeDeliveredCloudQueuedMessage(
 
 export async function restoreCloudComposerDrafts(accountId: string): Promise<void> {
   await waitForComposerDraftsLoaded();
-  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-  const saved = cloud.signedOut[accountId];
-  if (saved) {
+  const archive = appAtomRegistry.get(composerCloudDraftsAtom).signedOut[accountId];
+  if (archive) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
-    for (const message of saved.queuedMessages) {
+    for (const message of archive.queuedMessages) {
       const alreadyQueued = Object.values(
         appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
       )
@@ -1616,6 +1656,11 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
         .some((current) => current.messageId === message.messageId);
       if (!alreadyQueued) await threadOutboxManager.enqueue(message);
     }
+  }
+  // A side question may have left while the outbox was loading.
+  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+  const saved = cloud.signedOut[accountId];
+  if (saved) {
     updateComposerDrafts((current) => {
       const restored = { ...current };
       for (const [key, draft] of Object.entries(saved.drafts)) {
