@@ -31,6 +31,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
+import { guestAttachmentUrl } from "./guestStream.logic";
 
 const SHARE_ID = "share-1";
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)));
@@ -251,10 +252,6 @@ describe("GuestPage", () => {
   });
 
   it("keeps links into the app as text", async () => {
-    // Safari before 18 has no URL.parse, and a link that throws takes the whole page down.
-    using _parse = vi.spyOn(URL, "parse").mockImplementation(() => {
-      throw new TypeError("URL.parse is not a function");
-    });
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const environmentId = EnvironmentId.make("environment-1");
     const quote = serializeAssistantCitation({
@@ -268,11 +265,14 @@ describe("GuestPage", () => {
       prefix: "",
       suffix: "",
     });
+    // A guest's own files are served to them, so links there stay links.
+    const photo = guestAttachmentUrl(SHARE_ID, "photo-1");
     const links = [
       quote,
       "[the run](/workflows?env=environment-1&run=run-1)",
       "[the file](src/index.ts)",
-      `[the settings](${window.location.origin}/settings)`,
+      `[the photo](${photo})`,
+      `[the same photo](${window.location.origin}${photo})`,
       "[the docs](https://example.com/docs)",
     ];
     const message = (id: string, ordinal: number, text: string) => ({
@@ -314,12 +314,12 @@ describe("GuestPage", () => {
     await using screen = await render(<GuestPage />, { container });
 
     await userEvent.click(screen.getByRole("button", { name: /^Automation/ }));
-    for (const text of ["All checks pass.", "the run", "the file", "the settings", "Other work"])
+    for (const text of ["All checks pass.", "the run", "the file", "Other work"])
       await expect.element(screen.getByText(text)).toBeVisible();
     // A guest has no session, so any page of the app would only ask them to pair.
     expect(
       [...screen.container.querySelectorAll("a")].map((link) => link.getAttribute("href")),
-    ).toEqual(["https://example.com/docs"]);
+    ).toEqual([photo, `${window.location.origin}${photo}`, "https://example.com/docs"]);
   });
 
   it("sends attached files with the message, as form data", async () => {

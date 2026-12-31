@@ -156,7 +156,7 @@ import {
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
 import { isElectron } from "../env";
-import { isGuestPage, leavesGuestPageForApp } from "../guestPage";
+import { isGuestPage } from "../guestPage";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -1517,6 +1517,9 @@ function MarkdownCode({
   );
 }
 
+/** A link without a scheme opens the app, except within the message or on the guest's own routes. */
+const RELATIVE_APP_LINK = /^(?!#|\/(?:api\/)?guest[/?]|[a-z][a-z+.-]*:)/i;
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1737,13 +1740,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         : null;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
-      // The host is already known, so a link to another site is not parsed again.
-      if (
-        href &&
-        (faviconHost === null || faviconHost === window.location.hostname) &&
-        isGuestPage() &&
-        leavesGuestPageForApp(href)
-      )
+      if (isGuestPage() && href && faviconHost === null && RELATIVE_APP_LINK.test(href))
         return children;
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
