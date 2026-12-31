@@ -8881,6 +8881,27 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("prefers the matching local branch when several track the selected remote ref", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/release"]);
+        yield* git(cwd, ["branch", "--track", "release", "origin/release"]);
+        yield* git(cwd, ["checkout", "--track", "-b", "bugfix", "origin/release"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "Local work"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.switchRef({ cwd, refName: "origin/release" });
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "release");
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+          yield* git(cwd, ["rev-parse", "origin/release"]),
+        );
+      }),
+    );
+
     it.effect.each(["untracked", "other-remote"] as const)(
       "refuses a remote switch that collides with a local branch (%s)",
       (tracking) =>

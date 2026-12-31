@@ -835,23 +835,25 @@ function parseUpstreamRefByFirstSeparator(
 }
 
 function parseTrackingBranchByUpstreamRef(stdout: string, upstreamRef: string): string | null {
+  let fallback: string | null = null;
   for (const line of stdout.split("\n")) {
     const trimmedLine = trimAsciiWhitespace(line);
     if (trimmedLine.length === 0) {
       continue;
     }
-    const [branchNameRaw, upstreamBranchRaw = ""] = trimmedLine.split("\t");
+    const [branchNameRaw, upstreamBranchRaw = "", remoteRef] = trimmedLine.split("\t");
     const branchName = branchNameRaw ?? "";
     const candidateUpstreamRef = upstreamBranchRaw;
     if (branchName.length === 0 || candidateUpstreamRef.length === 0) {
       continue;
     }
     if (candidateUpstreamRef === upstreamRef) {
-      return branchName;
+      if (remoteRef === `refs/heads/${branchName}`) return branchName;
+      fallback ??= branchName;
     }
   }
 
-  return null;
+  return fallback;
 }
 
 function deriveLocalBranchNameFromRemoteRef(branchName: string): string | null {
@@ -12910,7 +12912,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "GitVcsDriver.switchRef.localTrackingBranch",
               input.cwd,
               // `:short` prefixes a name a tag shares with `heads/`, so names are unambiguous here.
-              ["for-each-ref", "--format=%(refname:lstrip=2)\t%(upstream)", "refs/heads"],
+              [
+                "for-each-ref",
+                "--format=%(refname:lstrip=2)\t%(upstream)\t%(upstream:remoteref)",
+                "refs/heads",
+              ],
               {
                 timeoutMs: 5_000,
                 allowNonZeroExit: true,
