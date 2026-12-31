@@ -54,71 +54,21 @@ describe("htmlRenderFrameHeight", () => {
 });
 
 describe("htmlRenderHeightFollower", () => {
-  it("keeps following width-driven height reversals instead of locking at the tallest height", () => {
+  it("holds a height loop at one width and follows every width change", () => {
     using _now = vi.spyOn(performance, "now").mockReturnValue(0);
     const follow = htmlRenderHeightFollower();
     const applied: number[] = [];
-    const sequence: ReadonlyArray<readonly [height: number, width: number]> = [
-      [100, 500],
-      [200, 600],
-      [100, 500],
-      [200, 600],
-      [100, 500],
-      [200, 600],
-      [100, 500],
-      [200, 600],
-      [100, 500],
-      [100, 500],
-    ];
-    for (const [height, width] of sequence) {
+    const report = (height: number, width: number) =>
       follow(height, width, (next) => applied.push(next));
-    }
-    expect(applied).toEqual([100, 200, 100, 200, 100, 200, 100, 200, 100, 100]);
-  });
 
-  it("resets flip tracking on width change while still holding fixed-width oscillations", () => {
-    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
-    const follow = htmlRenderHeightFollower();
-    const applied: number[] = [];
-    // Three flips at width 500 stay below the hold threshold; resizing resets the flip counter.
-    for (const [height, width] of [
-      [100, 500],
-      [200, 500],
-      [100, 500],
-      [200, 500],
-      [100, 500],
-      [150, 600],
-      [120, 600],
-      [150, 600],
-      [120, 600],
-      [150, 600],
-      [120, 600],
-      [150, 600],
-      [120, 600],
-    ] as const) {
-      follow(height, width, (next) => applied.push(next));
-    }
-    expect(applied).toEqual([100, 200, 100, 200, 100, 150, 120, 150, 120, 150, 150, 150, 150]);
-  });
+    for (const height of [100, 200, 100, 200, 100, 200, 100]) report(height, 500);
+    expect(applied.splice(0)).toEqual([100, 200, 100, 200, 100, 200, 200]);
 
-  it("releases a fixed-width flip hold when the frame width changes", () => {
-    using _now = vi.spyOn(performance, "now").mockReturnValue(0);
-    const follow = htmlRenderHeightFollower();
-    const applied: number[] = [];
-    for (const [height, width] of [
-      [100, 500],
-      [200, 500],
-      [100, 500],
-      [200, 500],
-      [100, 500],
-      [200, 500],
-      [100, 500],
-      [120, 600],
-      [140, 600],
-    ] as const) {
-      follow(height, width, (next) => applied.push(next));
+    for (let resize = 0; resize < 4; resize++) {
+      report(120, 600);
+      report(100, 500);
     }
-    expect(applied).toEqual([100, 200, 100, 200, 100, 200, 200, 120, 140]);
+    expect(applied).toEqual([120, 100, 120, 100, 120, 100, 120, 100]);
   });
 });
 
