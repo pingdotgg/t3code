@@ -85,7 +85,7 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
 diff --git a/android/src/main/java/expo/modules/ui/SteppedAnimation.kt b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..4471efc7b006aef1adeeb1cfc62b3b7f5570a8f3
+index 0000000000000000000000000000000000000000..dddd9a29f99c85949f3e6dca5aff2db5d9b4eceb
 --- /dev/null
 +++ b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
 @@ -0,0 +1,151 @@
@@ -159,7 +159,7 @@ index 0000000000000000000000000000000000000000..4471efc7b006aef1adeeb1cfc62b3b7f
 +    override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
 +      delay(STEP_MS)
 +      while (true) {
-+        if (canAnimate()) {
++        if (isInSight()) {
 +          // Time stands still while stopped, so the animation resumes where it stopped.
 +          val now = SystemClock.uptimeMillis()
 +          frameNanos += (now - lastFrameAt).coerceIn(STEP_MS, 2 * STEP_MS) * 1_000_000
@@ -223,12 +223,12 @@ index 0000000000000000000000000000000000000000..4471efc7b006aef1adeeb1cfc62b3b7f
 +
 +  private fun wake() {
 +    val continuation = waiter ?: return
-+    if (!stillFrameRequested && !canAnimate()) return
++    if (!stillFrameRequested && !isInSight()) return
 +    waiter = null
 +    continuation.resume(Unit)
 +  }
 +
-+  private fun canAnimate(): Boolean {
++  private fun isInSight(): Boolean {
 +    if (paused || !isAttachedToWindow || windowVisibility != VISIBLE) return false
 +    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()) return false
 +    var view: View = this
