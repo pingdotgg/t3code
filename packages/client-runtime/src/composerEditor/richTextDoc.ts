@@ -74,6 +74,10 @@ const NO_MODELS: IsKnownModel = () => false;
 
 const DASH_RULE_LINE = /^-+[ \t]*\r?$/;
 
+// Blank in Markdown, but tells the separator above a dash rule from an empty paragraph the user left.
+// Drafts saved before it existed never hold it there, so their blank lines all stay.
+const DASH_RULE_SEPARATOR = " ";
+
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
 const MARK_TO_TIPTAP: Record<RichTextMark, string> = {
@@ -1244,8 +1248,7 @@ export function buildTiptapContent(
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
-    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line,
-    // and a dash rule straight after a line as a setext heading underline.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
     const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
     let proseIndex = entryIndex + 1;
     if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
@@ -1262,8 +1265,16 @@ export function buildTiptapContent(
       "line" in next &&
       next.line.list?.kind === "ordered" &&
       Number.parseInt(next.line.list.marker, 10) !== 1;
+    const following = entries[entryIndex + 1];
     const dashRuleSeparator =
-      afterProse && next !== undefined && "rule" in next && DASH_RULE_LINE.test(next.rule);
+      isProseLine(entries[entryIndex - 1], false) &&
+      "line" in entry &&
+      !entry.line.list &&
+      entry.line.inline.length === 1 &&
+      entry.line.inline[0]!.text === DASH_RULE_SEPARATOR &&
+      following !== undefined &&
+      "rule" in following &&
+      DASH_RULE_LINE.test(following.rule);
     flushQuote();
     if (blockSeparator || laterListSeparator || dashRuleSeparator) {
       flushLists();
@@ -1429,8 +1440,7 @@ function horizontalRuleSource(block: ProseMirrorNode): string {
 }
 
 // A blank line keeps prose out of a quote or list (lazy continuation) and a dash rule from
-// underlining the line above into a setext heading. A dash rule gets it below any empty paragraphs,
-// so a caret on one of them stays on that line.
+// underlining the line above into a setext heading; an empty paragraph already separates them.
 function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number): boolean {
   const previous = blocks[index - 1]!;
   const block = blocks[index]!;
@@ -1450,28 +1460,28 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
     const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
     if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
   }
-  if (block.type.name === "horizontalRule" && DASH_RULE_LINE.test(horizontalRuleSource(block))) {
-    let before = index - 1;
-    while (isEmptyParagraph(blocks[before])) before -= 1;
-    return blocks[before]?.type.name === "paragraph";
-  }
-  return false;
+  return (
+    block.type.name === "horizontalRule" &&
+    previous.type.name === "paragraph" &&
+    previous.content.size > 0 &&
+    DASH_RULE_LINE.test(horizontalRuleSource(block))
+  );
 }
 
 // Blank-line runs own no document characters; offsets clamp to the start of the next block.
-function pushBlankLineRun(acc: RichAccumulator, pmPos: number): void {
+function pushBlankLineRun(acc: RichAccumulator, pmPos: number, content: string): void {
   acc.runs.push({
     kind: "prefix",
     flatStart: acc.flat,
     docLen: 0,
-    mdLen: 1,
+    mdLen: content.length + 1,
     openLen: 0,
     closeLen: 0,
     pmPos,
     mdStart: acc.md,
   });
-  acc.value += "\n";
-  acc.md += 1;
+  acc.value += `${content}\n`;
+  acc.md += content.length + 1;
 }
 
 // Moves an offset into a parsed `value` past the blank lines its serialization inserted,
@@ -1488,7 +1498,10 @@ export function serializedMarkdownOffset(
   let target = -1;
   while (index < value.length && mapped < serialized.length) {
     if (index === offset && target < 0) target = mapped;
-    if (value[index] === serialized[mapped] || serialized[mapped] !== "\n") index += 1;
+    const inserted =
+      serialized[mapped] === "\n" ||
+      serialized.startsWith(`\n${DASH_RULE_SEPARATOR}\n`, mapped - 1);
+    if (value[index] === serialized[mapped] || !inserted) index += 1;
     mapped += 1;
   }
   if (index !== value.length || mapped !== serialized.length) return offset;
@@ -2072,7 +2085,8 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
   blocks.forEach((block, blockIndex) => {
     if (blockIndex > 0 && !isTrailingLineAfterRule(doc, blockIndex)) pushBreakRun(acc);
     if (blockIndex > 0 && needsBlankLineBetween(blocks, blockIndex)) {
-      pushBlankLineRun(acc, pmBlockStart + 1);
+      const content = block.type.name === "horizontalRule" ? DASH_RULE_SEPARATOR : "";
+      pushBlankLineRun(acc, pmBlockStart + 1, content);
     }
     if (LIST_NODE_NAMES.has(block.type.name)) {
       walkList(block, pmBlockStart, acc);
