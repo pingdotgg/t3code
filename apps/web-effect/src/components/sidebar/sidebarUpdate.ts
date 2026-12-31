@@ -687,6 +687,10 @@ function toUndoSteps(steps: ReturnType<typeof planThreadUndo>): ReadonlyArray<Un
   });
 }
 
+/** apps/web: a selected thread can lose its row, as in a collapsed group. Bulk actions leave it alone. */
+const listedSelection = (ctx: Ctx) =>
+  ctx.model.selection.filter((ref) => includesThread(ctx.derived.visibleThreads, ref));
+
 function threadsOf(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): ReadonlyArray<SidebarThread> {
   return refs.flatMap((ref) => {
     const thread = threadOf(ctx.derived, ref);
@@ -1483,7 +1487,7 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
     );
   }
   if (menu.target === "bulk") {
-    const threads = threadsOf(ctx, ctx.model.selection);
+    const threads = threadsOf(ctx, listedSelection(ctx));
     return buildBulkMenuItems(
       {
         count: threads.length,
@@ -1664,7 +1668,7 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         ? $.evolve({ menu: null })
         : $.combine(groupMenuAction(heading, menuItemId));
     }
-    const refs = open.target === "bulk" ? $.model.selection : [open.thread];
+    const refs = open.target === "bulk" ? listedSelection(ctx) : [open.thread];
     if (menuItemId === "group") {
       return $.evolve({
         menu: null,

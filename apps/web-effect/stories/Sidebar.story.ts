@@ -1,3 +1,4 @@
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
@@ -333,4 +334,40 @@ it.effect("a row's menu starts a new thread on its branch, as apps/web (#68826)"
       ),
     ),
   ),
+);
+
+it.effect(
+  "collapsing a group drops its selected rows from bulk actions, as apps/web (#69105)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const settled = HtmlLocator.role("button", { name: /^Settled/ });
+      yield* play.click(
+        Locator.inside(
+          row("Wire keybindings"),
+          HtmlLocator.role("button", { name: "Settle thread" }),
+        ),
+      );
+      yield* play.click(settled);
+      yield* play.expect(settled).toHaveAttribute("aria-expanded", "true");
+      const modClick = {
+        ...pointer,
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+        clickCount: 1,
+        ...(isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true }),
+      };
+      yield* play.fire(row("Port the sidebar"), "click", modClick);
+      yield* play.fire(row("Wire keybindings"), "click", modClick);
+      yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Delete (2)" })).toExist();
+      yield* play.press("Escape");
+
+      // A bulk delete must spare the selected row the heading hides.
+      yield* play.click(settled);
+      yield* play.expect(settled).toHaveAttribute("aria-expanded", "false");
+      yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Delete (1)" })).toExist();
+    }).pipe(Effect.provide(sidebarApp)),
 );
