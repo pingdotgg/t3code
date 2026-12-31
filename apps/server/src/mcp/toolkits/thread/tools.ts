@@ -6,6 +6,7 @@ import {
   ThreadId,
   NodeId,
   RunId,
+  RunAttemptId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -119,7 +120,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId` (null: end). promote_to_steer: steer with it now. Writes fail after it leaves the queue.",
+    "Queued messages (default: this thread). list: send order (cursor, limit). read: 16,000 chars max. edit: text only. reorder: beforeRunId (null for last). promote_to_steer: steer now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -134,11 +135,17 @@ const QueueTool = Tool.make("t3_queue", {
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
+    restartForSkillAttemptId: Schema.optional(RunAttemptId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
-    Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
+    Schema.Struct({
+      items: Schema.Array(queueEntry),
+      nextCursor: Schema.NullOr(NonNegativeInt),
+      targetRunId: Schema.optional(RunId),
+      restartForSkillAttemptId: Schema.optional(RunAttemptId),
+    }),
     queueEntry,
     OrchestrationV2DispatchCommandResult,
     Schema.Struct({ delivery: Schema.Literal("steered") }),

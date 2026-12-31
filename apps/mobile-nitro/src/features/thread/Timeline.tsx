@@ -34,6 +34,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -50,6 +51,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -94,6 +96,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -116,6 +119,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ToolActivityIconView, useMcpServerIcon } from "./ToolActivityIcon.tsx";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
@@ -1098,19 +1102,7 @@ const RunFold = memo(function RunFold(props: {
   const m = useMessages();
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const active = !entry.expanded && entry.agents?.active;
-  const count = !entry.expanded && (active || entry.agents?.total);
-  const agentsLabel = entry.agentsOnly
-    ? entry.label
-    : !count
-      ? null
-      : active
-        ? m(
-            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-          )
-        : m(
-            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-          );
+  const agentsLink = runFoldAgentsLink(entry, m);
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -1143,6 +1135,7 @@ const RunFold = memo(function RunFold(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
             <Text
+              {...(working ? { font: TABULAR_FONT } : {})}
               fontSize={14}
               fontWeight="medium"
               color={theme.muted}
@@ -1157,7 +1150,7 @@ const RunFold = memo(function RunFold(props: {
             )}
           </Pressable>
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <>
             {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
             <Pressable
@@ -1170,15 +1163,16 @@ const RunFold = memo(function RunFold(props: {
                 gap: 4,
               }}
             >
+              {agentsLink.active ? <SubagentStatusDot tone="working" /> : null}
               <Text
                 fontSize={14}
                 fontWeight="medium"
-                color={theme.muted}
+                color={agentsLink.active ? theme.foreground : theme.muted}
                 numberOfLines={1}
                 iosRenderer="core-text"
                 layout={FLEX_SHRINK}
               >
-                {agentsLabel}
+                {agentsLink.label}
               </Text>
               <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
             </Pressable>
@@ -1223,36 +1217,39 @@ function ShimmerWorkContent(props: {
   readonly icon: string;
   /** Sits in the work log's fixed-width icon column. */
   readonly iconSlot?: boolean;
+  /** The tool's own image, drawn in place of `icon` once it has loaded. */
+  readonly toolIcon?: ToolActivityIcon | undefined;
+  readonly environmentId?: EnvironmentId;
 }) {
   const theme = useTheme();
-  const copy = (highlighted: boolean) => (
-    <View layout={SHIMMER_CONTENT}>
-      {props.iconSlot ? (
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={props.icon}
-            size={14}
-            color={highlighted ? theme.foreground : theme.iconSubtle}
-          />
-        </View>
-      ) : (
-        <Icon
-          name={props.icon}
-          size={14}
-          color={highlighted ? theme.foreground : theme.iconSubtle}
+  const copy = (highlighted: boolean) => {
+    const color = highlighted ? theme.foreground : theme.iconSubtle;
+    const icon =
+      props.toolIcon && props.environmentId ? (
+        <ToolActivityIconView
+          environmentId={props.environmentId}
+          icon={props.toolIcon}
+          fallback={props.icon}
+          color={color}
         />
-      )}
-      <Text
-        fontSize={14}
-        color={highlighted ? theme.foreground : theme.muted}
-        numberOfLines={1}
-        iosRenderer="label"
-        layout={SHRINK}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
+      ) : (
+        <Icon name={props.icon} size={14} color={color} />
+      );
+    return (
+      <View layout={SHIMMER_CONTENT}>
+        {props.iconSlot ? <View layout={ICON_SLOT}>{icon}</View> : icon}
+        <Text
+          fontSize={14}
+          color={highlighted ? theme.foreground : theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={SHRINK}
+        >
+          {props.label}
+        </Text>
+      </View>
+    );
+  };
   return (
     <View layout={SHIMMER_SLOT}>
       <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
@@ -1311,6 +1308,10 @@ const WorkToggle = memo(function WorkToggle(props: {
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
       : entry.thought;
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    entry.toolIcon === undefined ? entry.toolSourceKey : undefined,
+  );
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
@@ -1333,6 +1334,8 @@ const WorkToggle = memo(function WorkToggle(props: {
           label={entry.summary}
           icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
           iconSlot
+          toolIcon={entry.toolIcon ?? serverIcon}
+          environmentId={threadRef.environmentId}
         />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
@@ -1361,7 +1364,7 @@ function tail(text: string): string {
     : `…\n${lines.slice(-OUTPUT_TAIL_LINES).join("\n")}`;
 }
 
-function DetailText(props: {
+export function DetailText(props: {
   readonly text: string;
   readonly tone?: "muted" | "foreground" | "danger";
 }) {
@@ -1520,7 +1523,7 @@ function WorkRowDetail(props: {
   );
 }
 
-function CommandOutputNotice({ path }: { path: string | null }) {
+export function CommandOutputNotice({ path }: { path: string | null }) {
   const m = useMessages();
   const [copied, setCopied] = useState(false);
   return (
@@ -1673,6 +1676,13 @@ const WorkRow = memo(function WorkRow(props: {
   );
   const readTitle = readShellTitle || readTarget?.title;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
+  const sourceIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
+  // The icon T3 found for the row's MCP server, when the provider sent none.
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    sourceIcon === undefined ? row.workEntry.toolSource?.key : undefined,
+  );
+  const toolImage = sourceIcon ?? serverIcon;
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
@@ -1702,6 +1712,7 @@ const WorkRow = memo(function WorkRow(props: {
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
+  const glyphColor = tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle);
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
@@ -1754,15 +1765,27 @@ const WorkRow = memo(function WorkRow(props: {
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
       {row.live && !expanded ? (
-        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+        <ShimmerWorkContent
+          active
+          label={label}
+          icon={icon}
+          iconSlot
+          toolIcon={toolImage}
+          environmentId={threadRef.environmentId}
+        />
       ) : (
         <>
           <View layout={ICON_SLOT}>
-            <Icon
-              name={icon}
-              size={14}
-              color={tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)}
-            />
+            {toolImage ? (
+              <ToolActivityIconView
+                environmentId={threadRef.environmentId}
+                icon={toolImage}
+                fallback={icon}
+                color={glyphColor}
+              />
+            ) : (
+              <Icon name={icon} size={14} color={glyphColor} />
+            )}
           </View>
           {commandNotice ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
