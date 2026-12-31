@@ -125,7 +125,7 @@ describe("chooseSetupSpeechModel", () => {
     model("english", ["en"], false, true),
     model("fixed", ["en", "de"], false, true),
     model("detecting", ["en", "de", "fr"], true, true),
-    model("regional", ["pt", "pt-PT", "zh", "yue"], true, true),
+    model("regional", ["pt", "zh", "zh-TW", "yue"], true, true),
   ];
 
   it.each([
@@ -160,10 +160,11 @@ describe("chooseSetupSpeechModel", () => {
     [
       "prefers a region the model lists",
       "english",
-      "pt-PT",
+      "zh-TW",
       ["en"],
-      { id: "regional", language: "pt-PT" },
+      { id: "regional", language: "zh-TW" },
     ],
+    ["offers no Brazilian model for European Portuguese", "english", "pt-PT", ["en"], undefined],
     [
       "asks for Cantonese, not Mandarin, in Hong Kong",
       "english",
