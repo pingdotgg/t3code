@@ -587,6 +587,45 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("moves a submodule whose commit its origin has only under a tag", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        const baseUrl = yield* serveGitRoot(root);
+        const sub = yield* makeHttpSubmodule(root, baseUrl, "tagged-sub", {
+          "lib.ts": "export const lib = 1;\n",
+        });
+        yield* sh(sub.seed, ["checkout", "--quiet", "--detach"]);
+        yield* sh(sub.seed, ["commit", "--quiet", "--allow-empty", "-m", "Release"]);
+        yield* sh(sub.seed, ["push", "--quiet", "origin", "HEAD:refs/tags/v1"]);
+        yield* sh(sub.bare, ["--git-dir=.", "update-server-info"]);
+
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "tagged-module"]);
+        yield* sh(laptop, ["submodule", "add", "--quiet", sub.url, "lib"]);
+        const libDir = path.join(laptop, "lib");
+        yield* sh(libDir, ["checkout", "--quiet", "v1"]);
+        const released = yield* sh(libDir, ["rev-parse", "HEAD"]);
+        yield* sh(laptop, ["add", "lib"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Pin lib to v1"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "tagged-sub", outDir });
+        const worktree = path.join(root, "box-tagged-wt");
+        yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "tagged-sub",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(yield* sh(path.join(worktree, "lib"), ["rev-parse", "HEAD"]), released);
+      }),
+    ),
+  );
+
   it.effect(
     "refuses unpushed submodule commits on pack and rolls back unreachable pins on the receiver",
     () =>
