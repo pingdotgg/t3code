@@ -21,7 +21,7 @@ import {
   markedTextEnglish,
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
-import { withoutIpcErrorPrefix } from "../lib/ipcError";
+import { ipcErrorMessage } from "../lib/ipcError";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -161,7 +161,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number, m:
           )
         : raw.includes("LoopbackTunnelUnavailableError")
           ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
-          : withoutIpcErrorPrefix(raw),
+          : ipcErrorMessage(error),
       { cause: error },
     );
   });
