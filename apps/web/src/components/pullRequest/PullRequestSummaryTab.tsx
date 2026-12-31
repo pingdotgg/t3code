@@ -27,8 +27,8 @@ import {
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part, select, type Msg } from "gt-react";
 import {
-  useContext,
   memo,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -103,11 +103,11 @@ import {
   type DescriptionDraft,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { typeDescriptionEdit } from "@t3tools/client-runtime/state/open-description-edits";
 import { PullRequestMarkdown, PullRequestMarkdownPanelContext } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
-import type { OpenMarkdownEdit } from "@t3tools/client-runtime/state/open-markdown-edits";
-import { useOpenMarkdownEdit } from "./useOpenMarkdownEdit";
+import { useOpenDescriptionEdit } from "./useOpenDescriptionEdit";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import {
   type PullRequestCompletionScope,
@@ -247,8 +247,7 @@ interface CommentEditing {
   readonly completionScope: PullRequestCompletionScope | null;
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
-  readonly edit: OpenMarkdownEdit | null;
-  readonly autoFocus: boolean;
+  readonly editingId: string | null;
   readonly saving: boolean;
   readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
@@ -264,15 +263,11 @@ function CommentBody({
   className?: string | undefined;
 }) {
   const gt = useGT();
-  if (editing.edit?.commentId === comment.id) {
+  if (editing.editingId === comment.id) {
     return (
       <PullRequestMarkdownEditor
-        // Hosts can reuse comment ids across pull requests.
-        key={editing.edit.key}
         className={className}
         value={comment.body}
-        edit={editing.edit}
-        autoFocus={editing.autoFocus}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -719,17 +714,26 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
-  const editScope = { environmentId, panelRef: threadRef ?? listPanelRef, url: detail.url };
   // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
-  const descriptionEdit = useOpenMarkdownEdit({ ...editScope, field: "description" });
+  const descriptionEdit = useOpenDescriptionEdit({
+    environmentId,
+    panelRef: threadRef ?? listPanelRef,
+    pullRequestUrl: detail.url,
+  });
+  const openDescription = descriptionEdit.edit;
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
-  const commentEdit = useOpenMarkdownEdit({ ...editScope, field: "summary-comment" });
+  // Hosts can reuse comment ids across pull requests.
+  const [commentScope, setCommentScope] = useState<{
+    readonly pullRequest: string;
+    readonly commentId: string;
+  } | null>(null);
   const [commentSaving, setCommentSaving] = useState(false);
+  const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // An artifacts link only stays on Summary when there is no Artifacts tab.
@@ -795,7 +799,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = descriptionEdit.edit !== null;
+  const editingDescription = openDescription !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -848,11 +852,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     completionScope,
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
-    edit: commentEdit.edit,
-    autoFocus: commentEdit.autoFocus,
+    editingId: editingCommentId,
     saving: commentSaving,
     onEdit: (comment) =>
-      comment === null ? commentEdit.close() : commentEdit.open(comment.body, comment.id),
+      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
       setCommentSaving(true);
@@ -865,7 +868,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
-      commentEdit.closeSaved(body);
+      setCommentScope((current) =>
+        current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
+      );
       onRefresh();
     },
   };
@@ -1150,12 +1155,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         revealCount={descriptionReveals}
       >
         <div className="group">
-          {descriptionEdit.edit !== null ? (
+          {openDescription !== null ? (
             <PullRequestMarkdownEditor
-              key={descriptionEdit.edit.key}
+              key={openDescription.key}
               allowEmpty
-              value={descriptionEdit.edit.body}
-              edit={descriptionEdit.edit}
+              value={openDescription.body}
+              initialDraft={openDescription.text}
+              onDraftChange={(text) => typeDescriptionEdit(openDescription, text)}
               autoFocus={descriptionEdit.autoFocus}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}

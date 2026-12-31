@@ -24,7 +24,7 @@ import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorizat
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
-import { clearOpenMarkdownEditsEnvironment } from "@t3tools/client-runtime/state/open-markdown-edits";
+import { clearOpenDescriptionEditsEnvironment } from "@t3tools/client-runtime/state/open-description-edits";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -927,7 +927,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
-        clearOpenMarkdownEditsEnvironment(appAtomRegistry, environmentId);
+        clearOpenDescriptionEditsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),

@@ -26,7 +26,6 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import {
-  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -60,9 +59,8 @@ import {
   type PullRequestTimelineThread,
 } from "./pullRequestDetail.logic";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
-import { PullRequestMarkdown, PullRequestMarkdownPanelContext } from "./PullRequestMarkdown";
+import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
-import { useOpenMarkdownEdit } from "./useOpenMarkdownEdit";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import {
@@ -96,7 +94,6 @@ interface ReactionSurface {
   /** Absent where there is no composer beside the panel to add a remark to. */
   readonly onAddToChat?: ((comment: PullRequestComment) => void) | undefined;
   readonly environmentId: EnvironmentId;
-  readonly editScope: Omit<Parameters<typeof useOpenMarkdownEdit>[0], "field">;
   readonly threadRef: ScopedThreadRef | null;
   readonly reference: PullRequestRef;
   readonly completionScope: PullRequestCompletionScope | null;
@@ -278,13 +275,9 @@ function ConversationCard({
   const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
-  const commentEdit = useOpenMarkdownEdit({
-    ...reactions.editScope,
-    field: `timeline-comment:${event.id}`,
-  });
-  const { edit } = commentEdit;
+  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const editorOpen = edit !== null && editable !== null;
+  const editorOpen = editing && editable !== null;
   const { setEditingIds } = reactions;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list which row to keep mounted, and lets go when the card unmounts by itself
   useEffect(() => {
@@ -308,7 +301,7 @@ function ConversationCard({
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
       return;
     }
-    commentEdit.closeSaved(body);
+    setEditing(false);
     reactions.onRefresh();
   };
 
@@ -364,11 +357,8 @@ function ConversationCard({
               ) : null}
             </PullRequestMetaLine>
           </div>
-          {editable !== null && !editorOpen ? (
-            <PullRequestEditButton
-              aria-label={gt`Edit comment`}
-              onClick={() => commentEdit.open(editable.body)}
-            />
+          {editable !== null && !editing ? (
+            <PullRequestEditButton aria-label={gt`Edit comment`} onClick={() => setEditing(true)} />
           ) : null}
           {resolveButton}
           {event.body && event.comment && !reply ? (
@@ -388,13 +378,10 @@ function ConversationCard({
           <OpenOnHostButton url={event.url} onOpen={onOpen} />
         </div>
       </div>
-      {editorOpen ? (
+      {editing && editable !== null ? (
         <div className="px-2 pb-2 pt-3">
           <PullRequestMarkdownEditor
-            key={edit.key}
             value={editable.body}
-            edit={edit}
-            autoFocus={commentEdit.autoFocus}
             cwd={cwd}
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}
@@ -402,7 +389,7 @@ function ConversationCard({
             label={gt`Edit comment`}
             saving={saving}
             onSave={(body) => void save(body)}
-            onCancel={commentEdit.close}
+            onCancel={() => setEditing(false)}
           />
         </div>
       ) : event.body ? (
@@ -980,14 +967,12 @@ export function PullRequestTimelineTab({
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitTime = newestPullRequestCommitTime(detail.commits);
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
-  const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: (event) =>
       event.comment !== undefined && canReactPullRequestComment(detail, event.comment),
     onAddToChat: onAddToChat && ((comment) => onAddToChat({ kind: "comment", comment })),
     environmentId,
-    editScope: { environmentId, panelRef: threadRef ?? listPanelRef, url: detail.url },
     threadRef,
     reference,
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),

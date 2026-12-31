@@ -3,55 +3,56 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-interface OpenMarkdownEditScope {
+interface OpenDescriptionEditScope {
   readonly environmentId: EnvironmentId;
   /** The thread or list page whose panel holds the editor: another panel edits on its own. */
   readonly panelRef: ScopedThreadRef;
-  /** The pull request or issue. */
-  readonly url: string;
-  readonly field: string;
+  readonly pullRequestUrl: string;
 }
 
-/** An editor left open on a description or comment. Session-only. */
-export interface OpenMarkdownEdit {
+/** An editor left open on a pull request's description. Session-only. */
+export interface OpenDescriptionEdit {
   readonly key: string;
   /** The body the editor opened from. */
   readonly body: string;
-  /** Which of the comments sharing a scope is open. */
-  readonly commentId: string | undefined;
-  /** Written in place, so typing notifies nobody. Absent until something is typed. */
-  text: string | undefined;
+  /** Written in place, so typing notifies nobody. */
+  text: string;
 }
 
-const openEdits = Atom.make<ReadonlyMap<string, OpenMarkdownEdit>>(new Map()).pipe(Atom.keepAlive);
+const openEdits = Atom.make<ReadonlyMap<string, OpenDescriptionEdit>>(new Map()).pipe(
+  Atom.keepAlive,
+);
 const openEditFamily = Atom.family((key: string) =>
   Atom.make((get) => get(openEdits).get(key) ?? null),
 );
 
-function openMarkdownEditKey({ environmentId, panelRef, url, field }: OpenMarkdownEditScope) {
-  return JSON.stringify([environmentId, panelRef.environmentId, panelRef.threadId, url, field]);
+function openDescriptionEditKey(scope: OpenDescriptionEditScope) {
+  const { environmentId, panelRef, pullRequestUrl } = scope;
+  return JSON.stringify([environmentId, panelRef.environmentId, panelRef.threadId, pullRequestUrl]);
 }
 
-export function openMarkdownEditAtom(scope: OpenMarkdownEditScope) {
-  return openEditFamily(openMarkdownEditKey(scope));
+export function openDescriptionEditAtom(scope: OpenDescriptionEditScope) {
+  return openEditFamily(openDescriptionEditKey(scope));
 }
 
-export function openMarkdownEdit(
+export function openDescriptionEdit(
   registry: AtomRegistry.AtomRegistry,
-  scope: OpenMarkdownEditScope,
+  scope: OpenDescriptionEditScope,
   body: string,
-  commentId?: string,
-): OpenMarkdownEdit {
-  const edit = { key: openMarkdownEditKey(scope), body, commentId, text: undefined };
+): OpenDescriptionEdit {
+  const edit = { key: openDescriptionEditKey(scope), body, text: body };
   registry.set(openEdits, new Map(registry.get(openEdits)).set(edit.key, edit));
   return edit;
 }
 
-export function typeMarkdownEdit(edit: OpenMarkdownEdit, text: string) {
+export function typeDescriptionEdit(edit: OpenDescriptionEdit, text: string) {
   edit.text = text;
 }
 
-export function closeMarkdownEdit(registry: AtomRegistry.AtomRegistry, edit: OpenMarkdownEdit) {
+export function closeDescriptionEdit(
+  registry: AtomRegistry.AtomRegistry,
+  edit: OpenDescriptionEdit,
+) {
   const edits = registry.get(openEdits);
   // An editor opened since then has its own text.
   if (edits.get(edit.key) !== edit) return;
@@ -61,15 +62,15 @@ export function closeMarkdownEdit(registry: AtomRegistry.AtomRegistry, edit: Ope
 }
 
 /** Text typed since the save, in a panel that came back meanwhile, was not saved and stays. */
-export function closeSavedMarkdownEdit(
+export function closeSavedDescriptionEdit(
   registry: AtomRegistry.AtomRegistry,
-  edit: OpenMarkdownEdit,
+  edit: OpenDescriptionEdit,
   saved: string,
 ) {
-  if (edit.text === undefined || edit.text === saved) closeMarkdownEdit(registry, edit);
+  if (edit.text === saved) closeDescriptionEdit(registry, edit);
 }
 
-export function clearOpenMarkdownEditsEnvironment(
+export function clearOpenDescriptionEditsEnvironment(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
 ) {
