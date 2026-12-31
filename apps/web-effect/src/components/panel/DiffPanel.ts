@@ -19,7 +19,8 @@ import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
   isRelativePathInsideFolder,
-  threadGitRepositories,
+  resolveThreadGitCheckout,
+  reviewSectionForRepository,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { isWindowsAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { joinPath } from "@t3tools/shared/fileLinks";
@@ -183,6 +184,11 @@ export const DiffRevealRequest = Schema.Struct({
   seq: Schema.Number,
   path: Schema.String,
   scope: Schema.String,
+  /**
+   * apps/web's details-panel Changes row: the checkout whose `scope` opens, by its tracked path;
+   * null is the thread's folder on the default scope. Omitted keeps the current checkout.
+   */
+  gitRepository: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type DiffRevealRequest = typeof DiffRevealRequest.Type;
 
@@ -404,6 +410,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   RequestedRevealFile: { path: Schema.String, scope: Schema.String },
+  RequestedOpenChanges: { repositoryPath: Schema.NullOr(Schema.String), scope: Schema.String },
   ActedOnReveal: { seq: Schema.Number },
 });
 export type DiffPanelMessage = typeof DiffPanelMessage.Type;
@@ -491,6 +498,18 @@ class RetryFilePatch extends Command.Service<RetryFilePatch>()("t3/panel/RetryFi
   );
 }
 
+/** apps/web's Refresh on a failed repository listing: the listing is read again. */
+class RetryRepositoryListing extends Command.Service<RetryRepositoryListing>()(
+  "t3/panel/RetryRepositoryListing",
+  { args: DiffQueries.ReachableRepositoriesQuery.args, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      DiffQueries.ReachableRepositoriesQuery.invalidate(args).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 /**
  * apps/web's open of a repository file outside the thread's folder, which the file viewer can't
  * read: the preferred editor opens it.
@@ -563,7 +582,7 @@ interface DiffResults {
   readonly turnDiff: AsyncResult.AsyncResult<TurnDiff, FilesRequestError>;
   readonly context: AsyncResult.AsyncResult<DiffQueries.ThreadDiffContext, unknown>;
   readonly vcsStatus: AsyncResult.AsyncResult<{ readonly isRepo: boolean }, unknown>;
-  readonly reachable: AsyncResult.AsyncResult<ReachableRepositories, unknown>;
+  readonly reachable: AsyncResult.AsyncResult<ReachableRepositories, FilesRequestError>;
 }
 
 const THREAD_FOLDER = "__thread_folder__";
@@ -572,9 +591,25 @@ const valueOf = <A>(result: AsyncResult.AsyncResult<A, unknown>) =>
   Option.getOrNull(AsyncResult.value(result));
 
 /**
- * apps/web's repository resolution: the checkout the Git scopes read is the thread's folder, or a
- * repository the thread reaches. A plain folder has no history of its own, so it starts on the
- * latest one changed; one holding only turn changes shows turn diffs alone.
+ * The listing of repositories besides the thread's folder: a worktree thread's task folder, or,
+ * for a thread in the project folder, the project's tracked repositories when it tracks folders.
+ */
+const reachableArgsOf = (
+  props: Pick<DiffPanelProps, "environmentId">,
+  context: DiffQueries.ThreadDiffContext | null,
+) => {
+  if (context === null || context.projectId === null) return undefined;
+  const worktreePath = context.worktreePath ?? "";
+  return worktreePath.length > 0 || context.tracksFolders
+    ? { environmentId: props.environmentId, projectId: context.projectId, worktreePath }
+    : undefined;
+};
+
+/**
+ * apps/web's repository resolution (client-runtime resolveThreadGitCheckout): the checkout the Git
+ * scopes read is the thread's folder, or a repository the thread reaches. A plain folder has no
+ * history of its own, so it starts on the latest one changed; one holding only turn changes shows
+ * turn diffs alone, once a successful listing rules out a Git checkout.
  */
 const repositoriesOf = (
   props: DiffPanelProps,
@@ -583,34 +618,31 @@ const repositoriesOf = (
 ) => {
   const context = valueOf(queries.context);
   const reachable = valueOf(queries.reachable);
-  const threadFolderIsRepo = valueOf(queries.vcsStatus)?.isRepo ?? true;
-  const gitRepositories = threadGitRepositories({
+  const listed = reachableArgsOf(props, context) !== undefined;
+  const failure = listed ? Option.getOrNull(AsyncResult.error(queries.reachable)) : null;
+  const checkout = resolveThreadGitCheckout({
     changed: context?.changedRepositories ?? [],
-    taskFolder: reachable?.taskFolder ?? null,
-    folders: reachable?.folders ?? null,
-    threadCwd: props.cwd,
+    taskFolder: listed ? (reachable?.taskFolder ?? null) : null,
+    folders: listed ? (reachable?.folders ?? null) : null,
+    threadCwd: props.cwd.length > 0 ? props.cwd : null,
+    threadFolderIsRepo: valueOf(queries.vcsStatus)?.isRepo ?? true,
+    repositoryPath: model.gitRepositoryPath,
+    isPending: listed && reachable === null && failure === null,
+    discoveryError: failure === null ? null : filesErrorText(failure),
   });
-  const saved = gitRepositories.find(
-    (repository) => repository.repositoryPath === model.gitRepositoryPath,
-  );
-  // Until the listing names the saved repository, reading the thread folder would show its history.
-  const resolving =
-    model.gitRepositoryPath !== null &&
-    saved === undefined &&
-    context?.tracksFolders === true &&
-    !settled(queries.reachable);
-  const gitRepository = saved ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
-  const isGitRepo = threadFolderIsRepo || gitRepository !== null;
+  const isGitRepo = checkout.threadFolderIsRepo || checkout.gitRepository !== null;
+  const hasRepositoryChanges = context?.hasRepositoryChanges === true;
   return {
     context,
-    threadFolderIsRepo,
-    gitRepositories,
-    gitRepository,
-    resolving,
-    gitCwd: resolving ? null : (gitRepository?.cwd ?? props.cwd),
+    ...checkout,
+    resolving: checkout.gitRepositoryResolving,
     isGitRepo,
-    hasRepositoryChanges: context?.hasRepositoryChanges === true,
-    turnDiffsOnly: !isGitRepo && context?.hasRepositoryChanges === true,
+    hasRepositoryChanges,
+    turnDiffsOnly:
+      !isGitRepo &&
+      hasRepositoryChanges &&
+      checkout.gitRepositoryError === null &&
+      !checkout.gitRepositoryResolving,
   };
 };
 
@@ -1452,19 +1484,11 @@ export const DiffPanelNoDeps = Html.component({
         props.cwd.length > 0 ? { environmentId: props.environmentId, cwd: props.cwd } : undefined,
       onChange: () => DiffPanelMessage.ObservedRepositories(),
     },
-    // apps/web lists a project's tracked repositories only when it tracks folders.
+    // apps/web lists a worktree's task folder, or a project's tracked repositories when it tracks
+    // folders.
     reachable: {
       query: DiffQueries.ReachableRepositoriesQuery,
-      args: ({ props, queries }) => {
-        const context = valueOf(queries.context);
-        return context?.tracksFolders === true && context.projectId !== null
-          ? {
-              environmentId: props.environmentId,
-              projectId: context.projectId,
-              worktreePath: context.worktreePath ?? "",
-            }
-          : undefined;
-      },
+      args: ({ props, queries }) => reachableArgsOf(props, valueOf(queries.context)),
       onChange: () => DiffPanelMessage.ObservedRepositories(),
     },
     // The scope menu's commit list, and the label of a picked commit.
@@ -1689,6 +1713,42 @@ export const DiffPanelNoDeps = Html.component({
       return git === null || git.source === "commit" ? next : next.run(RefreshDiff.make(git));
     },
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
+    // apps/web's openChangesFromThreadPanel: a tracked checkout opens its own branch or
+    // uncommitted changes; the thread's folder opens on the default scope. A base ref picked in
+    // another checkout means nothing in this one.
+    RequestedOpenChanges: ($, { repositoryPath, scope: picked }) => {
+      const defaultScope = readDiffDefaultScope();
+      const latest = latestTurnOf($.props, $.model);
+      const scope =
+        repositoryPath !== null
+          ? picked
+          : defaultScope === "latest-turn"
+            ? latest >= 1
+              ? `turn:${latest}`
+              : "branch"
+            : defaultScope;
+      const switching = repositoryPath !== $.model.gitRepositoryPath;
+      const next = withTurnOnlyScope($, {
+        ...$.model,
+        followsLatestTurn: repositoryPath === null && defaultScope === "latest-turn",
+        gitRepositoryPath: repositoryPath,
+        gitRepositoryMenuOpen: false,
+        baseOverride: switching ? "" : $.model.baseOverride,
+        scope,
+        scopeMenuOpen: false,
+        turnMenuOpen: false,
+        commitMenuOpen: false,
+        requestedPath: null,
+        revealPending: false,
+        treeSelected: null,
+        error: null,
+        commentDraft: null,
+        repository: "",
+        patchLimit: INITIAL_PATCH_COUNT,
+        jump: anchorJump(anchorsOf($.reads, $.props), $.model, scope),
+      });
+      return $.evolve(next).run(...persistSelection($.props, next));
+    },
     RequestedRevealFile: ($, { path, scope }) => {
       // An empty path selects the scope alone, as a commit link does.
       const requested = {
@@ -1754,6 +1814,10 @@ export const DiffPanelNoDeps = Html.component({
       );
     },
     PressedRefresh: ($) => {
+      if (repositoriesOf($.props, $.model, $.queries).gitRepositoryError !== null) {
+        const listing = reachableArgsOf($.props, valueOf($.queries.context));
+        return listing === undefined ? $ : $.run(RetryRepositoryListing.make(listing));
+      }
       const git = gitComparisonOf(
         $.props,
         $.model,
@@ -1801,20 +1865,26 @@ export const DiffPanelNoDeps = Html.component({
     OpenedBasePicker: ($) => $.evolve({ basePickerOpen: true, refQuery: "" }),
     DismissedBasePicker: ($) => $.evolve({ basePickerOpen: false }),
     UpdatedRefQuery: ($, { value }) => $.evolve({ refQuery: value }),
-    PickedBaseRef: ($, { ref }) =>
-      $.evolve({
+    // apps/web: the base belongs to the checkout shown, which is saved with it.
+    PickedBaseRef: ($, { ref }) => {
+      const gitRepositoryPath =
+        repositoriesOf($.props, $.model, $.queries).gitRepository?.repositoryPath ?? null;
+      return $.evolve({
         baseOverride: ref,
         basePickerOpen: false,
         scope: "branch",
+        gitRepositoryPath,
         patchLimit: INITIAL_PATCH_COUNT,
       }).run(
         ...persistSelection($.props, {
           ...$.model,
           scope: "branch",
           baseOverride: ref,
+          gitRepositoryPath,
           repository: "",
         }),
-      ),
+      );
+    },
     OpenedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: true }),
     DismissedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: false }),
     PickedRepository: ($, { repository }) =>
@@ -2092,10 +2162,15 @@ export const DiffPanelNoDeps = Html.component({
       Subscription.make(
         `reveal:${props.revealRequest.seq}`,
         Stream.make(
-          DiffPanelMessage.RequestedRevealFile({
-            path: props.revealRequest.path,
-            scope: props.revealRequest.scope,
-          }),
+          props.revealRequest.gitRepository === undefined
+            ? DiffPanelMessage.RequestedRevealFile({
+                path: props.revealRequest.path,
+                scope: props.revealRequest.scope,
+              })
+            : DiffPanelMessage.RequestedOpenChanges({
+                repositoryPath: props.revealRequest.gitRepository,
+                scope: props.revealRequest.scope,
+              }),
           DiffPanelMessage.ActedOnReveal({ seq: props.revealRequest.seq }),
         ),
       ),
@@ -2234,6 +2309,12 @@ export const DiffPanelNoDeps = Html.component({
         .class(className)
         .children(sha.slice(0, 7));
     const gitSource = gitSourceOf(model.scope);
+    // apps/web: a Git scope's comments and folds belong to its checkout, so identically named
+    // files in two repositories stay apart.
+    const reviewSection = reviewSectionForRepository(
+      { id: model.scope, title: label, kind: gitSource === null ? "turn" : gitSource },
+      gitSource === null ? null : reached.gitRepository,
+    );
     const turns = turnEntries(props, model);
     const commits = loadedCommits ?? [];
     const timestampFormat = model.timestampFormat as TimestampFormat;
@@ -2897,7 +2978,7 @@ export const DiffPanelNoDeps = Html.component({
                     )
                 : null,
               // apps/web's RefreshIcon: the same glyph, spinning while the diff reads.
-              gitSource !== null && props.cwd.length > 0
+              gitSource !== null && (props.cwd.length > 0 || reached.gitRepositoryError !== null)
                 ? IconButton(h, tips, {
                     id: "refresh",
                     label: refreshing ? m(msg("Refreshing diff")) : m(msg("Refresh diff")),
@@ -2999,7 +3080,7 @@ export const DiffPanelNoDeps = Html.component({
         AsyncResult.value,
       );
       const draft = model.commentDraft?.fileId === file.id ? model.commentDraft : null;
-      const annotations = commentAnnotations(h.reads.reviewComments, model.scope, path, draft);
+      const annotations = commentAnnotations(h.reads.reviewComments, reviewSection.id, path, draft);
       // A tracked repository's file is named from the thread's folder; on disk it belongs to the
       // repository's own folder, which may sit outside the thread's.
       const target = fileTargetOf(props, model, h.queries, diff, path);
@@ -3178,13 +3259,13 @@ export const DiffPanelNoDeps = Html.component({
                                     newPath: contentsPath,
                                   }
                                 : null,
-                            sectionId: model.scope,
-                            sectionTitle: label,
+                            sectionId: reviewSection.id,
+                            sectionTitle: reviewSection.title,
                             slots: annotations.map((annotation) => annotation.anchor),
                             drafting: draft?.comment.selection ?? null,
                             comments: [
                               ...h.reads.reviewComments.filter(
-                                isFileDiffComment(model.scope, path),
+                                isFileDiffComment(reviewSection.id, path),
                               ),
                               ...(draft === null ? [] : [draft.comment]),
                             ],
@@ -3542,22 +3623,30 @@ export const DiffPanelNoDeps = Html.component({
       );
 
     const body =
-      props.cwd.length === 0 ||
-      (!reached.isGitRepo && !reached.hasRepositoryChanges && !isToolCallScope(model.scope))
-        ? h.div
-            .class(
-              "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
-            )
-            .children(
-              m(msg("Turn diffs are unavailable because this project is not a git repository.")),
-            )
-        : model.scope.startsWith("turn:") && turnEntries(props, model).length === 0
+      gitSource !== null && reached.gitRepositoryResolving
+        ? DiffPanelLoadingState(h, loadingLabel)
+        : gitSource !== null && reached.gitRepositoryError !== null
           ? h.div
-              .class(
-                "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
-              )
-              .children(m(msg("No completed turns yet.")))
-          : content;
+              .class("flex flex-1 items-center justify-center px-5 text-center text-xs text-error")
+              .children(reached.gitRepositoryError)
+          : props.cwd.length === 0 ||
+              (!reached.isGitRepo && !reached.hasRepositoryChanges && !isToolCallScope(model.scope))
+            ? h.div
+                .class(
+                  "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
+                )
+                .children(
+                  m(
+                    msg("Turn diffs are unavailable because this project is not a git repository."),
+                  ),
+                )
+            : model.scope.startsWith("turn:") && turnEntries(props, model).length === 0
+              ? h.div
+                  .class(
+                    "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
+                  )
+                  .children(m(msg("No completed turns yet.")))
+              : content;
 
     const headerMenu = model.headerMenu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
@@ -3819,8 +3908,11 @@ export const DiffPanel = DiffPanelNoDeps.pipe(
     CopyFile.layer,
   ]),
   Component.provide(
-    Layer.mergeAll(RefreshDiff.layer, RetryFilePatch.layer, RefreshCommits.layer).pipe(
-      Layer.provideMerge(DiffQueries.layer),
-    ),
+    Layer.mergeAll(
+      RefreshDiff.layer,
+      RetryFilePatch.layer,
+      RetryRepositoryListing.layer,
+      RefreshCommits.layer,
+    ).pipe(Layer.provideMerge(DiffQueries.layer)),
   ),
 );

@@ -56,15 +56,28 @@ const SectionsProps = Schema.Struct({
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: Schema.Boolean,
   showActions: Schema.Boolean,
+  /** Each repository's Changes row, which opens its diff. */
+  showChanges: Schema.Boolean,
+  /** apps/web's workspace mutation id: a move reads the Changes totals again. */
+  workspaceRevision: Schema.NullOr(Schema.String),
   /** The editor picked last in the card; a changed file opens in it as from the card's own dialog. */
   editor: Schema.NullOr(EditorId),
 });
 
+const OpenChangesFields = {
+  repositoryPath: Schema.String,
+  scope: Schema.Literals(["branch", "unstaged"]),
+};
+
 export const RepositoriesSectionEvents = UiSchema.TaggedEnum({
   FailedAction: { message: Schema.String },
+  RequestedOpenChanges: OpenChangesFields,
 });
 
-const SectionsMessage = UiSchema.TaggedEnum({ FailedAction: { message: Schema.String } });
+const SectionsMessage = UiSchema.TaggedEnum({
+  FailedAction: { message: Schema.String },
+  RequestedOpenChanges: OpenChangesFields,
+});
 
 export const ListMessage = UiSchema.TaggedEnum({
   ToggledSection: { key: Schema.String },
@@ -75,6 +88,7 @@ export const ListMessage = UiSchema.TaggedEnum({
   AddedWorktree: { repositoryPath: Schema.String },
   FailedAddWorktree: { name: Schema.String, message: Schema.String },
   FailedAction: { message: Schema.String },
+  RequestedOpenChanges: OpenChangesFields,
 });
 type ListMessage = typeof ListMessage.Type;
 
@@ -187,6 +201,8 @@ export const RepositoryList = Html.component({
           }),
         ),
       FailedAction: ($, { message }) => $.emit(RepositoriesSectionEvents.FailedAction({ message })),
+      RequestedOpenChanges: ($, { repositoryPath, scope }) =>
+        $.emit(RepositoriesSectionEvents.RequestedOpenChanges({ repositoryPath, scope })),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -232,14 +248,25 @@ export const RepositoryList = Html.component({
               removable: section.origin === "pinned",
               overflow: index >= THREAD_REPOSITORY_SECTIONS_VISIBLE,
               showActions: props.showActions,
+              showChanges: props.showChanges,
+              workspaceRevision: props.workspaceRevision,
               editor: props.editor,
             },
-            onEmit: (event) =>
-              event._tag === "Toggled"
-                ? ListMessage.ToggledSection({ key: event.key })
-                : event._tag === "Removed"
-                  ? ListMessage.RemovedSection({ key: event.key })
-                  : ListMessage.FailedAction({ message: event.message }),
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "Toggled":
+                  return ListMessage.ToggledSection({ key: event.key });
+                case "Removed":
+                  return ListMessage.RemovedSection({ key: event.key });
+                case "RequestedOpenChanges":
+                  return ListMessage.RequestedOpenChanges({
+                    repositoryPath: event.repositoryPath,
+                    scope: event.scope,
+                  });
+                default:
+                  return ListMessage.FailedAction({ message: event.message });
+              }
+            },
           }),
         ),
         (sections.hidden.length > 0 ||
@@ -373,6 +400,8 @@ export const RepositoriesSection = Html.component({
   init: () => null,
   update: {
     FailedAction: ($, { message }) => $.emit(RepositoriesSectionEvents.FailedAction({ message })),
+    RequestedOpenChanges: ($, { repositoryPath, scope }) =>
+      $.emit(RepositoriesSectionEvents.RequestedOpenChanges({ repositoryPath, scope })),
   },
   view: (h) => {
     const props = h.props;
@@ -388,7 +417,13 @@ export const RepositoriesSection = Html.component({
         RepositoryList(h, {
           key: `repositories:${projectId}`,
           props: { ...props, projectId },
-          onEmit: (event) => SectionsMessage.FailedAction({ message: event.message }),
+          onEmit: (event) =>
+            event._tag === "RequestedOpenChanges"
+              ? SectionsMessage.RequestedOpenChanges({
+                  repositoryPath: event.repositoryPath,
+                  scope: event.scope,
+                })
+              : SectionsMessage.FailedAction({ message: event.message }),
         }),
     );
   },

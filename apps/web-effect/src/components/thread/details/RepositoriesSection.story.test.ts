@@ -40,6 +40,8 @@ const props = {
   changed: [],
   explainsEmpty: true,
   showActions: true,
+  showChanges: true,
+  workspaceRevision: null,
   editor: null,
 };
 

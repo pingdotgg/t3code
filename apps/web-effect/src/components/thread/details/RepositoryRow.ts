@@ -1,28 +1,34 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { diffCountsLabel, diffTotal } from "../../../lib/diffStats.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
 import { EditorId } from "@t3tools/contracts/editor";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { GitStackedAction, type VcsStatusResult } from "@t3tools/contracts/git";
 import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { ChevronDown, ChevronRight, PinOff } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { localeOf, messagesFor } from "../../../i18n/messages.ts";
+import { messagesFor } from "../../../i18n/messages.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import { commitDialogStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
 import { PlainButton, Toast, Tooltip } from "../../../ui/index.ts";
 import { icon, LABEL, ROW, TONE_MUTED } from "../detailsStyles.ts";
+import * as DiffQueries from "../../panel/diffQueries.ts";
+import { resolveChanges, VcsChanges } from "../vcs.ts";
+import { type BranchChangesContext, changesRow, loadBranchChanges } from "./changesRow.ts";
 import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "../gitAccess.ts";
 import { gitActionsControl, pendingDefaultBranchDialog } from "../gitActionViews.ts";
 import {
@@ -49,8 +55,8 @@ import {
   type GitRun,
 } from "../gitRun.ts";
 
-// apps/web ThreadRepositorySections' RepositorySection: one repository's branch and totals, and,
-// expanded, its git actions and the way to take a pinned one off the thread.
+// apps/web ThreadRepositorySections' RepositorySection: one repository's branch, and, expanded, its
+// git actions, its Changes row and the way to take a pinned one off the thread.
 
 const CommitDialog = Component.lazy("CommitDialog", () =>
   import("../../panel/CommitDialog.ts").then((module) => module.CommitDialog),
@@ -76,11 +82,15 @@ export const RepositoryRowProps = Schema.Struct({
   /** Past the first few, shown only after "Show N more". */
   overflow: Schema.Boolean,
   showActions: Schema.Boolean,
+  /** A Changes row that opens this repository's diff. */
+  showChanges: Schema.Boolean,
+  /** apps/web's workspace mutation id: a move reads the Changes totals again. */
+  workspaceRevision: Schema.NullOr(Schema.String),
   /** The editor picked last in the card. */
   editor: Schema.NullOr(EditorId),
 });
 
-const RepositoryRowMessage = UiSchema.TaggedEnum({
+export const RepositoryRowMessage = UiSchema.TaggedEnum({
   PressedHeader: {},
   PressedRemove: {},
   RequestedGitMenu: { open: Schema.Boolean },
@@ -97,6 +107,10 @@ const RepositoryRowMessage = UiSchema.TaggedEnum({
   RequestedOpenChangedFile: { path: Schema.String },
   PressedPublishRepository: {},
   ClosedPublishDialog: {},
+  ReceivedStatus: {},
+  ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
+  LoadedBranchChanges: { changes: Schema.NullOr(VcsChanges) },
+  PressedChanges: {},
   PressedAbortDefaultBranch: {},
   PressedContinueDefaultBranch: { featureBranch: Schema.Boolean },
   ...gitRunMessages,
@@ -108,6 +122,11 @@ export const RepositoryRowEvents = UiSchema.TaggedEnum({
   Toggled: { key: Schema.String },
   Removed: { key: Schema.String },
   FailedAction: { message: Schema.String },
+  /** apps/web: this repository's uncommitted changes, or its branch against a base. */
+  RequestedOpenChanges: {
+    repositoryPath: Schema.String,
+    scope: Schema.Literals(["branch", "unstaged"]),
+  },
 });
 
 class RefreshRepositoryStatus extends Command.Service<RefreshRepositoryStatus>()(
@@ -122,9 +141,43 @@ class RefreshRepositoryStatus extends Command.Service<RefreshRepositoryStatus>()
   );
 }
 
+/** The branch diff is slow on a big branch, so it fills the Changes totals in after status. */
+export class LoadRepositoryChanges extends Command.Service<LoadRepositoryChanges>()(
+  "t3/thread/details/LoadRepositoryChanges",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      cwd: Schema.String,
+      threadId: Schema.NullOr(ThreadId),
+      repositoryPath: Schema.String,
+      fresh: Schema.optional(Schema.Boolean),
+    },
+    success: RepositoryRowMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<BranchChangesContext>();
+      return (input) =>
+        loadBranchChanges(input).pipe(
+          Effect.provideContext(context),
+          Effect.map((changes) => RepositoryRowMessage.LoadedBranchChanges({ changes })),
+        );
+    }),
+  );
+}
+
 type H = Html.H<RepositoryRowMessage>;
 
-const RowModel = Schema.Struct({ menuOpen: Schema.Boolean, ...gitControlFields });
+const RowModel = Schema.Struct({
+  menuOpen: Schema.Boolean,
+  branchChanges: Schema.NullOr(VcsChanges),
+  /** The status revision the Changes totals were read at. */
+  branchChangesRevision: Schema.NullOr(Schema.String),
+  branchChangesWorkspace: Schema.NullOr(Schema.String),
+  ...gitControlFields,
+});
 type RowModel = typeof RowModel.Type;
 type RowStep = Component.Update<
   RowModel,
@@ -181,6 +234,8 @@ export const RepositoryRow = Html.component({
       query: LiveVcsStatus,
       args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
       restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? RepositoryRowMessage.ReceivedStatus() : undefined,
     },
     // As apps/web: only the open commit dialog reads the file list.
     commitFiles: {
@@ -209,11 +264,48 @@ export const RepositoryRow = Html.component({
       restore: false,
     },
   },
-  restore: () => ({ menuOpen: false, ...initialGitControl }),
+  restore: () => initialRow(null),
 })
   .make({
-    init: () => ({ menuOpen: false, ...initialGitControl }),
+    init: ($) => initialRow($.props.workspaceRevision),
+    subscriptions: ({ props }) => [
+      // As apps/web, whose Changes row mounts with the expanded body: reads start on expand.
+      props.expanded &&
+        props.showChanges &&
+        Subscription.make("changes-shown", Stream.succeed(RepositoryRowMessage.ReceivedStatus())),
+      Subscription.make("workspace-revision", [props.workspaceRevision], ([revision]) =>
+        Stream.succeed(RepositoryRowMessage.ChangedWorkspaceRevision({ revision })),
+      ),
+    ],
     update: {
+      // Only a shown Changes row reads the branch diff, once per status revision.
+      ReceivedStatus: ($) => {
+        const status = valueOf($.queries.status);
+        if (status === null || !status.isRepo || !$.props.showChanges || !$.props.expanded) {
+          return $;
+        }
+        const revision = branchChangesStatusRevision(status) ?? null;
+        return revision === $.model.branchChangesRevision
+          ? $
+          : $.evolve({ branchChangesRevision: revision }).run(loadChanges($.props, false));
+      },
+      ChangedWorkspaceRevision: ($, { revision }) => {
+        if (revision === $.model.branchChangesWorkspace) return $;
+        const next = $.evolve({ branchChangesWorkspace: revision });
+        return $.model.branchChangesRevision === null ? next : next.run(loadChanges($.props, true));
+      },
+      LoadedBranchChanges: ($, { changes }) =>
+        changes === null ? $ : $.evolve({ branchChanges: changes }),
+      PressedChanges: ($) => {
+        const status = valueOf($.queries.status);
+        const changes = status === null ? null : resolveChanges(status, $.model.branchChanges);
+        return $.emit(
+          RepositoryRowEvents.RequestedOpenChanges({
+            repositoryPath: $.props.sectionKey,
+            scope: changes?.baseRef === null ? "unstaged" : "branch",
+          }),
+        );
+      },
       PressedHeader: ($) =>
         $.evolve({ menuOpen: false }).emit(
           RepositoryRowEvents.Toggled({ key: $.props.sectionKey }),
@@ -342,10 +434,10 @@ export const RepositoryRow = Html.component({
       const commitStatus = commitDialogStatus(h.queries.commitFiles, status);
       const access = accessOf(h.queries.access);
       const summary = repositorySectionSummary(status);
-      const workingTree = status?.workingTree ?? { insertions: 0, deletions: 0 };
       const bodyId = `thread-repository-${props.sectionKey}`;
-      // With no git actions and nothing to remove, the row has no body to open.
-      const expandable = props.showActions || props.removable;
+      const showChanges = props.showChanges && summary?.isRepository === true;
+      // With no git actions, no Changes row and nothing to remove, the row has no body to open.
+      const expandable = props.showActions || props.removable || showChanges;
       const expanded = props.expanded && expandable;
       const detail =
         summary === null
@@ -402,48 +494,23 @@ export const RepositoryRow = Html.component({
                     .class(ROW, "cursor-default active:scale-100")
               ).children(
                 icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
-                h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
-                  h.span
-                    .class("min-w-0 max-w-2/3 truncate", LABEL)
-                    .attr("dir", textDirection(props.name))
-                    .children(props.name),
-                  h.span
-                    .attr("dir", detailDir)
-                    .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
-                    .children(detail),
-                  summary?.isRepository === true &&
+                h.span
+                  .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+                  .children(
                     h.span
-                      .class(
-                        "ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums",
-                      )
-                      .children(
-                        summary.pullRequest !== null &&
-                          h.span
-                            .class("font-sans font-normal text-muted-foreground")
-                            .children(`#${summary.pullRequest.number}`),
-                        summary.changedFiles > 0 &&
-                          h.span
-                            .attr("role", "group")
-                            .attr(
-                              "aria-label",
-                              diffCountsLabel(m, {
-                                additions: workingTree.insertions,
-                                deletions: workingTree.deletions,
-                              }),
-                            )
-                            .class("flex items-baseline gap-2")
-                            .children(
-                              h.span
-                                .attr("aria-hidden", "true")
-                                .class("text-diff-addition-foreground")
-                                .children(`+${diffTotal(workingTree.insertions, localeOf(m))}`),
-                              h.span
-                                .attr("aria-hidden", "true")
-                                .class("text-diff-deletion-foreground")
-                                .children(`-${diffTotal(workingTree.deletions, localeOf(m))}`),
-                            ),
-                      ),
-                ),
+                      .class("min-w-0 max-w-2/3 truncate", LABEL)
+                      .attr("dir", textDirection(props.name))
+                      .children(props.name),
+                    h.span
+                      .attr("dir", detailDir)
+                      .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
+                      .children(detail),
+                    summary?.isRepository === true &&
+                      summary.pullRequest !== null &&
+                      h.span
+                        .class("ms-auto shrink-0 font-normal text-muted-foreground")
+                        .children(`#${summary.pullRequest.number}`),
+                  ),
               ),
           }),
           expanded &&
@@ -469,6 +536,16 @@ export const RepositoryRow = Html.component({
                     onPublish: () => RepositoryRowMessage.PressedPublishRepository(),
                     onCancel: () => RepositoryRowMessage.PressedCancelGitAction(),
                   }),
+                showChanges &&
+                  status !== null &&
+                  changesRow(
+                    h,
+                    m,
+                    resolveChanges(status, model.branchChanges),
+                    status,
+                    RepositoryRowMessage.PressedChanges(),
+                    false,
+                  ),
                 props.removable && removeRow(h, m(msg("Remove from this thread"))),
               ),
           model.commitOpen &&
@@ -536,7 +613,27 @@ export const RepositoryRow = Html.component({
     Component.provide(OpenChangedFile.layer),
     Component.provide(ExpireGitSuccess.layer),
     Component.provide(RefreshRepositoryStatus.layer),
+    Component.provide(
+      LoadRepositoryChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer)),
+    ),
   );
+
+const initialRow = (workspaceRevision: string | null): RowModel => ({
+  menuOpen: false,
+  branchChanges: null,
+  branchChangesRevision: null,
+  branchChangesWorkspace: workspaceRevision,
+  ...initialGitControl,
+});
+
+const loadChanges = (props: typeof RepositoryRowProps.Type, fresh: boolean) =>
+  LoadRepositoryChanges.make({
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    threadId: props.threadId,
+    repositoryPath: props.sectionKey,
+    ...(fresh ? { fresh: true } : {}),
+  });
 
 const removeRow = (h: H, label: string) =>
   PlainButton(h, { onPress: RepositoryRowMessage.PressedRemove() })

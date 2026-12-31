@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, GitRefName, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type VcsStatusResult } from "@t3tools/contracts/git";
 import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
@@ -8,7 +8,7 @@ import * as Component from "effect/ui/Component";
 import { vi } from "vite-plus/test";
 
 import type { PatchFile } from "../../domain/patch.ts";
-import { FilePatchMissingError } from "../../services/FilesApi.ts";
+import { FilePatchMissingError, FilesRequestError } from "../../services/FilesApi.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, type DiffPanelProps } from "./DiffPanel.ts";
 import { SaveDiffSelection } from "./diffSelection.ts";
 import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
@@ -306,6 +306,133 @@ it("the repository picked while shown by default stays after another one changes
   // The repository changed last leads the list, but the pick holds.
   s.loaded("context", context({ changedRepositories: [web, api] }));
   assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: api.cwd });
+});
+
+// A worktree thread of a project whose folder is no repository, holding one tracked worktree.
+const worktreeProps = { ...props, cwd: "/wt/task/app" } as const;
+const apiTaskFolder = {
+  taskFolder: {
+    root: "/wt/task",
+    projectId: ProjectId.make("proj-1"),
+    projectRoot: "/project",
+    anchor: "/wt/task/app",
+    projectPath: "/wt/task/app",
+    projectIsWorktree: false,
+    repositories: [{ repositoryPath: "/project/api", worktreePath: "/wt/task/api", name: "api" }],
+  },
+  folders: null,
+};
+const listing = {
+  environmentId: props.environmentId,
+  projectId: ProjectId.make("proj-1"),
+  worktreePath: "/wt/task/app",
+};
+const worktreeContext = () =>
+  context({ projectId: ProjectId.make("proj-1"), worktreePath: "/wt/task/app" });
+const pendingNames = (s: {
+  readonly current: {
+    readonly pending: ReadonlyArray<{ readonly command: { readonly name: string } }>;
+  };
+}) => s.current.pending.map(({ command }) => command.name);
+
+it("a tracked repository's Changes waits for its worktree listing, and Refresh retries a failed one, as apps/web", () => {
+  const s = start(worktreeProps);
+  s.loaded("vcsStatus", status(false)).loaded("context", worktreeContext());
+  // apps/web lists a worktree thread's task folder whether or not the project tracks folders.
+  assert.deepStrictEqual(argsOf(s, "reachable"), listing);
+  s.keepPending("reachable").send(
+    DiffPanelMessage.RequestedOpenChanges({ repositoryPath: "/project/api", scope: "branch" }),
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  assert.strictEqual(s.model.gitRepositoryPath, "/project/api");
+  // Reading the thread's folder meanwhile would show the wrong checkout.
+  assert.isUndefined(argsOf(s, "gitDiff"));
+
+  s.loadFailed(
+    "reachable",
+    new FilesRequestError({ operation: "taskFolder", target: "/wt/task/app", cause: "no git" }),
+  );
+  assert.isUndefined(argsOf(s, "gitDiff"));
+  assert.strictEqual(s.model.scope, "branch");
+  s.send(DiffPanelMessage.PressedRefresh());
+  assert.include(pendingNames(s), "t3/panel/RetryRepositoryListing");
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+
+  s.loaded("reachable", apiTaskFolder);
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: "/wt/task/api" });
+});
+
+it("a Changes row opens its checkout, keeping a base only there; the thread folder's opens the default scope", () => {
+  const s = start(worktreeProps);
+  s.loaded("vcsStatus", status(true))
+    .loaded("context", worktreeContext())
+    .loaded("reachable", {
+      ...apiTaskFolder,
+      taskFolder: { ...apiTaskFolder.taskFolder, projectIsWorktree: true },
+    })
+    .loaded("gitDiff", preview());
+  // Saving the selection is not what this covers.
+  const keepSaves = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  s.send(
+    DiffPanelMessage.RequestedOpenChanges({ repositoryPath: "/project/api", scope: "unstaged" }),
+  );
+  assert.strictEqual(s.model.scope, "unstaged");
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), {
+    ...branch,
+    cwd: "/wt/task/api",
+    source: "working-tree",
+  });
+  s.loaded("gitDiff", preview({ baseRef: null }));
+  keepSaves();
+
+  // A base picked in the repository is saved with it, and stays when its row opens it again.
+  s.send(DiffPanelMessage.PickedBaseRef({ ref: "dev" }));
+  const saved = s.current.pending.findLast(
+    ({ command }) => command.name === "t3/diff/SaveDiffSelection",
+  );
+  assert.deepInclude(saved?.command.args, { baseRef: "dev", gitRepository: "/project/api" });
+  s.loaded("gitDiff", preview());
+  keepSaves();
+  s.send(
+    DiffPanelMessage.RequestedOpenChanges({ repositoryPath: "/project/api", scope: "branch" }),
+  );
+  assert.strictEqual(s.model.baseOverride, "dev");
+  keepSaves();
+
+  // The thread's folder: its default scope, and no base carried from the repository.
+  s.send(DiffPanelMessage.RequestedOpenChanges({ repositoryPath: null, scope: "unstaged" }));
+  assert.strictEqual(s.model.scope, "branch");
+  assert.strictEqual(s.model.baseOverride, "");
+  assert.isNull(s.model.gitRepositoryPath);
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: worktreeProps.cwd });
+  s.loaded("gitDiff", preview());
+  keepSaves();
+});
+
+it("a base picked in the checkout a plain folder shows by default is saved with that checkout, as apps/web", () => {
+  const s = start(worktreeProps);
+  s.loaded("vcsStatus", status(false))
+    .loaded("context", worktreeContext())
+    .loaded("reachable", apiTaskFolder)
+    .loaded("gitDiff", preview());
+  assert.isNull(s.model.gitRepositoryPath);
+  s.send(DiffPanelMessage.PickedBaseRef({ ref: "origin/orphan" }));
+  const saved = s.current.pending.findLast(
+    ({ command }) => command.name === "t3/diff/SaveDiffSelection",
+  );
+  assert.deepInclude(saved?.command.args, {
+    baseRef: "origin/orphan",
+    gitRepository: "/project/api",
+  });
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), {
+    ...branch,
+    cwd: "/wt/task/api",
+    baseRef: "origin/orphan",
+  });
+  s.loaded("gitDiff", preview());
+  for (const pending of s.current.pending) s.keepPending(pending.command);
 });
 
 it("a plain folder holding tracked repositories shows only its turns", () => {
