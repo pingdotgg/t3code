@@ -262,6 +262,17 @@ function clearDisabledAutoMerge<
   return rest;
 }
 
+/** A reply that says auto-merge is off also says the pull request left the queue. */
+function withRepliedMergeQueue<T extends Pick<PullRequestSummary, "mergeQueue">>(
+  value: T,
+  reply: Pick<PullRequestSummary, "autoMergeEnabled" | "mergeQueue">,
+): T {
+  if (reply.autoMergeEnabled !== false)
+    return reply.mergeQueue === undefined ? value : { ...value, mergeQueue: reply.mergeQueue };
+  const { mergeQueue: _dequeued, ...rest } = value;
+  return rest as T;
+}
+
 function withEdit<T extends object>(
   value: T,
   edit: PullRequestPendingEdit,
@@ -626,7 +637,7 @@ export function patchPullRequestListEntries<Entry extends PullRequestListEntry>(
     if (isStalePullRequestReply(entry, reply)) return [entry];
     changed = true;
     const next = {
-      ...entry,
+      ...withRepliedMergeQueue(entry, reply),
       ...pickDefined(reply, [
         "title",
         "url",
@@ -1722,7 +1733,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               : isStalePullRequestReply(value, reply)
                 ? value
                 : {
-                    ...value,
+                    ...withRepliedMergeQueue(value, reply),
                     ...pickDefined(reply, [
                       "title",
                       "url",

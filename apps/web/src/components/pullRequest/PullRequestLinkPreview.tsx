@@ -26,6 +26,7 @@ import { pullRequestLinkSubject, pullRequestReviewOutcome } from "./pullRequestD
 import {
   PullRequestActorAvatar,
   PullRequestReviewOutcomeBadge,
+  pullRequestMergeQueueLabel,
   resolvePullRequestState,
 } from "./pullRequestPresentation";
 
@@ -124,6 +125,7 @@ export function PullRequestLinkPreview({
     card === null
       ? null
       : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
+  const queue = card?.state === "open" && !card.isDraft ? card.mergeQueue : undefined;
   const authorLabel =
     card?.author === null
       ? "ghost"
@@ -161,7 +163,7 @@ export function PullRequestLinkPreview({
                   {state === null ? null : (
                     <span className="inline-flex shrink-0 items-center gap-1">
                       <state.Icon aria-hidden className={`size-3 ${state.toneClassName}`} />
-                      {state.label}
+                      {queue ? pullRequestMergeQueueLabel(queue, messages) : state.label}
                     </span>
                   )}
                 </div>

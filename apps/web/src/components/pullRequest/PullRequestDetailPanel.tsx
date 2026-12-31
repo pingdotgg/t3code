@@ -196,6 +196,7 @@ import {
   pullRequestChecksState,
   pullRequestChecksStatePresentation,
   pullRequestReviewOutcomeToneClassName,
+  pullRequestMergeQueueLabel,
   resolvePullRequestState,
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
@@ -1636,7 +1637,7 @@ export function PullRequestDetailPanel({
   const armedMergeMethod = detail?.autoMergeMethod;
   const queue = detail?.mergeQueue;
   const armedAutoMergeLabel = queue
-    ? gt`Queued (#${{ position: queue.position }}, ${select({ state: queue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`
+    ? pullRequestMergeQueueLabel(queue, resolve)
     : armedMergeMethod
       ? resolve(AUTO_MERGE_LABELS[armedMergeMethod])
       : gt`Auto-merge`;

@@ -809,6 +809,32 @@ export const HeadChecks = Schema.Struct({
 })
 export interface HeadChecks extends Schema.Struct.Type<typeof HeadChecks.fields> {}
 
+/**
+ * `fragment PullRequestPreviewFields on PullRequest`
+ *
+ * A repository pull request.
+ */
+export const PullRequestPreviewFields = Schema.Struct({
+  /** Identifies the pull request number. */
+  number: Shared.Int,
+  /** Identifies the pull request title. */
+  title: Schema.String,
+  /** The HTTP URL for this pull request. */
+  url: Shared.URI,
+  /** Identifies the state of the pull request. */
+  state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
+  /** Identifies if the pull request is a draft. */
+  isDraft: Schema.Boolean,
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(Schema.Union([
+    MergedByUser,
+    ActorOther
+  ]))
+})
+export interface PullRequestPreviewFields extends Schema.Struct.Type<typeof PullRequestPreviewFields.fields> {}
+
 /** The connection type for Commit. */
 export const CommitConnection = Schema.Struct({
   /** Identifies the total count of items in the connection. */
@@ -1964,23 +1990,9 @@ export declare namespace PullRequestCheckContextsLegacy {
 
 /** A repository pull request. */
 export const PullRequestPreviewRepositoryPullRequestPullRequest = Schema.Struct({
-  /** Identifies the pull request number. */
-  number: Shared.Int,
-  /** Identifies the pull request title. */
-  title: Schema.String,
-  /** The HTTP URL for this pull request. */
-  url: Shared.URI,
-  /** Identifies the state of the pull request. */
-  state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
-  /** Identifies if the pull request is a draft. */
-  isDraft: Schema.Boolean,
-  /** Identifies the date and time when the object was created. */
-  createdAt: Shared.DateTime,
-  /** The actor who authored the comment. */
-  author: Schema.NullOr(Schema.Union([
-    MergedByUser,
-    ActorOther
-  ]))
+  ...PullRequestPreviewFields.fields,
+  /** The merge queue entry of the pull request in the base branch's merge queue */
+  mergeQueueEntry: Schema.NullOr(MergeQueueEntry)
 })
 export interface PullRequestPreviewRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestPreviewRepositoryPullRequestPullRequest.fields> {}
 
@@ -2000,9 +2012,11 @@ export const PullRequestPreview = GraphQL.query("PullRequestPreview", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestPreviewFields mergeQueueEntry{state position}}}"] }
     ],
-    fragments: []
+    fragments: [
+      { name: "PullRequestPreviewFields", body: ["on PullRequest{number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
   },
   variables: {
     owner: Schema.String,
@@ -2017,6 +2031,43 @@ export const PullRequestPreview = GraphQL.query("PullRequestPreview", {
 export declare namespace PullRequestPreview {
   export type Variables = typeof PullRequestPreview.variables.Type
   export type Result = typeof PullRequestPreview.result.Type
+}
+
+/** A repository contains the content for a project. */
+export const PullRequestPreviewEnterpriseRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PullRequestPreviewFields)
+})
+export interface PullRequestPreviewEnterpriseRepositoryRepository extends Schema.Struct.Type<typeof PullRequestPreviewEnterpriseRepositoryRepository.fields> {}
+
+/** `query PullRequestPreviewEnterprise` */
+export const PullRequestPreviewEnterprise = GraphQL.query("PullRequestPreviewEnterprise", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestPreviewFields}}"] }
+    ],
+    fragments: [
+      { name: "PullRequestPreviewFields", body: ["on PullRequest{number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestPreviewEnterpriseRepositoryRepository)
+  })
+})
+export declare namespace PullRequestPreviewEnterprise {
+  export type Variables = typeof PullRequestPreviewEnterprise.variables.Type
+  export type Result = typeof PullRequestPreviewEnterprise.result.Type
 }
 
 /** A review object for a given pull request. */
@@ -3326,4 +3377,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, WaitingWorkflowRuns, PullRequestCore, PullRequestOverview, PullRequestMergeState, PullRequestCoreEnterprise, PullRequestCoreLegacy, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestChecks, PullRequestCheckContextsLegacy, PullRequestPreview, PullRequestPreviewEnterprise, PullRequestActivity, PullRequestActivityLegacy, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, SubjectPermissions, ReviewerCandidates, ReviewerCandidatesLegacy, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestMergeMessageLegacy, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestActionStateLegacy, PullRequestBranchToDelete, PullRequestSourceBranch)

@@ -115,6 +115,7 @@ export interface ProviderChangeRequest {
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  readonly mergeQueue?: PullRequestMergeQueueEntry;
   /** Absent where the host has no private change requests or names no visibility. */
   readonly visibility?: PullRequestVisibility;
 }
@@ -525,6 +526,9 @@ export interface PullRequestProviderApi {
     readonly repository: string;
     readonly number?: number;
   }) => Effect.Effect<void>;
+
+  /** The host has merge queues, but its listings do not say which change requests are in one. */
+  readonly listingsOmitMergeQueue?: boolean;
 
   readonly getChangeRequestPreview?: (
     input: ProviderRepositoryRef & { readonly number: number },

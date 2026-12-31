@@ -373,6 +373,12 @@ export type PullRequestStackMembership = typeof PullRequestStackMembership.Type;
 export const PullRequestVisibility = Schema.Literals(["public", "private"]);
 export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
+export const PullRequestMergeQueueEntry = Schema.Struct({
+  state: Schema.Literals(["queued", "awaiting-checks", "mergeable", "unmergeable", "locked"]),
+  position: NonNegativeInt,
+});
+export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
+
 export const PullRequestListEntry = Schema.Struct({
   stack: Schema.optional(PullRequestStackMembership),
   /**
@@ -406,6 +412,7 @@ export const PullRequestListEntry = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
+  mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
 });
@@ -566,14 +573,9 @@ export const PullRequestPreview = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: Schema.optional(IsoDateTime),
   observedAt: Schema.optional(Schema.Finite),
+  mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
 });
 export type PullRequestPreview = typeof PullRequestPreview.Type;
-
-export const PullRequestMergeQueueEntry = Schema.Struct({
-  state: Schema.Literals(["queued", "awaiting-checks", "mergeable", "unmergeable", "locked"]),
-  position: NonNegativeInt,
-});
-export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
 
 export const PullRequestSummary = Schema.Struct({
   provider: SourceControlProviderKind,

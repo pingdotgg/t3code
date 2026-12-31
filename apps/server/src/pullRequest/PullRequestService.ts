@@ -713,6 +713,9 @@ function withRateLimitBackoff(
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
     ...(api.batchesReads === undefined ? {} : { batchesReads: api.batchesReads }),
+    ...(api.listingsOmitMergeQueue === undefined
+      ? {}
+      : { listingsOmitMergeQueue: api.listingsOmitMergeQueue }),
     getViewer:
       options?.viewerAllowsPause === true
         ? interactive("getViewer", api.getViewer)
@@ -1828,6 +1831,7 @@ const make = Effect.gen(function* () {
       ...(input.item.checksState === undefined || input.item.checksState === null
         ? {}
         : { checksState: input.item.checksState }),
+      ...(input.item.mergeQueue === undefined ? {} : { mergeQueue: input.item.mergeQueue }),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
         input.item.author?.login.toLowerCase() !== viewer &&
@@ -2249,19 +2253,24 @@ const make = Effect.gen(function* () {
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
       const seeds = entries
         .slice(0, DETAIL_CACHE_CAPACITY / 2)
-        .map((entry) => {
+        .flatMap((entry) => {
+          const source = projects.find(
+            (project) =>
+              project.project.id === entry.projectId &&
+              project.host === entry.host.toLowerCase() &&
+              project.repository.toLowerCase() === entry.repository.toLowerCase(),
+          );
+          // Such a row would show a queued pull request as merely open.
+          if (source?.api.listingsOmitMergeQueue && entry.state === "open" && !entry.isDraft)
+            return [];
           // Reads of a repository with its own account are cached under that account.
-          const scope =
-            projects.find(
-              (project) =>
-                project.project.id === entry.projectId &&
-                project.host === entry.host.toLowerCase() &&
-                project.repository.toLowerCase() === entry.repository.toLowerCase(),
-            )?.credentialScope ?? "";
+          const scope = source?.credentialScope ?? "";
           return [
-            refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields(entry),
-          ] as const;
+            [
+              refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
+              previewFields(entry),
+            ] as const,
+          ];
         })
         .toReversed();
       for (const [key, value] of seeds) {
@@ -2610,6 +2619,7 @@ const make = Effect.gen(function* () {
     state: value.state,
     isDraft: value.isDraft,
     createdAt: value.createdAt,
+    ...(value.mergeQueue === undefined ? {} : { mergeQueue: value.mergeQueue }),
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>
     requireProject(input).pipe(

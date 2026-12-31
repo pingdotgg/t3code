@@ -559,22 +559,39 @@ query PullRequestCheckContextsLegacy(
   }
 }
 
+fragment PullRequestPreviewFields on PullRequest {
+  number
+  title
+  url
+  state
+  isDraft
+  createdAt
+  author {
+    login
+    avatarUrl
+    ... on User {
+      name
+    }
+  }
+}
+
 query PullRequestPreview($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      number
-      title
-      url
-      state
-      isDraft
-      createdAt
-      author {
-        login
-        avatarUrl
-        ... on User {
-          name
-        }
+      ...PullRequestPreviewFields
+      mergeQueueEntry {
+        state
+        position
       }
+    }
+  }
+}
+
+# Enterprise Server has no merge queues, and before 3.12 it refuses a document that names them.
+query PullRequestPreviewEnterprise($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...PullRequestPreviewFields
     }
   }
 }

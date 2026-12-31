@@ -62,6 +62,7 @@ import {
   PullRequestSearchLegacy,
   PullRequestRowChecks,
   PullRequestRowDotCom,
+  PullRequestRowMergeQueue,
   PullRequestSearch,
   PullRequestSearchMoved,
   PullRequestSearchWithStacks,
@@ -85,6 +86,7 @@ import type {
   PullRequestMergeRules,
   PullRequestRefUpdateRule,
   PullRequestPreview as PullRequestPreviewQuery,
+  PullRequestPreviewEnterprise,
   PullRequestSubject,
   RepositoryAuthors,
   RepositoryLabels,
@@ -306,14 +308,16 @@ const RawPullRequestFileSchema = Schema.Struct({
 });
 
 export function toPullRequestPreview(
-  result: PullRequestPreviewQuery.Result,
+  result: PullRequestPreviewQuery.Result | PullRequestPreviewEnterprise.Result,
 ): Omit<PullRequestPreview, "projectId" | "repository"> | null {
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
+  const { mergeQueueEntry, ...fields } = { mergeQueueEntry: null, ...pullRequest };
   return {
-    ...pullRequest,
+    ...fields,
     author: toActor(pullRequest.author),
     state: toState(pullRequest),
+    ...mergeQueueFields(mergeQueueEntry),
   };
 }
 
@@ -443,6 +447,7 @@ export interface GitHubPullRequestListItem {
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checksState: PullRequestChecksState | null;
+  readonly mergeQueue?: PullRequestMergeQueueEntry;
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
@@ -457,7 +462,6 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
-  readonly mergeQueue?: PullRequestMergeQueueEntry;
 }
 
 export interface GitHubWorkflowRunApproval {
@@ -595,20 +599,23 @@ interface MergeQueueEntryFields {
   readonly position: number;
 }
 
+function mergeQueueFields(entry: MergeQueueEntryFields | null | undefined) {
+  return entry
+    ? { mergeQueue: { state: MERGE_QUEUE_STATES[entry.state], position: entry.position } }
+    : {};
+}
+
 // GitHub can enqueue a ready pull request without creating an auto-merge request.
 function autoMergeFields(
   raw: Pick<DetailFields, "autoMergeRequest" | "isInMergeQueue" | "mergeQueueEntry">,
 ) {
   const autoMergeMethod = toMergeMethod(raw.autoMergeRequest?.mergeMethod);
-  const entry = raw.isInMergeQueue ? raw.mergeQueueEntry : null;
   return {
     ...(raw.autoMergeRequest === undefined
       ? {}
       : { autoMergeEnabled: raw.autoMergeRequest !== null || raw.isInMergeQueue === true }),
     ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
-    ...(entry
-      ? { mergeQueue: { state: MERGE_QUEUE_STATES[entry.state], position: entry.position } }
-      : {}),
+    ...mergeQueueFields(raw.isInMergeQueue ? raw.mergeQueueEntry : null),
   };
 }
 
@@ -993,6 +1000,7 @@ const decodeFileEntry = Schema.decodeUnknownExit(RawPullRequestFileSchema);
 const decodeRow = Schema.decodeUnknownExit(PullRequestRow);
 const decodeLegacyRow = Schema.decodeUnknownExit(PullRequestRowLegacy);
 const decodeRowDotCom = Schema.decodeUnknownExit(PullRequestRowDotCom);
+const decodeRowMergeQueue = Schema.decodeUnknownExit(PullRequestRowMergeQueue);
 const decodeRowChecks = Schema.decodeUnknownExit(PullRequestRowChecks);
 
 /** Decode rows individually so one invalid node cannot blank the entire listing. */
@@ -1081,6 +1089,7 @@ function toRow(
   const dotCom = decodeRowDotCom(entry);
   const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
   const checks = decodeRowChecks(entry);
+  const queue = decodeRowMergeQueue(entry);
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
@@ -1106,6 +1115,7 @@ function toRow(
             : [],
       }),
       ...(stack === undefined ? {} : { stack }),
+      ...(Exit.isSuccess(queue) ? mergeQueueFields(queue.value.mergeQueueEntry) : {}),
     },
     repository: trimmed(node.repository.nameWithOwner),
   };

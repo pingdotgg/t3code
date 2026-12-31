@@ -1084,4 +1084,25 @@ describe("review decisions", () => {
       expect(summary.reviewDecision).toBeUndefined();
     }),
   );
+
+  it.effect("previews a merge request in a merge train as queued", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            getMergeRequestPreview: () => Effect.succeed({ ...detail, autoMergeEnabled: true }),
+            getProjectMergeCapabilities: () =>
+              Effect.succeed({ merge: true, squash: true, rebase: true, mergeTrainsEnabled: true }),
+            getMergeTrainEntry: () => Effect.succeed({ state: "queued", position: 2 }),
+          }),
+        ),
+      );
+      assert.isDefined(provider.getChangeRequestPreview);
+
+      expect((yield* provider.getChangeRequestPreview(reference)).mergeQueue).toEqual({
+        state: "queued",
+        position: 2,
+      });
+    }),
+  );
 });

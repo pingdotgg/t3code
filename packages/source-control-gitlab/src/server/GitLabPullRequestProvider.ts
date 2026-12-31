@@ -463,8 +463,13 @@ export const make = Effect.gen(function* () {
       );
     },
 
+    listingsOmitMergeQueue: true,
+
     getChangeRequestPreview: (input) =>
-      cli.getMergeRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
+      cli.getMergeRequestPreview(input).pipe(
+        Effect.flatMap((mergeRequest) => withMergeTrain(input, mergeRequest)),
+        Effect.mapError(fail("getChangeRequestPreview")),
+      ),
 
     getChangeRequestSummary: (input) =>
       Effect.all(

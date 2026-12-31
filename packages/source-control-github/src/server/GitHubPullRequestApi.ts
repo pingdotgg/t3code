@@ -3047,13 +3047,16 @@ export const make = Effect.gen(function* () {
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "getPullRequestPreview";
-        return client
-          .PullRequestPreview({ owner, name, number: input.number })
-          .pipe(
-            graphql({ ...input, operation }),
-            Effect.map(toPullRequestPreview),
-            Effect.flatMap(found({ ...input, operation })),
-          );
+        const subject = { owner, name, number: input.number };
+        return (
+          isCloud(input.host)
+            ? client.PullRequestPreview(subject)
+            : client.PullRequestPreviewEnterprise(subject)
+        ).pipe(
+          graphql({ ...input, operation }),
+          Effect.map(toPullRequestPreview),
+          Effect.flatMap(found({ ...input, operation })),
+        );
       },
     ),
     listWorkflowRunsRequiringApproval,

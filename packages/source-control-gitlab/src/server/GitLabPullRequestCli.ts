@@ -431,7 +431,7 @@ export class GitLabPullRequestCli extends Context.Service<
 
     readonly getMergeRequestPreview: (
       input: ProviderRepositoryRef & { readonly number: number },
-    ) => Effect.Effect<GitLabMergeRequestListItem, GitLabPullRequestCliError>;
+    ) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
 
     readonly getMergeRequestDetail: (input: {
       readonly cwd: string;

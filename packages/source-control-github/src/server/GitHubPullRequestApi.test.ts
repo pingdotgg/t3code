@@ -4598,4 +4598,58 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(varsAt(2)["_0_pullRequestId"]).toEqual("PR_25");
     }),
   );
+
+  it.effect("previews a queued pull request, and asks Enterprise Server nothing about queues", () =>
+    Effect.gen(function* () {
+      const pullRequest = {
+        number: 7,
+        title: "Pull request 7",
+        url: "https://github.com/acme/web/pull/7",
+        state: "OPEN",
+        isDraft: false,
+        createdAt: "2026-07-01T00:00:00Z",
+        author: null,
+      };
+      const mergeQueueEntry = { state: "AWAITING_CHECKS", position: 1 };
+      route(
+        ["PullRequestPreviewEnterprise", { data: { repository: { pullRequest } } }],
+        [
+          "PullRequestPreview",
+          { data: { repository: { pullRequest: { ...pullRequest, mergeQueueEntry } } } },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      expect((yield* cli.getPullRequestPreview(pullRequestInput)).mergeQueue).toEqual({
+        state: "awaiting-checks",
+        position: 1,
+      });
+      const enterprise = { ...pullRequestInput, host: "ghe.example.com" };
+      expect(yield* cli.getPullRequestPreview(enterprise)).not.toHaveProperty("mergeQueue");
+      expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("mergeQueueEntry");
+    }),
+  );
+
+  it.effect("lists a queued pull request with its place in the queue", () =>
+    Effect.gen(function* () {
+      const row = {
+        ...searchItem(1, "acme/web", "2026-07-02T00:00:00Z"),
+        mergeQueueEntry: { state: "QUEUED", position: 3 },
+      };
+      mockedExecute.mockReturnValue(Effect.succeed(searchPage([row])));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const { items } = yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+
+      expect(items[0]?.mergeQueue).toEqual({ state: "queued", position: 3 });
+      expect(queryAt(0)).toContain("mergeQueueEntry");
+    }),
+  );
 });
