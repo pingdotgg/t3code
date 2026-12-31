@@ -4,12 +4,14 @@ import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerCommandMenu } from "./ComposerCommandMenu";
+import { createComposerMenuHighlight } from "./composerMenuHighlight";
 
 const UNAVAILABLE = "Pull requests are not available for this project.";
 
 function Composer() {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [open, setOpen] = useState(true);
+  const [highlight] = useState(createComposerMenuHighlight);
   return (
     <div>
       <button type="button">Conversation</button>
@@ -25,8 +27,8 @@ function Composer() {
           isLoading={false}
           triggerKind="pull-request"
           emptyStateText={UNAVAILABLE}
-          activeItemId={null}
-          onHighlightedItemChange={() => {}}
+          highlight={highlight}
+          searchKey="#"
           onSelect={() => {}}
           onDismiss={() => setOpen(false)}
         />

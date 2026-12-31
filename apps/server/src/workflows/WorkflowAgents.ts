@@ -66,6 +66,8 @@ export const AgentResult = Schema.Struct({
   output: Schema.optional(Schema.Json),
   /** The turn failed on a provider usage limit, which a try at once only meets again. */
   usageLimited: Schema.optional(Schema.Boolean),
+  /** The model refused the prompt, which the same prompt again only repeats. */
+  refused: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;
 

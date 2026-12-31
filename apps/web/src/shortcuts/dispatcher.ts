@@ -25,6 +25,11 @@ export interface CommandScopeOptions {
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
   readonly context?: () => Partial<ShortcutMatchContext>;
   readonly keybindings?: () => ResolvedKeybindingsConfig;
+  /**
+   * Read once a binding matched. A command that cannot run now is not claimed, so a widget that
+   * asks `hasCommandForKeyDown` (the terminal) keeps the key.
+   */
+  readonly available?: (command: KeybindingCommand) => boolean;
   /** For shortcuts that are not keybinding commands (Escape, "/"); runs before command lookup. */
   readonly onKeyDown?: CommandHandler;
   /**
@@ -86,7 +91,8 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
       readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
-  return command === null ? undefined : commands[command];
+  if (command === null || options.available?.(command) === false) return undefined;
+  return commands[command];
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {

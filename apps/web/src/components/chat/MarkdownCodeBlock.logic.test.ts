@@ -74,6 +74,9 @@ describe("extractFenceTitle", () => {
     ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
     ["... metadata", null],
     ["C:\\repo\\src\\App.tsx {1,3}", "C:\\repo\\src\\App.tsx"],
+    ["src/app.ts:12-20", "src/app.ts:12-20"],
+    ["example.com:8080 src/app.ts:12", "src/app.ts:12"],
+    ["key:12 12:30 127.0.0.1:3000 v1.2:3 {12:20} https://example.com/file.js:12", null],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
   });

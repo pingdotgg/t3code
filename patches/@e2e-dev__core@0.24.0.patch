@@ -1,0 +1,33 @@
+diff --git a/dist/run/managed-process.js b/dist/run/managed-process.js
+index 42bdc1c7c7538d8b50ac4da3a3aab10ab90e7a4b..6331767637d937b8fc764b428063d655e16970c0 100644
+--- a/dist/run/managed-process.js
++++ b/dist/run/managed-process.js
+@@ -1,5 +1,5 @@
+ /** Spawned-process management for the app commands targets declare. */
+-import { spawn } from 'node:child_process';
++import { spawn, spawnSync } from 'node:child_process';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import { stripVTControlCharacters } from 'node:util';
+@@ -57,8 +57,9 @@ function childEnv(command, source) {
+ /** Every spawned process group still running, for the forced exit that cannot wait on `stop`. */
+ const live = new Set();
+ /**
+- * Sends `signal` to the whole process group behind `child` (the child alone
+- * on Windows, which has no process groups); a group already gone is fine.
++ * Sends `signal` to the whole process group behind `child`; a group already
++ * gone is fine. Windows has no process groups or signals: killing `child`
++ * there would orphan its descendants, so taskkill ends the whole tree.
+  */
+ function signalProcessGroup(child, signal) {
+     const pid = child.pid;
+@@ -67,7 +68,8 @@ function signalProcessGroup(child, signal) {
+     try {
+         if (process.platform !== 'win32')
+             process.kill(-pid, signal);
+-        else
++        else if (processGroupRunning(child) &&
++            spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).status !== 0)
+             child.kill(signal);
+     }
+     catch {

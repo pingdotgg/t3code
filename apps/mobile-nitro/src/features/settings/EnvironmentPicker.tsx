@@ -11,7 +11,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
@@ -292,13 +292,18 @@ export function useSettingsEnvironmentMenu({
 }
 
 /** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
-export function SettingsFilterBar(props: { readonly title: string; readonly projects?: boolean }) {
+export function SettingsFilterBar(props: {
+  readonly title: string;
+  readonly projects?: boolean;
+  readonly confirm?: ComponentProps<typeof NavigationBar>["confirm"];
+}) {
   const { filters, scope } = useSettingsEnvironmentMenu(props);
   return (
     <NavigationBar
       itemStyle="standard"
       title={{ text: props.title, ...(scope === null ? {} : { subtitle: scope }) }}
       {...(filters === null ? {} : { filters })}
+      {...(props.confirm === undefined ? {} : { confirm: props.confirm })}
     />
   );
 }

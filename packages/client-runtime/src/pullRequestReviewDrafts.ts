@@ -67,6 +67,13 @@ const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraf
 export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
   return raw === undefined ? {} : decodeDocument(raw).drafts;
 }
+/** Drafts edited while the file was loading take precedence, even if cleared. */
+export function mergeRestoredReviewDrafts(
+  saved: Readonly<Record<string, ReviewDraft>>,
+  typed: Readonly<Record<string, ReviewDraft>>,
+): Readonly<Record<string, ReviewDraft>> {
+  return Object.keys(typed).length ? { ...saved, ...typed } : saved;
+}
 export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraft): ReviewDraft {
   return {
     ...current,
