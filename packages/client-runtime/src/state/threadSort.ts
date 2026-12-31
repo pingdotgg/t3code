@@ -523,20 +523,22 @@ export interface ActiveOrder<T> {
   readonly key: (thread: T) => string;
   /** The place a user gave this thread, or null when none still holds at `since`. */
   readonly arrangedKey: (thread: T, since: number) => string | null;
-  /** When a group's first thread last returned, as seen when its group formed at `formedAt`. */
+  /** When a group's first thread last moved up by itself before its group formed at `formedAt`. */
   readonly originAt?: (thread: T, formedAt: number) => number;
 }
 
 const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
   key: activeThreadSortKey,
   arrangedKey: (thread) => thread.activeOrderKey ?? null,
+  // Only the last message is known, so a later one counts as sent when the group formed.
+  originAt: (thread, formedAt) => Math.min(threadSentTimestampMs(thread), formedAt),
 };
 
 /**
  * Sort keys for the Active section. A group sits at its first thread's place and does not follow
- * its members' runs, or move when a member joins. Drop and move planners read these keys so that
- * they match the listed order. `context` adds the visible threads of other sections, so a member
- * that settles or snoozes still holds the group's place.
+ * its members' runs or messages, or move when a member joins. Drop and move planners read these
+ * keys so that they match the listed order. `context` adds the visible threads of other sections,
+ * so a member that settles or snoozes still holds the group's place.
  */
 export function activeSortKeys<T extends ActiveOrderRow>(
   threads: readonly T[],

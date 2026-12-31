@@ -184,9 +184,8 @@ describe("sortActiveThreadsByOrderKey", () => {
     ]);
   });
 
-  it("moves a thread up when the user writes in it, unless they arranged it or it is in a group", () => {
+  it("moves a thread up when the user writes in it, unless they arranged it", () => {
     const at = (hour: number) => `2026-03-09T${String(hour).padStart(2, "0")}:00:00.000Z`;
-    const group = { id: "g" };
     const newer = { id: "newer", createdAt: at(12) };
     const older = { id: "older", createdAt: at(10) };
     const arranged = {
@@ -194,16 +193,32 @@ describe("sortActiveThreadsByOrderKey", () => {
       createdAt: at(9),
       activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
     };
-    const grouped = { id: "grouped", createdAt: at(8), group };
     const written = { latestUserAuthoredMessageAt: at(13) };
     expect(
       sortActiveThreadsByOrderKey([
         newer,
         { ...arranged, ...written },
         { ...older, ...written },
-        { ...grouped, ...written },
       ]).map((thread) => thread.id),
-    ).toEqual(["older", "newer", "arranged", "grouped"]);
+    ).toEqual(["older", "newer", "arranged"]);
+  });
+
+  it("keeps a group where its first thread was when the group formed", () => {
+    const at = (hour: number) => `2026-03-09T${String(hour).padStart(2, "0")}:00:00.000Z`;
+    const group = { id: "g" };
+    const lead = { id: "lead", createdAt: at(8), group };
+    const child = { id: "child", createdAt: at(14), group };
+    const older = { id: "older", createdAt: at(12) };
+    const newer = { id: "newer", createdAt: at(15) };
+    const order = (sentAt: string) =>
+      sortActiveThreadsByOrderKey([
+        older,
+        newer,
+        child,
+        { ...lead, latestUserAuthoredMessageAt: sentAt },
+      ]).map((thread) => thread.id);
+    expect(order(at(13))).toEqual(["newer", "lead", "child", "older"]);
+    expect(order(at(16))).toEqual(["newer", "lead", "child", "older"]);
   });
 
   it("places an arranged thread between unarranged ones without arranging them", () => {
