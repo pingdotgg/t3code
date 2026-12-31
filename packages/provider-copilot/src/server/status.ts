@@ -23,6 +23,7 @@ import * as Result from "effect/Result";
 
 import type { CopilotSettings } from "../settings.ts";
 import {
+  canUseAuto,
   COPILOT_FALLBACK_CAPABILITIES,
   COPILOT_FALLBACK_MODELS,
   copilotProviderModels,
@@ -278,14 +279,15 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   const label = plan === undefined ? undefined : PLAN_LABELS[plan];
   const usageLimits =
     quota === undefined ? undefined : copilotUsageLimits(quota, checkedAt, account?.quotaReset);
+  const usable = models.length > 0 || canUseAuto(autoTiers);
   const probe: ProviderProbeResult = {
     installed: true,
     version,
-    status: models.length > 0 ? "ready" : "warning",
+    status: usable ? "ready" : "warning",
     auth: auth.isAuthenticated
       ? { ...signedInAuth(auth), ...(label === undefined ? {} : { label }) }
       : { status: "unknown" },
-    ...(models.length > 0
+    ...(usable
       ? auth.isAuthenticated
         ? {}
         : { message: "Using your own models. Sign in to use GitHub's models too." }

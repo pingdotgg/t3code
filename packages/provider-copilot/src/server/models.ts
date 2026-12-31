@@ -190,6 +190,9 @@ export function copilotContextWindow(
 const isFusion = (tiers: ReadonlyArray<CopilotAutoTier>) =>
   tiers.some(({ type }) => type === "fusion");
 
+export const canUseAuto = (tiers: ReadonlyArray<CopilotAutoTier>) =>
+  tiers.some(({ status }) => status?.enabled === true);
+
 const autoTierDescriptors = (
   tiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ProviderOptionDescriptor> => {
@@ -266,7 +269,7 @@ export function copilotProviderModels(
   models: ReadonlyArray<CopilotModel>,
   autoTiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ServerProviderModel> {
-  return models.flatMap((model) => {
+  const listed = models.flatMap((model) => {
     // Copilot lists Fusion's higher levels as models too, but runs them as levels of Auto.
     if (model.policy?.state === "disabled" || needsExperimentalMode(model.id)) return [];
     const notice = modelNotice(model);
@@ -287,4 +290,16 @@ export function copilotProviderModels(
       },
     ];
   });
+  // Student plans run only on Auto and list no models at all, so look for Auto in its tiers.
+  if (models.some(({ id }) => id === COPILOT_AUTO_MODEL) || !canUseAuto(autoTiers)) return listed;
+  return [
+    {
+      slug: COPILOT_AUTO_MODEL,
+      name: isFusion(autoTiers) ? "Copilot Fusion" : "Auto",
+      isCustom: false,
+      isDefault: true,
+      capabilities: createModelCapabilities({ optionDescriptors: autoTierDescriptors(autoTiers) }),
+    },
+    ...listed,
+  ];
 }
