@@ -38,11 +38,16 @@ import {
 } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
-import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
+import {
+  claimClaudeScopedLimitNames,
+  makeClaudeScopedLimitNames,
+  recordClaudeUsageResponse,
+} from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  hasApiKey,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   readClaudeLaunchArgProbeSettings,
@@ -367,6 +372,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       if (!(yield* usageAccess) || usesOauthToken(capabilities)) return undefined;
       return yield* ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath);
     });
+    // Stamped before the read, so the workspace is never taken for newer than it is.
+    const readStampedOrganizationId = (
+      capabilities: Pick<ClaudeCapabilitiesProbe, "tokenSource">,
+    ) =>
+      Effect.zip(
+        DateTime.now.pipe(Effect.map(DateTime.formatIso)),
+        readOrganizationId(capabilities),
+      );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -381,11 +394,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           credential.launch,
         ).pipe(
           Effect.flatMap((capabilities) =>
-            readOrganizationId(capabilities).pipe(
-              Effect.map((workspaceId) => ({
+            readStampedOrganizationId(capabilities).pipe(
+              Effect.map(([workspaceCheckedAt, workspaceId]) => ({
                 _tag: "fresh" as const,
                 capabilities:
-                  workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
+                  workspaceId === undefined
+                    ? capabilities
+                    : { ...capabilities, workspaceId, workspaceCheckedAt },
               })),
             ),
           ),
@@ -516,10 +531,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const capabilities = probed.success;
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
+        !hasApiKey(capabilities.apiKeySource) &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
         !usesOauthToken(capabilities);
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId(capabilities) : undefined;
+      const [workspaceCheckedAt, workspaceId] = usesSavedOAuth
+        ? yield* readStampedOrganizationId(capabilities)
+        : [undefined, undefined];
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -534,6 +551,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         (workspaceId !== undefined &&
           current.auth.workspaceId !== undefined &&
           workspaceId !== current.auth.workspaceId);
+      const identity = {
+        email: capabilities.email,
+        workspaceId,
+        accountCheckedAt: capabilities.accountCheckedAt,
+        workspaceCheckedAt,
+      };
+      yield* claimClaudeScopedLimitNames(scopedLimitNames, identity);
       if (switchedAccount) {
         yield* Ref.set(lastGoodCapabilities, undefined);
         yield* Cache.invalidateAll(capabilitiesProbeCache);
@@ -544,10 +568,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ...(auth ? { auth } : {}),
         };
       }
-      const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
-      });
+      const usageLimits = yield* recordClaudeUsageResponse(
+        scopedLimitNames,
+        {
+          response: capabilities.usage,
+          checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+          tokenSource: capabilities.tokenSource,
+        },
+        identity,
+      );
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
