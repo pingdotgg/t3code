@@ -7,7 +7,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
-import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
+import {
+  composerTargetKey,
+  hasComposerDraftFromAnotherTab,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
@@ -88,7 +92,8 @@ export function useRightPanelSurfaceClose(input: {
       const { sendingDraftsByThreadKey } = useComposerDraftStore.getState();
       if (
         draftHasUnsentWork(sideChatRef) ||
-        sendingDraftsByThreadKey[composerTargetKey(sideChatRef)] !== undefined
+        sendingDraftsByThreadKey[composerTargetKey(sideChatRef)] !== undefined ||
+        hasComposerDraftFromAnotherTab(sideChatRef)
       ) {
         return;
       }

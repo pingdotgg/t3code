@@ -180,8 +180,9 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
 
-function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
-  const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+function readStoredComposerDraftState(
+  text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY),
+): PersistedComposerDraftStoreState | null {
   if (typeof text === "string" && text === composerDraftLastWrite?.text) {
     return composerDraftLastWrite.merged;
   }
@@ -196,6 +197,26 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
 /** Drafts saved by every tab, including ones this tab never loaded into memory. */
 export function readStoredComposerDrafts() {
   return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
+}
+
+/** Before deleting an empty thread, check for work saved since this tab loaded it. */
+export function hasComposerDraftFromAnotherTab(threadRef: ScopedThreadRef): boolean {
+  const key = composerTargetKey(threadRef);
+  try {
+    const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (text === null) return false;
+    const stored = readStoredComposerDraftState(text);
+    // A present but unreadable record cannot confirm that the thread is empty.
+    if (!stored) return true;
+    const saved = stored.draftsByThreadKey[key];
+    if (!saved || !persistedComposerDraftHasUserContent(saved)) return false;
+    // This tab may have just cleared its own draft, before the debounced save.
+    const local = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+    return !Equal.equals(saved, local?.draftsByThreadKey[key]);
+  } catch {
+    // A failed read cannot confirm the thread is empty.
+    return true;
+  }
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
