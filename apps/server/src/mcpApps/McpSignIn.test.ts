@@ -18,12 +18,14 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -238,14 +240,24 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** Another thread's idle session of its own was offered `logs` at this address. */
+    readonly otherSessionAt?: string;
+    /** How a live session connects the server again, for the signing thread or the other one. */
+    readonly reconnect?: (own: boolean) => Effect.Effect<void, ProviderMcpSignInError>;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly t3Completed: Array<string>;
       readonly native: Array<string>;
       readonly released: () => number;
+      /** Provider threads whose live session connected the server again. */
       readonly reconnected: Array<string>;
+      /** The other session's server was checked for a T3 sign-in after one was made. */
+      readonly otherChecked: Deferred.Deferred<void>;
+      readonly bothReleased: Deferred.Deferred<void>;
+      readonly bothReconnected: Deferred.Deferred<void>;
     };
   }) => Effect.Effect<A, E>,
 ) => {
@@ -257,6 +269,9 @@ const withHarness = <A, E>(
     native: [] as Array<string>,
     released: () => releasedCount,
     reconnected: [] as Array<string>,
+    otherChecked: Deferred.makeUnsafe<void>(),
+    bothReleased: Deferred.makeUnsafe<void>(),
+    bothReconnected: Deferred.makeUnsafe<void>(),
   };
   const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
     start: () =>
@@ -268,8 +283,14 @@ const withHarness = <A, E>(
     ...(options.noReconnect
       ? {}
       : {
-          reconnect: ({ server }: { readonly server: string }) =>
-            Effect.sync(() => void calls.reconnected.push(server)),
+          reconnect: ({ providerThread }) =>
+            Effect.suspend(() => {
+              calls.reconnected.push(providerThread.id);
+              if (calls.reconnected.length === 2) {
+                Deferred.doneUnsafe(calls.bothReconnected, Effect.void);
+              }
+              return options.reconnect?.(providerThread.id === providerThreadId) ?? Effect.void;
+            }),
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
@@ -294,6 +315,7 @@ const withHarness = <A, E>(
         mcpSignIn,
         onRelease: () => {
           releasedCount += 1;
+          if (releasedCount === 2) Deferred.doneUnsafe(calls.bothReleased, Effect.void);
         },
       }),
     ]),
@@ -328,7 +350,14 @@ const withHarness = <A, E>(
         }),
       status: () => Effect.succeed("signedOut"),
       accessToken: () => Effect.undefined,
-      holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
+      holdsToken: (server) =>
+        Effect.sync(() => {
+          if (server.transport.type !== "http") return false;
+          if (calls.t3Completed.length > 0 && server.transport.url === options.otherSessionAt) {
+            Deferred.doneUnsafe(calls.otherChecked, Effect.void);
+          }
+          return holdsToken && server.transport.url === "https://logs.example/mcp";
+        }),
       signOut: () => Effect.void,
     }),
   );
@@ -354,7 +383,7 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerGateway, McpProviderSessions.layer, layerSignIn);
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
@@ -402,12 +431,84 @@ const withHarness = <A, E>(
         ),
       });
     }
+    if (options.otherSessionAt !== undefined) {
+      const otherSessionId = ProviderSessionId.make("provider-session-b");
+      yield* seedThread({
+        id: otherThreadId,
+        providerThreadId: ProviderThreadId.make("provider-thread-b"),
+        providerSessionId: otherSessionId,
+      });
+      yield* providerSessions.open({
+        threadId: otherThreadId,
+        providerSessionId: otherSessionId,
+        modelSelection,
+        runtimePolicy: {
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+      });
+      yield* gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: otherThreadId,
+        credentialId: "cred-b",
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        tools: agentTools(
+          [
+            {
+              name: McpServerName.make("logs"),
+              transport: { type: "http", url: options.otherSessionAt, headers: [] },
+            },
+          ],
+          [],
+          [],
+        ),
+      });
+    }
     const service = yield* McpSignIn.McpSignIn;
-    return yield* body({ service, calls });
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    return yield* body({ service, mcpSessions, calls });
   }).pipe(Effect.provide(layerAll));
 };
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
+
+const logsAt = (url: string) => ({
+  name: McpServerName.make("logs"),
+  transport: { type: "http" as const, url, headers: [] },
+});
+
+/** The thread's session was offered `server`, from its own project if given, and couldn't use it. */
+const reportSignInNeeded = Effect.fn("reportSignInNeeded")(function* (
+  mcpSessions: McpProviderSessions.McpProviderSessions["Service"],
+  id: ThreadId,
+  server: ResolvedMcpServer,
+  ownProject?: ProjectId,
+) {
+  yield* mcpSessions.set({
+    environmentId: EnvironmentId.make("env-test"),
+    threadId: id,
+    providerSessionId: `session-${id}`,
+    providerInstanceId: claude,
+    endpoint: "http://127.0.0.1/mcp",
+    authorizationHeader: "Bearer test",
+    browserToolsAvailable: false,
+    tools: { servers: [server], disabledSkills: [], fingerprint: `fp-${id}` },
+    ...(ownProject === undefined
+      ? {}
+      : { mcpProject: { id: ownProject, servers: new Set([server.name]) } }),
+  });
+  yield* mcpSessions.reportStartup(id, claude, server.name, {
+    canDisable: false,
+    signIn: {
+      threadId: id,
+      providerThreadId:
+        id === threadId ? providerThreadId : ProviderThreadId.make(`provider-${id}`),
+    },
+  });
+});
 
 it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
   Effect.gen(function* () {
@@ -425,6 +526,83 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
       );
     }
   }),
+);
+
+it.effect("reopens other threads' idle sessions the T3 sign-in also serves", () =>
+  Effect.gen(function* () {
+    for (const [otherSessionAt, released] of [
+      ["https://logs.example/mcp", 2],
+      // Same name at another address: this sign-in isn't for that server.
+      ["https://project.example/mcp", 1],
+    ] as const) {
+      yield* withHarness({ enabled: true, otherSessionAt }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          // The other thread connects in the background.
+          yield* Deferred.await(released === 2 ? calls.bothReleased : calls.otherChecked);
+          assert.strictEqual(calls.released(), released);
+        }),
+      );
+    }
+  }),
+);
+
+it.effect("another thread's session never holds up or loses a T3 sign-in", () =>
+  Effect.gen(function* () {
+    const options = { enabled: true, routed: true, otherSessionAt: "https://logs.example/mcp" };
+    // The other session never answers.
+    yield* withHarness(
+      { ...options, reconnect: (own) => (own ? Effect.void : Effect.never) },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.strictEqual(calls.reconnected[0], providerThreadId);
+        }),
+    );
+    // This thread's session can't reconnect; the other still does.
+    yield* withHarness(
+      {
+        ...options,
+        reconnect: (own) =>
+          own
+            ? Effect.fail(new ProviderMcpSignInError({ server: "logs", detail: "No reconnect." }))
+            : Effect.void,
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
+          assert.strictEqual(error.detail, "No reconnect.");
+          yield* Deferred.await(calls.bothReconnected);
+          assert.deepStrictEqual(calls.reconnected, [providerThreadId, "provider-thread-b"]);
+        }),
+    );
+  }),
+);
+
+it.effect("a sign-in the agent holds itself leaves other threads' failures and sessions", () =>
+  withHarness(
+    { enabled: true, t3CantSignIn: true, otherSessionAt: "https://logs.example/mcp" },
+    ({ service, mcpSessions, calls }) =>
+      Effect.gen(function* () {
+        const logs = logsAt("https://logs.example/mcp");
+        yield* reportSignInNeeded(mcpSessions, threadId, logs);
+        yield* reportSignInNeeded(mcpSessions, otherThreadId, logs);
+
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+
+        assert.deepStrictEqual(calls.native, ["start", "complete"]);
+        assert.deepStrictEqual(
+          (yield* mcpSessions.startupFailures).map((failure) => failure.signIn?.threadId),
+          [otherThreadId],
+        );
+        assert.deepStrictEqual(calls.reconnected, []);
+        assert.strictEqual(calls.released(), 0);
+      }),
+  ),
 );
 
 it.effect(
@@ -497,7 +675,7 @@ it.effect("checks the server against current settings, and spares a session alre
         yield* service.start(input);
         yield* service.complete({ ...input, callbackUrl });
         assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-        assert.deepStrictEqual(calls.reconnected, ["logs"]);
+        assert.deepStrictEqual(calls.reconnected, [providerThreadId]);
         assert.strictEqual(calls.released(), 0);
       }),
     );
@@ -1142,4 +1320,46 @@ it.effect(
         }),
     );
   },
+);
+
+it.effect("signing in from one thread clears the failure of every thread the sign-in serves", () =>
+  Effect.gen(function* () {
+    const elsewhere = ProjectId.make("project-elsewhere");
+    const environmentLogs = logsAt("https://logs.example/mcp");
+    const projectLogs = logsAt("https://project.example/mcp");
+    // The signing thread's project uses the environment's server, then defines its own.
+    for (const ownsLogs of [false, true]) {
+      const owner = ownsLogs ? projectId : elsewhere;
+      yield* withToolsHarness(
+        true,
+        {
+          projectSettingsOverrides: {
+            [owner]: { mcpServers: { logs: { enabled: true, transport: projectLogs.transport } } },
+          },
+        },
+        ({ service, mcpSessions }) =>
+          Effect.gen(function* () {
+            const served = ownsLogs ? projectLogs : environmentLogs;
+            const servedOwner = ownsLogs ? owner : undefined;
+            yield* reportSignInNeeded(mcpSessions, threadId, served, servedOwner);
+            yield* reportSignInNeeded(mcpSessions, otherThreadId, served, servedOwner);
+            yield* reportSignInNeeded(
+              mcpSessions,
+              ThreadId.make("thread-unserved"),
+              ownsLogs ? environmentLogs : projectLogs,
+              ownsLogs ? undefined : owner,
+            );
+
+            yield* service.start(input);
+            yield* service.complete({ ...input, callbackUrl });
+
+            // The other server of that name still needs its sign-in.
+            assert.deepStrictEqual(
+              (yield* mcpSessions.startupFailures).map((failure) => failure.projectId),
+              [ownsLogs ? null : owner],
+            );
+          }),
+      );
+    }
+  }),
 );
