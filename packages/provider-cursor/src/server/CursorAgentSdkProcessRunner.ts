@@ -8,8 +8,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
@@ -124,6 +126,25 @@ interface SpawnedCursorWorker {
   readonly close: (graceful: boolean) => Effect.Effect<void>;
 }
 
+// The SDK writes sandbox policies to ~/.cursor whatever CURSOR_DATA_DIR says, and fails every turn
+// when it can't. It write-protects only that default folder, so leave it unless it is unusable.
+const sandboxPolicyEnv = Effect.fn("CursorAgentSdkProcessRunner.sandboxPolicyEnv")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  const dataDir = env.CURSOR_DATA_DIR;
+  if (!dataDir?.trim() || env.CURSOR_SANDBOX_POLICY_DIR?.trim()) return {};
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const defaultDir = path.join(yield* HostProcess.HomeDirectory, ".cursor", "sandbox-policies");
+  return yield* fileSystem.makeDirectory(defaultDir, { recursive: true }).pipe(
+    Effect.andThen(fileSystem.access(defaultDir, { writable: true })),
+    Effect.as({}),
+    Effect.orElseSucceed(() => ({
+      CURSOR_SANDBOX_POLICY_DIR: path.join(dataDir, "sandbox-policies"),
+    })),
+  );
+});
+
 export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProcessRunner")(
   function* (options: {
     readonly resolveLaunch: Effect.Effect<CursorSdkWorkerLaunch>;
@@ -135,6 +156,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const agentScope = yield* AgentScope;
     const hostEnvironment = yield* HostProcess.Environment;
+    const platformContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const runnerContext = yield* Effect.context<never>();
     const activeCleanups = new Set<Effect.Effect<void>>();
 
@@ -170,9 +192,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.onError(() => teardownScope()),
           Effect.mapError((cause) => toRunnerError("worker.launch", cause)),
         );
+        const launchEnv = { ...hostEnvironment, ...launch.env };
         const env: NodeJS.ProcessEnv = {
-          ...hostEnvironment,
-          ...launch.env,
+          ...launchEnv,
+          ...(yield* sandboxPolicyEnv(launchEnv).pipe(Effect.provideContext(platformContext))),
           ELECTRON_RUN_AS_NODE: "1",
         };
         const wrapped = yield* agentScope.wrap({

@@ -74,7 +74,7 @@ function needsWorkspaceExpansion(server: unknown): boolean {
 }
 
 /** Cursor's project slug, as `~/.cursor/projects/<slug>` names it. */
-function cursorProjectSlug(projectRoot: string): string {
+export function cursorProjectSlug(projectRoot: string): string {
   return projectRoot
     .replace(/[^a-zA-Z0-9]/g, "-")
     .replace(/-+/g, "-")

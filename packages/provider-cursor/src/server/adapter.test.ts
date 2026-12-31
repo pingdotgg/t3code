@@ -1954,6 +1954,39 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("resumes a chat that ~/.cursor holds from before CURSOR_DATA_DIR was honoured", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home } = yield* liveCursorEnv("cursor-data-dir-resume-");
+      const workspace = path.join(home, "repo");
+      yield* fileSystem.makeDirectory(workspace);
+      const open = Effect.fnUntraced(function* (agentId?: string) {
+        const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provide(CursorSdk.layer),
+        );
+        const session = yield* runner.open({
+          operation: agentId === undefined ? "create" : "resume",
+          ...(agentId === undefined ? {} : { agentId, storeCwd: workspace }),
+          options: liveAgentOptions(
+            "composer-2",
+            workspace,
+            "cursor-data-dir-resume",
+            "auto-accept-edits",
+          ),
+          threadId: ThreadId.make("cursor-data-dir-resume"),
+          providerSessionId: ProviderSessionId.make("cursor-data-dir-resume"),
+        });
+        yield* session.close;
+        return session.agentId;
+      });
+
+      const legacy = yield* open();
+      vi.stubEnv("CURSOR_DATA_DIR", path.join(home, "data"));
+      assert.strictEqual(yield* open(legacy), legacy);
+      const current = yield* open();
+      assert.strictEqual(yield* open(current), current);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = { interactionMode: "default" as const, cwd: "/tmp/cursor-adapter" };
     type Policy = Parameters<typeof cursorRuntimeAgentPolicy>[0];
