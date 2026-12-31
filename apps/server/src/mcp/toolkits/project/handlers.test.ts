@@ -10,6 +10,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -20,6 +21,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -31,6 +33,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { ClaudeProviderCapabilities } from "../../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import * as DelegateLaunches from "../../../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
@@ -613,6 +616,71 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
       });
     }),
   ),
+);
+
+it.effect.each([
+  { from: "a linked environment's task that is only a file", delegated: true },
+  { from: "a linked environment", delegated: false },
+])(
+  "a launch from $from into a spent usage limit is refused before it exists: $delegated",
+  ({ delegated }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          linked: true,
+          launched,
+        });
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+        yield* Context.get(built, DelegateLaunches.DelegateLaunches).observe(
+          modelSelection.instanceId,
+          {
+            id: TurnItemId.make("item:spent-limit"),
+            providerThreadId: null,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt,
+            },
+          },
+        );
+        const result = yield* call("t3_thread_launch", {
+          projectId,
+          title: "Task",
+          ...(delegated
+            ? {
+                attachments: [
+                  {
+                    type: "file" as const,
+                    id: "pending-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+                    name: "brief.md",
+                    mimeType: "text/markdown",
+                    sizeBytes: 12,
+                  },
+                ],
+                delegatedFrom: {
+                  environmentId: "environment:laptop",
+                  threadId: "thread:laptop-parent",
+                  title: "Parent",
+                },
+              }
+            : { message: "Run the suite" }),
+        });
+        expect(launched).toHaveLength(delegated ? 0 : 1);
+        if (delegated)
+          expect(result.at(-1)?.result).toMatchObject({
+            code: "launch_refused",
+            refusal: { reason: "usage_limit", retryAt: resetAt },
+          });
+      }),
+    ),
 );
 
 it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>

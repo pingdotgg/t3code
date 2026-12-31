@@ -1,14 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import {
+  ClaudeBackgroundWorkBlocksQueryReplacementError,
+  ClaudeCodeLaunchQuotaError,
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -949,6 +955,186 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect("a follow-up its child cannot start wakes the parent, whoever sent it", () => {
+    const limited = Thread.ref("quiet-refused-limited");
+    const parent = Thread.ref("quiet-refused-parent");
+    const child = Thread.ref("quiet-refused-child");
+    return Story.make({ name: "delegated-quiet-refused", admitsDelegates: true })(
+      Story.runningTurn(limited, "Use up the plan"),
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(
+        Thread.delegate(parent, "Do the work", { as: child, completionWake: "settled_only" }),
+      ),
+      Story.turnStarts(child, /Do the work/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.emit(
+        Provider.turnFailed(limited, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      // Another agent's follow-up that runs reports to nobody. This one never does.
+      Story.when(
+        Thread.send(child, "Also lint", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("quiet-refused-peer"),
+        }),
+      ),
+      Story.runs(child, ["completed", "failed"]),
+      Story.call(Provider.steerTurn, {
+        threadId: parent,
+        text: /Provider usage limit reached/,
+        delegatedCompletion: true,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed"]),
+    );
+  });
+
+  it.effect("a delegated checkout that fails names where the start failed", () => {
+    const parent = Thread.ref("checkout-parent");
+    const child = Thread.ref("checkout-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(
+        Thread.delegate(parent, "Do the work", {
+          as: child,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        }),
+      ),
+      Story.runs(child, ["preparing"]),
+      Story.when({
+        _tag: "CommandBuilder",
+        label: "fail the checkout",
+        threadId: child,
+        build: Effect.fn("Story.failCheckout")(function* (ctx, threadId) {
+          const { runs } = yield* projectionOf(ctx.orchestrator, threadId);
+          return {
+            type: "prepared-run.fail",
+            commandId: ctx.nextCommandId("fail-checkout"),
+            threadId,
+            runId: runs[0]!.id,
+            failure: {
+              class: "validation_error",
+              message: "The worktree folder is not writable.",
+              code: null,
+              retryable: false,
+            },
+          };
+        }),
+      }),
+      Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(child, ({ runs, thread, turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(error?.startFailure?.stage, "workspace-preparation-failure");
+        assert.equal(error?.startFailure?.attemptId, runs[0]?.activeAttemptId);
+        assert.isDefined(error?.startFailure?.taskId);
+        assert.equal(
+          error?.startFailure?.taskId,
+          thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : null,
+        );
+      }),
+    );
+  });
+
+  it.effect("a quiet follow-up refused before its prompt is sent wakes the parent", () => {
+    const parent = Thread.ref("prompt-refused-parent");
+    const child = Thread.ref("prompt-refused-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(
+        Thread.delegate(parent, "Do the work", { as: child, completionWake: "settled_only" }),
+      ),
+      Story.turnStarts(child, /Do the work/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.when(
+        Thread.send(child, "Also lint", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("prompt-refused-peer"),
+        }),
+      ),
+      Story.call(Provider.startTurn, { threadId: child, text: /Also lint/ }),
+      Story.fail(
+        Provider.startTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: call.driver,
+            threadId: call.threadId,
+            providerThreadId: call.providerThreadId,
+            runId: call.runId,
+            cause: new Error("The saved model is no longer offered."),
+            refusedBeforePrompt: true,
+          }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.projection(child, ({ runs, turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(runs[1]?.status, "failed");
+        assert.equal(error?.startFailure?.stage, "prompt-refused");
+        assert.equal(error?.startFailure?.attemptId, runs[1]?.activeAttemptId);
+      }),
+    );
+  });
+
+  it.effect(
+    "a usage limit met while starting fails the task at once and stops the next one",
+    () => {
+      const parent = Thread.ref("start-limit-parent");
+      const child = Thread.ref("start-limit-child");
+      const next = Thread.ref("start-limit-next");
+      const limitStory = Story.make({
+        name: "delegated-start-limit",
+        admitsDelegates: true,
+        providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      });
+      const wake = (taskIndex: number) => [
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[taskIndex]?.status, "failed");
+        }),
+      ];
+      return limitStory(
+        Story.when(Thread.create(parent), Thread.send(parent, "Delegate two jobs")),
+        Story.call(Provider.ensureThread, { threadId: parent }),
+        Story.succeed(Provider.ensureThread),
+        Story.turnStarts(parent, "Delegate two jobs"),
+        Story.when(Thread.delegate(parent, "First", { as: child, completionWake: "always" })),
+        Story.call(Provider.ensureThread, { threadId: child }),
+        Story.fail(
+          Provider.ensureThread,
+          Provider.ensureThreadError(
+            new ClaudeCodeLaunchQuotaError({ resetAt: "2099-01-01T00:00:00.000Z", cause: "quota" }),
+          ),
+        ),
+        // The clock has not moved, so this was the first attempt.
+        Story.runs(child, ["failed"]),
+        Story.projection(child, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.class, "usage_limit");
+          assert.equal(error?.failure.resetAt, "2099-01-01T00:00:00.000Z");
+        }),
+        ...wake(0),
+        Story.when(Thread.delegate(parent, "Second", { as: next, completionWake: "always" })),
+        Story.runs(next, ["failed"]),
+        Story.projection(next, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.startFailure?.stage, "launch-refused");
+          assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
+        }),
+        ...wake(1),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
   it.effect.each([
     [
       "its own wake",
@@ -1295,6 +1481,77 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
         );
       }),
+      Story.projection(child, ({ runs, attempts, thread, turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(runs[0]?.startedAt, null);
+        assert.isDefined(error?.startFailure);
+        const { stage, attemptId, taskId, refusal } = error.startFailure;
+        assert.deepEqual(
+          [stage, attemptId, refusal],
+          ["provider-thread-load-failure", attempts[0]!.id, undefined],
+        );
+        assert.equal(taskId, thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : null);
+      }),
+    );
+  });
+
+  it.effect.each([
+    {
+      cause: "an unknown internal error",
+      error: new Error("dummy-internal: token=dummy-value at /srv/dummy/private.sqlite"),
+      reason: "",
+    },
+    {
+      cause: "a known provider error",
+      error: new ProviderAdapter.ProviderAdapterThreadInUseError({
+        driver: ProviderDriverKind.make("codex"),
+        providerThreadId: ProviderThreadId.make("held"),
+        detail: "This conversation is open in another Codex client.",
+        cause: new Error("dummy-internal: writer"),
+      }),
+      reason: " (This conversation is open in another Codex client)",
+    },
+  ])("a start that gives up on $cause tells the parent only a safe reason", (scenario) => {
+    const parent = Thread.ref("give-up-parent");
+    const child = Thread.ref("give-up-child");
+    let failingReads = 0;
+    const message = `T3 Code could not start this turn${scenario.reason}. Send the message again; if it keeps failing, check the server logs.`;
+    return Story.make({
+      name: "delegated-give-up",
+      admitsDelegates: true,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          Effect.suspend(() => {
+            if (threadId === parent || failingReads === 0)
+              return store.getTurnStartContext(threadId, runId);
+            failingReads -= 1;
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({ threadId, cause: scenario.error }),
+            );
+          }),
+      }),
+    })(
+      Story.runningTurn(parent, "Delegate a review"),
+      Story.projection(parent, () => {
+        failingReads = 5;
+      }),
+      Story.when(Thread.delegate(parent, "Review the change", { as: child })),
+      ...[1, 2, 4, 8].map((seconds) => Story.advance(`${seconds} seconds`)),
+      Story.runs(child, ["failed"]),
+      Story.projection(child, ({ turnItems }) => {
+        assert.equal(failingReads, 0, "every start attempt failed");
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(error?.failure.message, message);
+        assert.notInclude(JSON.stringify(turnItems), "dummy");
+      }),
+      Story.projection(parent, ({ subagents, messages }) => {
+        assert.equal(subagents[0]?.status, "failed");
+        assert.equal(subagents[0]?.result, message);
+        assert.notInclude(JSON.stringify([subagents, messages]), "dummy");
+      }),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /could not start this turn/ }),
+      Story.succeed(Provider.steerTurn),
     );
   });
 

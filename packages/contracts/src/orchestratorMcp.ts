@@ -45,8 +45,10 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
+  OrchestrationV2LaunchRefusal,
   OrchestrationV2LinkedSender,
   OrchestrationV2RunStatus,
+  OrchestrationV2StartFailure,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
@@ -300,6 +302,10 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpStartDelay = Schema.optional(OrchestrationV2LaunchRefusal).annotate({
+  description: "The child was accepted but waits for this limit first. It then starts by itself.",
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -339,6 +345,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  startFailure: Schema.optional(OrchestrationV2StartFailure).annotate({
+    description: "The child failed before its provider started, so no work was done.",
+  }),
+  startDelay: OrchestratorMcpStartDelay,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -669,6 +679,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   status: OrchestrationV2TurnItemStatus,
+  startFailure: Schema.optional(OrchestrationV2StartFailure),
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */
   commandDescription: Schema.optional(Schema.String),
@@ -777,6 +788,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
+  startDelay: OrchestratorMcpStartDelay,
   next: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
@@ -1364,6 +1376,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "parent_not_active",
       "provider_unavailable",
       "model_unavailable",
+      "launch_refused",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",
       "task_not_found",
@@ -1378,5 +1391,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** Set with `launch_refused`: nothing was created. */
+    refusal: Schema.optional(OrchestrationV2LaunchRefusal),
   },
 ) {}

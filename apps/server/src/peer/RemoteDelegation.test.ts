@@ -23,6 +23,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
+  OrchestrationV2StartFailure,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
@@ -62,6 +63,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -127,6 +129,7 @@ interface BoxThread {
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
+  readonly startFailure: Ref.Ref<OrchestrationV2StartFailure | undefined>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
   readonly laterReply: Ref.Ref<string | null>;
   /** The reply of the wake for the later run's delegated work. */
@@ -182,6 +185,7 @@ const makeBoxThread = Effect.gen(function* () {
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
+    startFailure: yield* Ref.make<OrchestrationV2StartFailure | undefined>(undefined),
     laterReply: yield* Ref.make<string | null>(null),
     nestedReply: yield* Ref.make<string | null>(null),
     nestedRunId: yield* Ref.make(boxWakeRunId),
@@ -256,6 +260,8 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** The box knows that the task's account there is out of usage until then. */
+  readonly limitedUntil?: string;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -504,6 +510,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         const wakeReply = yield* Ref.get(thread.nestedReply);
         const wakeRunId = yield* Ref.get(thread.nestedRunId);
         const error = yield* Ref.get(thread.error);
+        const startFailure = yield* Ref.get(thread.startFailure);
         // One item per page, with errors available only in the activity view.
         const replies = (
           (yield* Ref.get(thread.timeline)) ?? [
@@ -586,6 +593,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       code: null,
                       retryable: null,
                     },
+                    ...(startFailure === undefined ? {} : { startFailure }),
                   }
                 : {
                     ...baseItem,
@@ -791,6 +799,29 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       }),
     ),
   );
+  const layerBoxDelegateLaunches = Layer.effect(
+    DelegateLaunches.DelegateLaunches,
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      if (options?.limitedUntil !== undefined)
+        yield* launches.observe(instanceId, {
+          id: TurnItemId.make("item:box-limit"),
+          providerThreadId: null,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "Usage limit reached.",
+            code: null,
+            retryable: null,
+            resetAt: options.limitedUntil,
+          },
+        });
+      return launches;
+    }),
+  );
   const boxClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId: boxClaude.instanceId,
     driver: boxClaude.driver,
@@ -819,6 +850,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
+    Layer.provide(layerBoxDelegateLaunches),
     Layer.provide(
       Layer.effect(
         ManagedProjectFolders.ManagedProjectFolders,
@@ -1262,6 +1294,58 @@ const setupDelegation = (options?: {
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+it.effect(
+  "a task the box would refuse for its usage limit is refused here, and leaves nothing",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const limitedUntil = "2099-01-01T00:00:00.000Z";
+        const { thread, a } = yield* setupDelegation({ box: { limitedUntil } });
+        const refused = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          clientRequestId: "refused-by-box",
+        });
+        // The fields reach the caller as JSON, not only as words.
+        const text = refused.content.find((part) => part.type === "text")?.text ?? "";
+        expect(JSON.parse(text)).toMatchObject({
+          code: "launch_refused",
+          message: expect.stringContaining("has reached its usage limit"),
+          refusal: { reason: "usage_limit", retryAt: limitedUntil },
+        });
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(parent.subagents).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task the box holds for a short limit is accepted, and says so here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const limitedUntil = DateTime.formatIso(DateTime.add(now, { minutes: 3 }));
+      const { a } = yield* setupDelegation({ box: { limitedUntil } });
+      const accepted = yield* a.call("delegate_task", {
+        task: "Run the full suite on the box.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        clientRequestId: "held-by-box",
+      });
+      expect(accepted.structuredContent).toMatchObject({
+        startDelay: { reason: "usage_limit", retryAt: limitedUntil },
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
@@ -1753,6 +1837,12 @@ it.effect("reports the failed remote run's error instead of its earlier reply", 
       yield* Ref.set(thread.reply, "Working before the provider failed.");
       const error = "Provider failed: authentication expired on the destination.";
       yield* Ref.set(thread.error, error);
+      const startFailure = {
+        stage: "launch-refused",
+        attemptId: RunAttemptId.make("attempt:box"),
+        refusal: { reason: "usage_limit", retryAt: "2099-01-01T00:00:00.000Z" },
+      } as const;
+      yield* Ref.set(thread.startFailure, startFailure);
       yield* Ref.set(thread.status, "failed");
       yield* Deferred.succeed(thread.finished, undefined);
       expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
@@ -1765,6 +1855,7 @@ it.effect("reports the failed remote run's error instead of its earlier reply", 
         summary: error,
         latestTerminalStatus: "failed",
         latestTerminalSummary: null,
+        startFailure,
       });
       const offered = yield* SubscriptionRef.changes(offers).pipe(
         Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),

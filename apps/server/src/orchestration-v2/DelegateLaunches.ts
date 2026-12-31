@@ -1,5 +1,8 @@
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2LaunchRefusal,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -368,10 +371,46 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   return selected;
 }
 
+/** What T3 knows holds back a launch that has not been accepted yet. */
+export interface LaunchBlock {
+  readonly block: OrchestrationV2LaunchRefusal;
+  /** Set when it outlasts what a start waits for, so the launch must be refused. */
+  readonly refusal?: string;
+}
+
+/** When the allowances that the latest usage check shows as spent for `model` reset, or 0. */
+function checkedResets(
+  provider: ServerProvider | undefined,
+  model: string | undefined,
+  now: number,
+) {
+  const resets = { account: 0, model: 0 };
+  for (const report of provider ? usageReports(provider) : []) {
+    if (!report.usageLimits) continue;
+    // Several windows can be spent. The first match is then the one that blocks longest.
+    const windows = report.usageLimits.windows.toSorted(
+      (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
+    );
+    const sorted = { ...report, usageLimits: { ...report.usageLimits, windows } };
+    const resetOf = (scope: string | null) =>
+      Date.parse(exhaustedUsageWindow(sorted, now, scope)?.resetsAt ?? "") || 0;
+    // OpenCode's windows each cover some of its upstreams, never the whole account.
+    if (report.driver !== "opencode") resets.account = Math.max(resets.account, resetOf(null));
+    if (model) resets.model = Math.max(resets.model, resetOf(model));
+  }
+  return resets;
+}
+
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /** Read before anything is created for a launch. It reserves nothing. */
+    readonly knownBlock: (request: {
+      readonly instanceId: ProviderInstanceId;
+      readonly model: string;
+      readonly cwd: Effect.Effect<string | null | undefined>;
+    }) => Effect.Effect<LaunchBlock | undefined>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -892,6 +931,42 @@ const make = Effect.gen(function* () {
           }
       }
       return blocked;
+    }),
+    knownBlock: Effect.fn("DelegateLaunches.knownBlock")(function* ({ instanceId, model, cwd }) {
+      const listed =
+        providers &&
+        (yield* providers.getProviders).find((entry) => entry.instanceId === instanceId);
+      const { key, provider } = yield* accountKey(
+        instanceId,
+        listed,
+        Effect.map(cwd, (directory) => directory ?? null),
+      );
+      const now = yield* Clock.currentTimeMillis;
+      const account = accounts.get(launchKey(key, model));
+      if (account && provider) updateLogin(account, provider);
+      const checked = checkedResets(provider, model, now);
+      const pressure = account?.pressure.phase === "healthy" ? undefined : account?.pressure;
+      const longest = (reset: number, check: number) =>
+        // A start does not wait for a limit that only a check shows, so a short one is no delay.
+        Math.max(reset, check > now + MAX_QUOTA_WAIT_MS ? check : 0);
+      const [reason, until] = (
+        [
+          ["usage_limit", longest(account?.quota?.reset ?? 0, checked.account)],
+          ["model_usage_limit", longest(account ? modelReset(account, model) : 0, checked.model)],
+          ["provider_rate_limit", pressure?.blockedUntil ?? 0],
+        ] as const
+      ).reduce((latest, entry) => (entry[1] > latest[1] ? entry : latest));
+      if (until <= now)
+        // Agents start a few at a time for a while after a rate limit. Nothing says when each does.
+        return pressure && { block: { reason: "provider_rate_limit" } };
+      const retryAt = DateTime.formatIso(DateTime.makeUnsafe(until));
+      const block = { reason, retryAt };
+      if (until <= now + MAX_QUOTA_WAIT_MS) return { block };
+      const cause =
+        reason === "provider_rate_limit"
+          ? `is rate limiting requests until ${retryAt}`
+          : `has reached its usage limit${reason === "model_usage_limit" ? ` for ${model}` : ""}, which resets at ${retryAt}`;
+      return { block, refusal: `The agent was not started: ${instanceId} ${cause}.` };
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {

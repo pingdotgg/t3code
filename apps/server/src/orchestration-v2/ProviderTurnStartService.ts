@@ -22,6 +22,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LaunchRefusal,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -75,6 +76,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import { startFailureOf } from "./startFailure.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
@@ -490,8 +492,15 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 
 const RESUME_PROMPT = "Continue where you left off.";
 
-const START_GAVE_UP_MESSAGE =
-  "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
+/** Any other cause can hold private internals, so only the server log has it. */
+const startGaveUpMessage = (failure: ProviderTurnStartError | undefined): string => {
+  const reason = knownProviderFailureMessage(failure)?.trim().replace(/\.$/, "");
+  return `T3 Code could not start this turn${reason ? ` (${reason})` : ""}. Send the message again; if it keeps failing, check the server logs.`;
+};
+
+/** A spent allowance is the start's result. Starting again would only hide it. */
+const isUsageLimit = (error: Error) =>
+  makeProviderFailure({ cause: error }).class === "usage_limit";
 
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -518,6 +527,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    /** Names the failure when there is no `message`. */
+    readonly cause?: ProviderTurnStartError;
     readonly resetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
@@ -890,6 +901,16 @@ export const layer: Layer.Layer<
       };
     };
 
+    const describeStartFailure = Effect.fn("ProviderTurnStartService.describeStartFailure")(
+      function* (input: Omit<Parameters<typeof startFailureOf>[0], "thread">, threadId: ThreadId) {
+        // The failure is written even when its task cannot be named.
+        const thread = yield* projectionStore
+          .getThread(threadId)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        return startFailureOf({ ...input, thread });
+      },
+    );
+
     const writeBeforeStart = Effect.fn("orchestrationV2.providerTurnStart.writeBeforeStart")(
       function* (input: {
         readonly run: OrchestrationV2Run;
@@ -912,6 +933,7 @@ export const layer: Layer.Layer<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
               "type" | "title" | "input" | "output" | "exitCode"
             >;
+        readonly refusal?: OrchestrationV2LaunchRefusal | undefined;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
@@ -920,6 +942,13 @@ export const layer: Layer.Layer<
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
+        const startFailure =
+          input.item.type === "error" && status === "failed" && run.startedAt === null
+            ? yield* describeStartFailure(
+                { run, stage: input.signal, attemptId: attempt.id, refusal: input.refusal },
+                run.threadId,
+              )
+            : undefined;
         const item: OrchestrationV2TurnItem = {
           id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
           threadId: run.threadId,
@@ -939,6 +968,7 @@ export const layer: Layer.Layer<
           completedAt: now,
           updatedAt: now,
           ...input.item,
+          ...(startFailure === undefined ? {} : { startFailure }),
         };
         const eventPayloads = [
           { type: "turn-item.updated", payload: item },
@@ -1569,6 +1599,31 @@ export const layer: Layer.Layer<
           readonly message?: string;
           readonly code?: string;
         }) {
+          const now = yield* DateTime.now;
+          const failure = makeProviderFailure({
+            cause: failed.error,
+            message: failed.message ?? startFailureMessage(failed.error),
+            class: "provider_error",
+            code: failed.code,
+          });
+          // The next agent on this account is refused before anything is created for it.
+          if (failure.class === "usage_limit") {
+            yield* launches.observe(
+              run.providerInstanceId,
+              {
+                id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: failed.signal }),
+                providerThreadId: providerThread.id,
+                startedAt: now,
+                updatedAt: now,
+                status: "failed",
+                failure,
+              },
+              {
+                timedRetries: new Map(),
+                model: run.modelSelection.model,
+              },
+            );
+          }
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -1576,19 +1631,10 @@ export const layer: Layer.Layer<
             turnItems: projection.turnItems,
             signal: failed.signal,
             status: "failed",
-            now: yield* DateTime.now,
+            now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: providerThread.id,
-            item: {
-              type: "error",
-              title: failed.title,
-              failure: makeProviderFailure({
-                cause: failed.error,
-                message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
-                code: failed.code,
-              }),
-            },
+            item: { type: "error", title: failed.title, failure },
           });
         },
       );
@@ -2050,7 +2096,13 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          !isUsageLimit(failure)
+        )
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
@@ -2335,7 +2387,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          !isUsageLimit(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -4316,6 +4372,13 @@ export const layer: Layer.Layer<
         providerSessionId,
         session: deliverySession,
         run: runningRun,
+        startFailureFor: (error) =>
+          run.startedAt === null && refusedBeforePrompt(error)
+            ? describeStartFailure(
+                { run, stage: "prompt-refused", attemptId: attempt.id },
+                run.threadId,
+              )
+            : Effect.undefined,
         rootNode: runningRootNode,
         checkpointScope,
         providerThread: { ...runningProviderThread, pendingBackgroundTasks },
@@ -4609,6 +4672,7 @@ export const layer: Layer.Layer<
           attemptId,
           rootNodeId,
           message,
+          cause,
           resetAt,
           unreleasedProviderThread,
         }) {
@@ -4640,7 +4704,9 @@ export const layer: Layer.Layer<
             rootNode,
             attempt,
             turnItems: projection.turnItems,
-            signal: "provider-turn-start-failure",
+            signal: resetAt === undefined ? "provider-turn-start-failure" : "launch-refused",
+            refusal:
+              resetAt === undefined ? undefined : { reason: "usage_limit", retryAt: resetAt },
             status: "failed",
             now,
             ...(unreleasedProviderThread === undefined || providerThread === undefined
@@ -4664,7 +4730,7 @@ export const layer: Layer.Layer<
                     message: `Provider usage limit reached. Try again at ${resetAt}.`,
                     resetAt,
                   })
-                : makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+                : makeProviderFailure({ message: message ?? startGaveUpMessage(cause) }),
             },
           });
         },

@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2StartFailure,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_PROVIDER_REASON,
@@ -917,6 +918,10 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
+  /** Describes a turn its provider refused before it read the prompt. */
+  readonly startFailureFor?: (
+    error: unknown,
+  ) => Effect.Effect<OrchestrationV2StartFailure | undefined>;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
@@ -1093,6 +1098,7 @@ export const layer: Layer.Layer<
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
+        readonly startFailure?: OrchestrationV2StartFailure | undefined;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
@@ -1399,20 +1405,25 @@ export const layer: Layer.Layer<
                     nodeId: input.rootNode.id,
                     providerInstanceId: input.run.providerInstanceId,
                     occurredAt: completedAt,
-                    payload: makeProviderFailureTurnItem({
-                      ...(input.terminal.failureItemId === undefined
+                    payload: {
+                      ...makeProviderFailureTurnItem({
+                        ...(input.terminal.failureItemId === undefined
+                          ? {}
+                          : { id: input.terminal.failureItemId }),
+                        driver: input.terminal.driver,
+                        threadId: input.run.threadId,
+                        runId: input.run.id,
+                        nodeId: input.rootNode.id,
+                        providerThreadId: input.terminal.providerThreadId,
+                        providerTurnId: input.terminal.providerTurnId,
+                        itemOrdinal: input.terminal.failureItemOrdinal,
+                        failure: input.terminal.failure,
+                        occurredAt: completedAt,
+                      }),
+                      ...(input.startFailure === undefined
                         ? {}
-                        : { id: input.terminal.failureItemId }),
-                      driver: input.terminal.driver,
-                      threadId: input.run.threadId,
-                      runId: input.run.id,
-                      nodeId: input.rootNode.id,
-                      providerThreadId: input.terminal.providerThreadId,
-                      providerTurnId: input.terminal.providerTurnId,
-                      itemOrdinal: input.terminal.failureItemOrdinal,
-                      failure: input.terminal.failure,
-                      occurredAt: completedAt,
-                    }),
+                        : { startFailure: input.startFailure }),
+                    },
                   },
                 ]
               : []),
@@ -3298,8 +3309,13 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
+              Effect.andThen(
+                Effect.all([
+                  Ref.get(latestProviderThread),
+                  input.startFailureFor?.(Cause.squash(cause)) ?? Effect.undefined,
+                ]),
+              ),
+              Effect.flatMap(([providerThread, startFailure]) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
                     Ref.get(openRunOwnedSubagents).pipe(
@@ -3323,6 +3339,7 @@ export const layer: Layer.Layer<
                             latestItemOrdinal + 1,
                           ),
                           failureItemPersisted: false,
+                          startFailure,
                           refreshAfterTurn,
                         }),
                       ),

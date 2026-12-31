@@ -252,6 +252,7 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import { startFailureOf } from "./startFailure.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -13531,6 +13532,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : {}),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      ...(command.startFailure === undefined ? {} : { startFailure: command.startFailure }),
       completedAt: now,
       updatedAt: now,
     };
@@ -16230,6 +16232,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...command.failure,
           code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
         },
+        startFailure: startFailureOf({
+          run: state.run,
+          thread: projection.thread,
+          stage: "workspace-preparation-failure",
+          attemptId: state.attempt.id,
+        }),
       },
     });
     yield* emitEvent({
@@ -19429,9 +19437,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           })).messages,
           parentThreadId,
         );
-      const task: OrchestrationV2Subagent = joined
-        ? { ...recordedTask, completionWake: "always" }
-        : recordedTask;
+      // Its sender was told it was accepted, and nothing else reports that it never started.
+      const neverStarted =
+        terminalStatus === "failed" &&
+        (childRun.startedAt === null ||
+          childResult.turnItems.some(
+            (item) =>
+              item.runId === childRun.id &&
+              item.type === "error" &&
+              item.startFailure !== undefined,
+          ));
+      const task: OrchestrationV2Subagent =
+        joined || (neverStarted && isQuietFollowup(recordedTask, childControls.thread))
+          ? { ...recordedTask, completionWake: "always" }
+          : recordedTask;
       // A cancelled task's completed run ends it interrupted, as does one whose provider turn its
       // parent's Stop interrupted to kill background work. Stop's marker on an idle run names no
       // provider turn and interrupted nothing.

@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -72,6 +73,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -94,6 +96,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -3115,6 +3118,63 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect("a delegation into an allowance a usage check shows as spent creates no task", () =>
+    Effect.gen(function* () {
+      let dispatched = 0;
+      const resetsAt = "2099-01-01T00:00:00.000Z";
+      const codex = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5.4",
+      });
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          ...codex,
+          usageLimits: {
+            checkedAt: codex.checkedAt,
+            windows: [
+              { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 100, resetsAt },
+            ],
+          },
+        },
+      ];
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* service
+          .delegateTask(scope, { task: "Review the diff.", clientRequestId: "spent" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "launch_refused");
+        assert.deepEqual(refused.refusal, { reason: "usage_limit", retryAt: resetsAt });
+        assert.equal(dispatched, 0);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers,
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: () =>
+                  Effect.sync(() => {
+                    dispatched++;
+                    return { sequence: 1, storedEvents: [] };
+                  }),
+              }),
+          }).pipe(
+            Layer.provide(
+              Layer.fresh(DelegateLaunches.layer).pipe(
+                Layer.provide(ProviderInstanceRegistry.layerEmpty),
+                Layer.provide(ProviderRegistryMock.layer(providers)),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
@@ -6289,12 +6349,45 @@ describe("OrchestratorMcpService thread stop", () => {
             (event) => Queue.offer(child.events, event),
             { discard: true },
           );
-          const sent = yield* service.sendToThread(owner, {
+          const followUp = {
             threadId: childThreadId,
             message: "Also check the logs",
             mode: "queue",
             clientRequestId: "queue-follow-up",
+          } as const;
+          // A spent limit refuses a launch. This message starts nothing: the child is running.
+          yield* (yield* DelegateLaunches.DelegateLaunches).observe(instanceId, {
+            id: TurnItemId.make("item:spent-limit"),
+            providerThreadId: childTurn.providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+            },
           });
+          const sent = yield* service.sendToThread(owner, followUp);
+          const restart = { ...followUp, mode: "restart" } as const;
+          // These ask for a turn of their own, so they queue too.
+          for (const [clientRequestId, own] of [
+            ["fresh-restart", { freshContext: true }],
+            ["result-restart", { outputSchema: { type: "object" } }],
+          ] as const) {
+            const queued = yield* service.sendToThread(owner, {
+              ...restart,
+              ...own,
+              clientRequestId,
+            });
+            assert.equal(queued.status, "queued");
+          }
+          const restarted = yield* service
+            .sendToThread(owner, { ...restart, clientRequestId: "refused-restart" })
+            .pipe(Effect.flip);
+          assert.equal(restarted.refusal?.reason, "usage_limit");
           yield* worker.drain();
           assert.equal(sent.status, "queued");
           const cancelled = yield* service.cancelTask(owner, {
@@ -6310,6 +6403,12 @@ describe("OrchestratorMcpService thread stop", () => {
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+          // The child is idle now, so a new message is a launch.
+          const refused = yield* service
+            .sendToThread(outside, { ...followUp, clientRequestId: "refused-follow-up" })
+            .pipe(Effect.flip);
+          assert.equal(refused.code, "launch_refused");
+          assert.equal(refused.refusal?.reason, "usage_limit");
         }).pipe(Effect.provide(layerTest));
       }),
   );

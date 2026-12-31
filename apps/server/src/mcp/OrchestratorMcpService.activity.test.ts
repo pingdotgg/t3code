@@ -38,6 +38,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1749,6 +1750,78 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "follow-up",
         });
         expect(sends).toEqual([delegatedChildId]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("a repeat of an accepted follow-up is not refused for a limit met since", () =>
+    Effect.gen(function* () {
+      const childId = ThreadId.make("thread-mcp-limited-child");
+      const parent = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const child: OrchestrationV2ThreadShell = {
+        ...makeShell({
+          threadId: childId,
+          title: "Child",
+          status: "completed",
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentThreadId,
+          },
+        }),
+        modelSelection: { instanceId: customCodexInstanceId, model: "gpt-5.4" },
+      };
+      const accepted = new Set<string>();
+      let sends = 0;
+      const projection = (threadId: ThreadId) =>
+        threadId === childId
+          ? makeProjection(child)
+          : makeProjection(parent, {
+              runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+            });
+      const layer = layerService({
+        getThreadRecords: (threadId) => Effect.succeed(projection(threadId)),
+        getProjectThreadRecords: (input) => Effect.succeed(projection(input.threadId)),
+        getThreadShell: (threadId) => Effect.succeed(threadId === childId ? child : parent),
+        getRunCount: () => Effect.succeed(1),
+        hasReceipt: (commandId) => Effect.succeed(accepted.has(commandId)),
+        sendToThread: (input) => {
+          sends++;
+          accepted.add(input.commandId);
+          return Effect.succeed(makeSendResult(input, RunId.make("run-follow-up")));
+        },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const send = (clientRequestId: string) =>
+          service.sendToThread(makeScope(), {
+            threadId: childId,
+            message: "Also lint",
+            clientRequestId,
+          });
+        yield* send("first");
+        yield* launches.observe(customCodexInstanceId, {
+          id: TurnItemId.make("item-spent-limit"),
+          providerThreadId: null,
+          startedAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "Usage limit reached.",
+            code: null,
+            retryable: null,
+            resetAt: "2099-01-01T00:00:00.000Z",
+          },
+        });
+        expect(yield* send("second").pipe(Effect.flip)).toMatchObject({
+          code: "launch_refused",
+          refusal: { reason: "usage_limit", retryAt: "2099-01-01T00:00:00.000Z" },
+        });
+        expect(sends).toBe(1);
+        yield* send("first");
+        expect(sends).toBe(2);
       }).pipe(Effect.provide(layer));
     }),
   );

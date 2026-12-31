@@ -19,6 +19,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ServerCommand,
   OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -550,6 +551,7 @@ export const Thread = {
       readonly as?: ThreadId;
       readonly remoteChild?: OrchestrationV2RemoteTaskChild;
       readonly completionWake?: "always" | "settled_only";
+      readonly workspaceStrategy?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
     } = {},
   ): CommandBuilder => {
     const alias = options.as;
@@ -584,6 +586,7 @@ export const Thread = {
         return {
           ...request,
           type: "delegated_task.request" as const,
+          ...(options.workspaceStrategy && { workspaceStrategy: options.workspaceStrategy }),
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,
           createdBy: "agent" as const,
