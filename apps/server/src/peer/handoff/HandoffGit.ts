@@ -2377,8 +2377,27 @@ const make = Effect.gen(function* () {
           }
           const worktreePath = yield* folderLock.withPermit(
             Effect.gen(function* () {
+              // Git keeps a worktree whose folder was deleted or is on an unplugged drive. Its path
+              // is refused, and the removal below would drop that record with its only commit.
+              const parent = path.dirname(input.worktreePath);
+              yield* fileSystem.makeDirectory(parent, { recursive: true }).pipe(Effect.ignore);
+              const realParent = yield* fileSystem
+                .realPath(parent)
+                .pipe(Effect.orElseSucceed(() => parent));
+              const registered = new Set<string>();
+              yield* streamNullRecords(
+                repoRoot,
+                ["worktree", "list", "--porcelain"],
+                (line) => {
+                  if (line.startsWith("worktree "))
+                    registered.add(path.resolve(line.slice("worktree ".length)).toLowerCase());
+                },
+                { separator: "\n" },
+              );
               const taken = (target: string) =>
-                fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+                registered.has(path.join(realParent, path.basename(target)).toLowerCase())
+                  ? Effect.succeed(true)
+                  : fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
               // Chosen under the lock: another move of the same branch may have just taken the folder.
               const worktreePath = (yield* taken(input.worktreePath))
                 ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`

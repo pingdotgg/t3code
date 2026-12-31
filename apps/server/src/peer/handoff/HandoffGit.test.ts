@@ -1795,6 +1795,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.equal(yield* sh(box, ["rev-parse", "main"]), boxMain);
         assert.deepEqual(yield* status(box), [" M old.ts"]);
 
+        // Its folder is away, as on an unplugged drive, when the next thread on main arrives.
+        yield* fileSystem.rename(worktree, `${worktree}-away`);
+        const next = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h-main",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.equal(next.worktreePath, `${worktree}-h-main`);
+        yield* fileSystem.rename(`${worktree}-away`, worktree);
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+        assert.deepEqual(yield* status(worktree), [" M app.ts"]);
+
         yield* applied.undo;
         assert.equal(yield* sh(box, ["rev-parse", "main"]), boxMain);
         assert.deepEqual(yield* status(box), [" M old.ts"]);
