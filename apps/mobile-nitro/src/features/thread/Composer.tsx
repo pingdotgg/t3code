@@ -1324,7 +1324,7 @@ export const Composer = memo(function Composer(props: {
   ) => {
     setError(null);
     clearQueuedEditExitNotice(props.threadRef);
-    const approvals = props.run?.approvals ?? [];
+    let approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
       props.run !== undefined &&
@@ -1427,6 +1427,15 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+      // One answered elsewhere during the upload takes no reply anymore, so it holds nothing back.
+      const pending = appAtomRegistry.get(
+        environmentThreadDetails.pendingRequestsAtom(props.threadRef),
+      )?.approvals;
+      if (pending) {
+        approvals = approvals.filter(({ requestId }) =>
+          pending.some((approval) => approval.requestId === requestId),
+        );
+      }
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.

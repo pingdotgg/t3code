@@ -1396,7 +1396,13 @@ export function useComposerSend(input: ComposerSendInput) {
             sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
           )
         : [];
-    if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
+    // An approval answered elsewhere while the uploads were checked takes no feedback anymore, so
+    // this goes out as an ordinary message.
+    const openFeedbackTarget =
+      currentRouteThreadKeyRef.current === routeThreadKey && approvalsToDecline.length === 0
+        ? undefined
+        : approvalFeedbackTarget;
+    if (approvalsToDecline.length > 0 || openFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
       const attachmentIdsAtSend = composerAttachmentsSnapshot.map((attachment) => attachment.id);
@@ -1440,7 +1446,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const approvalResponding = approvalsToDecline.some((approval) =>
         respondingRequestIdsRef.current.includes(approval.requestId),
       );
-      if (approvalFeedbackTarget !== undefined) {
+      if (openFeedbackTarget !== undefined) {
         if (composerAttachmentsSnapshot.length > 0 || outgoingMessageContext !== undefined) {
           setThreadError(
             threadIdForSend,
@@ -1458,7 +1464,7 @@ export function useComposerSend(input: ComposerSendInput) {
           return;
         }
         const sent = await sendApprovalFeedback(
-          approvalFeedbackTarget,
+          openFeedbackTarget,
           messageTextForSend,
           onRespondToApprovalStable,
         ).catch(() => false);
