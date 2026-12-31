@@ -786,22 +786,21 @@ export function workflowPausedBeat(
   if (status !== "paused") return null;
   const failed = beatsOf(rows).findLast((beat) => beat.status === "failed");
   if (failed === undefined) return null;
-  const failedRow = rows.findLastIndex((row) =>
-    row.kind === "together" ? row.beats.includes(failed) : row === failed,
+  const inOrder = rows.flatMap((row): ReadonlyArray<WorkflowTimelineRow> =>
+    row.kind === "together" ? row.beats : [row],
   );
-  const sameRow = rows[failedRow];
-  const wentOn =
-    (sameRow?.kind === "together" &&
-      sameRow.beats
-        .slice(sameRow.beats.lastIndexOf(failed) + 1)
-        .some((beat) => beat.startMs >= failed.endMs && beat.startMs > failed.startMs)) ||
-    rows
-      .slice(failedRow + 1)
-      .some((row) =>
-        row.kind === "together"
-          ? row.beats.some((beat) => beat.startMs >= failed.endMs)
-          : row.startMs >= failed.endMs,
-      );
+  const siblings = rows.flatMap((row): ReadonlyArray<WorkflowTimelineRow> =>
+    row.kind === "together" && row.beats.includes(failed) ? row.beats : [],
+  );
+  // Steps can share a millisecond, so order decides what came after the failure. A sibling that
+  // started in the same millisecond started with it, not because the workflow caught it.
+  const wentOn = inOrder
+    .slice(inOrder.indexOf(failed) + 1)
+    .some(
+      (next) =>
+        next.startMs >= failed.endMs &&
+        !(next.startMs === failed.startMs && siblings.includes(next)),
+    );
   return wentOn ? null : failed;
 }
 
