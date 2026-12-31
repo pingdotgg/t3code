@@ -37,16 +37,9 @@ const isTaskNotificationEntry = (entry: Entry) =>
   field(entry, "queueTranscriptOnly") === true &&
   startsWithTaskNotification(field(field(entry, "message"), "content"));
 
-const isSessionStartHookAttachment = (entry: Entry) => {
-  if (field(entry, "type") !== "attachment") return false;
-  const attachment = field(entry, "attachment");
-  const kind = field(attachment, "type");
-  return (
-    field(attachment, "hookEvent") === "SessionStart" &&
-    typeof kind === "string" &&
-    (kind.startsWith("hook_") || kind === "async_hook_response")
-  );
-};
+const isSessionStartHook = (entry: Entry) =>
+  field(entry, "type") === "attachment" &&
+  field(field(entry, "attachment"), "hookEvent") === "SessionStart";
 
 const copiedOrSidechain = (entry: Entry) =>
   field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true;
@@ -233,68 +226,43 @@ export function isUnusedClaudeCompaction(entries: Entries, interruptedCut?: stri
     if (queuedCommand(entry)) return false;
     if (field(entry, "type") === "assistant") {
       // Resuming a fork at a tool result can insert a synthetic assistant stop immediately
-      // before /compact. SessionStart hook results and (during cleanup) task notifications can
-      // follow that stop before the compaction boundary or end of a failed copy. Reject any
-      // actual assistant work, even on a fork with our title.
+      // before /compact. Reject any actual assistant work, even on a fork with our title.
       const message = field(entry, "message");
       const content = field(message, "content");
-      const stopUuid = uuidOf(entry);
-      if (
-        field(message, "model") !== "<synthetic>" ||
-        field(message, "stop_reason") !== "stop_sequence" ||
-        !Array.isArray(content) ||
-        content.length !== 1 ||
-        field(content[0], "type") !== "text" ||
-        field(content[0], "text") !== "No response requested." ||
-        stopUuid === undefined
-      ) {
-        return false;
-      }
-      let lastParent = stopUuid;
-      const reachable = new Set<string>([stopUuid]);
-      let boundary: Entry | undefined;
-      for (const next of entries.slice(index + 1)) {
-        const nextParent = field(next, "parentUuid");
-        const nextUuid = uuidOf(next);
-        if (!isChainEntry(next)) {
-          if (
-            nextUuid !== undefined &&
-            field(next, "isSidechain") !== true &&
-            typeof nextParent === "string" &&
-            reachable.has(nextParent)
-          ) {
-            reachable.add(nextUuid);
-          }
-          continue;
-        }
-        if (
+      // SessionStart hook results can follow the stop, and the boundary then continues from the
+      // last one. Only cleanup may also pass over Claude's task notifications.
+      let last = entry;
+      const boundary = entries.slice(index + 1).find((next) => {
+        if (!isChainEntry(next)) return false;
+        const skipped =
           !copiedOrSidechain(next) &&
-          typeof nextParent === "string" &&
-          reachable.has(nextParent) &&
-          (isSessionStartHookAttachment(next) ||
-            (interruptedCut !== undefined && isTaskNotificationEntry(next)))
-        ) {
-          lastParent = nextUuid!;
-          reachable.add(lastParent);
-          continue;
-        }
-        boundary = next;
-        break;
-      }
-      // A cancelled /compact can end at the synthetic stop (plus SessionStart hooks or task
-      // notifications). Only cleanup may accept that case, and only when the stop directly
-      // continues the original copied cut.
+          (isSessionStartHook(next) ||
+            (interruptedCut !== undefined && isTaskNotificationEntry(next)));
+        if (skipped) last = next;
+        return !skipped;
+      });
+      // A failed or cancelled /compact leaves no boundary. Only cleanup may accept
+      // that case, and only when the stop directly continues the original copied cut.
       const copied = boundary === undefined ? entries.slice(0, index).filter(isChainEntry) : [];
       const cut = copied.at(-1);
-      return boundary === undefined
-        ? interruptedCut !== undefined &&
+      return (
+        field(message, "model") === "<synthetic>" &&
+        field(message, "stop_reason") === "stop_sequence" &&
+        Array.isArray(content) &&
+        content.length === 1 &&
+        field(content[0], "type") === "text" &&
+        field(content[0], "text") === "No response requested." &&
+        uuidOf(entry) !== undefined &&
+        (boundary === undefined
+          ? interruptedCut !== undefined &&
             cut !== undefined &&
             copied.every((row) => field(row, "forkedFrom") != null) &&
             field(field(cut, "forkedFrom"), "messageUuid") === interruptedCut &&
             field(entry, "parentUuid") === uuidOf(cut)
-        : field(boundary, "type") === "system" &&
+          : field(boundary, "type") === "system" &&
             field(boundary, "subtype") === "compact_boundary" &&
-            field(boundary, "logicalParentUuid") === lastParent;
+            field(boundary, "logicalParentUuid") === uuidOf(last))
+      );
     }
     if (isEnqueue(entry)) {
       const content = field(entry, "content");

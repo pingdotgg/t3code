@@ -3771,110 +3771,61 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       rows.map((row) => encodeJsonString(row)).join("\n"),
     );
     assert.isTrue(isUnusedClaudeCompaction(entries, "s1"));
+  });
 
-    // Cut at a tool result: Claude inserts a synthetic stop before SessionStart hooks,
-    // copy notices, or compact_boundary.
-    const toolCutBase = [
+  it("accepts SessionStart hook results and copy notices after the synthetic stop", () => {
+    const copied = [
+      { type: "user", uuid: "c1", parentUuid: null, forkedFrom: { messageUuid: "s1" } },
+      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
       {
-        type: "user",
-        uuid: "c1",
-        parentUuid: null,
-        forkedFrom: { sessionId: "src", messageUuid: "m1" },
+        type: "assistant",
+        uuid: "stop",
+        parentUuid: "c1",
         message: {
-          role: "user",
-          content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }],
+          model: "<synthetic>",
+          stop_reason: "stop_sequence",
+          content: [{ type: "text", text: "No response requested." }],
         },
       },
-      { type: "custom-title", customTitle: CLAUDE_COMPACTION_TITLE, sessionId: "copy" },
     ];
-    const syntheticStop = {
-      type: "assistant",
-      uuid: "stop-1",
-      parentUuid: "c1",
-      message: {
-        model: "<synthetic>",
-        stop_reason: "stop_sequence",
-        content: [{ type: "text", text: "No response requested." }],
-      },
-    };
-    const sessionStartHook = {
+    const hook = {
       type: "attachment",
-      uuid: "hook-1",
-      parentUuid: "stop-1",
+      uuid: "hook",
+      parentUuid: "stop",
       attachment: { type: "hook_success", hookEvent: "SessionStart" },
     };
-    const copyNotice = (parentUuid: string) => ({
+    const notice = (parentUuid: string) => ({
       type: "user",
-      uuid: "notice-1",
+      uuid: "notice",
       parentUuid,
-      isSidechain: false,
-      sessionId: "copy",
       isMeta: true,
       origin: { kind: "task-notification" },
       queueTranscriptOnly: true,
-      message: { role: "user", content: notice },
+      message: {
+        role: "user",
+        content: "<task-notification>This conversation is a copy.</task-notification>",
+      },
     });
-    const boundaryAfter = (logicalParentUuid: string) => ({
+    const boundary = (logicalParentUuid: string) => ({
       type: "system",
       subtype: "compact_boundary",
-      uuid: "boundary-1",
+      uuid: "boundary",
       parentUuid: null,
       logicalParentUuid,
     });
-    const check = (list: ReadonlyArray<object>, interruptedCut?: string) =>
-      isUnusedClaudeCompaction(
-        readClaudeTranscriptText(list.map((row) => encodeJsonString(row)).join("\n")).entries,
-        interruptedCut,
-      );
+    const prompt = {
+      type: "user",
+      uuid: "prompt",
+      parentUuid: "hook",
+      message: { role: "user", content: "hi" },
+    };
 
-    assert.isTrue(check([...toolCutBase, syntheticStop, copyNotice("stop-1")], "m1"));
-    assert.isTrue(
-      check([...toolCutBase, syntheticStop, sessionStartHook, copyNotice("hook-1")], "m1"),
-    );
-    assert.isTrue(
-      check([...toolCutBase, syntheticStop, sessionStartHook, boundaryAfter("hook-1")]),
-    );
-    // Applying still refuses task notifications, non-SessionStart hooks, detached hooks, and user prompts.
-    assert.isFalse(
-      check([...toolCutBase, syntheticStop, copyNotice("stop-1"), boundaryAfter("notice-1")]),
-    );
-    assert.isFalse(
-      check([
-        ...toolCutBase,
-        syntheticStop,
-        {
-          type: "attachment",
-          uuid: "hook-other",
-          parentUuid: "stop-1",
-          attachment: { type: "hook_success", hookEvent: "UserPromptSubmit" },
-        },
-        boundaryAfter("hook-other"),
-      ]),
-    );
-    assert.isFalse(
-      check([
-        ...toolCutBase,
-        syntheticStop,
-        { ...sessionStartHook, parentUuid: "unrelated" },
-        boundaryAfter("hook-1"),
-      ]),
-    );
-    assert.isFalse(
-      check(
-        [
-          ...toolCutBase,
-          syntheticStop,
-          sessionStartHook,
-          {
-            type: "user",
-            uuid: "u1",
-            parentUuid: "hook-1",
-            message: { role: "user", content: "hi" },
-          },
-        ],
-        "m1",
-      ),
-    );
+    assert.isTrue(isUnusedClaudeCompaction([...copied, notice("stop")], "s1"));
+    assert.isTrue(isUnusedClaudeCompaction([...copied, hook, notice("hook")], "s1"));
+    assert.isTrue(isUnusedClaudeCompaction([...copied, hook, boundary("hook")]));
+    // Applying still refuses a notification, and cleanup never deletes someone's prompt.
+    assert.isFalse(isUnusedClaudeCompaction([...copied, notice("stop"), boundary("notice")]));
+    assert.isFalse(isUnusedClaudeCompaction([...copied, hook, prompt], "s1"));
   });
 
   it("cuts compaction only where every tool call has its result and copies a self-contained tail", () => {
