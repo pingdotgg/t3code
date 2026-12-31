@@ -26,6 +26,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
 import {
+  memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -937,7 +938,8 @@ const timelineScrollTopByScopeKey = new Map<string, number>();
 // Opened and closed conversations, by row key: their height decides where a scroll position lands.
 const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
-export function PullRequestTimelineTab({
+// Memoized: the panel re-renders whenever its header folds, also while this tab is hidden.
+export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   revealUrl,
   onRevealSettled,
   scrollerRef,
@@ -1191,4 +1193,4 @@ export function PullRequestTimelineTab({
       ListFooterComponent={<div className="h-5" />}
     />
   );
-}
+});
