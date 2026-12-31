@@ -17,6 +17,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
+import { clearedIssueSelection } from "../components/issue/issuesSearch.logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 
@@ -156,7 +157,7 @@ export function useOpenChangeRequestLink(
           ...(revealUrl === undefined ? {} : { revealUrl }),
           number,
         });
-        // PR list updates its URL selection; Issues clears any selected issue so Back returns to it.
+        // The pull request list names the open one in its URL. Issues names only issues, so it clears that.
         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
           void navigate({
             to: "/pull-requests",
@@ -170,21 +171,11 @@ export function useOpenChangeRequestLink(
           });
         }
         if (resolvedPanelRef === ISSUES_PANEL_REF && router.state.location.pathname === "/issues") {
-          const cleared = {
-            selectedEnvironmentId: undefined,
-            selectedProjectId: undefined,
-            selectedHost: undefined,
-            tracker: undefined,
-            scope: undefined,
-            key: undefined,
-          };
-          const search = router.state.location.search as Record<string, unknown> | undefined;
-          if (Object.keys(cleared).some((key) => search?.[key] !== undefined))
-            void navigate({
-              from: "/issues",
-              to: "/issues",
-              search: (previous) => ({ ...previous, ...cleared }),
-            });
+          void navigate({
+            from: "/issues",
+            to: "/issues",
+            search: (previous) => ({ ...previous, ...clearedIssueSelection }),
+          });
         }
         return true;
       }
