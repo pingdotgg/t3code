@@ -1,4 +1,5 @@
 import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
+import { markdownLinkTargetUrls } from "@t3tools/client-runtime/file-link-labels";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -1619,6 +1620,8 @@ function AssistantMarkdownBlocks(props: {
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
+  /** The reply's link URLs, passed down by the enclosing fold. */
+  readonly messageLinkUrls?: string | undefined;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
@@ -1630,7 +1633,7 @@ function AssistantMarkdownBlocks(props: {
     | undefined;
 }) {
   const m = useMessages();
-  const { blocks, definitions } = useMemo(() => {
+  const { blocks, definitions, messageLinkUrls } = useMemo(() => {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
         ? block
@@ -1642,8 +1645,12 @@ function AssistantMarkdownBlocks(props: {
     return {
       blocks,
       definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(props.markdown)),
+      // Pieces of one reply name their files together, as web does.
+      messageLinkUrls:
+        props.messageLinkUrls ??
+        (whole ? undefined : [...markdownLinkTargetUrls(props.markdown)].join("\n")),
     };
-  }, [m, props.markdown, props.definitions]);
+  }, [m, props.markdown, props.definitions, props.messageLinkUrls]);
   return blocks.map((block, blockIndex) => {
     if (block.kind === "details") {
       return (
@@ -1656,6 +1663,7 @@ function AssistantMarkdownBlocks(props: {
             {...props}
             markdown={block.body}
             definitions={definitions}
+            messageLinkUrls={messageLinkUrls}
             citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
           />
         </MarkdownDetailsFold>
@@ -1686,6 +1694,7 @@ function AssistantMarkdownBlocks(props: {
               props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
           : undefined,
         ...props.linkHandlers,
+        messageLinkUrls,
         renderImage: props.renderImage,
       };
       return props.readAloud ? (

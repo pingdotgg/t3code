@@ -96,6 +96,8 @@ export interface SelectableMarkdownTextProps {
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly localFileLinks?: boolean;
   readonly appLinkContext?: AppLinkContext;
+  /** Link URLs of the whole message, one per line, when `markdown` is only a piece of it. */
+  readonly messageLinkUrls?: string | undefined;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   readonly resolveImageSource?: MarkdownImageSourceResolver;

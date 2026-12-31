@@ -851,6 +851,7 @@ function InlineResolvedMarkdown(props: {
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths: boolean | undefined;
+  readonly cwd: string | null;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
   readonly renderTemplate: MessageMarkdownProps["renderTemplate"];
@@ -899,6 +900,7 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
+        cwd={props.cwd}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
         renderTemplate={props.renderTemplate}
@@ -1236,6 +1238,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         linksJson={linksJson}
         variant={props.variant}
         windowsDrivePaths={windowsDrivePaths}
+        cwd={directory ?? workspaceRoot}
         onImagePress={onImagePress}
         renderImage={renderImage}
         renderTemplate={props.renderTemplate}
@@ -1255,6 +1258,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       linksJson={linksJson}
       variant={props.variant}
       windowsDrivePaths={windowsDrivePaths}
+      cwd={directory ?? workspaceRoot}
       onImagePress={onImagePress}
       renderImage={renderImage}
       renderTemplate={props.renderTemplate}

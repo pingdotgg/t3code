@@ -1,7 +1,7 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -14,12 +14,14 @@ import {
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
+  markdownLinkUrls,
   markdownCitationRange,
   markdownParts,
   markdownPartsWithTemplates,
   markdownWithoutFileLinks,
   markdownWithWholeMath,
   preparedMarkdown,
+  sameNameFileLinksJson,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -81,19 +83,39 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
-function preparedForRenderer(
+function preparedSource(
   source: string,
-  theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
   // A user bubble shows its math as written.
   const text =
     Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
-  const preparedText =
-    variant === "forge"
-      ? markdownWithoutFileLinks(text, Platform.OS === "ios")
-      : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  return variant === "forge"
+    ? markdownWithoutFileLinks(text, Platform.OS === "ios")
+    : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+}
+
+/** The link URLs of a message drawn as `sources`, one per line. */
+function messageLinkUrls(
+  sources: ReadonlyArray<string>,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+): string {
+  if (variant === "forge") return "";
+  // The parts read the same cached URLs for their own links, so this scans no text again.
+  return sources
+    .flatMap((source) => [...markdownLinkUrls(preparedSource(source, variant, windowsDrivePaths))])
+    .join("\n");
+}
+
+function preparedForRenderer(
+  source: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+) {
+  const preparedText = preparedSource(source, variant, windowsDrivePaths);
   return {
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
@@ -114,6 +136,7 @@ export function prewarmMarkdown(
     readonly splitImages?: boolean;
     readonly width?: number;
     readonly windowsDrivePaths?: boolean;
+    readonly cwd?: string | null | undefined;
   },
 ): void {
   if (text.trim().length === 0) return;
@@ -121,23 +144,26 @@ export function prewarmMarkdown(
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const { variant, windowsDrivePaths, width = 0, splitImages } = options ?? {};
   const styleJson = markdownStyleJson(theme, m, typography, variant, windowsDrivePaths);
-  const prewarm = (source: string) => {
+  const sources = splitImages
+    ? markdownPartsWithTemplates(text).flatMap((part) =>
+        part.kind === "markdown" && part.text.trim().length > 0 ? [part.text] : [],
+      )
+    : [text];
+  const sameNameLinks = sameNameFileLinksJson(
+    messageLinkUrls(sources, variant, windowsDrivePaths),
+    fileLinkColor(theme),
+    options?.cwd,
+    windowsDrivePaths,
+  );
+  for (const source of sources) {
     const { preparedText, fileLinks, mathJson } = preparedForRenderer(
       source,
       theme,
       variant,
       windowsDrivePaths,
     );
-    host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
-  };
-  if (splitImages) {
-    for (const part of markdownPartsWithTemplates(text)) {
-      if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      prewarm(part.text);
-    }
-    return;
+    host.prewarm(preparedText, styleJson, joinLinksJson(sameNameLinks, fileLinks), width, mathJson);
   }
-  prewarm(text);
 }
 
 export type { MarkdownImage };
@@ -162,6 +188,8 @@ export interface MarkdownProps {
   readonly variant?: MarkdownStyleVariant;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
+  /** The folder relative file links resolve against. */
+  readonly cwd?: string | null | undefined;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
   readonly onImagePress?: (url: string) => void;
   /** Called when a GFM task-list checkbox is toggled. */
@@ -199,6 +227,21 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     : props.renderTemplate
       ? markdownPartsWithTemplates(props.text)
       : markdownParts(props.text);
+  const theme = useTheme();
+  const { variant, windowsDrivePaths, cwd } = props;
+  const linkUrls = messageLinkUrls(
+    parts === null || (parts.length === 1 && parts[0]!.kind !== "template")
+      ? [props.text]
+      : parts.flatMap((part) => (part.kind === "markdown" ? [part.text] : [])),
+    variant,
+    windowsDrivePaths,
+  );
+  const fileColor = fileLinkColor(theme);
+  const sameNameLinks = useMemo(
+    () => sameNameFileLinksJson(linkUrls, fileColor, cwd, windowsDrivePaths),
+    [linkUrls, fileColor, cwd, windowsDrivePaths],
+  );
+  const linksJson = joinLinksJson(props.linksJson ?? "", sameNameLinks);
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
   /* oxlint-disable react/immutability -- `group` is one mutable record per mounted Markdown; only event callbacks read it, never render. */
@@ -220,7 +263,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         linkMenusJson={props.linkMenusJson}
         onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
-        linksJson={props.linksJson}
+        linksJson={linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
@@ -261,7 +304,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             citationGroup={citationGroup}
             partIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
-            linksJson={props.linksJson}
+            linksJson={linksJson}
             variant={props.variant}
             windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}

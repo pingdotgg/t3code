@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { appLinkIcon } from "@t3tools/client-runtime/app-links";
+import { sameNameFileLinkLabels } from "@t3tools/client-runtime/file-link-labels";
 import { assetEnvironment } from "../state/assets";
 import { modelChipIcon } from "../lib/contextChipIconSource";
 import { useMemo } from "react";
@@ -72,6 +73,7 @@ export function withChipIcon(
 function presentation(
   url: string,
   appIcon: string | undefined,
+  fileLabel: string | undefined,
   props: Pick<
     SelectableMarkdownTextProps,
     "linkCustomization" | "skills" | "models" | "textStyle" | "localFileLinks"
@@ -117,7 +119,7 @@ function presentation(
       };
     }
     return {
-      label: link.label,
+      label: fileLabel ?? link.label,
       icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
@@ -144,12 +146,27 @@ export function useEnrichedLinkVariants(
     textStyle,
     fileEmbedLabel,
     localFileLinks = true,
+    messageLinkUrls,
+    windowsDrivePaths,
   } = props;
+  const cwd = props.appLinkContext?.cwd;
   const appIcons = useAtomValue(
     assetEnvironment.appLinkIcons(localFileLinks ? props.appLinkContext : undefined, urls),
   );
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
+  const fileLabels = useMemo(
+    () =>
+      sameNameFileLinkLabels(
+        [
+          // Embedded media shows as its own label, not as a file chip.
+          ...urls.filter((url) => !fileHrefs.has(url)),
+          ...(messageLinkUrls ? messageLinkUrls.split("\n") : []),
+        ],
+        { cwd, windowsDrivePaths },
+      ),
+    [urls, fileHrefs, messageLinkUrls, cwd, windowsDrivePaths],
+  );
   const links = useMemo(() => {
     const byUrl = new Map<string, MarkdownLinkCustomization>();
     for (const url of urls) {
@@ -164,7 +181,7 @@ export function useEnrichedLinkVariants(
               link?.kind === "file" ? link.icon : resolveMarkdownFileIcon(label),
             ),
           }
-        : presentation(url, appIcons.get(url), {
+        : presentation(url, appIcons.get(url), fileLabels.get(url), {
             linkCustomization,
             skills,
             models,
@@ -177,6 +194,7 @@ export function useEnrichedLinkVariants(
   }, [
     urls,
     appIcons,
+    fileLabels,
     linkCustomization,
     skills,
     models,

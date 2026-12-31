@@ -1765,6 +1765,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly m: MessageResolver;
     readonly typographyKey: string;
     readonly windowsDrivePaths: boolean | undefined;
+    readonly cwd: string | null;
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
 
@@ -2005,7 +2006,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           previous.theme === theme &&
           previous.m === m &&
           previous.typographyKey === typographyKey &&
-          previous.windowsDrivePaths === windowsDrivePaths
+          previous.windowsDrivePaths === windowsDrivePaths &&
+          previous.cwd === cwd
             ? previous.entries
             : null;
         const nextEntries = new Map<string, string>();
@@ -2028,6 +2030,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               splitImages: true,
               width: embedWidth,
               windowsDrivePaths,
+              cwd,
             });
           }
         }
@@ -2039,6 +2042,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           m,
           typographyKey,
           windowsDrivePaths,
+          cwd,
           entries: nextEntries,
         };
       }, 450);
@@ -2142,6 +2146,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     toolCallVisibility,
     foldBackgroundUpdates,
     windowsDrivePaths,
+    cwd,
     windowsHost,
     worktreeSetupProps,
   ]);

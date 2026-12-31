@@ -532,7 +532,7 @@ interface ParsedMarkdownTrees {
 
 interface PrefixFileChipPaths {
   readonly paths: ReadonlySet<string>;
-  readonly parentSuffixesKey: string;
+  readonly key: string;
 }
 
 interface PrefixTextFlags {
@@ -542,10 +542,10 @@ interface PrefixTextFlags {
 
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-const EMPTY_PARENT_SUFFIXES_KEY = "[]";
+const EMPTY_PATHS_KEY = "[]";
 const EMPTY_PREFIX_FILE_CHIP_PATHS: PrefixFileChipPaths = {
   paths: EMPTY_STRING_SET,
-  parentSuffixesKey: EMPTY_PARENT_SUFFIXES_KEY,
+  key: EMPTY_PATHS_KEY,
 };
 const EMPTY_PREFIX_TEXT_FLAGS: PrefixTextFlags = {
   hasInsight: false,
@@ -613,12 +613,7 @@ function getPrefixFileChipPaths(
     for (const path of treeFileChipPaths(tree, baseKey, base)) paths.add(path);
   }
   const entry: PrefixFileChipPaths =
-    paths.size === 0
-      ? EMPTY_PREFIX_FILE_CHIP_PATHS
-      : {
-          paths,
-          parentSuffixesKey: JSON.stringify([...buildFileLinkParentSuffixByPath([...paths])]),
-        };
+    paths.size === 0 ? EMPTY_PREFIX_FILE_CHIP_PATHS : { paths, key: JSON.stringify([...paths]) };
   if (byConfig === undefined) {
     byConfig = new Map();
     prefixFileChipPathsByTrees.set(finishedTrees, byConfig);
@@ -627,17 +622,18 @@ function getPrefixFileChipPaths(
   return entry;
 }
 
-/** The folder suffixes that tell files with one name apart, as a string that compares by value. */
-function treesFileLinkParentSuffixesKey(
-  parsedTrees: ParsedMarkdownTrees,
-  base: MarkdownLinkBase,
-): string {
+/** The files the chips name, as a string that compares by value. */
+function treesFileChipPathsKey(parsedTrees: ParsedMarkdownTrees, base: MarkdownLinkBase): string {
   const baseKey = markdownLinkBaseKey(base);
   const prefix = getPrefixFileChipPaths(parsedTrees.finished, baseKey, base);
   const tailPaths = treeFileChipPaths(parsedTrees.tail, baseKey, base);
-  if (tailPaths.every((path) => prefix.paths.has(path))) return prefix.parentSuffixesKey;
-  const paths = new Set([...prefix.paths, ...tailPaths]);
-  return JSON.stringify([...buildFileLinkParentSuffixByPath([...paths])]);
+  if (tailPaths.every((path) => prefix.paths.has(path))) return prefix.key;
+  return JSON.stringify([...new Set([...prefix.paths, ...tailPaths])]);
+}
+
+/** The folder suffixes that tell files with one name apart, as a string that compares by value. */
+function fileLinkParentSuffixesKey(pathsKey: string): string {
+  return JSON.stringify([...buildFileLinkParentSuffixByPath(JSON.parse(pathsKey) as string[])]);
 }
 
 function parseFileLinkParentSuffixes(key: string): ReadonlyMap<string, string> {
@@ -913,10 +909,12 @@ function useChatMarkdownState(
   // Keyed by the suffixes, not the text or its links, so streamed text keeps the renderer context,
   // and every block reading it, unchanged until a second file with the same name appears.
   // A template literal marks a key as a string, so the compiler memoizes on its value.
-  const parentSuffixesKey = sourceControlContent
-    ? EMPTY_PARENT_SUFFIXES_KEY
+  const pathsKey = sourceControlContent
+    ? EMPTY_PATHS_KEY
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-      `${treesFileLinkParentSuffixesKey(parsedTrees, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths, theme: resolvedTheme })}`;
+      `${treesFileChipPathsKey(parsedTrees, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths, theme: resolvedTheme })}`;
+  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+  const parentSuffixesKey = `${fileLinkParentSuffixesKey(pathsKey)}`;
   const fileLinkParentSuffixByPath = parseFileLinkParentSuffixes(parentSuffixesKey);
   const resolveThreadPullRequest = (
     href: string,

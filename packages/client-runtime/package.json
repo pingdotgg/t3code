@@ -34,6 +34,7 @@
     "./zip/error-messages": "./src/zip/zipErrorMessages.ts",
     "./zip/tree": "./src/zip/zipTree.ts",
     "./app-links": "./src/appLinks.ts",
+    "./file-link-labels": "./src/fileLinkLabels.ts",
     "./project-entry-path": "./src/projectEntryPath.ts",
     "./whitespace-changes": "./src/whitespaceChanges.ts",
     "./diff-colors": "./src/diffColors.ts",

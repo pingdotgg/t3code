@@ -12,6 +12,7 @@ import {
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownAppLink,
+  type MarkdownLinkEntry,
   markdownLinksJson,
   markdownLinkUrls,
   markdownParts,
@@ -23,6 +24,7 @@ import {
   markdownWithHtmlImages,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
+  sameNameFileLinksJson,
 } from "./markdownDocument.ts";
 
 it("locates the selected copy of repeated text across an image", () => {
@@ -351,6 +353,24 @@ describe("markdownLinksJson", () => {
     ).toEqual(["View.tsx · L12", "report.md · L7", "path.ts"]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
+  });
+
+  it("adds folders to same-named files per message, not per URL", () => {
+    const labels = (text: string) => {
+      const json = sameNameFileLinksJson(
+        [...markdownLinkUrls(preparedMarkdown(text, false))].join("\n"),
+        "#0096af",
+        "/repo",
+        undefined,
+      );
+      return json && JSON.parse(json).map((entry: MarkdownLinkEntry) => entry.pill?.label);
+    };
+    const web = "/Users/me/web/index.ts";
+    expect(labels(`Check ${web} and /Users/me/server/index.ts`)).toEqual([
+      "index.ts · me/web",
+      "index.ts · me/server",
+    ]);
+    expect(labels(`Check ${web}`)).toBe("");
   });
 
   it("pills root file names with a line suffix, not URL schemes", () => {

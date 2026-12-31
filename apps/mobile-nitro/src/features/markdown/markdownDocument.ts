@@ -1,4 +1,8 @@
 import { appLinkIcon } from "@t3tools/client-runtime/app-links";
+import {
+  markdownLinkTargets,
+  sameNameFileLinkLabels,
+} from "@t3tools/client-runtime/file-link-labels";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
@@ -7,8 +11,6 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
-  extractInlineCodeSpans,
-  extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
@@ -239,25 +241,11 @@ function multilineFileLinks(
   return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed };
 }
 
-/** Destinations and inline code spans the renderer links, as it will see their URLs. */
-function linkTargets(prepared: string) {
-  // Bare file paths in prose become links, so their destinations are found the way they are made.
-  const linked = markdownWithProseFileLinks(prepared);
-  return {
-    hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
-    codeSpans: prepared.includes("`")
-      ? extractInlineCodeSpans(prepared).filter((span) =>
-          isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
-        )
-      : [],
-  };
-}
-
 // The document's destinations come before its code spans, whichever block holds them.
 const foldLinkTargets = createMarkdownBlockFold(
   (block) => {
     const prepared = multilineFileLinks(block, INLINE_CODE_FILE_LINK_REGEX);
-    return prepared.closed ? linkTargets(prepared.markdown) : null;
+    return prepared.closed ? markdownLinkTargets(prepared.markdown) : null;
   },
   (blocks) => {
     const hrefs = new Set(blocks.flatMap((block) => block.hrefs));
@@ -271,7 +259,7 @@ const foldLinkTargets = createMarkdownBlockFold(
  */
 function linkUrls(markdown: string): ReadonlySet<string> {
   const blocks = foldLinkTargets(markdown);
-  const tail = linkTargets(
+  const tail = markdownLinkTargets(
     multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
   );
   if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
@@ -298,7 +286,7 @@ export function markdownAppLink(url: string, color: string, icon?: string): Mark
 }
 
 /** One `linksJson` entry, or "" when `url` is not a file link. */
-function fileLinkEntryJson(url: string, fileColor: string): string {
+function fileLinkEntryJson(url: string, fileColor: string, label?: string): string {
   const href = normalizeMarkdownLinkDestination(url);
   const target =
     SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href) ? null : parseMarkdownFileLink(href);
@@ -308,7 +296,7 @@ function fileLinkEntryJson(url: string, fileColor: string): string {
     url,
     color: fileColor,
     icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-    pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+    pill: markdownLinkPill(label ?? fileLinkLabel(target, new Map())),
   };
   return JSON.stringify(entry);
 }
@@ -346,6 +334,24 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
     fileLinksByColor.set(fileColor, compute);
   }
   return compute(markdown);
+}
+
+/**
+ * `linksJson` entries that add a folder to the pills of different files with one name. They go in
+ * front of `markdownLinksJson`, whose entries depend on their URL alone. `urls` holds the whole
+ * message's URLs, one per line.
+ */
+export function sameNameFileLinksJson(
+  urls: string,
+  fileColor: string,
+  cwd: string | null | undefined,
+  windowsDrivePaths: boolean | undefined,
+): string {
+  const labels = sameNameFileLinkLabels(urls.split("\n"), { cwd, windowsDrivePaths });
+  const entries = Array.from(labels, ([url, label]) =>
+    fileLinkEntryJson(url, fileColor, label),
+  ).filter((entry) => entry !== "");
+  return entries.length === 0 ? "" : `[${entries.join(",")}]`;
 }
 
 export interface MarkdownImage {
