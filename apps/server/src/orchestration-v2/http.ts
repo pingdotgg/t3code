@@ -300,6 +300,7 @@ export const layer = HttpApiBuilder.group(
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
             detachedPrompt: snapshot.detachedPrompt,
+            detachCutPrompt: snapshot.detachCutPrompt,
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,

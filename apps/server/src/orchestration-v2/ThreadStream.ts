@@ -98,12 +98,14 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly detachedPrompt?: DetachedPrompt | undefined;
+  readonly detachCutPrompt?: boolean | undefined;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
     detachedPrompt: input.detachedPrompt,
+    detachCutPrompt: input.detachCutPrompt,
   });
   return {
     kind: "snapshot",

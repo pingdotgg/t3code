@@ -1468,6 +1468,12 @@ export interface ProjectionStoreV2Shape {
        * with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
+      /**
+       * Set with `detachPrompt`, on a thread of its own rows: a prompt the window's byte
+       * budget cuts may lead the window too. Released clients place a gap's pages by ordinal,
+       * and a run fork's inherited rows carry the ordinals of another thread.
+       */
+      readonly detachCutPrompt?: true;
     },
     ProjectionStoreV2Error
   >;
@@ -13459,6 +13465,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
+              ...(options.detachPrompt === true &&
+              options.anchorItemId === undefined &&
+              options.requiredRunId === undefined &&
+              inheritedRunFork(projection.thread) === null
+                ? { detachCutPrompt: true as const }
+                : {}),
             };
           }),
         )

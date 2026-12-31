@@ -4275,6 +4275,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       runId: RunId,
       assistantRows: number,
       offset = 0,
+      stepText = "Step",
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4331,7 +4332,7 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
               ...item(index),
               type: "assistant_message",
               messageId: MessageId.make(`message:${runId}:${index}`),
-              text: `Step ${index}`,
+              text: `${stepText} ${index}`,
               streaming: false,
             },
             at,
@@ -4380,6 +4381,27 @@ it.effect("a fork's bounded snapshot pages into an inherited turn longer than a 
       older.items.at(-1)?.item.ordinal,
       recent.projection.visibleTurnItems[0]!.item.ordinal - 1,
     );
+
+    // Clients place a gap's pages by ordinal, and inherited rows carry the parent's ordinals,
+    // so a fork's own long turn opens without a gap for a client that draws them too.
+    yield* completedTurn(
+      forkId,
+      RunId.make("run:fork-long-turn:heavy"),
+      300,
+      600,
+      "x".repeat(4_096),
+    );
+    const heavy = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(forkId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        detachPrompt: true,
+      }),
+    );
+    assert.isUndefined(heavy.historyGapCursor);
+    assert.isTrue(
+      heavy.projection.visibleTurnItems.every((row) => row.item.type !== "user_message"),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4405,6 +4427,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       runOrdinal: number,
       rows: number,
       offset: number,
+      stepText = "Step",
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
       const userMessageId = MessageId.make(`message:${runId}:user`);
@@ -4461,7 +4484,7 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
               ...item(index),
               type: "assistant_message",
               messageId: MessageId.make(`message:${runId}:${index}`),
-              text: `Step ${index}`,
+              text: `${stepText} ${index}`,
               streaming: false,
             },
             at,
@@ -4470,59 +4493,68 @@ it.effect("a long turn opens with its prompt, then a gap, then its latest rows",
       }
     });
     yield* turn(RunId.make("run:prompt-gap:first"), 1, 3, 0);
-    const longRun = RunId.make("run:prompt-gap:long");
-    yield* turn(longRun, 2, THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40, 10);
 
     const options = {
       rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
       userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
     };
-    const plain = buildBoundedThreadProjection(
-      yield* store.getThreadSnapshotWindow(threadId, options),
-    );
-    assert.isFalse(
-      plain.projection.visibleTurnItems.some((row) => row.item.type === "user_message"),
-    );
-    assert.isUndefined(plain.historyGapCursor);
-
-    const bounded = buildBoundedThreadProjection(
-      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
-    );
-    const [prompt, ...tail] = bounded.projection.visibleTurnItems;
-    assert.equal(prompt?.sourceItemId, `turn-item:${longRun}:0`);
-    assert.deepEqual(
-      tail.map((row) => row.sourceItemId),
-      plain.projection.visibleTurnItems.map((row) => row.sourceItemId),
-    );
-    assert.isTrue(bounded.hasMoreHistory);
-
-    const full = (yield* store.getThreadSnapshot(threadId)).projection.visibleTurnItems.map(
-      (row) => row.sourceItemId,
-    );
-    const promptOrdinal = prompt!.item.ordinal;
-    const between: Array<string> = [];
-    let gapCursor = bounded.historyGapCursor ?? null;
-    while (gapCursor !== null) {
-      const page = yield* store.getThreadHistoryPage(threadId, gapCursor);
-      between.unshift(
-        ...page.items
-          .filter((row) => row.item.ordinal > promptOrdinal)
-          .map((row) => row.sourceItemId),
+    const opensWithPrompt = Effect.fn(function* (runId: RunId) {
+      const plain = buildBoundedThreadProjection(
+        yield* store.getThreadSnapshotWindow(threadId, options),
       );
-      const reachedPrompt = page.items.some((row) => row.item.ordinal <= promptOrdinal);
-      gapCursor = !reachedPrompt && page.hasMoreHistory ? page.nextCursor : null;
-    }
-    const before: Array<string> = [];
-    let cursor = bounded.historyCursor;
-    while (cursor !== null) {
-      const page = yield* store.getThreadHistoryPage(threadId, cursor);
-      before.unshift(...page.items.map((row) => row.sourceItemId));
-      cursor = page.hasMoreHistory ? page.nextCursor : null;
-    }
-    assert.deepEqual(
-      [...before, prompt!.sourceItemId, ...between, ...tail.map((row) => row.sourceItemId)],
-      full,
-    );
+      assert.isFalse(
+        plain.projection.visibleTurnItems.some((row) => row.item.type === "user_message"),
+      );
+      assert.isUndefined(plain.historyGapCursor);
+
+      const bounded = buildBoundedThreadProjection(
+        yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }),
+      );
+      const [prompt, ...tail] = bounded.projection.visibleTurnItems;
+      assert.equal(prompt?.sourceItemId, `turn-item:${runId}:0`);
+      assert.deepEqual(
+        tail.map((row) => row.sourceItemId),
+        plain.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      );
+      assert.isTrue(bounded.hasMoreHistory);
+
+      const full = (yield* store.getThreadSnapshot(threadId)).projection.visibleTurnItems.map(
+        (row) => row.sourceItemId,
+      );
+      const promptOrdinal = prompt!.item.ordinal;
+      const between: Array<string> = [];
+      let gapCursor = bounded.historyGapCursor ?? null;
+      while (gapCursor !== null) {
+        const page = yield* store.getThreadHistoryPage(threadId, gapCursor);
+        between.unshift(
+          ...page.items
+            .filter((row) => row.item.ordinal > promptOrdinal)
+            .map((row) => row.sourceItemId),
+        );
+        const reachedPrompt = page.items.some((row) => row.item.ordinal <= promptOrdinal);
+        gapCursor = !reachedPrompt && page.hasMoreHistory ? page.nextCursor : null;
+      }
+      const before: Array<string> = [];
+      let cursor = bounded.historyCursor;
+      while (cursor !== null) {
+        const page = yield* store.getThreadHistoryPage(threadId, cursor);
+        before.unshift(...page.items.map((row) => row.sourceItemId));
+        cursor = page.hasMoreHistory ? page.nextCursor : null;
+      }
+      assert.deepEqual(
+        [...before, prompt!.sourceItemId, ...between, ...tail.map((row) => row.sourceItemId)],
+        full,
+      );
+    });
+
+    const longRun = RunId.make("run:prompt-gap:long");
+    yield* turn(longRun, 2, THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 40, 10);
+    yield* opensWithPrompt(longRun);
+
+    // Under the row limit the turn is read with its prompt, and the byte budget cuts it.
+    const heavyRun = RunId.make("run:prompt-gap:heavy");
+    yield* turn(heavyRun, 3, 300, 1_000, "x".repeat(4_096));
+    yield* opensWithPrompt(heavyRun);
   }).pipe(Effect.provide(layerTest)),
 );
 

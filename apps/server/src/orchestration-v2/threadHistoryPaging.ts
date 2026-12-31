@@ -1430,6 +1430,8 @@ export function buildBoundedThreadProjection(input: {
   readonly pruneOffWindowMessages?: boolean | undefined;
   /** Leads the window when the window has no user turn of its own. */
   readonly detachedPrompt?: DetachedPrompt | undefined;
+  /** A prompt the byte budget cuts from the window leads it too; see `cutPrompt`. */
+  readonly detachCutPrompt?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -1480,42 +1482,40 @@ export function buildBoundedThreadProjection(input: {
     Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
-  const promptRow =
-    input.detachedPrompt === undefined
-      ? undefined
-      : detachedPromptRow(input.detachedPrompt, threadId);
-  // The prompt shares the window's byte budget; it is not an allowance on top of it.
-  const promptBytes =
-    promptRow === undefined ? 0 : projectedRowBoundedSnapshotEncodedBytes(promptRow, threadId);
-  const windowPolicy: ThreadHistoryPagePolicy = {
-    ...policy,
-    maxEncodedBytes: Math.max(windowBudget - promptBytes, 0),
-  };
-
   const rowEncodedBytes = (row: OrchestrationV2ProjectedTurnItem) =>
     projectedRowBoundedSnapshotEncodedBytes(row, threadId);
   const selectRecent = (maxEncodedBytes: number) =>
     selectRecentTimelineWindow({
       items: controlProjection.visibleTurnItems,
       snapshotSequence: input.snapshotSequence,
-      policy: { ...windowPolicy, maxEncodedBytes },
+      policy: { ...policy, maxEncodedBytes },
       rowEncodedBytes,
     });
-  const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
-  // The selector always admits the newest row; when that row alone leaves no room, the prompt
-  // stays behind the top cursor and the window keeps the whole budget.
-  const promptFits =
-    promptRow !== undefined &&
-    withPrompt.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
+  const whole = selectRecent(windowBudget);
+  const prompt =
+    input.detachedPrompt ??
+    // Only a window that starts after a user's message has this set, so other opens stop here.
+    (input.detachCutPrompt === true && whole.hasEarlierUserMessage === true
+      ? cutPrompt(controlProjection.visibleTurnItems, whole.items.length)
+      : undefined);
+  const window = ((): DetachedWindow => {
+    if (prompt === undefined) return whole;
+    const promptRow = detachedPromptRow(prompt, threadId);
+    // The prompt shares the window's byte budget; it is not an allowance on top of it.
+    const promptBytes = rowEncodedBytes(promptRow);
+    const fits = (recent: SelectTimelinePageResult) =>
+      recent.items.reduce((total, row) => total + rowEncodedBytes(row), 0) + promptBytes <=
       windowBudget;
-  const recent = promptFits || promptRow === undefined ? withPrompt : selectRecent(windowBudget);
-  const window = withDetachedPrompt(
-    recent,
-    promptFits ? input.detachedPrompt : undefined,
-    promptRow,
-    threadId,
-    input.snapshotSequence,
-  );
+    const shared = fits(whole) ? whole : selectRecent(Math.max(windowBudget - promptBytes, 0));
+    // The selector always admits the newest row; when that row alone leaves no room, the prompt
+    // stays behind the top cursor and the window keeps the whole budget.
+    if (shared !== whole && !fits(shared)) return whole;
+    return (
+      withDetachedPrompt(shared, prompt, promptRow, threadId, input.snapshotSequence) ??
+      // A prompt that turns out not to lead this window leaves the response as it was.
+      (input.detachedPrompt === undefined ? whole : shared)
+    );
+  })();
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -1588,9 +1588,35 @@ export function buildBoundedThreadProjection(input: {
 }
 
 /**
- * Puts the prompt before a window of rows from later in its turn. The window's cursor then
- * loads the rows between them, and the top cursor starts at the prompt.
+ * The prompt of the turn a window starts inside, when the rows read for the window hold it and
+ * the byte budget left it out. `rows` ends with the window's `windowLength` rows. The rules
+ * are those of the store's lookup for a turn past the row limit: the nearest turn start
+ * decides, and a wake's notification between it and the window starts a later turn.
  */
+function cutPrompt(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  windowLength: number,
+): DetachedPrompt | undefined {
+  const wakeRunIds = new Set<string>();
+  for (let index = rows.length - windowLength - 1; index >= 0; index -= 1) {
+    const { item, visibility } = rows[index]!;
+    if (visibility !== "local") return undefined;
+    if (item.type === "notification" && item.runId !== null) wakeRunIds.add(item.runId);
+    if (!isThreadHistoryTurnStart(item)) continue;
+    wakeRunIds.delete(item.runId ?? "");
+    return isThreadHistoryUserTurn(item) &&
+      wakeRunIds.size === 0 &&
+      bytesOfJson(item) <= THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES
+      ? { item, hasEarlier: index > 0 }
+      : undefined;
+  }
+  return undefined;
+}
+
+type DetachedWindow = Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
+  readonly gapCursor?: string;
+};
+
 function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
   return {
     position: 0,
@@ -1601,29 +1627,29 @@ function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
   };
 }
 
+/**
+ * Puts the prompt before a window of rows from later in its turn. The window's cursor then
+ * loads the rows between them, and the top cursor starts at the prompt.
+ */
 function withDetachedPrompt(
   window: SelectTimelinePageResult,
-  prompt: DetachedPrompt | undefined,
-  promptRow: ReturnType<typeof detachedPromptRow> | undefined,
+  prompt: DetachedPrompt,
+  promptRow: ReturnType<typeof detachedPromptRow>,
   threadId: ThreadId,
   snapshotSequence: number,
-): Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {
-  readonly gapCursor?: string;
-} {
+): DetachedWindow | undefined {
   const oldest = window.items[0];
   // The store checks turn starts against its wider window; this window can start later, on
   // another run's opening notification, so the prompt must share the window's first run.
   const windowRunId = window.items.find((row) => row.item.runId !== null)?.item.runId;
   if (
-    prompt === undefined ||
-    promptRow === undefined ||
     oldest === undefined ||
     oldest.visibility !== "local" ||
     prompt.item.ordinal >= oldest.item.ordinal ||
     windowRunId !== prompt.item.runId ||
     window.items.some((row) => isThreadHistoryUserTurn(row.item))
   ) {
-    return window;
+    return undefined;
   }
   const cursorAt = (sourceItemId: string, ordinal: number) =>
     encodeThreadHistoryCursor({

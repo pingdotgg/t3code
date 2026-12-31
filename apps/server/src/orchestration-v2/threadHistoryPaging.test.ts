@@ -180,6 +180,54 @@ describe("threadHistoryPaging", () => {
     expect(crowded.historyGapCursor).toBeUndefined();
   });
 
+  it("leads a window with the prompt its byte budget cut, unless a wake started a later turn", () => {
+    const WAKE = RunId.make("run-wake-1");
+    const inRun = (row: OrchestrationV2ProjectedTurnItem, runId = RUN) =>
+      ({ ...row, item: { ...row.item, runId } }) as OrchestrationV2ProjectedTurnItem;
+    const prompt = inRun(makeTurnStart(0, "user"));
+    const work = Array.from({ length: 300 }, (_, index) =>
+      inRun(makeRow(index + 2, { outputBytes: 4_096 })),
+    );
+    const notice = (runId: RunId) =>
+      ({
+        ...makeRow(1),
+        item: {
+          ...makeRow(1).item,
+          type: "notification",
+          runId,
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Notice",
+        },
+      }) as unknown as OrchestrationV2ProjectedTurnItem;
+    const open = (rows: OrchestrationV2ProjectedTurnItem[], detachCutPrompt = true) =>
+      buildBoundedThreadProjection({
+        projection: makeProjection(rows),
+        snapshotSequence: 9,
+        detachCutPrompt,
+      });
+
+    const plain = open([prompt, ...work], false);
+    expect(plain.historyGapCursor).toBeUndefined();
+    const bounded = open([prompt, ...work]);
+    expect(bounded.projection.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+      prompt.sourceItemId,
+      ...plain.projection.visibleTurnItems.map((row) => row.sourceItemId),
+    ]);
+    expect(bounded.historyGapCursor).toBe(plain.historyCursor);
+    expect(bounded.hasMoreHistory).toBe(false);
+
+    // A stop hook's feedback continues the prompt's run; a wake's notification starts its own.
+    expect(open([prompt, notice(RUN), ...work]).historyGapCursor).toBeDefined();
+    const woken = open([prompt, notice(WAKE), ...work.map((row) => inRun(row, WAKE))]);
+    expect(woken).toEqual(
+      open([prompt, notice(WAKE), ...work.map((row) => inRun(row, WAKE))], false),
+    );
+    expect(open([inRun(makeTurnStart(0, "agent")), ...work])).toEqual(
+      open([inRun(makeTurnStart(0, "agent")), ...work], false),
+    );
+  });
+
   it("defers completed work above 150 items and keeps conversation and persistent rows", () => {
     const work = Array.from({ length: 151 }, (_, index) => {
       const row = makeRow(index);
