@@ -11470,6 +11470,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
+            // A `/compact` sent before the command list arrived may have been read as plain text.
+            (flavor.compactSession !== undefined ||
+              (yield* SubscriptionRef.get(advertisedCommandNames))
+                .get(context.nativeThreadId)
+                ?.has("compact") === true) &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
