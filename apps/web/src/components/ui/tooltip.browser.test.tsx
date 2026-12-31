@@ -229,6 +229,33 @@ it("does not swallow the wheel when the pointer rests on a tooltip over a scroll
   await vi.waitFor(() => expect(list.scrollTop > 0 || label.query() === null).toBe(true));
 });
 
+it("keeps a tooltip open while the wheel scrolls its own content", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label={
+          <div data-testid="links" className="h-16 overflow-y-auto">
+            <div className="h-96">Linked pull requests</div>
+          </div>
+        }
+        render={<button type="button" />}
+      >
+        Badge
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(screen.getByRole("button", { name: "Badge" }));
+  const links = page.getByTestId("links");
+  await expect.element(links).toBeVisible();
+
+  await userEvent.hover(links);
+  await commands.pointerWheel(60);
+
+  await vi.waitFor(() => expect(links.element().scrollTop).toBeGreaterThan(0));
+  await expect.element(links).toBeVisible();
+  expect(links.element().closest("[data-open]")).not.toBeNull();
+});
+
 it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
