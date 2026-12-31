@@ -94,7 +94,10 @@ async function answerFileChooser(environmentId: EnvironmentId, chooser: PreviewS
   const action = await showAlert(
     m(msg("Could not send the files to the page")),
     (await response?.text()) ?? "",
-    [{ title: m(msg("Not now")), style: "cancel" }, { title: m(msg("Try again")) }],
+    // 409: this prompt is closed or replaced, so only a new one can take the answer.
+    response?.status === 409
+      ? []
+      : [{ title: m(msg("Not now")), style: "cancel" }, { title: m(msg("Try again")) }],
   );
   if (action === 1) void answerFileChooser(environmentId, chooser);
 }
