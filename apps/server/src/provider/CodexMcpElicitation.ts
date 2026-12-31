@@ -121,8 +121,20 @@ function isMcpElicitationPersistenceField(
   );
 }
 
-const REMEMBERS_ANSWER =
-  /\bremember|\bfuture\b|\bfrom now on\b|\bevery time\b|\b(?:without|stop) asking\b|\b(?:ask|prompt|show)\b.*\bagain\b|\bsave (?:my|this|the) (?:answer|choice|decision)\b/i;
+// Phrases about being asked again, not bare words: a one-time call can be "at a future date".
+const REMEMBERS_ANSWER = new RegExp(
+  [
+    String.raw`\bremember`,
+    String.raw`\b(?:don['’]?t|do not|never|stop|without) (?:ask|prompt)`,
+    String.raw`\b(?:ask|prompt|show)\b.*\bagain\b`,
+    String.raw`\b(?:future|subsequent|later) (?:call|request|use|prompt|action)s?\b`,
+    String.raw`\ball calls to\b`,
+    String.raw`\bfrom now on\b`,
+    String.raw`\bevery time\b`,
+    String.raw`\bsave (?:my|this|the) (?:answer|choice|decision)\b`,
+  ].join("|"),
+  "i",
+);
 
 /**
  * The form's one field when all it asks is whether to go ahead, like an unticked "Approve this

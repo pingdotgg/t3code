@@ -152,6 +152,10 @@ describe("Codex MCP elicitation approvals", () => {
       ).content;
 
     NodeAssert.deepStrictEqual(answer("approve"), { approve: true });
+    NodeAssert.deepStrictEqual(
+      answer("approve", { field: { description: "Deploy the release at a future date." } }),
+      { approve: true },
+    );
     NodeAssert.deepStrictEqual(answer("approve", { byPerson: false }), { approve: false });
     // The card shows none of these, so approving must not switch them on.
     NodeAssert.deepStrictEqual(answer("deleteBackups"), { deleteBackups: false });
@@ -162,7 +166,8 @@ describe("Codex MCP elicitation approvals", () => {
     for (const field of [
       { title: "Always allow" },
       { title: "Remember my answer" },
-      { description: "Don't ask me again" },
+      { title: "Don't ask next time" },
+      { description: "Applies to all future calls" },
     ]) {
       NodeAssert.deepStrictEqual(answer("approve", { field }), { approve: false });
     }
