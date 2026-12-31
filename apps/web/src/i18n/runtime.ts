@@ -33,11 +33,12 @@ function applyFormatting(next: string | undefined) {
 }
 
 function applyLanguageSetting(): void {
-  // Not desktopBridge.getSystemLocale(): that is the regional/time locale, not the UI language.
+  // getSystemLocale() is the regional/time locale: it picks formats, never the UI language.
   const selection = resolveWebLocaleSelection(
     getClientSettings().language,
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
+    window.desktopBridge?.getSystemLocale(),
   );
   if (
     requested?.catalogLocale === selection.catalogLocale &&

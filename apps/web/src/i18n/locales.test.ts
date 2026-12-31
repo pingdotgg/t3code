@@ -28,4 +28,17 @@ describe("resolveWebLocaleSelection", () => {
       formattingLocale: "de",
     });
   });
+
+  it.each([
+    ["en", "en-CZ", "en-CZ"],
+    ["en", "cs-CZ-u-hc-h12", "en-CZ-u-hc-h12"],
+    ["de", "en-CH", "de-CH"],
+    ["pt-BR", "en-PT", "pt-BR"],
+    ["zh", "en-TW", "zh"],
+    ["en", "en", undefined],
+  ] as const)("%s on a desktop set to %s formats as %s", (language, regional, formatting) => {
+    expect(
+      resolveWebLocaleSelection(language, ["en-US"], ["en-US"], regional).formattingLocale,
+    ).toBe(formatting);
+  });
 });
