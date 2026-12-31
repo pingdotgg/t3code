@@ -20,6 +20,7 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
+import { sortSnoozedThreads } from "@t3tools/client-runtime/state/thread-list";
 import {
   inboxActiveOrder,
   sortInboxThreadsByReturn,
@@ -629,10 +630,7 @@ export function partitionThreads(input: {
     working: working.toSorted((a, b) =>
       (b.latestUserMessageAt ?? b.updatedAt).localeCompare(a.latestUserMessageAt ?? a.updatedAt),
     ),
-    snoozed: adjacentGroupMembers(
-      snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
-      true,
-    ),
+    snoozed: adjacentGroupMembers(sortSnoozedThreads(snoozed), true),
     settled: sortSettledRows(settled),
   };
 }

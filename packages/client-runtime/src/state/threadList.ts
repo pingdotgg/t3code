@@ -59,7 +59,7 @@ const EMPTY_THREADS: ReadonlyArray<never> = [];
 
 // Indefinite snoozes share one wake time, so ties list the latest snooze first.
 // Threads with no known snooze time keep input order after the dated ones.
-function sortSnoozedThreads<
+export function sortSnoozedThreads<
   T extends {
     readonly snoozedUntil?: string | null | undefined;
     readonly snoozedAt?: string | null | undefined;

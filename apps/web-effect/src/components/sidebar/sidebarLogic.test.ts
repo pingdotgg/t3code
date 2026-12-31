@@ -194,6 +194,31 @@ describe("active order", () => {
     }).snoozed.map((row) => row.id);
     assert.deepStrictEqual(snoozed, ["later", "soon"]);
   });
+
+  it("lists the latest snooze first among threads waking at the same time, as apps/web (#63607)", () => {
+    const indefinitely = "9999-12-31T23:59:59.000Z";
+    const snoozed = (id: string, snoozedUntil: string, snoozedAt?: string) =>
+      thread("idle", id, { snoozedUntil, snoozedAt });
+    const order = partitionThreads({
+      threads: [
+        snoozed("forever-old", indefinitely, "2026-04-08T09:00:00.000Z"),
+        snoozed("tie-old", "2026-04-11T09:00:00.000Z", "2026-04-09T09:00:00.000Z"),
+        snoozed("forever-new", indefinitely, "2026-04-10T09:00:00.000Z"),
+        snoozed("tie-unknown", "2026-04-11T09:00:00.000Z"),
+        snoozed("tie-new", "2026-04-11T09:00:00.000Z", "2026-04-10T10:00:00.000Z"),
+      ],
+      projectScope: [],
+      workingShelf: false,
+      now: "2026-04-10T12:00:00.000Z",
+    }).snoozed.map((row) => row.id);
+    assert.deepStrictEqual(order, [
+      "tie-new",
+      "tie-old",
+      "tie-unknown",
+      "forever-new",
+      "forever-old",
+    ]);
+  });
 });
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
