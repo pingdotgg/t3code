@@ -104,6 +104,7 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
     expect(resolveAddressBarInput("alice@127.0.1")).toBe("http://alice@127.0.0.1/");
+    expect(resolveAddressBarInput("alice@10.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@10.0.1")).toBe("https://alice@10.0.0.1/");
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
@@ -137,6 +138,10 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("vite@8.0.0-beta")).toBe(
       "https://duckduckgo.com/?q=vite%408.0.0-beta",
+    );
+    expect(resolveAddressBarInput("react@19.0")).toBe("https://duckduckgo.com/?q=react%4019.0");
+    expect(resolveAddressBarInput("lodash@v4.17.21-beta")).toBe(
+      "https://duckduckgo.com/?q=lodash%40v4.17.21-beta",
     );
     expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(

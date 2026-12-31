@@ -80,12 +80,17 @@ jobs:
   # Rebuilds the vendored terminal libraries from the pinned Ghostty revision, only when they change:
   # nobody can review a binary, so the committed ones must be what the source gives.
   ghostty:
-    name: Ghostty binaries
+    name: Ghostty binaries (${{ matrix.target }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.ghostty != 'false' }}
     # Zig 0.17 crashes on Blacksmith's runners.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # Each compile takes minutes, so none waits for another.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web-ios, arm64-v8a, armeabi-v7a, x86, x86_64]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -99,7 +104,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Rebuild and compare
-        run: bash .github/scripts/ghostty-binaries.sh
+        run: bash .github/scripts/ghostty-binaries.sh "${{ matrix.target }}"
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
@@ -206,6 +211,15 @@ jobs:
             fi
           done
           exit "$failed"
+
+      # Runs even when a check above failed, so one run reports both.
+      - name: Require GitHub to credit every co-author
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node .github/scripts/co-author-credit.mjs
 
   build:
     permissions:
