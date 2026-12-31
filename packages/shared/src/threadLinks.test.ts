@@ -492,4 +492,35 @@ describe("hosted thread links", () => {
       [],
     );
   });
+
+  it("resolves thread links after script punctuation that ends another URL", () => {
+    const title = titlesIn({ e1: { t1: "One", t2: "Two", "thread:_review_:0": "Review" } });
+    const relabel = (markdown: string) => relabelThreadLinks(markdown, local, title);
+    const one = "https://app.t3.codes/threads/e1/t1";
+    const two = "https://app.t3.codes/threads/e1/t2";
+    for (const [source, expected] of [
+      [`请看${one}、${two}。`, "请看[One](t3-thread://v2/e1/t1)、[Two](t3-thread://v2/e1/t2)。"],
+      [`见www.example.com/a.b（${two}）`, "见www.example.com/a.b（[Two](t3-thread://v2/e1/t2)）"],
+      [`انظر https://example.com،${two}؟`, "انظر https://example.com،[Two](t3-thread://v2/e1/t2)؟"],
+      [`**https://example.com**、${two}`, "**https://example.com**、[Two](t3-thread://v2/e1/t2)"],
+      [
+        "https://example.com、t3-thread://v2/e1/thread:_review_:0。",
+        "https://example.com、[Review](t3-thread://v2/e1/thread:_review_:0)。",
+      ],
+      // A definition switches to the full document grammar.
+      [
+        `> https://example.com、${two}\n\n[ref]: https://example.org`,
+        "> https://example.com、[Two](t3-thread://v2/e1/t2)\n\n[ref]: https://example.org",
+      ],
+    ] as const) {
+      expect(relabel(source)).toBe(expected);
+    }
+    // Code stays as written. Renderers keep a non-ASCII URL whole, so a link inside it stays too.
+    for (const source of [
+      `https://example.com、\`${two}\``,
+      `https://example.com/中文、${two}。`,
+    ]) {
+      expect(relabel(source)).toBe(source);
+    }
+  });
 });
