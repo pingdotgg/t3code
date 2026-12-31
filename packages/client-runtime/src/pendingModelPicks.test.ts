@@ -60,6 +60,15 @@ it("shows each model picked in Settings until the environment reports it or the 
   live = { ...live, [setting]: pick("elsewhere") };
   expect(shown()).toBe("elsewhere");
 
+  // Both saves are answered before the environment reports either.
+  live = { ...live, [setting]: pick("a") };
+  const answerSecondB = save("b");
+  const answerSecondA = save("a");
+  await answerSecondB(true);
+  await answerSecondA(true);
+  expect(shown()).toBe("a");
+  live = { ...live, [setting]: pick("elsewhere") };
+
   const answerC = save("c");
   expect(shown()).toBe("c");
   await answerC(false);

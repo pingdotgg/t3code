@@ -88,8 +88,21 @@ export async function saveModelPick(input: {
   ]);
   const saved = await input.save().catch(() => false);
   registry.update(pendingModelPicksAtom, (picks) =>
-    picks.flatMap((pick) => {
-      if (pick.save !== save) return [pick];
+    picks.flatMap((pick, index) => {
+      if (pick.save !== save) {
+        // This save replaced the earlier picks for the same setting, so they must not show again.
+        const replaced =
+          saved &&
+          picks.some(
+            (later, laterIndex) =>
+              laterIndex > index &&
+              later.save === save &&
+              later.setting === pick.setting &&
+              later.environmentId === pick.environmentId &&
+              later.projectId === pick.projectId,
+          );
+        return replaced ? [] : [pick];
+      }
       const current = saved ? readSettings(pick.environmentId) : null;
       return current === null ||
         Equal.equals(resolveProjectSettings(current, pick.projectId).settings[setting], selection)

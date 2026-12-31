@@ -13,7 +13,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import { expect, it } from "vite-plus/test";
 
-import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import { createModelFavorites } from "./modelFavorites.ts";
 
@@ -70,6 +70,61 @@ it("shows a choice made while disconnected and saves only the last one after rec
     { provider, model: "luna", favorite: true },
   ]);
   expect(starred()).toEqual(["sol", "luna"]);
+  registry.dispose();
+});
+
+it("waits for a new connection when the state still says connected as the session goes", async () => {
+  const registry = AtomRegistry.make();
+  const settingsAtom = Atom.keepAlive(
+    Atom.make<ServerSettings | null>({ ...DEFAULT_SERVER_SETTINGS, favorites: [] }),
+  );
+  const connectionAtom = Atom.keepAlive(
+    Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(connected(1)),
+  );
+  const waitingAgain = Promise.withResolvers<void>();
+  let waits = 0;
+  let attempts = 0;
+  let online = false;
+  const favorites = createModelFavorites({
+    updateSettings: {
+      label: "update-settings",
+      run: (_registry, { input }) =>
+        Effect.suspend(() => {
+          attempts += 1;
+          if (attempts === 2) {
+            registry.set(
+              connectionAtom,
+              AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "backoff" as const }),
+            );
+          }
+          // The cap ends a runaway loop, so it fails the count below instead of hanging.
+          return online || attempts === 10
+            ? Effect.succeed(applyServerSettingsPatch(registry.get(settingsAtom)!, input.patch))
+            : Effect.fail(
+                new EnvironmentRpcUnavailableError({ environmentId, message: "not connected" }),
+              );
+        }),
+    },
+    settingsValueAtom: () => settingsAtom,
+    connectionStateAtom: () => {
+      waits += 1;
+      if (waits === 2) waitingAgain.resolve();
+      return connectionAtom;
+    },
+  });
+
+  const choice = favorites.toggle(registry, {
+    environmentId,
+    providers: [],
+    row: { provider, model: "sol" },
+  });
+  await Promise.race([waitingAgain.promise, choice]);
+  expect(attempts).toBe(2);
+
+  online = true;
+  registry.set(connectionAtom, connected(2));
+  expect((await choice)?._tag).toBe("Success");
+  expect(attempts).toBe(3);
   registry.dispose();
 });
 

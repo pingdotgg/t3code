@@ -97,10 +97,11 @@ export function createModelFavorites<E>(options: {
       Stream.runForEach((state) =>
         Effect.sync(() => {
           if (state !== null) triedGenerations.set(environmentId, state.generation);
-          reconnects.delete(environmentId);
         }),
       ),
       Effect.runPromise,
+      // The stream can end before the promise is stored below; this runs after that.
+      (done) => done.then(() => void reconnects.delete(environmentId)),
     );
     reconnects.set(environmentId, reconnect);
     return reconnect;
