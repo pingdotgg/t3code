@@ -10655,10 +10655,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly onlyIfRunningInRun?: RunId | null;
         }) {
           const registeredSubagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(input.taskId);
+          const localSubagent = input.context.subagentsByTaskId.get(input.taskId);
+          // The launch turn can learn the model after a later turn cached the owner's fallback.
           const existingSubagent =
-            input.onlyIfRunningInRun !== undefined
+            input.onlyIfRunningInRun !== undefined ||
+            (localSubagent?.inheritedModel &&
+              registeredSubagent?.task.runId === localSubagent.task.runId)
               ? registeredSubagent
-              : (input.context.subagentsByTaskId.get(input.taskId) ??
+              : (localSubagent ??
                 (input.toolUseId === undefined
                   ? undefined
                   : input.context.subagentsByToolUseId.get(input.toolUseId)) ??

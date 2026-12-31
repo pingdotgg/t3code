@@ -13464,63 +13464,80 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("uses a nested agent's transcript when its launch and frames omit the model", () =>
-    Effect.gen(function* () {
-      const parent = { taskId: "outer", toolUseId: "toolu_outer" };
-      const child = { taskId: "inner", toolUseId: "toolu_inner" };
-      const fs = yield* FileSystem.FileSystem;
-      const environment = yield* savedClaudeHome(NATIVE_SESSION);
-      const dir = NodePath.join(
-        environment.CLAUDE_CONFIG_DIR,
-        "projects",
-        "-workspace",
-        NATIVE_SESSION,
-        "subagents",
-      );
-      yield* fs.makeDirectory(dir, { recursive: true });
-      yield* fs.writeFileString(
-        NodePath.join(dir, "agent-inner.jsonl"),
-        '{"type":"assistant","uuid":"reply-1","message":{"id":"msg-1","model":"claude-haiku-5-5"}}\n' +
-          '{"type":"assistant","uuid":"notice","message":{"id":"msg-2","model":"<synthetic>"}}\n',
-      );
-      const h = yield* makeClaudeHarness({ environment });
-      yield* h.startTurn("Delegate a review.");
-      yield* h.claude.emitAll([
-        F.assistantToolUse({
-          id: parent.toolUseId,
-          name: "Agent",
-          input: { prompt: "Review", model: "claude-opus-5-6" },
-        }),
-        subagentStarted(parent),
-        F.assistantToolUse(
-          {
-            id: child.toolUseId,
+  it.effect.each(["foreground", "background"] as const)(
+    "keeps a nested %s agent's transcript model across progress and completion",
+    (mode) =>
+      Effect.gen(function* () {
+        const parent = { taskId: "outer", toolUseId: "toolu_outer" };
+        const child = { taskId: "inner", toolUseId: "toolu_inner" };
+        const fs = yield* FileSystem.FileSystem;
+        const environment = yield* savedClaudeHome(NATIVE_SESSION);
+        const dir = NodePath.join(
+          environment.CLAUDE_CONFIG_DIR,
+          "projects",
+          "-workspace",
+          NATIVE_SESSION,
+          "subagents",
+        );
+        yield* fs.makeDirectory(dir, { recursive: true });
+        const transcript = NodePath.join(dir, "agent-inner.jsonl");
+        yield* fs.writeFileString(transcript, "");
+        const h = yield* makeClaudeHarness({ environment });
+        yield* h.startTurn("Delegate a review.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: parent.toolUseId,
             name: "Agent",
-            input: { prompt: "Test", subagent_type: "worker" },
-          },
-          { parentToolUseId: parent.toolUseId, model: "claude-opus-5-6" },
-        ),
-        subagentStarted({ ...child, spawnDepth: 2, isBackgrounded: false }),
-      ]);
-      const running = yield* h.harness.awaitEventOf(
-        "subagent.updated",
-        (e) =>
-          e.subagent.nativeTaskRef?.nativeId === child.taskId &&
-          e.subagent.model === "claude-haiku-5-5",
-      );
-      assert.equal(running.subagent.status, "running");
-      yield* h.claude.emitAll([
-        F.taskNotification(child),
-        F.taskNotification(parent),
-        F.result({ result: "Done." }),
-      ]);
-      yield* h.awaitTerminal(1);
-      const nested = h.harness
-        .eventsOf("subagent.updated")
-        .findLast((e) => e.subagent.nativeTaskRef?.nativeId === child.taskId)?.subagent;
-      assert.equal(nested?.model, "claude-haiku-5-5");
-      assert.equal(nested?.modelSelection?.model, "claude-haiku-5-5");
-    }).pipe(Effect.provide(layerAdapterTest)),
+            input: { prompt: "Review", model: "claude-opus-5-6" },
+          }),
+          subagentStarted(parent),
+          F.assistantToolUse(
+            {
+              id: child.toolUseId,
+              name: "Agent",
+              input: { prompt: "Test", subagent_type: "worker" },
+            },
+            { parentToolUseId: parent.toolUseId, model: "claude-opus-5-6" },
+          ),
+          subagentStarted({ ...child, spawnDepth: 2, isBackgrounded: mode === "background" }),
+        ]);
+        if (mode === "background") {
+          yield* h.claude.emit(F.result({ result: "Continuing the review." }));
+          yield* h.awaitTerminal(1);
+          yield* h.startTurn("Any news?");
+        }
+        yield* h.claude.emitAndWait(F.taskProgress({ ...child, description: "First progress" }));
+        yield* fs.writeFileString(
+          transcript,
+          '{"type":"assistant","uuid":"reply-1","message":{"id":"msg-1","model":"claude-haiku-5-5"}}\n' +
+            '{"type":"assistant","uuid":"notice","message":{"id":"msg-2","model":"<synthetic>"}}\n',
+        );
+        yield* TestClock.adjust("2 seconds");
+        const running = yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.subagent.nativeTaskRef?.nativeId === child.taskId &&
+            e.subagent.model === "claude-haiku-5-5",
+        );
+        assert.equal(running.subagent.status, "running");
+        yield* h.claude.emitAndWait(F.taskProgress({ ...child, description: "Later progress" }));
+        const progress = yield* h.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.progress === "Later progress",
+        );
+        assert.equal(progress.subagent.model, "claude-haiku-5-5");
+        yield* h.claude.emitAll([
+          F.taskNotification(child),
+          F.taskNotification(parent),
+          F.result({ result: "Done." }),
+        ]);
+        yield* h.awaitTerminal(mode === "background" ? 2 : 1);
+        const nested = h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === child.taskId)?.subagent;
+        assert.equal(nested?.model, "claude-haiku-5-5");
+        assert.equal(nested?.modelSelection?.model, "claude-haiku-5-5");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #63692 nested launches waited for the next wake and took the root's identity
