@@ -26,6 +26,7 @@ export function PullRequestMarkdownEditor({
   placeholder,
   label,
   saving,
+  canSave = true,
   allowEmpty = false,
   autoFocus = true,
   className,
@@ -41,6 +42,7 @@ export function PullRequestMarkdownEditor({
   readonly placeholder?: string | undefined;
   readonly label: string;
   readonly saving: boolean;
+  readonly canSave?: boolean;
   readonly allowEmpty?: boolean;
   readonly autoFocus?: boolean;
   readonly className?: string | undefined;
@@ -60,7 +62,7 @@ export function PullRequestMarkdownEditor({
     if (draft === seed) setDraft(value);
   }
   const empty = draft.trim().length === 0;
-  const saveDisabled = !canWriteSourceControl || saving || (empty && !allowEmpty);
+  const saveDisabled = !canWriteSourceControl || !canSave || saving || (empty && !allowEmpty);
 
   return (
     <div
@@ -145,13 +147,9 @@ export function PullRequestMarkdownEditor({
         <Button
           size="xs"
           variant="outline"
-          disabled={!canWriteSourceControl || saving || (empty && !allowEmpty)}
+          disabled={saveDisabled}
           onClick={() => {
-            if (
-              !readEnvironmentScope(environmentId, AuthSourceControlWriteScope) ||
-              saving ||
-              (empty && !allowEmpty)
-            )
+            if (saveDisabled || !readEnvironmentScope(environmentId, AuthSourceControlWriteScope))
               return;
             onSave(draft);
           }}

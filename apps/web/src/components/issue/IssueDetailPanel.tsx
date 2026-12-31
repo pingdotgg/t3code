@@ -633,10 +633,9 @@ export function IssueDetailPanel({
   const refusedTitle = refusedText("title");
   const refusedBody = refusedText("body");
   const titleDraft = typedTitle ?? refusedTitle ?? detail.title;
-  const editingField = canEdit
-    ? (editing?.field ??
-      (refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null))
-    : null;
+  const refusedField =
+    refusedTitle !== undefined ? "title" : refusedBody !== undefined ? "body" : null;
+  const editingField = editing?.field ?? (canEdit ? refusedField : null);
   const setRefusedText = (field: "title" | "body", text: string | null) =>
     setRefusedIssueText(registry, issueTextKey(environmentId, detail.url, field), text);
 
@@ -843,7 +842,7 @@ export function IssueDetailPanel({
                   cancelEditing("title");
                 }}
               />
-              <Button type="submit" size="sm" disabled={saving}>
+              <Button type="submit" size="sm" disabled={saving || !canEdit}>
                 <T>Save</T>
               </Button>
               <Button
@@ -927,6 +926,7 @@ export function IssueDetailPanel({
                   label={gt`Description`}
                   completionScope={null}
                   saving={saving}
+                  canSave={canEdit}
                   allowEmpty
                   autoFocus={editing !== null}
                   onSave={(next) => void save({ body: next })}

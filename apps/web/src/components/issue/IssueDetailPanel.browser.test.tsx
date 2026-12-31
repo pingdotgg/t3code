@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
+import type * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -141,6 +142,9 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
   };
 });
+import { refusedIssueTextsAtom } from "@t3tools/client-runtime/state/issues";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
+import { issueEnvironment } from "~/state/issues";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -185,8 +189,11 @@ describe("IssueDetailPanel", () => {
     setComments([]);
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    appAtomRegistry.set(refusedIssueTextsAtom, new Map());
     const panel = (key: string) => (
-      <IssueDetailPanel key={key} environmentId={"env-1" as never} reference={reference} />
+      <AppAtomRegistryProvider key={key}>
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+      </AppAtomRegistryProvider>
     );
     await using screen = await render(panel("first"));
     const input = page.getByRole("textbox", { name: "Issue title" });
@@ -245,15 +252,31 @@ describe("IssueDetailPanel", () => {
     await act(async () => refusedBody.resolve(AsyncResult.failure(Cause.fail("No"))));
     await expect.element(description).toHaveValue("More");
 
-    const { viewerPermissions } = detail;
-    const access = detail as { viewerPermissions: IssueDetail["viewerPermissions"] };
-    access.viewerPermissions = { ...viewerPermissions, edit: false };
+    const detailAtom = issueEnvironment.detail({
+      environmentId: EnvironmentId.make("env-1"),
+      input: reference,
+    }) as unknown as Atom.Writable<AsyncResult.AsyncResult<IssueDetail>>;
+    const allowEdit = (edit: boolean) =>
+      act(() =>
+        appAtomRegistry.set(
+          detailAtom,
+          AsyncResult.success({
+            ...detail,
+            viewerPermissions: { ...detail.viewerPermissions, edit },
+          }),
+        ),
+      );
+    const save = page.getByRole("button", { name: "Save" });
+    await userEvent.fill(description, "More and more");
+    await allowEdit(false);
+    await expect.element(description).toHaveValue("More and more");
+    await expect.element(save).toBeDisabled();
     await screen.rerender(panel("read-only"));
     await expect.element(page.getByRole("heading", { name: detail.title })).toBeInTheDocument();
     await expect.element(description).not.toBeInTheDocument();
-    access.viewerPermissions = viewerPermissions;
-    await screen.rerender(panel("allowed again"));
+    await allowEdit(true);
     await expect.element(description).toHaveValue("More");
+    await expect.element(save).toBeEnabled();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
