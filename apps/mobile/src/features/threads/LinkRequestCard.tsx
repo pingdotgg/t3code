@@ -17,6 +17,7 @@ import {
   linkRequestTarget,
   rankMachinesByHint,
 } from "@t3tools/client-runtime/link-request";
+import { typedAddressProblem } from "@t3tools/client-runtime/link-form";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -308,11 +309,11 @@ function LinkRequestSheet(props: {
         }
         return null;
       }
-      if (
-        links.value.links.some(
-          (link) => link.environmentId === target.environmentId && link.status !== "expired",
-        )
-      ) {
+      const current = linkRequestTarget(item, machines, selected, links.value.links);
+      if (current.kind === "machine" && current.linked) return null;
+      const problem = typedAddressProblem(links.value.links, target, address, m);
+      if (problem !== null) {
+        setError(problem);
         return null;
       }
     }

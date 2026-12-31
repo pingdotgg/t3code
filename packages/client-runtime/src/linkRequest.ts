@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -300,11 +300,11 @@ export type LinkRequestTarget =
  * pairing code is minted for, and sent to, the client's own addresses alone.
  */
 export function linkRequestTarget(
-  item: Pick<LinkRequestItem, "environmentId" | "url">,
+  item: Pick<LinkRequestItem, "environmentId" | "url" | "requestedAccess">,
   machines: ReadonlyArray<LinkableMachine>,
   choice: string | null,
   /** The thread environment's links, which can name a machine this client does not know. */
-  links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "label" | "status">> = [],
+  links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "label" | "status" | "access">> = [],
   resolve: M = mSource,
 ): LinkRequestTarget {
   const asked = item.url === undefined ? undefined : originOf(item.url);
@@ -328,9 +328,14 @@ export function linkRequestTarget(
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
     label: machine?.label ?? link?.label ?? linkRequestTargetName(item, resolve),
     urls: machine?.urls ?? [],
-    // A card naming a machine exists because its link is gone or allows less than the agent
-    // asks, so it links again (which replaces the link) even if this app still lists the old one.
-    linked: item.environmentId === undefined && (machine?.linked ?? link !== undefined),
+    // A card naming a machine can ask for more than its link allows, so it links again (which
+    // replaces the link). A link made since that allows enough is used as it is.
+    linked:
+      link !== undefined &&
+      (item.environmentId === undefined ||
+        item.requestedAccess === undefined ||
+        AuthMcpClientAccess.literals.indexOf(link.access) >=
+          AuthMcpClientAccess.literals.indexOf(item.requestedAccess)),
   };
 }
 
