@@ -39,7 +39,6 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
@@ -820,10 +819,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "Antigravity cannot start new sessions: Antigravity browser suppression could not be verified.",
         );
 
+        // The next request's check comes right after a failure that does not repeat.
         h.controls.failBrowserHelper = false;
-        // A check right after the failed refresh repeats its result.
-        expect((yield* h.instance.snapshot.refresh).status).toBe("error");
-        yield* TestClock.adjust("6 seconds");
         const repaired = yield* h.instance.snapshot.refresh;
         expect(repaired.status).toBe("ready");
         expect(repaired.message).toBeUndefined();

@@ -25,7 +25,6 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -130,8 +129,6 @@ class AntigravityStartupCheckError extends Schema.TaggedError<AntigravityStartup
   { cause: Schema.Defect() },
 ) {}
 const isAntigravityStartupCheckError = Schema.is(AntigravityStartupCheckError);
-// A health check this soon after a failed startup check repeats its result instead of running it again.
-const STARTUP_CHECK_REUSE_MS = 5_000;
 /**
  * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
  * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
@@ -668,7 +665,9 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     // The startup check a model refresh last failed. Health checks report it until the check passes.
-    let startupFailure: { readonly detail: string; readonly checkedAt: number } | undefined;
+    let startupFailure: { readonly detail: string } | undefined;
+    // True while the refresh that just failed the check puts its result on the card.
+    let publishingStartupFailure = false;
     const prepareProfile = prepareAntigravityProfile({
       profileDirectory,
       baseEnv: processEnvironment,
@@ -702,7 +701,6 @@ export const AntigravityDriver: ProviderDriver<
         detail: `Antigravity cannot start new sessions: ${cause.detail ?? "its startup check failed."}${
           replaced ? " T3 Code changed on disk while it was running. Restart T3 Code." : ""
         }`,
-        checkedAt: yield* Clock.currentTimeMillis,
       };
       startupFailure = failure;
       return failure;
@@ -1265,10 +1263,9 @@ export const AntigravityDriver: ProviderDriver<
       const remembered = startupFailure;
       if (remembered !== undefined) {
         // A periodic check repeats the result. A requested one runs the check again, so a repair
-        // shows without a restart, unless the result is as new as the refresh that asked for it.
+        // shows without a restart.
         const current =
-          deferringFailure ||
-          (yield* Clock.currentTimeMillis) - remembered.checkedAt < STARTUP_CHECK_REUSE_MS
+          deferringFailure || publishingStartupFailure
             ? remembered
             : yield* prepareProfile.pipe(
                 Effect.as(undefined),
@@ -1504,7 +1501,20 @@ export const AntigravityDriver: ProviderDriver<
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh
             : cause._tag === "AcpTransportError" && isAntigravityStartupCheckError(cause.cause)
-              ? rememberStartupFailure(cause).pipe(Effect.andThen(provider.snapshot.refresh))
+              ? rememberStartupFailure(cause).pipe(
+                  Effect.andThen(
+                    Effect.acquireUseRelease(
+                      Effect.sync(() => {
+                        publishingStartupFailure = true;
+                      }),
+                      () => provider.snapshot.refresh,
+                      () =>
+                        Effect.sync(() => {
+                          publishingStartupFailure = false;
+                        }),
+                    ),
+                  ),
+                )
               : Effect.void,
       ),
       Effect.mapError((cause) =>
