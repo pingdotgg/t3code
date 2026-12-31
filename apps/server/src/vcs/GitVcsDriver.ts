@@ -220,6 +220,8 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
+  /** Only registers the worktree. `writeMissingWorktreeFiles` then checks its files out. */
+  readonly filesLater?: boolean;
 }
 
 export interface GitCommitProgress {
@@ -586,6 +588,13 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
+    /**
+     * Checks out each file that is not in the worktree yet. Unlike `git worktree add`, it never
+     * overwrites one that is, and it fails until every file is there.
+     */
+    readonly writeMissingWorktreeFiles: (
+      worktreePath: string,
+    ) => Effect.Effect<void, GitCommandError>;
     /** Deletes the macOS worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */

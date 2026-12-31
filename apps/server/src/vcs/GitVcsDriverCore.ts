@@ -11447,6 +11447,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const writeMissingWorktreeFiles = Effect.fn("GitVcsDriver.writeMissingWorktreeFiles")(function* (
+    worktreePath: string,
+  ) {
+    const operation = "GitVcsDriver.writeMissingWorktreeFiles";
+    // Truncated, as only whether any file is missing matters.
+    const missing = executeGit(operation, worktreePath, ["ls-files", "--deleted"], {
+      appendTruncationMarker: true,
+    }).pipe(Effect.map(({ stdout }) => stdout));
+    if ((yield* missing) === "") return;
+    const args = ["checkout-index", "--all", "--index"];
+    // It also fails for each file it kept, so only what is still missing counts.
+    const { exitCode } = yield* executeGit(operation, worktreePath, args, {
+      allowNonZeroExit: true,
+      appendTruncationMarker: true,
+      timeoutMs: null,
+    });
+    if ((yield* missing) !== "") {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd: worktreePath, args }),
+        detail: "git could not write every file of the worktree",
+        ...(exitCode === null ? {} : { exitCode }),
+      });
+    }
+    // With the files in place this only runs the post-checkout hook.
+    yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], {
+      fallbackErrorDetail: "git checkout failed",
+      appendTruncationMarker: true,
+      timeoutMs: null,
+    });
+  });
+
   // The worktree a branch is checked out in, "" for none, null before Git 2.23. Unlike
   // `worktree list`, this reads no worktree's drive, so one that hangs cannot block it.
   const readBranchWorktree = Effect.fnUntraced(function* (cwd: string, branch: string) {
@@ -11670,6 +11701,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (commitSha === early.commitSha && (yield* taken))
             return { worktreePath, cloned: null };
         }
+        const filesLater = options?.filesLater === true;
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -11678,7 +11710,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             `checkout.workers=${checkoutWorkers}`,
             "worktree",
             "add",
-            ...(sparsePatterns === null ? [] : ["--no-checkout"]),
+            ...(sparsePatterns === null && !filesLater ? [] : ["--no-checkout"]),
             ...(lockReason ? ["--lock", "--reason", lockReason] : []),
             "--",
             worktreePath,
@@ -11696,17 +11728,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(sparsePatterns === null ? checkoutProgressOptions : {}),
           },
         );
-        const sparseCheckout =
+        const setSparsePatterns =
           sparsePatterns === null
             ? Effect.void
+            : // The first sparse-checkout in a repository enables extensions.worktreeConfig.
+              runGit(
+                "GitVcsDriver.createWorktree.sparseCheckout",
+                worktreePath,
+                ["sparse-checkout", "set", "--no-cone", "--stdin"],
+                { stdin: sparsePatterns, writesSharedConfig: true },
+              );
+        const readTree = runGit("GitVcsDriver.createWorktree.readTree", worktreePath, [
+          "read-tree",
+          "HEAD",
+        ]);
+        const sparseCheckout = filesLater
+          ? Effect.andThen(readTree, setSparsePatterns)
+          : sparsePatterns === null
+            ? Effect.void
             : Effect.gen(function* () {
-                // The first sparse-checkout in a repository enables extensions.worktreeConfig.
-                yield* runGit(
-                  "GitVcsDriver.createWorktree.sparseCheckout",
-                  worktreePath,
-                  ["sparse-checkout", "set", "--no-cone", "--stdin"],
-                  { stdin: sparsePatterns, writesSharedConfig: true },
-                );
+                yield* setSparsePatterns;
                 yield* executeGitWithStableDiagnostics(
                   "GitVcsDriver.createWorktree.checkout",
                   worktreePath,
@@ -11802,6 +11843,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+    const created = { worktree: { path: worktreePath, refName: targetBranch } };
+    if (options?.filesLater === true) return created;
+
     yield* updateWorktreeSubmodules(worktreePath, options);
 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
@@ -11844,12 +11888,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
 
-    return {
-      worktree: {
-        path: worktreePath,
-        refName: targetBranch,
-      },
-    };
+    return created;
   });
 
   // Removal without force would still drop ignored files and commits that no ref holds.
@@ -13301,6 +13340,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
     updateWorktreeSubmodules,
+    writeMissingWorktreeFiles,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));

@@ -68,9 +68,8 @@ interface WorktreeThread {
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
 
-// The entries of a folder holding nothing but leftovers, else null. Only these are cleared: files
-// that arrive after this check are the user's, and `git worktree add` then refuses the folder.
-const findWorktreeLeftovers = (
+// Only folders holding nothing but leftovers are cleared, never user files.
+const isLeftoverWorktreeFolder = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   worktreePath: string,
@@ -78,22 +77,21 @@ const findWorktreeLeftovers = (
   fileSystem.exists(path.join(worktreePath, ".git")).pipe(
     Effect.flatMap((hasGit) =>
       hasGit
-        ? Effect.succeed(null)
-        : fileSystem
-            .readDirectory(worktreePath)
-            .pipe(
-              Effect.flatMap((entries) =>
-                Effect.forEach(entries, (entry) =>
-                  LEFTOVER_WORKTREE_ENTRIES.has(entry)
-                    ? fileSystem
-                        .stat(path.join(worktreePath, entry))
-                        .pipe(Effect.map((info) => info.type === "Directory"))
-                    : Effect.succeed(false),
-                ).pipe(Effect.map((leftovers) => (leftovers.every(Boolean) ? entries : null))),
+        ? Effect.succeed(false)
+        : fileSystem.readDirectory(worktreePath).pipe(
+            Effect.flatMap((entries) =>
+              Effect.forEach(entries, (entry) =>
+                LEFTOVER_WORKTREE_ENTRIES.has(entry)
+                  ? fileSystem
+                      .stat(path.join(worktreePath, entry))
+                      .pipe(Effect.map((info) => info.type === "Directory"))
+                  : Effect.succeed(false),
               ),
             ),
+            Effect.map((leftovers) => leftovers.every(Boolean)),
+          ),
     ),
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => false),
   );
 
 const isRemovedWorktree = (
@@ -104,11 +102,7 @@ const isRemovedWorktree = (
   fileSystem.exists(worktreePath).pipe(
     Effect.orElseSucceed(() => true),
     Effect.flatMap((exists) =>
-      exists
-        ? findWorktreeLeftovers(fileSystem, path, worktreePath).pipe(
-            Effect.map((leftovers) => leftovers !== null),
-          )
-        : Effect.succeed(true),
+      exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
     ),
   );
 
@@ -219,38 +213,22 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.orElseSucceed(() => undefined),
   );
 
-  const findLeftovers = (worktreePath: string) =>
-    findWorktreeLeftovers(fileSystem, path, worktreePath);
+  const isLeftoverFolder = (worktreePath: string) =>
+    isLeftoverWorktreeFolder(fileSystem, path, worktreePath);
   // `git worktree add` refuses a non-empty target but accepts an empty one. Keep the folder
   // itself: Windows cannot remove a folder that is still a terminal's or provider's cwd.
-  const clearLeftovers = (worktreePath: string, leftovers: ReadonlyArray<string>) =>
-    Effect.forEach(
-      leftovers,
-      Effect.fnUntraced(function* (entry) {
-        const target = path.join(worktreePath, entry);
-        const aside = yield* fileSystem.makeTempDirectory({
-          directory: path.dirname(worktreePath),
-          prefix: ".t3-replaced-",
-        });
-        const moved = path.join(aside, entry);
-        const found = yield* fileSystem.rename(target, moved).pipe(
-          Effect.as(true),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-          Effect.tapError(() => fileSystem.remove(aside, { recursive: true }).pipe(Effect.ignore)),
-        );
-        if (found) {
-          // Checked only once moved, where no other file can take its name before the removal.
-          const isDirectory = yield* fileSystem.stat(moved).pipe(
-            Effect.map((info) => info.type === "Directory"),
-            Effect.orElseSucceed(() => false),
-          );
-          // The user's file goes back. Unlike a rename, a link never replaces a newer one.
-          if (!isDirectory) yield* fileSystem.link(moved, target);
-        }
-        yield* fileSystem.remove(aside, { recursive: true, force: true });
-      }, Effect.uninterruptible),
-      { discard: true },
-    );
+  const clearLeftovers = (worktreePath: string) =>
+    fileSystem
+      .readDirectory(worktreePath)
+      .pipe(
+        Effect.flatMap((entries) =>
+          Effect.forEach(
+            entries,
+            (entry) => fileSystem.remove(path.join(worktreePath, entry), { recursive: true }),
+            { discard: true },
+          ),
+        ),
+      );
   // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
   const markRetainedCheckout = (worktreePath: string) =>
     fileSystem.exists(path.join(worktreePath, ".git")).pipe(
@@ -270,6 +248,12 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
+  // Nothing is cleared or overwritten for these, so a file in the way stops every turn start here
+  // until it is moved, rather than letting an agent run without the rest.
+  const finishBranchless = (checkout: { readonly cwd: string; readonly worktreePath: string }) =>
+    gitWorkflow
+      .writeMissingWorktreeFiles(checkout.worktreePath)
+      .pipe(Effect.andThen(gitWorkflow.updateWorktreeSubmodules(checkout)));
   // Every turn start asks, so one listing of the small admin folder answers for both marks.
   const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
@@ -287,7 +271,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.orElseSucceed(() => null),
   );
   const finishInterrupted = Effect.fn("restoreMissingWorktree.finishInterrupted")(
-    function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
+    function* (checkout: {
+      readonly cwd: string;
+      readonly worktreePath: string;
+      readonly branch?: string | null;
+    }) {
       const interrupted = yield* findInterrupted(checkout.worktreePath);
       if (interrupted?.removal)
         yield* undoStoppedRemoval(checkout.worktreePath, interrupted.adminDir).pipe(
@@ -297,7 +285,9 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       if (!interrupted?.submodules) return;
       const mark = path.join(interrupted.adminDir, PENDING_SUBMODULES_MARK);
       yield* Effect.logWarning("finishing an interrupted worktree checkout", checkout);
-      yield* gitWorkflow.updateWorktreeSubmodules(checkout);
+      yield* checkout.branch === null
+        ? finishBranchless(checkout)
+        : gitWorkflow.updateWorktreeSubmodules(checkout);
       yield* fileSystem.remove(mark, { force: true });
     },
   );
@@ -344,6 +334,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const saved = yield* addSavedCheckout(gitWorkflow, input, createWorktreeOptions);
     if (saved !== null) {
       yield* gitWorkflow.forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
+      if (branch === null) yield* finishBranchless(input);
       return;
     }
     // The caller saw a saved head, so only one removed since then ends here.
@@ -394,6 +385,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   ) {
     let mark: string | null = null;
     yield* addCheckout(input, {
+      filesLater: input.branch === null,
       progress: {
         onWorktreeClaimed: (worktreePath) =>
           recordPendingSubmodules(worktreePath).pipe(
@@ -442,8 +434,10 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
               worktreePath: checkout.worktreePath,
               branch,
             }).pipe(
-              Effect.andThen(findLeftovers(checkout.worktreePath)),
-              Effect.flatMap((leftovers) => clearLeftovers(checkout.worktreePath, leftovers ?? [])),
+              Effect.andThen(isLeftoverFolder(checkout.worktreePath)),
+              Effect.flatMap((leftover) =>
+                leftover ? clearLeftovers(checkout.worktreePath) : Effect.void,
+              ),
               Effect.andThen(
                 recreateMissingWorktree({
                   cwd: checkout.repositoryPath,
@@ -496,8 +490,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       return project === undefined ? undefined : { project, worktreePath };
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    const leftovers = exists ? yield* findLeftovers(worktreePath) : [];
-    const interrupted = leftovers === null ? yield* findInterrupted(worktreePath) : null;
+    const leftover = exists && (yield* isLeftoverFolder(worktreePath));
+    const interrupted = exists && !leftover ? yield* findInterrupted(worktreePath) : null;
     if (interrupted?.removal) {
       yield* undoStoppedRemoval(worktreePath, interrupted.adminDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -506,14 +500,14 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       );
     }
     const pending = interrupted?.submodules === true;
-    if ((leftovers === null && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    if ((exists && !leftover && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
     if (pending) {
-      yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath }).pipe(
+      yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath, branch }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
     } else {
@@ -532,7 +526,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         worktreePath,
         branch,
       });
-      yield* clearLeftovers(worktreePath, leftovers ?? []).pipe(
+      // Without a branch nothing is cleared: Git then refuses a folder that is not empty.
+      yield* (leftover && branch !== null ? clearLeftovers(worktreePath) : Effect.void).pipe(
         Effect.andThen(
           recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
         ),

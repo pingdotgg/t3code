@@ -112,6 +112,7 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
+    readonly writeMissingWorktreeFiles: GitVcsDriver.GitVcsDriver["Service"]["writeMissingWorktreeFiles"];
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
@@ -555,6 +556,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         );
       },
     ),
+    writeMissingWorktreeFiles: git.writeMissingWorktreeFiles,
     listLocalBranchNames: Effect.fn("GitWorkflowService.listLocalBranchNames")(function (cwd) {
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),

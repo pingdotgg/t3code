@@ -587,7 +587,14 @@ it.effect(
       const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
       const moved = { ...thread, branch: null };
       yield* git(workspaceRoot, ["worktree", "add", "--detach", worktreePath]);
-      yield* git(worktreePath, ["commit", "--allow-empty", "-m", "on no branch"]);
+      const notes = path.join(worktreePath, "notes.md");
+      yield* fs.writeFileString(path.join(worktreePath, ".gitattributes"), "a.md filter=late");
+      yield* fs.writeFileString(path.join(worktreePath, "a.md"), "a");
+      yield* fs.writeFileString(notes, "committed");
+      yield* git(worktreePath, ["add", "."]);
+      yield* git(worktreePath, ["commit", "-m", "on no branch"]);
+      // Writes a file of the user's while Git is still checking out.
+      yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat; echo mine > notes.md"]);
       const tip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
       const deleteFolder = fs.remove(worktreePath, { recursive: true });
 
@@ -598,14 +605,22 @@ it.effect(
       assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
       assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
+      assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
 
       // Files put there since are the user's.
       yield* deleteFolder;
       yield* fs.makeDirectory(worktreePath);
-      const notes = path.join(worktreePath, "notes.md");
       yield* fs.writeFileString(notes, "keep me");
       yield* restore.restore(moved);
       assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
+      yield* fs.remove(notes);
+      const kept = path.join(worktreePath, "node_modules", "kept");
+      yield* fs.makeDirectory(kept, { recursive: true });
+      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+      assert.isTrue(yield* fs.exists(kept));
+      yield* deleteFolder;
+      yield* restore.restore(moved);
+      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
 
       yield* deleteFolder;
       yield* git(workspaceRoot, ["worktree", "prune"]);
