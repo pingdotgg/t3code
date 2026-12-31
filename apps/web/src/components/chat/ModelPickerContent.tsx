@@ -1314,31 +1314,39 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   })}
                 </div>
                 <div className="flex max-w-full flex-wrap items-center gap-1.5">
-                  {multiModelMode === "turns" && onTeamDriverMinutesChange ? (
-                    <DriverTimer minutes={teamDriverMinutes} onChange={onTeamDriverMinutesChange} />
-                  ) : null}
-                  {multiModelMode === "turns" && onTeamMaxTurnsChange ? (
-                    <SharedTooltipTrigger
-                      label={gt`Maximum alternating turns before pausing (click to adjust)`}
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          type="button"
-                          data-turns-max-steps={teamMaxTurns}
-                          onClick={() => {
-                            const next =
-                              TURN_LIMIT_PRESETS.find((value) => value > teamMaxTurns) ??
-                              UNLIMITED_TURNS;
-                            onTeamMaxTurnsChange(next);
-                          }}
-                        >
-                          {teamMaxTurns === UNLIMITED_TURNS
-                            ? gt`Unlimited`
-                            : gt`Max ${{ count: teamMaxTurns }}`}
-                        </Button>
-                      }
-                    />
+                  {multiModelMode === "turns" &&
+                  (onTeamMaxTurnsChange || onTeamDriverMinutesChange) ? (
+                    <div className="flex max-w-full flex-col items-start gap-1">
+                      {onTeamMaxTurnsChange ? (
+                        <SharedTooltipTrigger
+                          label={gt`Maximum alternating turns before pausing (click to adjust)`}
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              type="button"
+                              data-turns-max-steps={teamMaxTurns}
+                              onClick={() => {
+                                const next =
+                                  TURN_LIMIT_PRESETS.find((value) => value > teamMaxTurns) ??
+                                  UNLIMITED_TURNS;
+                                onTeamMaxTurnsChange(next);
+                              }}
+                            >
+                              {teamMaxTurns === UNLIMITED_TURNS
+                                ? gt`Unlimited`
+                                : gt`Max ${{ count: teamMaxTurns }}`}
+                            </Button>
+                          }
+                        />
+                      ) : null}
+                      {onTeamDriverMinutesChange ? (
+                        <DriverTimer
+                          minutes={teamDriverMinutes}
+                          onChange={onTeamDriverMinutesChange}
+                        />
+                      ) : null}
+                    </div>
                   ) : null}
                   {onMultiModelModeChange ? (
                     <div

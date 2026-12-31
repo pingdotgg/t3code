@@ -10,6 +10,7 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
+import { ThreadTeamStrip } from "./ThreadTeamStrip";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -184,8 +185,8 @@ it("locks background scroll on the owning pop-out window instead of the main win
   expect(popout.document.body.style.overflow).toBe("");
 });
 
-it("wraps Turns controls below readable chips and cycles through unlimited", async () => {
-  await page.viewport(420, 720);
+it.each([420, 1280])("stacks the Driver timer below the turn limit at %ipx", async (width) => {
+  await page.viewport(width, 720);
   await using _screen = await render(<Picker turns />);
   await page.getByRole("button", { name: /^Fallback model: Original model/ }).click();
   await page.getByRole("button", { name: "Max 16" }).click();
@@ -196,6 +197,10 @@ it("wraps Turns controls below readable chips and cycles through unlimited", asy
   await expect.element(timer).toHaveTextContent("Driver timer · 5 min");
   const unlimited = page.getByRole("button", { name: "Unlimited" });
   await expect.element(unlimited).toBeVisible();
+  const limitRect = unlimited.element().getBoundingClientRect();
+  const timerRect = timer.element().getBoundingClientRect();
+  expect(timerRect.top).toBeGreaterThanOrEqual(limitRect.bottom);
+  expect(timerRect.left).toBe(limitRect.left);
   const modes = page
     .getByRole("group", { name: "Multi-agent mode" })
     .element()
@@ -205,8 +210,40 @@ it("wraps Turns controls below readable chips and cycles through unlimited", asy
   for (const chip of chips) {
     const rect = chip.getBoundingClientRect();
     expect(rect.width).toBeGreaterThanOrEqual(128);
-    expect(rect.bottom).toBeLessThanOrEqual(modes.top);
+    if (width === 420) expect(rect.bottom).toBeLessThanOrEqual(modes.top);
   }
   await unlimited.click();
   await expect.element(page.getByRole("button", { name: "Max 4" })).toBeVisible();
+});
+
+it.each([420, 1280])("stacks the timer in expanded room settings at %ipx", async (width) => {
+  await page.viewport(width, 720);
+  await using _screen = await render(
+    <ThreadTeamStrip
+      teamMembers={[
+        { instanceId, model: "Driver model" },
+        { instanceId, model: "Review model" },
+      ]}
+      teamMode="turns"
+      teamPeers={undefined}
+      instanceEntries={[]}
+      onOpenThread={() => {}}
+      supportsTurns
+      onTeamModeChange={() => {}}
+      onTeamMaxTurnsChange={() => {}}
+      onTeamDriverMinutesChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Expand team details" }).click();
+  const limit = page
+    .getByRole("group", { name: "Maximum turns" })
+    .element()
+    .getBoundingClientRect();
+  const timer = page
+    .getByRole("combobox", { name: "Driver timer" })
+    .element()
+    .getBoundingClientRect();
+  expect(timer.top).toBeGreaterThanOrEqual(limit.bottom);
+  expect(timer.left).toBeLessThan(limit.right);
+  expect(timer.right).toBeGreaterThan(limit.left);
 });

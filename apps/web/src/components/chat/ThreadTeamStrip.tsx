@@ -364,33 +364,37 @@ export const ThreadTeamStrip = memo(function ThreadTeamStrip(props: {
                   {gt`Turns`}
                 </Toggle>
               </div>
-              {isTurns && props.onTeamDriverMinutesChange ? (
-                <DriverTimer
-                  minutes={props.teamDriverMinutes ?? 0}
-                  onChange={props.onTeamDriverMinutesChange}
-                />
-              ) : null}
-              {isTurns && props.onTeamMaxTurnsChange ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="text-2xs text-muted-foreground">{gt`Max turns`}</span>
-                  <div
-                    role="group"
-                    aria-label={gt`Maximum turns`}
-                    className="inline-flex items-center rounded-md border border-border/80 bg-muted/70 p-0.5 text-2xs"
-                  >
-                    {TURN_LIMIT_PRESETS.map((preset) => (
-                      <Toggle
-                        key={preset}
-                        variant="segmented"
-                        size="segmented"
-                        type="button"
-                        pressed={maxTurns === preset}
-                        onClick={() => props.onTeamMaxTurnsChange?.(preset)}
+              {isTurns && (props.onTeamMaxTurnsChange || props.onTeamDriverMinutesChange) ? (
+                <div className="flex max-w-full flex-col items-start gap-1">
+                  {props.onTeamMaxTurnsChange ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-2xs text-muted-foreground">{gt`Max turns`}</span>
+                      <div
+                        role="group"
+                        aria-label={gt`Maximum turns`}
+                        className="inline-flex items-center rounded-md border border-border/80 bg-muted/70 p-0.5 text-2xs"
                       >
-                        {preset === UNLIMITED_TURNS ? gt`Unlimited` : preset}
-                      </Toggle>
-                    ))}
-                  </div>
+                        {TURN_LIMIT_PRESETS.map((preset) => (
+                          <Toggle
+                            key={preset}
+                            variant="segmented"
+                            size="segmented"
+                            type="button"
+                            pressed={maxTurns === preset}
+                            onClick={() => props.onTeamMaxTurnsChange?.(preset)}
+                          >
+                            {preset === UNLIMITED_TURNS ? gt`Unlimited` : preset}
+                          </Toggle>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  {props.onTeamDriverMinutesChange ? (
+                    <DriverTimer
+                      minutes={props.teamDriverMinutes ?? 0}
+                      onChange={props.onTeamDriverMinutesChange}
+                    />
+                  ) : null}
                 </div>
               ) : null}
             </div>
