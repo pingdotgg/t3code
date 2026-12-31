@@ -9,22 +9,22 @@ import {
   type ThreadWidgetPinInput,
   type ThreadWidgetsEvent,
 } from "@t3tools/contracts/threadWidget";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
 import {
   MAX_WIDGET_ICON_LENGTH,
   MAX_WIDGET_NOTIFICATION_DATA_LENGTH,
 } from "@t3tools/shared/mcpAppHostApi";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
-import type * as Statement from "effect/sql/Statement";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentRelativePath } from "./attachmentPaths.ts";
@@ -78,15 +78,22 @@ export class ThreadWidgetService extends Context.Service<
   }
 >()("t3/threadWidgets/ThreadWidgetService") {}
 
-const Row = Schema.Struct({
-  widget: Schema.fromJsonString(ThreadWidget),
-  path: Schema.NullOr(Schema.String),
-});
-const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+/** What a widget's file holds. */
+const StoredWidget = Schema.fromJsonString(
+  Schema.Struct({
+    /** Its place among the thread's icons. */
+    order: Schema.Int,
+    path: Schema.optionalKey(Schema.String),
+    widget: ThreadWidget,
+  }),
+);
+type StoredWidget = typeof StoredWidget.Type;
+const decodeStored = Schema.decodeUnknownEffect(StoredWidget);
+const encodeStored = Schema.encodeEffect(StoredWidget);
+const fileName = (id: ThreadWidgetId) => `${id}.json`;
 const encodeData = Schema.encodeEffect(Schema.fromJsonString(ThreadWidgetData));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isWidgetError = Schema.is(ThreadWidgetError);
-const encodeWidget = Schema.encodeEffect(Schema.fromJsonString(ThreadWidget));
 
 const fail = (message: string, cause?: unknown) =>
   new ThreadWidgetError({ message, ...(cause === undefined ? {} : { cause }) });
@@ -141,48 +148,94 @@ function applyChange(widget: ThreadWidget, change: ThreadWidgetChange): ThreadWi
 }
 
 const make = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
-  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const { attachmentsDir, stateDir } = yield* ServerConfig.ServerConfig;
+  const directory = path.join(stateDir, "widgets");
+  const lock = yield* Semaphore.make(1);
+  let loaded: Map<ThreadWidgetId, StoredWidget> | undefined;
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly id: ThreadWidgetId;
   }>();
 
-  const read = Effect.fn("ThreadWidgetService.read")(
-    function* (where: Statement.Fragment) {
-      const rows = yield* sql`
-        SELECT widget_json AS "widget", source_path AS "path" FROM thread_widgets
-        WHERE ${where}
-        ORDER BY rowid
-      `.pipe(NodeSqliteClient.readOnly);
-      return yield* decodeRows(rows);
-    },
-    Effect.mapError((cause) => fail("Could not read this thread's widgets.", cause)),
+  const readFiles = Effect.fn("ThreadWidgetService.readFiles")(function* () {
+    const names = yield* fileSystem.readDirectory(directory).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([]),
+      ),
+      Effect.mapError((cause) => fail("Could not read the widgets.", cause)),
+    );
+    const stored = yield* Effect.forEach(
+      names.filter((name) => name.endsWith(".json")),
+      (name) =>
+        fileSystem.readFileString(path.join(directory, name)).pipe(
+          Effect.flatMap(decodeStored),
+          Effect.filterOrFail(
+            ({ widget }) => fileName(widget.id) === name,
+            () => fail("The file is not named after its widget."),
+          ),
+          // One damaged file must not take the other widgets with it.
+          Effect.catch((cause) =>
+            Effect.logWarning("Skipped an unreadable widget file.", { name, cause }),
+          ),
+        ),
+      { concurrency: 16 },
+    );
+    return new Map(
+      stored
+        .filter((entry) => entry !== undefined)
+        .toSorted((a, b) => a.order - b.order)
+        .map((entry) => [entry.widget.id, entry]),
+    );
+  });
+  const load = Effect.suspend(() =>
+    loaded === undefined
+      ? lock.withPermits(1)(
+          Effect.suspend(() =>
+            loaded === undefined
+              ? readFiles().pipe(Effect.tap((files) => Effect.sync(() => (loaded = files))))
+              : Effect.succeed(loaded),
+          ),
+        )
+      : Effect.succeed(loaded),
   );
-  const readThread = (threadId: ThreadId) => read(sql`thread_id = ${threadId}`);
+  const read = (matches: (widget: ThreadWidget) => boolean) =>
+    load.pipe(Effect.map((saved) => [...saved.values()].filter(({ widget }) => matches(widget))));
+  const readThread = (threadId: ThreadId) => read((widget) => widget.threadId === threadId);
   const readForAgent = (threadId: ThreadId) =>
-    read(sql`(thread_id = ${threadId} OR linked_thread_id = ${threadId})`);
+    read((widget) => widget.threadId === threadId || widget.linkedThreadId === threadId);
 
   const store = Effect.fn("ThreadWidgetService.store")(function* (
     widget: ThreadWidget,
-    path: string | null,
+    source: string | undefined,
   ) {
-    const json = yield* encodeWidget(widget);
-    yield* sql`
-      INSERT INTO thread_widgets (widget_id, thread_id, linked_thread_id, widget_json, source_path)
-      VALUES (${widget.id}, ${widget.threadId}, ${widget.linkedThreadId ?? null}, ${json}, ${path})
-      ON CONFLICT (widget_id) DO UPDATE SET
-        linked_thread_id = excluded.linked_thread_id,
-        widget_json = excluded.widget_json,
-        source_path = excluded.source_path
-    `;
+    const saved = yield* load;
+    const order =
+      saved.get(widget.id)?.order ??
+      Math.max(0, ...[...saved.values()].map((entry) => entry.order)) + 1;
+    const entry = { order, ...(source === undefined ? {} : { path: source }), widget };
+    yield* writeFileStringAtomically({
+      filePath: path.join(directory, fileName(widget.id)),
+      contents: yield* encodeStored(entry),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    saved.set(widget.id, entry);
+  });
+  const forget = Effect.fn("ThreadWidgetService.forget")(function* (id: ThreadWidgetId) {
+    const saved = yield* load;
+    yield* fileSystem.remove(path.join(directory, fileName(id)), { force: true });
+    saved.delete(id);
   });
 
-  // Uninterruptible so a cancelled request cannot commit without telling subscribers.
+  // Uninterruptible so a cancelled request cannot save without telling subscribers.
   const commit = <A extends Pick<ThreadWidget, "id" | "threadId">, E>(write: Effect.Effect<A, E>) =>
-    sql.withTransaction(write).pipe(
+    load.pipe(
+      Effect.andThen(lock.withPermits(1)(write)),
       Effect.mapError((error) =>
         isWidgetError(error) ? error : fail("Could not save the widget.", error),
       ),
@@ -203,7 +256,7 @@ const make = Effect.gen(function* () {
     }
   });
   const newId = random.uuidV4().pipe(
-    Effect.map((id) => ThreadWidgetId.make(`thread-widget:${id}`)),
+    Effect.map((id) => ThreadWidgetId.make(`thread-widget-${id}`)),
     Effect.orDie,
   );
 
@@ -212,7 +265,7 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => ({ type: "all" as const, widgets: rows.map(({ widget }) => widget) })),
     );
   const changed = (ids: ReadonlyArray<ThreadWidgetId>) =>
-    read(sql`widget_id IN ${sql.in(ids)}`).pipe(
+    read(({ id }) => ids.includes(id)).pipe(
       Effect.map((rows) => {
         const widgets = rows.map(({ widget }) => widget);
         const kept = new Set(widgets.map(({ id }) => id));
@@ -222,7 +275,7 @@ const make = Effect.gen(function* () {
 
   const forAgent = Effect.fn("ThreadWidgetService.forAgent")(function* (threadId: ThreadId) {
     const rows = yield* readForAgent(threadId);
-    return rows.map(({ widget, path }) => ({ ...widget, ...(path === null ? {} : { path }) }));
+    return rows.map(({ widget, path }) => ({ ...widget, ...(path === undefined ? {} : { path }) }));
   });
 
   const pin = Effect.fn("ThreadWidgetService.pin")(function* (input: ThreadWidgetPinInput) {
@@ -235,7 +288,7 @@ const make = Effect.gen(function* () {
         if (pinned !== undefined) return pinned.widget;
         yield* requireRoom(input.threadId);
         const widget: ThreadWidget = { ...input, id, notifications: [], data: {}, version: 1 };
-        yield* store(widget, null);
+        yield* store(widget, undefined);
         return widget;
       }),
     );
@@ -305,7 +358,7 @@ const make = Effect.gen(function* () {
           app: app as unknown as ThreadWidget["app"],
           version: previous.version + 1,
         };
-        yield* store(widget, page.path ?? current?.path ?? null);
+        yield* store(widget, page.path ?? current?.path);
         return { ...widget, created: current === undefined, replaced: current?.widget };
       }),
     ).pipe(
@@ -334,14 +387,14 @@ const make = Effect.gen(function* () {
     let removed: ThreadWidget | undefined;
     const saved = yield* commit(
       Effect.gen(function* () {
-        const [row] = yield* read(sql`widget_id = ${id}`);
+        const row = (yield* load).get(id);
         if (row === undefined) return yield* fail("This widget is no longer pinned.");
         const next = edits.reduce<ThreadWidget | undefined>(
           (widget, edit) => (widget === undefined ? undefined : applyChange(widget, edit)),
           row.widget,
         );
         if (next === undefined) {
-          yield* sql`DELETE FROM thread_widgets WHERE widget_id = ${id}`;
+          yield* forget(id);
           removed = row.widget;
           return row.widget;
         }
@@ -361,29 +414,18 @@ const make = Effect.gen(function* () {
   const deleteForThread = Effect.fn("ThreadWidgetService.deleteForThread")(function* (
     threadId: ThreadId,
   ) {
-    const rows = yield* sql
-      .withTransaction(
+    for (const { widget } of yield* readThread(threadId)) {
+      yield* commit(
         Effect.gen(function* () {
-          const deleted = yield* decodeRows(
-            yield* sql`
-            DELETE FROM thread_widgets WHERE thread_id = ${threadId}
-            RETURNING widget_json AS "widget", source_path AS "path"
-          `,
-          );
-          // A page that cannot be deleted keeps the rows, as a retry finds it only through them.
-          yield* Effect.forEach(
-            deleted,
-            ({ widget }) => (widget.source === undefined ? deletePage(widget.app) : Effect.void),
-            { discard: true },
-          );
-          return deleted;
+          // Read again: its page may have been replaced while this waited for its turn.
+          const { app, source } = (yield* load).get(widget.id)?.widget ?? widget;
+          // The page first: one that cannot be deleted keeps its widget, so a retry finds it.
+          if (source === undefined) yield* deletePage(app);
+          yield* forget(widget.id);
+          return widget;
         }),
-      )
-      .pipe(Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)));
-    yield* PubSub.publishAll(
-      changes,
-      rows.map(({ widget }) => ({ id: widget.id, threadId })),
-    );
+      ).pipe(Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)));
+    }
   }, Effect.uninterruptible);
 
   return ThreadWidgetService.of({

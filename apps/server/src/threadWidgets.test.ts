@@ -5,16 +5,15 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
-import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ThreadWidgets from "./threadWidgets.ts";
 
 const layer = ThreadWidgets.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      Sqlite.layerMemory,
       NodeCrypto.layerSecureRandom,
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-widgets-" }),
     ),
@@ -104,6 +103,39 @@ it.layer(layer)("ThreadWidgetService", (it) => {
         [other.id],
       );
       assert.lengthOf(yield* fileSystem.readDirectory(attachmentsDir), 1);
+    }),
+  );
+
+  it.effect("brings widgets back in order after a restart, without the ones it cannot read", () =>
+    Effect.gen(function* () {
+      const widgets = yield* ThreadWidgets.ThreadWidgetService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("restarted");
+      const page = { threadId, html: "<p>1</p>" };
+      const publish = (name: string) =>
+        widgets.publish({ ...page, name, path: `/apps/${name}.html` });
+      const jobs = yield* publish("Jobs");
+      const damaged = yield* publish("Bugs");
+      yield* publish("Timer");
+      yield* widgets.change(jobs.id, { type: "data", patch: { a: 1 } });
+      yield* fileSystem.writeFileString(
+        path.join(stateDir, "widgets", `${damaged.id}.json`),
+        '{"order":',
+      );
+
+      const after = yield* ThreadWidgets.ThreadWidgetService.pipe(
+        Effect.flatMap((restarted) => restarted.forAgent(threadId)),
+        Effect.provide(Layer.fresh(ThreadWidgets.layer)),
+      );
+      assert.deepStrictEqual(
+        after.map(({ name, data, path }) => ({ name, data, path })),
+        [
+          { name: "Jobs", data: { a: 1 }, path: "/apps/Jobs.html" },
+          { name: "Timer", data: {}, path: "/apps/Timer.html" },
+        ],
+      );
     }),
   );
 });
