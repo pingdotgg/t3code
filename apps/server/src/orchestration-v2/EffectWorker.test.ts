@@ -127,7 +127,7 @@ function makeExecutorLayer(input: {
   );
 }
 
-it.effect("a Go hold admits free delegates only after their own budget refills", () => {
+it.effect.each([true, false])("Go delegate resets with weekly overage %s", (overageAllowed) => {
   const instanceId = ProviderInstanceId.make("opencode");
   const instance = { instanceId, driverKind: "opencode" } as ProviderInstance;
   const paid = "opencode-go/deepseek-v4.1-flash";
@@ -160,7 +160,7 @@ it.effect("a Go hold admits free delegates only after their own budget refills",
                 id: "go_weekly",
                 kind: "weekly",
                 resetsAt: iso(30_000),
-                overageAllowed: true,
+                overageAllowed,
               },
               {
                 ...spent,
@@ -219,11 +219,14 @@ it.effect("a Go hold admits free delegates only after their own budget refills",
         }).pipe(Effect.scoped),
       { concurrency: "unbounded" },
     ).pipe(Effect.forkScoped);
-    yield* TestClock.adjust(5_000);
+    yield* TestClock.setTime(9_999);
     assert.deepEqual(started, []);
-    yield* TestClock.adjust(5_000);
+    yield* TestClock.setTime(10_000);
     assert.deepEqual(started, [free]);
-    yield* TestClock.adjust(10_000);
+    const paidReset = overageAllowed ? 20_000 : 30_000;
+    yield* TestClock.setTime(paidReset - 1);
+    assert.deepEqual(started, [free]);
+    yield* TestClock.setTime(paidReset);
     assert.deepEqual(started, [free, paid]);
     yield* Fiber.join(batch);
   }).pipe(Effect.provide(layer));
