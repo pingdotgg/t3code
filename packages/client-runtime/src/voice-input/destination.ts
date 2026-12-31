@@ -1,6 +1,8 @@
 import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+
 /** Where this device's microphone audio may go: the consent grant every web client stores. */
 export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t3code:voice-audio-grant:v1";
 
@@ -28,6 +30,13 @@ export const AudioChoice = Schema.Union([
   Schema.Struct({ pending: AudioGrant, previous: SavedAudioChoice }),
 ]);
 export type AudioChoice = typeof AudioChoice.Type;
+
+/**
+ * True once the chosen environment is known to be out of reach: the mic stays and a press says so.
+ * The first connection attempt does not count, or every launch would call it disconnected.
+ */
+export const voiceDestinationDisconnected = (phase: EnvironmentConnectionPhase | undefined) =>
+  phase !== undefined && phase !== "connected" && phase !== "connecting";
 
 export const pendingAudioGrant = (choice: AudioChoice): AudioGrant | null =>
   choice && choice !== "off" && "pending" in choice ? choice.pending : null;
