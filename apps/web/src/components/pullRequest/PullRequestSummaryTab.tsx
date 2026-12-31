@@ -117,7 +117,6 @@ import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request
 import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
-import { pullRequestCommentEditKey, pullRequestCommentEdits } from "./pullRequestReviewStore";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
@@ -248,7 +247,8 @@ interface CommentEditing {
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
   readonly editingId: string | null;
-  readonly editKey: (comment: PullRequestComment) => string;
+  readonly draft: (comment: PullRequestComment) => string | undefined;
+  readonly onDraftChange: (comment: PullRequestComment, body: string) => void;
   readonly saving: boolean;
   readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
@@ -269,7 +269,8 @@ function CommentBody({
       <PullRequestMarkdownEditor
         className={className}
         value={comment.body}
-        editKey={editing.editKey(comment)}
+        initialDraft={editing.draft(comment)}
+        onDraftChange={(body) => editing.onDraftChange(comment, body)}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -734,6 +735,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     readonly commentId: string;
   } | null>(null);
   const [commentSaving, setCommentSaving] = useState(false);
+  // Resolving a thread remounts its rows; not state, so typing does not render the tab.
+  const [commentDrafts] = useState(() => new Map<string, string>());
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -857,11 +860,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
     editingId: editingCommentId,
-    editKey: (comment) =>
-      pullRequestCommentEditKey("summary", environmentId, reference, comment.id),
+    draft: (comment) => commentDrafts.get(`${viewKey}:${comment.id}`),
+    onDraftChange: (comment, body) => {
+      const key = `${viewKey}:${comment.id}`;
+      if (body === comment.body) commentDrafts.delete(key);
+      else commentDrafts.set(key, body);
+    },
     saving: commentSaving,
-    onEdit: (comment) =>
-      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
+    onEdit: (comment) => {
+      commentDrafts.clear();
+      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id });
+    },
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
       setCommentSaving(true);
@@ -874,8 +883,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
-      const editKey = commentEditing.editKey(comment);
-      if (pullRequestCommentEdits.get(editKey) === body) pullRequestCommentEdits.delete(editKey);
+      commentDrafts.delete(`${viewKey}:${comment.id}`);
       setCommentScope((current) =>
         current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
       );

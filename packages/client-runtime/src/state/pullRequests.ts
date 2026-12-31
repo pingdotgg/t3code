@@ -731,8 +731,18 @@ type ReviewerRequestInput = Omit<PullRequestReviewerRequestInput, "reviewers"> &
   >;
 };
 
-function reviewerEdit(input: ReviewerRequestInput): PullRequestPendingEdit | null {
-  const people = input.reviewers.filter((reviewer) => "login" in reviewer);
+/** A typed reviewer has only an id, which on such hosts can be a login that is already shown. */
+function reviewerEdit(
+  input: ReviewerRequestInput,
+  shown: ReadonlyArray<PullRequestActor>,
+): PullRequestPendingEdit | null {
+  const people = input.reviewers.flatMap(
+    (reviewer): ReadonlyArray<PullRequestReviewerCandidate> => {
+      if ("login" in reviewer) return [reviewer];
+      const actor = shown.find(({ login }) => login.toLowerCase() === reviewer.id.toLowerCase());
+      return actor === undefined ? [] : [{ ...actor, ...reviewer, isRequested: input.requested }];
+    },
+  );
   return people.length === 0
     ? null
     : {
@@ -2046,6 +2056,20 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       },
     };
   };
+  // The host's own answers, since a removal in flight is already gone from what readers show.
+  const hostReviewers = (
+    registry: AtomRegistry.AtomRegistry,
+    target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  ) =>
+    [...loadedDetails(registry, target), activity(target)].flatMap((atom) =>
+      Option.match(
+        loadedValue<{ readonly reviewers?: ReadonlyArray<PullRequestActor> }>(
+          registry,
+          pullRequestHostAnswer<unknown>(atom),
+        ),
+        { onNone: () => [], onSome: ({ reviewers }) => reviewers ?? [] },
+      ),
+    );
   const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
     Atom.family((answer: ReturnType<typeof detailAnswers>) =>
       Atom.make((get) => {
@@ -2598,7 +2622,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         onStart: (target, registry) => registry.get(refRefreshTrigger(target)),
         onSuccess: (target, registry, _result, revision) =>
           Effect.sync(() => {
-            const edit = reviewerEdit(target.input);
+            const edit = reviewerEdit(target.input, hostReviewers(registry, target));
             if (edit === null) {
               for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
               registry.refresh(activity(target));
@@ -2608,7 +2632,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             settleEdit(registry, target.environmentId, edit, false, committed);
           }),
       }),
-      (_registry, { input }) => reviewerEdit(input),
+      (registry, target) => reviewerEdit(target.input, hostReviewers(registry, target)),
     ),
     reviewGuide,
     generateReviewGuide: createEnvironmentRpcCommand(runtime, {
