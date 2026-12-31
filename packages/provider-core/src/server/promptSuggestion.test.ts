@@ -51,7 +51,12 @@ describe("offerablePromptSuggestion", () => {
     ]) {
       assert.isNull(offerablePromptSuggestion(turn, explanation));
     }
-    const prompt = "Add a test for when autocomplete returns no suggestions.";
-    assert.equal(offerablePromptSuggestion(turn, prompt), prompt);
+    for (const prompt of [
+      "Add a test for when autocomplete returns no suggestions.",
+      "Use this exact label: No suggestions.",
+      "No suggestions 应该翻译成中文",
+    ]) {
+      assert.equal(offerablePromptSuggestion(turn, prompt), prompt);
+    }
   });
 });

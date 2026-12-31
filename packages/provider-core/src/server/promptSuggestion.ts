@@ -77,11 +77,11 @@ export function offerablePromptSuggestion(
   const text = suggestion.trim();
   // Delegated threads have no one typing. Delegated completion wakes and PR watch updates
   // arrive as user input, so a prediction can imitate one even after a human turn.
-  // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis, or close with
-  // "so no suggestion." Real prompts can mention those words, so match only a closing clause.
+  // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis, or end in
+  // ", so no suggestion." Real prompts can quote those words, so match only the reported forms.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
-    /(?:^|[.,;:!?]\s*(?:so\s+)?)(?:no suggestions?|nothing to suggest)\W*$/i.test(text) ||
+    /(?:^|, so |; )(?:no suggestions?|nothing to suggest)[\p{P}\s]*$/iu.test(text) ||
     isDelegatedAppThread(turn.appThread) ||
     text.startsWith("Delegated task") ||
     /^Update on pull request #\d+(?: \(|[,:])/i.test(text) ||
