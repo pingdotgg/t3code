@@ -3253,6 +3253,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           order: number;
           loadId: string;
           inFlight: boolean;
+          /** Records the settings it loads the thread with. */
+          readonly record: () => void;
           /** Set past its deadline: Codex cannot cancel it, so its own or a later answer settles it. */
           lost?: Fiber.Fiber<unknown, unknown>;
         }
@@ -9626,8 +9628,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }: { deadline?: boolean } & Record<string, unknown> &
             ReturnType<typeof codexThreadRuntimeParams>,
         ) {
-          // Set by each send: Codex may unload the thread before a resend.
-          const sent: NativeResume = { threadId, order: 0, loadId: "", inFlight: false };
           const record = () =>
             recordLoad(
               threadId,
@@ -9636,6 +9636,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mcpSession,
               sent.loadId,
             );
+          // Set by each send: Codex may unload the thread before a resend.
+          const sent: NativeResume = { threadId, order: 0, loadId: "", inFlight: false, record };
           const others = () =>
             [...nativeResumes].filter((other) => other !== sent && other.threadId === threadId);
           // Codex runs a thread's resumes in order, so its answer to this one shows that the earlier
@@ -9679,8 +9681,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   sent.lost === undefined ? resume : Effect.fail(cause),
                 );
                 if (sent.lost !== undefined) {
-                  // Codex refuses an archived thread before loading it, so nothing was loaded.
-                  if (isCodexArchivedError(cause)) loadedConfig.delete(threadId);
+                  // Codex refuses an archived thread before loading it, so only a later lost resume
+                  // may have loaded it.
+                  if (isCodexArchivedError(cause)) {
+                    loadedConfig.delete(threadId);
+                    for (const later of others().toSorted((a, b) => a.order - b.order)) {
+                      if (later.order > sent.order && later.lost !== undefined && later.inFlight) {
+                        later.record();
+                      }
+                    }
+                  }
                   return resend;
                 }
                 if (isCodexArchivedError(cause)) {

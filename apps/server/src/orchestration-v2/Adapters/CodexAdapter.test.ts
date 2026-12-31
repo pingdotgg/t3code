@@ -1519,6 +1519,55 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a late archived refusal keeps the settings of a resume lost since", () =>
+    Effect.gen(function* () {
+      const refused = yield* Deferred.make<void>();
+      let compaction = true;
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "late-archived-refusal-settings",
+        backgroundCompaction: Effect.sync(() => compaction),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+            if (method !== "thread/resume") return fallback();
+            resumes += 1;
+            if (resumes === 1) {
+              return Deferred.await(refused).pipe(
+                Effect.andThen(Effect.fail(codexRpcError(method, -32600, "session x is archived"))),
+              );
+            }
+            return resumes === 2 ? Effect.never : fallback();
+          },
+        },
+      });
+      const unloads = () =>
+        controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resume = thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      for (const setting of [true, false]) {
+        compaction = setting;
+        const lost = yield* resume;
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(lost)));
+        // A read queued ahead of them is answered, or the second miss would retire the app-server.
+        yield* harness.session.readThreadSnapshot({
+          providerThread: thread.currentProviderThread(),
+        });
+      }
+      yield* Deferred.succeed(refused, undefined);
+      yield* TestClock.adjust("1 second");
+      compaction = true;
+      yield* thread.resume();
+      // The second one may have loaded the thread without the setting, so the turn reloads it.
+      const before = unloads();
+      assert.equal((yield* thread.turn("Hello")).terminal.status, "completed");
+      assert.equal(unloads() - before, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a late unarchive keeps the listener owner of a resume lost since", () =>
     Effect.gen(function* () {
       const unarchived = yield* Deferred.make<void>();
