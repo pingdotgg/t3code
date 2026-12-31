@@ -13921,6 +13921,49 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("records the model a nested subagent's agent file picked, not its owner's", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          subagentModel: ({ agentId }) =>
+            Effect.succeed(agentId === "task-nested" ? "claude-haiku-5-5" : "claude-opus-5-5"),
+        },
+      });
+      const owner = { taskId: "task-owner", toolUseId: "toolu-owner" };
+      const nested = { taskId: "task-nested", toolUseId: "toolu-nested" };
+
+      yield* h.startTurn("Launch a subagent that launches the worker subagent.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: owner.toolUseId,
+          name: "Agent",
+          input: { subagent_type: "general-purpose", model: "opus", prompt: "Launch worker." },
+        }),
+        subagentStarted({ ...owner, isBackgrounded: false }),
+        F.assistantToolUse(
+          {
+            id: nested.toolUseId,
+            name: "Agent",
+            input: { subagent_type: "worker", prompt: "Count the lines." },
+          },
+          { parentToolUseId: owner.toolUseId, model: "claude-opus-5-5" },
+        ),
+        subagentStarted({ ...nested, isBackgrounded: false, spawnDepth: 2 }),
+        F.taskNotification({ ...nested, summary: "3" }),
+        F.taskNotification({ ...owner, summary: "3" }),
+        F.result({ result: "3" }),
+      ]);
+      yield* h.awaitTerminal(1);
+
+      const subagent = h.harness
+        .eventsOf("subagent.updated")
+        .map((e) => e.subagent)
+        .findLast((s) => s.nativeTaskRef?.nativeId === nested.taskId);
+      assert.equal(subagent?.status, "completed");
+      assert.equal(subagent?.model, "claude-haiku-5-5");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["FORK-REPORT greetings", "/fork-probe"] as const)(
     "shows a forked skill's commands and reply %s in its subagent thread",
     (reply) =>
