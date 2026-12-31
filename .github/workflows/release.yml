@@ -94,6 +94,8 @@ jobs:
   windows:
     name: Build Windows x64
     needs: build
+    # It only needs the Linux x64 files, so a failed or unavailable Mac runner must not skip it.
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
