@@ -5,7 +5,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { AuthSourceControlWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { VcsRef } from "@t3tools/contracts/git";
+import type { GitRunStackedActionResult, VcsRef } from "@t3tools/contracts/git";
 import { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
@@ -29,7 +29,7 @@ const state = vi.hoisted(() => ({
   trackedFolders: [] as string[],
   statusAtom: null as unknown,
   refsAtom: null as unknown,
-  commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
+  commitHook: Promise.withResolvers<{ createdBranch?: string; succeed?: boolean }>(),
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -197,8 +197,28 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
         label: "commit",
         run: (_registry, input) =>
           Effect.promise(() => state.commitHook.promise).pipe(
-            Effect.tap((created) =>
-              Effect.sync(() =>
+            Effect.flatMap((created) => {
+              if (created.succeed) {
+                const result: GitRunStackedActionResult = {
+                  action: input.action,
+                  branch: { status: "skipped_not_requested" },
+                  commit: { status: "created", commitSha: "abc123", subject: "Test commit" },
+                  push: { status: "skipped_not_requested" },
+                  pr: { status: "skipped_not_requested" },
+                  toast: { title: "Committed changes", cta: { kind: "none" } },
+                };
+                return Effect.sync(() => {
+                  input.onProgress?.({
+                    actionId: input.actionId,
+                    cwd: state.folder,
+                    action: input.action,
+                    kind: "action_finished",
+                    result,
+                  });
+                  return result;
+                });
+              }
+              return Effect.sync(() =>
                 input.onProgress?.({
                   actionId: input.actionId,
                   cwd: state.folder,
@@ -208,9 +228,8 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
                   message: "Rejected by hook",
                   ...created,
                 }),
-              ),
-            ),
-            Effect.andThen(Effect.fail("Rejected by hook")),
+              ).pipe(Effect.andThen(Effect.fail("Rejected by hook")));
+            }),
           ),
       }),
     },
@@ -220,7 +239,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { vcsEnvironment } from "../../state/vcs";
+import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
@@ -237,6 +256,19 @@ const threadRef: ScopedThreadRef = {
 };
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
+const EMPTY_VCS_ACTION_STATE = {
+  isRunning: false,
+  operation: null,
+  actionId: null,
+  action: null,
+  currentLabel: null,
+  currentPhaseLabel: null,
+  hookName: null,
+  lastOutputLine: null,
+  phaseStartedAtMs: null,
+  hookStartedAtMs: null,
+  error: null,
+} as const;
 
 function setup(input: {
   workspaceRoot: string;
@@ -566,6 +598,49 @@ it("keeps the message and left-out files of a commit that fails after you left t
   await expect.element(message).not.toBeInTheDocument();
   await openCommitDialog();
   await expect.element(message).toHaveValue("");
+});
+
+it("clears a failed dialog message after a quick commit succeeds", async () => {
+  const folder = "/work/quick-commit";
+  using _fixture = setup({
+    workspaceRoot: folder,
+    folder,
+    repo: { currentBranch: "feature", refs: [] },
+    workingTree: { insertions: 1, deletions: 0, files: ["now.txt"] },
+  });
+  const gitActions = (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <GitActionsControl
+        target={{ key: folder, cwd: folder, name: "repo" }}
+        threadRef={threadRef}
+      />
+    </RegistryContext.Provider>
+  );
+  const message = page.getByPlaceholder("Leave empty to auto-generate");
+
+  await using screen = await render(gitActions);
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await message.fill("feat: old task");
+  await page.getByRole("button", { name: "Commit", exact: true }).click();
+  using toast = vi.spyOn(toastManager, "add");
+  state.commitHook.resolve({});
+  await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+  await vi.waitFor(() => expect.element(message).not.toBeInTheDocument());
+  appAtomRegistry.set(
+    vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd: folder }),
+    EMPTY_VCS_ACTION_STATE,
+  );
+
+  state.commitHook = Promise.withResolvers();
+  await page.getByRole("button", { name: "Commit, push & PR", exact: true }).click();
+  state.commitHook.resolve({ succeed: true });
+  await vi.waitFor(() => expect.element(message).not.toBeInTheDocument());
+
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await expect.element(message).toHaveValue("");
+  await screen.unmount();
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

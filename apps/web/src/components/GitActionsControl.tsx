@@ -1393,6 +1393,7 @@ function CheckoutGitActionsControl({
     if (actionResult.commit.status === "created") {
       failedCommits.delete(failedCommitKey);
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
+      setDialogCommitMessage((current) => (current === dialogCommitMessage ? "" : current));
     }
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
     if (branchUpdate) branchFollower?.follow(branchUpdate.branch);
