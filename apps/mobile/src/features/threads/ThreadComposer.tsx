@@ -515,7 +515,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
-    onForkLatest: props.onForkLatest,
+    onForkLatest:
+      props.onForkLatest &&
+      (async (consume) => props.onForkLatest?.(() => !nativePasteSubmit.isPending() && consume())),
     offersSideChat: props.offersSideChat === true,
     ...(canAddSecret ? { onAddSecret: openAddSecret } : {}),
   });
@@ -1130,6 +1132,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
+                  draftKey={composerDraftKey}
                   takenNames={addingSecret.takenNames}
                   onAdded={insertSecretReference}
                   onClose={() => setAddingSecret(null)}
@@ -1205,14 +1208,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
-                      const end = offeredPromptSuggestion.length;
                       props.onChangeDraftMessage(offeredPromptSuggestion);
                       // The typed space's caret is reported next and would be paired with the suggestion.
                       acceptedSuggestionRef.current = offeredPromptSuggestion;
-                      // UIKit places its caret after the typed space once this edit returns.
-                      requestAnimationFrame(() =>
-                        inputRef.current?.setSelection({ start: end, end }),
-                      );
                       return;
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;

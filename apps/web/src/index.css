@@ -865,7 +865,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       transparent
     );
   }
-  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  [data-citation-comment-highlights]::highlight(t3-assistant-citation-comment),
+  [data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(
       in oklab,
       var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),

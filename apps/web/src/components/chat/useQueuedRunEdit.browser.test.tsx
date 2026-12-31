@@ -714,6 +714,25 @@ describe("useQueuedRunEdit", () => {
     );
   });
 
+  it("keeps a changed edit when another queued message asks to be edited", async () => {
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const { draftTarget } = requireHook(hook);
+
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN_2,
+        messageId: MessageId.make("message-2"),
+        text: "second",
+        attachments: [],
+      }),
+    );
+
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    expect(promptOf(draftTarget)).toBe("changed");
+  });
+
   it("keeps an open edit when the user leaves the thread and comes back", async () => {
     const { hook } = setup();
     await using screen = await render(view(THREAD_A, "queued", hook));
