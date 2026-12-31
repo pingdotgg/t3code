@@ -101,6 +101,7 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   Interacted: {},
   LeftProjectScope: { thread: ScopedThreadRef },
   HidThreadByTag: { thread: ScopedThreadRef },
+  AppliedNotificationMode: { mode: NotificationMode },
   RestoredNativeNotifications: {},
 });
 
@@ -191,6 +192,19 @@ class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotif
     Effect.map(
       SystemNotifications,
       (notifications) => () => notifications.clearOnFocus.pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/** apps/web's clearPending: closes every system notification, as turning them off does. */
+class CloseAllNotifications extends Command.Service<CloseAllNotifications>()(
+  "t3/CloseAllNotifications",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.clearPending.pipe(Effect.as(Component.noop)),
     ),
   );
 }
@@ -384,6 +398,8 @@ const ThreadNotificationsDef = Html.component({
   }),
   model: Schema.Struct({
     audioUnlocked: Schema.Boolean,
+    /** The notification mode last applied; any change closes the system notifications. */
+    appliedMode: Schema.NullOr(NotificationMode),
     /** Each listed thread at the last push, by `threadKey`. */
     seen: Schema.Record(Schema.String, SeenThread),
     /** Threads with an open toast, closed when the filter leaves their project. */
@@ -500,7 +516,7 @@ const closeThreadToasts = (thread: ScopedThreadRef) =>
   });
 
 export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
-  init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
+  init: ($) => $.set({ audioUnlocked: false, appliedMode: null, seen: {}, toasted: [] }),
   update: {
     ReceivedShells: ($) => {
       const { environments, filter, threads } = listedThreads($.queries.shells);
@@ -651,8 +667,18 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
     OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),
     LeftProjectScope: ($, { thread }) => $.combine(closeThreadToasts(thread)),
     HidThreadByTag: ($, { thread }) => $.combine(closeThreadToasts(thread)),
-    // Ones shown before a restart follow their threads.
+    // apps/web's applyMode: turning system notifications off, or any later change, closes them.
+    AppliedNotificationMode: ($, { mode }) => {
+      if (mode === $.model.appliedMode) return $;
+      const close = $.model.appliedMode !== null || !hasDesktopNotifications(mode);
+      const step = $.evolve({ appliedMode: mode });
+      return close ? step.run(CloseAllNotifications.make({})) : step;
+    },
+    // Ones shown before a restart close while notifications are off, else follow their threads.
     RestoredNativeNotifications: ($) => {
+      if (!hasDesktopNotifications($.props.notificationMode)) {
+        return $.run(CloseAllNotifications.make({}));
+      }
       const { environments, threads } = listedThreads($.queries.shells);
       return $.run(reconcileNative($.props, environments, threads));
     },
@@ -705,6 +731,14 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           ),
         ),
       ),
+    // Only saved settings decide notifications, so before they load the mode is no change.
+    props.settingsLoaded !== false &&
+      Subscription.make(
+        `notification-mode:${props.notificationMode}`,
+        Stream.make(
+          ThreadNotificationsMessage.AppliedNotificationMode({ mode: props.notificationMode }),
+        ),
+      ),
     // Windows desktop notifications restored after a restart are matched to their threads.
     props.settingsLoaded !== false &&
       Subscription.make(
@@ -754,6 +788,7 @@ export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       ClearPending.layer,
+      CloseAllNotifications.layer,
       ReconcileNativeNotifications.layer,
       UnlockAudio.layer,
       PlaySound.layer,

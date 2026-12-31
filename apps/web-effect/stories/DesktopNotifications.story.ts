@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { threadNotificationTag } from "../src/components/app/systemNotifications.ts";
 import { AppRoute } from "../src/routes.ts";
+import { SettingsCoreApi } from "../src/services/SettingsCoreApi.ts";
 import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
@@ -114,4 +115,35 @@ it.effect(
       yield* TestHost.settle;
       assert.include(followDesktop.closed, "native-thread-1");
     }).pipe(Effect.provide(desktopApp(followDesktop))),
+);
+
+const offDesktop = windowsDesktop("notifications");
+it.effect(
+  "on Windows, turning system notifications off closes the ones restored after a restart, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Archived later")).toExist();
+
+      yield* offDesktop.restore([kept("thread-1", "20:00")]);
+      assert.deepStrictEqual(offDesktop.closed, []);
+
+      const core = yield* SettingsCoreApi;
+      yield* core.updateClientSettings({ notificationMode: "sound" });
+      yield* TestHost.settle;
+      assert.deepStrictEqual(offDesktop.closed, ["native-thread-1"]);
+    }).pipe(Effect.provide(desktopApp(offDesktop))),
+);
+
+const savedOffDesktop = windowsDesktop("off");
+it.effect(
+  "on Windows, notifications restored while the saved setting has them off close, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Archived later")).toExist();
+
+      yield* savedOffDesktop.restore([kept("thread-1", "20:00")]);
+      assert.deepStrictEqual(savedOffDesktop.closed, ["native-thread-1"]);
+    }).pipe(Effect.provide(desktopApp(savedOffDesktop))),
 );
