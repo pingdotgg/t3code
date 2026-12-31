@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "../../vcs/gitNulFiles.ts";
@@ -393,9 +394,9 @@ const make = Effect.gen(function* () {
   // while network submodule clones run outside it on the already-claimed worktree. Each
   // repository's `worktree remove` acts only on its own worktrees.
   const repoLocks = yield* KeyedLock.make<string>();
-  // Held inside the repo lock while a folder is picked and created. By parent folder: two projects
-  // with the same name put their worktrees in one, and a move's second choice can be another's first.
-  const parentLocks = yield* KeyedLock.make<string>();
+  // Held while a move picks and claims its folder. One for all repos: projects with the same name
+  // share a parent folder, and a symlink or letter case can spell one folder in two ways.
+  const folderLock = yield* Semaphore.make(1);
 
   const git = (
     cwd: string,
@@ -2374,36 +2375,41 @@ const make = Effect.gen(function* () {
               ),
             );
           }
-          const taken = (target: string) =>
-            fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
-          // Chosen under the lock: another move of the same branch may have just taken the folder.
-          const worktreePath = (yield* taken(input.worktreePath))
-            ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`
-            : input.worktreePath;
-          // The removal below is forced, so it must never meet a checkout that was already there.
-          if (yield* taken(worktreePath)) {
-            return yield* new HandoffGitStepError({
-              step: "worktree",
-              detail: "A checkout already sits where this one would go.",
-            });
-          }
-          // Registered first: a failing checkout leaves the worktree behind.
-          undo.push(
-            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", worktreePath], {
-              env: noHooksEnv,
-            }).pipe(Effect.ignore),
-          );
-          // Create without checking out first so worktree-scoped includeIf hooks are read before
-          // any checkout runs inside the new worktree.
-          yield* git(
-            repoRoot,
-            [
-              ...NO_HOOKS_ARGS,
-              ...(targetBranch === null
-                ? ["worktree", "add", "--no-checkout", "--detach", worktreePath, input.tip]
-                : ["worktree", "add", "--no-checkout", worktreePath, targetBranch]),
-            ],
-            { env: noHooksEnv },
+          const worktreePath = yield* folderLock.withPermit(
+            Effect.gen(function* () {
+              const taken = (target: string) =>
+                fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+              // Chosen under the lock: another move of the same branch may have just taken the folder.
+              const worktreePath = (yield* taken(input.worktreePath))
+                ? `${input.worktreePath}-${input.handoffId.slice(0, 8)}`
+                : input.worktreePath;
+              // The removal below is forced, so it must never meet a checkout that was already there.
+              if (yield* taken(worktreePath)) {
+                return yield* new HandoffGitStepError({
+                  step: "worktree",
+                  detail: "A checkout already sits where this one would go.",
+                });
+              }
+              // Registered first: a failing checkout leaves the worktree behind.
+              undo.push(
+                git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", worktreePath], {
+                  env: noHooksEnv,
+                }).pipe(Effect.ignore),
+              );
+              // Create without checking out first so worktree-scoped includeIf hooks are read before
+              // any checkout runs inside the new worktree.
+              yield* git(
+                repoRoot,
+                [
+                  ...NO_HOOKS_ARGS,
+                  ...(targetBranch === null
+                    ? ["worktree", "add", "--no-checkout", "--detach", worktreePath, input.tip]
+                    : ["worktree", "add", "--no-checkout", worktreePath, targetBranch]),
+                ],
+                { env: noHooksEnv },
+              );
+              return worktreePath;
+            }),
           );
           // The branch may have moved between the check above and the checkout.
           if ((yield* out(worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {
@@ -2413,10 +2419,7 @@ const make = Effect.gen(function* () {
             });
           }
           return { branch: targetBranch, worktreePath };
-        }).pipe(
-          Effect.onError(() => rollback),
-          (add) => parentLocks.withLock(path.dirname(input.worktreePath), add),
-        ),
+        }).pipe(Effect.onError(() => rollback)),
       );
 
       // Re-read hooks in the new worktree before checking out so worktree-scoped includeIf
