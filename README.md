@@ -11,10 +11,19 @@
 > decisions (never auto-applied), a deterministic scan of the agent
 > surface (secrets, over-broad permissions, missing approval gates,
 > injection-shaped instructions; warnings with evidence), declared
-> planner/reviewer/security roles, and a visible context budget. Start with
-> [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built, and
-> [docs/SRP-EXPERIMENT.md](./docs/SRP-EXPERIMENT.md) for the comparative
-> experiment, the evidence, and the honest limits.
+> planner/reviewer/security roles, a visible context budget, declared
+> contract effects (`x-effects`: filesystem, network, clock, random,
+> environment, process — undeclared is never "none"), an impact report
+> on every preflight (contracts reached and untouched, each with its
+> reason), and a deterministic replay command for the preflight verdict.
+> Start with [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built,
+> and [docs/SRP-EXPERIMENT.md](./docs/SRP-EXPERIMENT.md) for the
+> comparative experiment, the evidence, and the honest limits.
+>
+> **Try it:** unsigned installers for macOS (arm64 `.dmg`), Windows
+> (`.exe`) and Linux (AppImage) are on the
+> [releases page](https://github.com/DevSmartSrp/t3code/releases/tag/srp-v0.1.18-srp.1),
+> with first-open instructions for each system.
 >
 > Not affiliated with or endorsed by T3 Tools. The upstream MIT
 > license is preserved; the upstream README follows unchanged below.
