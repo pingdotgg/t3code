@@ -60,12 +60,12 @@ import {
   threadEnvironment,
 } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { ThreadPill } from "./ThreadPill.tsx";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
@@ -464,28 +464,14 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
   const m = useMessages();
   if (props.count === 0) return null;
   return (
-    <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
-        >
-          <Icon name="list.number" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-            )}
-          </Text>
-        </GlassSurface>
-      </Pressable>
+    <View layout={{ alignItems: "center", flexShrink: 1 }}>
+      <ThreadPill
+        leading={<Icon name="list.number" size={13} color={theme.foreground} />}
+        label={m(
+          msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+        )}
+        onPress={() => openQueueSheet(props.target)}
+      />
     </View>
   );
 }

@@ -46,10 +46,8 @@ import {
   threadActiveAgentCountAtom,
   threadFamilies,
 } from "../../state/threads.ts";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -73,6 +71,7 @@ import {
 } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ThreadPill } from "./ThreadPill.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
@@ -694,35 +693,21 @@ export function ThreadStatusPills(props: {
       : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-      <Pressable
+      <ThreadPill
+        leading={
+          agents.liveCount > 0 ? (
+            <SubagentStatusDot tone="working" />
+          ) : (
+            <Icon name="person.2" size={13} color={theme.foreground} />
+          )
+        }
+        label={label}
         onPress={() =>
           props.onOpenAgents !== undefined
             ? props.onOpenAgents()
             : navigation.push("ThreadAgents", props.threadRef)
         }
-      >
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
-        >
-          {agents.liveCount > 0 ? (
-            <SubagentStatusDot tone="working" />
-          ) : (
-            <Icon name="person.2" size={13} color={theme.foreground} />
-          )}
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {label}
-          </Text>
-        </GlassSurface>
-      </Pressable>
+      />
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
   );

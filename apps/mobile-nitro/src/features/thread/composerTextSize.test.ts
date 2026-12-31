@@ -26,11 +26,11 @@ describe("nextComposerTextSize", () => {
     // The inline slot then measures itself, so a draft too wide for it expands and stays so.
     const wide = nextComposerTextSize(
       short,
-      { width: 200, height: 46, viewWidth: 200 },
+      { width: 0, height: 32, viewWidth: 200 },
       "a draft that wraps in the slot",
       metrics,
     );
-    expect(wide).toEqual({ height: 46, expanded: true, inlineWidth: 200 });
+    expect(wide).toEqual({ height: 32, expanded: true, inlineWidth: 200 });
     expect(
       nextComposerTextSize(
         wide,
