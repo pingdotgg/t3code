@@ -3477,6 +3477,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ],
               { limit: "50" },
             ),
+            ...(readSteer || startedSteer
+              ? [
+                  ...activeSeq(),
+                  ...msgList(
+                    [
+                      ...(readSteer ? [userMsg(STEER_ID, "steered", 4)] : []),
+                      idleMsg("msg_sessionexecutionsucceeded0000", "succeeded", 3),
+                      userMsg(PROMPT_ID, "hi"),
+                    ],
+                    { limit: "50" },
+                  ),
+                ]
+              : []),
             ...(heldBy === "pending steer"
               ? [
                   ...dirModels(WORK),

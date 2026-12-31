@@ -5315,8 +5315,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (turn === undefined) continue;
         turn.missedEvents = true;
         let ended = yield* backfill(sessionId, state);
-        if (!serverExited && !(sessionId in active) && ended?.outcome === "superseded") {
-          // A surviving server may have started the next execution between active() and message.list().
+        if (!(sessionId in active) && ended?.outcome === "superseded") {
+          // The server may have started the next execution between active() and message.list().
           const refreshed = yield* client.session.active();
           const runningEntry = refreshed[Session.ID.make(sessionId)];
           if (runningEntry !== undefined) {
