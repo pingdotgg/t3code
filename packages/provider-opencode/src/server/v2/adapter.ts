@@ -306,29 +306,27 @@ interface OpenBlock {
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
-  /** Set while deltas queued before a reconnect's history read may repeat what `text` got from it. */
-  replay?: { from: number; queued: string; overlap: number } | undefined;
+  /** Set after a reconnect's history extended `text`, until its place in the new stream is known. */
+  replay?: Replay | undefined;
+  /** Characters of `text` whose deltas have yet to arrive. */
+  ahead?: number;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
 
-/**
- * Adds a delta that history may already hold, or returns undefined while it still matches there.
- * OpenCode sends no text offsets, but its history always ends where some delta ended.
- */
-function appendDelta(block: OpenBlock | undefined, delta: string): string | undefined {
-  if (block?.replay === undefined) return (block?.text ?? "") + delta;
-  const { replay, text } = block;
-  replay.queued += delta;
-  const match = text.indexOf(replay.queued, replay.from);
-  if (match === -1) {
-    block.replay = undefined;
-    return text + replay.queued.slice(replay.overlap);
-  }
-  replay.from = match;
-  if (text.endsWith(replay.queued)) replay.overlap = replay.queued.length;
-  return undefined;
+/** OpenCode sends no text offsets, so the new stream's first delta starts anywhere in `from`..`to`. */
+interface Replay {
+  readonly from: number;
+  readonly to: number;
+  /** Deltas held back because `text` may already contain them. */
+  queued: string;
+  /** How much of `queued` is known to be in `text`. */
+  known: number;
 }
+
+/** Adds only what `text` is known to hold already, so text of unknown origin is never lost. */
+const releasedText = ({ text, replay }: OpenBlock) =>
+  replay === undefined ? text : text + replay.queued.slice(replay.known);
 
 interface ThreadState {
   readonly sessionId: string;
@@ -845,6 +843,8 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
 
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
+/** Lets a few deltas arrive first, so that one read usually places them. */
+const REPLAY_READ_DELAY = 250;
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
 const RETRY_WATCH_SLICE_MS = 60_000;
 const HOST_SLEEP_TOLERANCE_MS = 10_000;
@@ -3188,7 +3188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const completedAt = yield* DateTime.now;
       for (const open of turn.texts.values()) {
-        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
+        yield* emitText(state, turn, open.block, open.kind, () => releasedText(open), true);
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -3808,6 +3808,61 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitSubagent(call);
     });
 
+    // A message read after deltas arrived contains them, so if they occur there once, that is their place.
+    const placeReplay = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      nativeId: string,
+      open: OpenBlock,
+      replay: Replay,
+    ) {
+      const waiting = () =>
+        state.active === turn && turn.texts.get(nativeId) === open && open.replay === replay;
+      // Repetitive text can need more deltas before their place is clear; doubling bounds the reads.
+      for (let delay = REPLAY_READ_DELAY; ; delay *= 2) {
+        yield* Effect.sleep(delay);
+        if (!waiting()) return;
+        const sent = replay.queued;
+        const message = yield* client.session.message
+          .get({
+            sessionID: Session.ID.make(state.sessionId),
+            messageID: SessionMessage.ID.make(open.block.assistantMessageID),
+          })
+          .pipe(
+            Effect.timeout(REQUEST_REPLY_TIMEOUT),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read an OpenCode reply again.", cause).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          );
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (!waiting() || message?.type !== "assistant") return;
+            const text = message.content.flatMap((part) =>
+              part.type !== "tool" && part.type === open.kind ? [part.text] : [],
+            )[open.block.ordinal];
+            if (text === undefined || !text.startsWith(open.text)) return;
+            const start = text.indexOf(sent, replay.from);
+            if (start === -1 || start > replay.to) return;
+            const next = text.indexOf(sent, start + 1);
+            let shown = text;
+            if (next === -1 || next > replay.to) {
+              const streamed = text.slice(0, start) + replay.queued;
+              open.replay = undefined;
+              open.ahead = Math.max(0, text.length - streamed.length);
+              if (streamed.length > text.length) shown = streamed;
+            } else {
+              replay.known = sent.length;
+            }
+            if (shown !== open.text)
+              yield* emitText(state, turn, open.block, open.kind, () => shown);
+          }),
+        );
+        if (!waiting()) return;
+      }
+    });
+
     const onTurnEvent = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -3834,13 +3889,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
           if (!("text" in data) && turn.backfilledTexts.has(nativeId)) return;
-          if ("delta" in data) {
-            const text = appendDelta(turn.texts.get(nativeId), data.delta);
-            if (text === undefined) return;
-            return yield* emitText(state, turn, data, kind, () => text);
+          const open = turn.texts.get(nativeId);
+          let delta = "delta" in data ? data.delta : "";
+          if (delta !== "" && open?.replay !== undefined) {
+            const { replay } = open;
+            if (replay.queued !== "") {
+              replay.queued += delta;
+              return;
+            }
+            // History holds whole deltas, so one missing from the recovered text is new, as are all after it.
+            if (open.text.includes(delta, replay.from)) {
+              replay.queued = delta;
+              yield* Effect.forkIn(placeReplay(state, turn, nativeId, open, replay), sessionScope);
+              return;
+            }
+            open.replay = undefined;
+          }
+          if (delta !== "" && open?.ahead) {
+            const { ahead } = open;
+            open.ahead = Math.max(0, ahead - delta.length);
+            delta = delta.slice(ahead);
+            if (delta === "") return;
           }
           return yield* emitText(state, turn, data, kind, (text) =>
-            "text" in data ? data.text : text,
+            "text" in data ? data.text : text + delta,
           );
         }
         case "session.tool.input.started":
@@ -5035,20 +5107,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 const open =
                   part.text === "" ||
                   (message.time.streamed === undefined && index === message.content.length - 1);
-                const from = turn.texts.get(nativeId)?.text.length ?? 0;
-                yield* emitText(
-                  state,
-                  turn,
-                  block,
-                  part.type,
-                  (text) => (open && !part.text.startsWith(text) ? text : part.text),
-                  !open,
-                );
+                const current = turn.texts.get(nativeId);
+                const from = current?.text.length ?? 0;
+                const extended = !open || part.text.startsWith(current?.text ?? "");
+                const text = extended || current === undefined ? part.text : releasedText(current);
+                yield* emitText(state, turn, block, part.type, () => text, !open);
                 const entry = turn.texts.get(nativeId);
                 if (entry === undefined) turn.backfilledTexts.add(nativeId);
-                else
+                else {
+                  entry.ahead = 0;
                   entry.replay =
-                    entry.text.length > from ? { from, queued: "", overlap: 0 } : undefined;
+                    extended && text.length > from
+                      ? { from, to: text.length, queued: "", known: 0 }
+                      : undefined;
+                }
                 continue;
               }
               if (part.type !== "tool") continue;

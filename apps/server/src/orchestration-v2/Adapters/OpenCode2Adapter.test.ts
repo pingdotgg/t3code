@@ -4463,6 +4463,59 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { name: "keeps new", recovered: "f(g(x)", read: "f(g(x));" },
+    { name: "drops replayed", recovered: "f(g(x));", read: "f(g(x));" },
+    { name: "drops late", recovered: "f(g(x)", read: "f(g(x)); // ok" },
+  ])("$name deltas that match text recovered by a reconnect", ({ recovered, read }) =>
+    Effect.gen(function* () {
+      const delta = (d: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: d,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        delta("f(g(x"),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [{ type: "text", text: recovered }],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        delta(")"),
+        delta(");"),
+        reasoningEv("delta", 0, { delta: "Checking" }),
+        ...messageGet("msg_assistant_gap", {
+          time: { created: 2 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content: [{ type: "text", text: read }],
+        }),
+        delta(" // ok"),
+        delta(" now"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "reasoning");
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const streamed = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) =>
+          e.turnItem.type === "assistant_message" && e.turnItem.streaming ? [e.turnItem.text] : [],
+        );
+      const full = "f(g(x)); // ok now";
+      assert.deepEqual(
+        streamed.filter((text) => !full.startsWith(text)),
+        [],
+      );
+      assert.equal(streamed.at(-1), full);
+    }),
+  );
+
   it.effect("does not reopen text that the reconnect history already completed", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
