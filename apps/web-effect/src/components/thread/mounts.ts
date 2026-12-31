@@ -63,6 +63,7 @@ import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isPressMove } from "../../lib/pressPointer.ts";
+import { preserveReadingPosition } from "../../lib/preserveReadingPosition.ts";
 import { isEditableTarget } from "../../lib/editableFocus.ts";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
@@ -1904,6 +1905,26 @@ export const DismissDetailsPopover = Mount.makeStream(
  * so it shrinks to nothing as the reply fills the view. A timeline that fits its view gets none,
  * as apps/web's moves nothing there.
  */
+/**
+ * apps/web MessagesTimeline's preserveReadingPosition: a panel or window resize keeps the line
+ * the reader was on, unless the timeline follows its end, holds a sent message, or a find or a
+ * cited message places it.
+ */
+export const KeepReadingPosition = Mount.make(
+  "KeepReadingPosition",
+  { args: { enabled: Schema.Boolean } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      let enabled = initial.enabled;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => preserveReadingPosition(node, () => enabled)),
+        (stop) => Effect.sync(stop),
+      );
+      yield* Stream.runForEach(changes, (next) => Effect.sync(() => (enabled = next.enabled)));
+      return Component.noop;
+    }),
+);
+
 export const AnchorEndSpace = Mount.make(
   "AnchorEndSpace",
   { args: { anchorKey: Schema.String, scrollContainer: Schema.NullOr(Schema.String) } },

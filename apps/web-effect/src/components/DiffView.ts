@@ -14,7 +14,7 @@ import {
   shortcutValuesKey,
   ThreadShortcutContext,
 } from "./threadShortcutContext.ts";
-import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
+import { canReturnFocusTo, workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
@@ -141,6 +141,7 @@ import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
 import { otherTabWrites, storedJson } from "../lib/storage.ts";
 import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
+import { isHTMLElementOfAnyWindow } from "../lib/ownerWindow.ts";
 import {
   FileDiff,
   Files,
@@ -3715,6 +3716,7 @@ export const DiffViewNoDeps = Html.component({
           // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
           .style({ width: !open ? "0px" : model.maximized ? "100%" : `${shownWidth}px` })
           .children(
+            h.span.key("return-focus").attr("hidden", "").onMount(ReturnPanelFocus({ open })),
             model.maximized
               ? null
               : ResizeHandle(h, {
@@ -3831,6 +3833,52 @@ export const TrackFullscreen = Mount.makeStream(
         (release) => Effect.sync(release),
       ).pipe(Effect.andThen(Effect.never)),
     ),
+);
+
+/**
+ * apps/web PreviewPanelShell's focus return: closing the panel while it holds focus puts focus
+ * back on the control it entered the panel from, when that is still in view. Otherwise focus
+ * recovery finds the panel toggle, as apps/web falls back to.
+ */
+export const ReturnPanelFocus = Mount.make(
+  "ReturnPanelFocus",
+  { args: { open: Schema.Boolean } },
+  (marker: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof document === "undefined" || !("closest" in marker)) return Component.noop;
+      const node = marker.closest<HTMLElement>("[data-layout-panel]");
+      if (node === null) return Component.noop;
+      const owner = node.ownerDocument;
+      let open = initial.open;
+      let origin: HTMLElement | null = null;
+      // Menus the panel opens are portalled outside it, so only a workspace area's control counts.
+      const onFocusIn = (event: FocusEvent) => {
+        const from = event.relatedTarget;
+        if (
+          isHTMLElementOfAnyWindow(from) &&
+          !node.contains(from) &&
+          from.closest("[data-workspace-area]") !== null
+        )
+          origin = from;
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => node.addEventListener("focusin", onFocusIn)),
+        () => Effect.sync(() => node.removeEventListener("focusin", onFocusIn)),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          const closed = open && !next.open;
+          open = next.open;
+          if (!closed) return;
+          const from = origin;
+          origin = null;
+          const active = owner.activeElement;
+          if (from === null || !(active === owner.body || node.contains(active))) return;
+          if (from.isConnected && canReturnFocusTo(from)) from.focus({ preventScroll: true });
+        }),
+      );
+      return Component.noop;
+    }),
 );
 
 export const TrapSheetFocus = Mount.make("TrapSheetFocus", { args: {} }, (node: HTMLElement) =>

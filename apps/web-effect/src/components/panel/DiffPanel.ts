@@ -1639,7 +1639,8 @@ export const DiffPanelNoDeps = Html.component({
       gitRepositoryPath: selection?.gitRepository ?? null,
       gitRepositoryMenuOpen: false,
       viewFromSession: true,
-      treeSelected: null,
+      // apps/web's selectedFilePath: the file picked in a turn's diff is highlighted again.
+      treeSelected: restorable && isTurnScope(restored) ? (selection?.file ?? null) : null,
       // The session's anchor for the scope scrolls the list once the view reads it.
       jump: null,
       tooltip: null,

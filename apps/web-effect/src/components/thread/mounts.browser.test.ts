@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { expect as expectBrowser } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
@@ -999,5 +999,83 @@ it.live("a thread's first user message is held near the top, as apps/web", () =>
         )
         .toBe(true),
     );
+  }),
+);
+
+const LONG_REPLY = Array.from({ length: 30 }, (_, index) =>
+  index === 15 ? "Marker line." : "Filler words that wrap across several lines. ".repeat(8).trim(),
+).join("\n\n");
+const longItems = clampTurn.visibleTurnItems.map((row) =>
+  row.sourceItemId === "answer-1"
+    ? { ...row, item: { ...row.item, text: LONG_REPLY } as typeof row.item }
+    : row,
+);
+
+it.live("narrowing the window keeps the line the reader was on in the timeline, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* Effect.promise(() => page.viewport(1400, 800));
+    const layer = makeBrowserApp({
+      url: "/local/thread-1",
+      primary: {
+        shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Long" })] },
+        threads: {
+          timelines: {
+            "thread-1": {
+              projection: {
+                ...clampTurn,
+                runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                visibleTurnItems: longItems,
+                turnItems: longItems.map((row) => row.item),
+              },
+            },
+          },
+        },
+      },
+    }).pipe(Layer.merge(appHostLayer));
+    yield* Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const element = document.body.appendChild(document.createElement("div"));
+          element.style.height = "600px";
+          return element;
+        }),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+      const scroller = () => container.querySelector<HTMLElement>("[data-thread-timeline]");
+      const marker = () =>
+        [...container.querySelectorAll("[data-thread-timeline] p")].find(
+          (paragraph) => paragraph.textContent === "Marker line.",
+        )?.firstChild ?? null;
+      yield* Effect.promise(() => expectBrowser.poll(marker, { timeout: 20_000 }).not.toBe(null));
+      const markerTop = () => {
+        const range = document.createRange();
+        range.setStart(marker()!, 0);
+        range.collapse(true);
+        return range.getBoundingClientRect().top - scroller()!.getBoundingClientRect().top;
+      };
+      // The reader scrolls up from the end, which lets go of following it, to the marker.
+      const timeline = scroller()!;
+      timeline.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      yield* nextFrame;
+      yield* nextFrame;
+      timeline.scrollTop += markerTop() - 40;
+      timeline.dispatchEvent(new Event("scroll"));
+      yield* nextFrame;
+      yield* nextFrame;
+      timeline.dispatchEvent(new Event("scroll"));
+      const before = markerTop();
+      expect(Math.abs(before - 40)).toBeLessThan(2);
+      yield* Effect.promise(() => page.viewport(900, 800));
+      yield* Effect.promise(() =>
+        expectBrowser
+          .poll(() => timeline.getBoundingClientRect().width < 900, { timeout: 5_000 })
+          .toBe(true),
+      );
+      yield* nextFrame;
+      yield* nextFrame;
+      yield* nextFrame;
+      expect(Math.abs(markerTop() - before)).toBeLessThan(2);
+    }).pipe(Effect.provide(layer));
   }),
 );
