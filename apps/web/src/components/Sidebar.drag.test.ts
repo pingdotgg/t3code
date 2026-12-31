@@ -221,6 +221,58 @@ describe("sidebar collision detection", () => {
     expect(over(last.top + 41, last.top, last)).toBe("last");
   });
 
+  // regression: with no ungrouped thread below the last group, a member dropped in the empty space
+  // under it went back into the group.
+  it("takes a thread out of the last group when it drops in the space below", () => {
+    const member = (key: string): SidebarListItem => ({
+      kind: "thread",
+      key,
+      section: "active",
+      group: "G",
+    });
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      marker("active-placeholder"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      member("g1"),
+      member("source"),
+      settledHeader,
+    ];
+    const { rects, activeIndex } = layout(items, "source", "source");
+    const home = rects[activeIndex]!;
+    // The shelf sits at the bottom of the sidebar, far below the last group.
+    const shelf = rects.at(-1)!;
+    shelf.top += 400;
+    shelf.bottom += 400;
+    const collisionRect = { ...home, top: home.top + 150, bottom: home.bottom + 150 };
+    const over = createSidebarCollisionDetection(
+      (id) => resolveSidebarDropTarget(items, "source", id) !== null,
+      { items },
+    )({
+      active: {
+        id: "source",
+        data: { current: {} },
+        rect: { current: { initial: home, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: null,
+    })[0]!;
+    expect(resolveSidebarDropTarget(items, "source", String(over.id))).toMatchObject({
+      section: "active",
+      group: null,
+    });
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
