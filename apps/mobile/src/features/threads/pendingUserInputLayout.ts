@@ -1,3 +1,4 @@
+const PANEL_MAX_HEIGHT = 560;
 const PENDING_USER_INPUT_MIN_HEIGHT = 160;
 const PENDING_USER_INPUT_VERTICAL_GAP = 12;
 
@@ -11,6 +12,8 @@ export function derivePendingUserInputMaxHeight(input: {
   readonly keyboardHeight: number;
   readonly navigationHeaderHeight: number;
   readonly composerOverlapHeight: number;
+  /** Other panels stack with siblings, so only a question may use all the room. */
+  readonly isQuestion: boolean;
 }): number {
   "worklet";
   const availableHeight =
@@ -20,7 +23,10 @@ export function derivePendingUserInputMaxHeight(input: {
     Math.max(0, input.composerOverlapHeight) -
     PENDING_USER_INPUT_VERTICAL_GAP;
 
-  return Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight);
+  return Math.max(
+    PENDING_USER_INPUT_MIN_HEIGHT,
+    input.isQuestion ? availableHeight : Math.min(PANEL_MAX_HEIGHT, availableHeight),
+  );
 }
 
 // Card padding, border and the gaps around the question text and the footer.

@@ -1372,12 +1372,11 @@ function ThreadDetailBody(
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
-      // A question shares the room above it with the floating control.
+      // Always leave room for the floating controls: resizing when scroll-to-end shows could loop.
       composerOverlapHeight:
         composerBottomInset +
-        (activeUserInputRequestId !== null && showFloatingStatus
-          ? FLOATING_WORKING_CONTROL_COVERAGE
-          : 0),
+        (activeUserInputRequestId !== null ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
+      isQuestion: activeUserInputRequestId !== null,
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
@@ -1393,6 +1392,7 @@ function ThreadDetailBody(
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
       composerOverlapHeight,
+      isQuestion: false,
     }),
     flexGrow: 0,
   }));
