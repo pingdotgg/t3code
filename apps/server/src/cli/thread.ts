@@ -32,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
@@ -79,6 +80,25 @@ export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServer
     return `No running T3 Code server uses ${this.baseDir}. Start T3 Code, then retry.`;
   }
 }
+
+export class ThreadDatabaseBusyError extends Schema.TaggedError<ThreadDatabaseBusyError>()(
+  "ThreadDatabaseBusyError",
+  { baseDir: Schema.String, cause: Schema.Defect() },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `The T3 Code database in ${this.baseDir} is busy, so the command did not run. Retry in a moment.`;
+  }
+}
+
+const isCausedByDatabaseLock = (error: unknown) => {
+  let cause = error;
+  while (Predicate.hasProperty(cause, "cause")) {
+    if (Predicate.isTagged(cause, "LockTimeoutError")) return true;
+    cause = cause.cause;
+  }
+  return false;
+};
 
 export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServerUnreachableError>()(
   "ThreadServerUnreachableError",
@@ -158,6 +178,7 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
 
 const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
+  ThreadDatabaseBusyError,
   ThreadServerUnreachableError,
   ThreadToolFailedError,
   ThreadToolMissingError,
@@ -300,14 +321,22 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
+      environmentAuth
+        .issueMcpClientSession({
+          label: flags.clientLabel ?? "t3 thread cli",
+          // The CLI runs as the machine's owner. New threads still start at
+          // the project's default mode, never at this ceiling by default.
+          access: "full-access",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        })
+        .pipe(
+          Effect.mapError((cause) =>
+            isCausedByDatabaseLock(cause)
+              ? new ThreadDatabaseBusyError({ baseDir: config.baseDir, cause })
+              : cause,
+          ),
+        ),
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );

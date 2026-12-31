@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import {
@@ -423,6 +424,12 @@ export const make = Effect.gen(function* () {
 
   const create: AuthSessionRepository["Service"]["create"] = (input) =>
     createSessionRow(input).pipe(
+      // CLI commands insert from their own process and can wait out busy_timeout behind the
+      // server's writes. A locked insert wrote nothing, so repeating it is safe.
+      Effect.retry({
+        while: (error) => SqlError.isSqlError(error) && error.reason._tag === "LockTimeoutError",
+        times: 2,
+      }),
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.create:query",
