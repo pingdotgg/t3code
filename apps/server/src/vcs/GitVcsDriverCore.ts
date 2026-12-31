@@ -12444,12 +12444,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           appendTruncationMarker: true,
         };
         yield* executeGitWithStableDiagnostics(operation, staged, [...quiet, "checkout"], checkout);
-        // Windows cannot rename onto a folder. This fails when it has files by now.
-        if (yield* fileSystem.exists(worktreePath))
-          yield* Effect.tryPromise({
-            try: () => NodeFS.promises.rmdir(worktreePath),
+        const removeEmpty = (folder: string) =>
+          Effect.tryPromise({
+            try: () => NodeFS.promises.rmdir(folder),
             catch: (cause) => new Cause.UnknownError(cause),
           });
+        // Windows cannot rename onto a folder, nor remove one a program works in, often the
+        // thread's own agent. That one is filled instead. This fails when it has files by now.
+        const fillsFolder =
+          (yield* fileSystem.exists(worktreePath)) &&
+          (yield* removeEmpty(worktreePath).pipe(
+            Effect.as(false),
+            Effect.catch((error) =>
+              fileSystem.readDirectory(worktreePath).pipe(
+                Effect.filterOrFail(
+                  (names) => names.length === 0,
+                  () => error,
+                ),
+                Effect.as(true),
+              ),
+            ),
+          ));
         // Registered at its final path first: `git worktree move` renames before it records that.
         const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(staged));
         const filePath = path.join(adminDir, "gitdir");
@@ -12460,7 +12475,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           yield* runGit(operation, staged, [...quiet, "checkout", saved.refName, "--"]).pipe(
             Effect.ignore({ log: true }),
           );
-        yield* fileSystem.rename(staged, worktreePath);
+        if (fillsFolder) {
+          // `.git` goes last: no message runs in a folder with files but without it.
+          const names = (yield* fileSystem.readDirectory(staged)).filter((name) => name !== ".git");
+          yield* Effect.forEach(
+            [...names, ".git"],
+            Effect.fnUntraced(function* (name) {
+              const target = path.join(worktreePath, name);
+              if (yield* fileSystem.exists(target))
+                return yield* new Cause.UnknownError(null, `${target} already exists.`);
+              yield* fileSystem.rename(path.join(staged, name), target);
+            }),
+            { discard: true },
+          ).pipe(Effect.uninterruptible);
+          yield* removeEmpty(staged).pipe(Effect.ignore({ log: true }));
+        } else yield* fileSystem.rename(staged, worktreePath);
         yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
         // With the files in place this only runs the post-checkout hook.
         yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], checkout);

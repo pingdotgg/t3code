@@ -39,9 +39,10 @@ export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateEr
   override get message(): string {
     const branch = this.branch === null ? "" : ` for branch '${this.branch}'`;
     const failed = `Could not recreate the worktree${branch} at ${this.worktreePath}.`;
-    return this.keptFolder === undefined
-      ? failed
-      : `${failed} Move ${this.keptFolder} somewhere else, then send a message to try again.`;
+    if (this.keptFolder === undefined) return failed;
+    // Windows cannot move a folder a program works in, only what is in it.
+    const inside = this.keptFolder === this.worktreePath ? ", or everything in it," : "";
+    return `${failed} Move ${this.keptFolder}${inside} somewhere else, then send a message to try again.`;
   }
 }
 
