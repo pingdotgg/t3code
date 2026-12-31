@@ -69,3 +69,19 @@ export function resolveLocaleSelection(
   }
   return { catalogLocale: fallback, formattingLocale: fallback };
 }
+
+/**
+ * The device's first language as a tag Intl accepts. Numbers-only dates and times, such as message
+ * timestamps, use it so their order follows the device's region whatever language T3 is in.
+ */
+export function deviceFormattingLocale(systemLocales: ReadonlyArray<string>): string | undefined {
+  const tag = systemLocales[0]?.trim().replaceAll("_", "-");
+  if (!tag) return undefined;
+  try {
+    // Reject structurally invalid tags; let ICU fall back for valid tags it lacks data for.
+    Intl.DateTimeFormat.supportedLocalesOf([tag]);
+    return tag;
+  } catch {
+    return undefined;
+  }
+}

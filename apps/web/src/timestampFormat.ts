@@ -1,3 +1,4 @@
+import { deviceFormattingLocale } from "@t3tools/client-runtime/locales";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, getLocale, msg } from "gt-react";
 
@@ -24,25 +25,13 @@ function getTimestampFormatOptions(
   };
 }
 
-function resolveTimestampLocale(systemLocale: string | null | undefined): string | undefined {
-  const tag = systemLocale?.trim();
-  if (!tag) return undefined;
-
-  try {
-    // Reject structurally invalid tags; let ICU fall back for valid tags it lacks data for.
-    Intl.DateTimeFormat.supportedLocalesOf([tag]);
-    return tag;
-  } catch {
-    return undefined;
-  }
+function readHostSystemLocales(): ReadonlyArray<string> {
+  if (typeof window === "undefined") return [];
+  const locale = window.desktopBridge?.getSystemLocale?.();
+  return locale ? [locale] : [];
 }
 
-function readHostSystemLocale(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.desktopBridge?.getSystemLocale?.() ?? null;
-}
-
-const timestampLocale = resolveTimestampLocale(readHostSystemLocale());
+const timestampLocale = deviceFormattingLocale(readHostSystemLocales());
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 type WeekdayIndex = (typeof WEEKDAY_INDEXES)[number];

@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -87,7 +87,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { currentDeviceLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -224,9 +224,19 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
   return shortDateTime;
 }
 
+// The device's first language is named, not left to Hermes's default, so both mobile clients
+// write the same date on the same phone.
+let messageTimeLocale: string | undefined;
+let messageTime = createMessageTimeFormatter(undefined);
+
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
 export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+  const locale = currentDeviceLocale();
+  if (messageTimeLocale !== locale) {
+    messageTimeLocale = locale;
+    messageTime = createMessageTimeFormatter(undefined, locale);
+  }
+  return messageTime(iso);
 }
 
 // apps/mobile's workRowSymbolName.
