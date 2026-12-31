@@ -105,16 +105,22 @@ const make = Effect.gen(function* () {
     send({ type: "failed", notification: entry.input });
   };
   const flush = () => {
-    if (!queued || !listening) return;
-    if (listening.isDestroyed()) {
+    if (!queued || !listening) return false;
+    if (listening.isDestroyed() || listening.mainFrame.isDestroyed()) {
       stopListening();
-      return;
+      return false;
     }
     try {
       listening.send(THREAD_NOTIFICATION_EVENT_CHANNEL, { type: "activated", target: queued });
+      if (listening.mainFrame.isDestroyed()) {
+        stopListening();
+        return false;
+      }
       queued = null;
+      return true;
     } catch {
       stopListening();
+      return false;
     }
   };
   const activate = (target: DesktopThreadNotificationTarget) => {
@@ -123,8 +129,7 @@ const make = Effect.gen(function* () {
     close(target.id);
     queued = target;
     // A listening renderer raises the window that shows the thread, which can be a pop-out.
-    if (listening) {
-      flush();
+    if (listening && flush()) {
       return;
     }
     void runPromise(
