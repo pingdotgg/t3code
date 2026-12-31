@@ -4,37 +4,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as TestClock from "effect/testing/TestClock";
 
 import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
 describe("AcpRegistryRuntimeCoordinator", () => {
-  it.effect("rechecks only other instances of the same agent after credentials change", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-
-      const refreshed: Array<string> = [];
-      const register = (agentId: string, instance: string) =>
-        coordinator.registerAuthRefresh(
-          agentId,
-          ProviderInstanceId.make(instance),
-          Effect.suspend(() => {
-            refreshed.push(instance);
-            return refreshed.length === 1 ? Effect.die("settings unavailable") : Effect.void;
-          }),
-        );
-      const notifyFirst = yield* register("kilo", "first");
-      yield* Effect.asVoid(register("kilo", "second"));
-      yield* Effect.asVoid(register("other", "third"));
-      yield* notifyFirst;
-      yield* notifyFirst;
-      yield* TestClock.adjust("0 millis");
-      // The second notification still arrives after the first refresh failed.
-      expect(refreshed).toEqual(["second", "second"]);
-    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
-  );
-
   it.effect("interrupts an active background probe when foreground startup begins", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;

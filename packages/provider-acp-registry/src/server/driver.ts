@@ -14,7 +14,6 @@ import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
@@ -76,6 +75,9 @@ const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 // An agent that always reports one model should stop costing a startup every 30 seconds.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
+// A sign-in outside T3 Code sends no event, so a signed-out agent is still started now and then.
+const SIGNED_OUT_RECHECK_MS = 5 * 60 * 1_000;
+const SIGNED_OUT_RECHECK_MAX_MS = 30 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
 const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
@@ -115,6 +117,8 @@ interface AcpRegistryEnrichmentCache {
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
   } | null;
+  /** Backs off interval checks. Invalidating the cache, as every sign-in change does, resets it. */
+  readonly signedOut?: { readonly probes: number; readonly recheckAt: number } | undefined;
 }
 
 export function isAcpRegistryCacheValid(
@@ -1006,8 +1010,20 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         if (effectiveConfig.source === "local" && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
         }
+        const completedAt = yield* Clock.currentTimeMillis;
+        if (enriched.auth.status === "unauthenticated") {
+          yield* Ref.update(enrichmentCache, (current) => {
+            if (current.generation !== cacheState.generation) return current;
+            const probes = (current.signedOut?.probes ?? 0) + 1;
+            // The first recheck waits only for the next interval; later ones wait twice as long.
+            const delay = Math.min(
+              SIGNED_OUT_RECHECK_MS * (2 ** Math.min(probes - 1, 10) - 1),
+              SIGNED_OUT_RECHECK_MAX_MS,
+            );
+            return { ...current, signedOut: { probes, recheckAt: completedAt + delay } };
+          });
+        }
         if (enriched.status === "ready") {
-          const completedAt = yield* Clock.currentTimeMillis;
           // A new version or launch identity starts its own backoff. A local agent's new version
           // is only known from the probe itself, so compare that too.
           const sameRuntime = !runtimeChanged && cached?.provider.version === enriched.version;
@@ -1018,6 +1034,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             current.generation === cacheState.generation
               ? {
                   ...current,
+                  signedOut: undefined,
                   entry: {
                     provider: enriched,
                     probeStartLiveRevision,
@@ -1058,18 +1075,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
-    // Subscribe before the startup probe so a concurrent sign-in cannot be missed.
-    const refreshReady = yield* Deferred.make<Effect.Effect<void>>();
-    const notifyAuthPeers =
-      hasRegistryAgent && Option.isSome(runtimeCoordinator)
-        ? yield* runtimeCoordinator.value.registerAuthRefresh(
-            effectiveConfig.agentId,
-            instanceId,
-            liveSnapshotSemaphore
-              .withPermit(invalidateEnrichmentCache)
-              .pipe(Effect.andThen(Deferred.await(refreshReady)), Effect.flatten, Effect.asVoid),
-          )
-        : Effect.void;
+    const clock = yield* Clock.Clock;
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
@@ -1080,7 +1086,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
-      refreshOnInterval: (provider) => provider.auth.status !== "unauthenticated",
+      refreshOnInterval: (provider) =>
+        provider.auth.status !== "unauthenticated" ||
+        clock.currentTimeMillisUnsafe() >=
+          (Ref.getUnsafe(enrichmentCache).signedOut?.recheckAt ?? 0),
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
         snapshot,
         getSnapshot,
@@ -1209,7 +1218,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     yield* observeLiveRevision(revision);
                     const current = yield* getSnapshot;
                     // A session opened, so a sign-in outside T3 Code may have replaced the failed
-                    // check. Unknown lets interval checks, which skip signed-out agents, resume.
+                    // check. Unknown rechecks at the next interval instead of after the signed-out backoff.
                     const updated = yield* applyLiveConfiguration(
                       current.auth.status === "unauthenticated"
                         ? { ...current, auth: { status: "unknown" } }
@@ -1274,8 +1283,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
-    yield* Deferred.succeed(refreshReady, Effect.asVoid(snapshot.refresh));
-
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
@@ -1320,7 +1327,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           .set(authenticated)
           .pipe(
             Effect.andThen(authenticated ? Effect.void : clearLiveState),
-            Effect.andThen(notifyAuthPeers),
             Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
             Effect.andThen(snapshot.refresh),
             Effect.asVoid,

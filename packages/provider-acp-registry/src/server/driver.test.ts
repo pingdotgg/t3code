@@ -12,6 +12,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -683,9 +684,17 @@ const makeDriverLayer = (runBackgroundWork: boolean) =>
   );
 
 it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
-  it.effect("skips a signed-out agent until a live session opens", () =>
+  it.effect("backs off a signed-out agent and still finds a sign-in made elsewhere", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      const modelsPath = path.join(directory, "models.json");
+      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-a", "model-b"]));
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      let signedIn = false;
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
         displayName: identity.displayName,
@@ -701,38 +710,61 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
             distribution: "npx",
           }),
           resolve: () =>
-            Effect.fail(
-              new AcpRegistrySupport.AcpRegistryError({
-                reason: "authentication_failed",
-                detail: "Probe failed",
-              }),
-            ),
+            signedIn
+              ? Effect.succeed({
+                  distribution: "npx" as const,
+                  spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+                })
+              : Effect.fail(
+                  new AcpRegistrySupport.AcpRegistryError({
+                    reason: "authentication_failed",
+                    detail: "Probe failed",
+                  }),
+                ),
         }),
       );
-      const nextAuth = (status: string) =>
-        instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.auth.status === status),
+      const { getSnapshot, streamChanges } = instance.snapshot;
+      const next = (matches: (snapshot: ServerProvider) => boolean) =>
+        streamChanges.pipe(
+          Stream.filter(matches),
           Stream.runHead,
           Effect.forkScoped({ startImmediately: true }),
         );
+      const isSignedOut = (snapshot: ServerProvider) => snapshot.auth.status === "unauthenticated";
+      const recheckAfter = Effect.fnUntraced(function* (duration: Duration.Input) {
+        const rechecked = yield* next(isSignedOut);
+        yield* TestClock.adjust(duration);
+        yield* Fiber.join(rechecked);
+      });
+      const expectNoCheckFor = Effect.fnUntraced(function* (duration: Duration.Input) {
+        const { checkedAt } = yield* getSnapshot;
+        yield* TestClock.adjust(duration);
+        expect((yield* getSnapshot).checkedAt).toBe(checkedAt);
+      });
 
-      const signedOut = yield* nextAuth("unauthenticated");
+      const signedOut = yield* next(isSignedOut);
       // The startup probe may have finished before this subscription.
-      if ((yield* instance.snapshot.getSnapshot).auth.status !== "unauthenticated") {
-        yield* Fiber.join(signedOut);
-      }
-      const { checkedAt } = yield* instance.snapshot.getSnapshot;
-      yield* TestClock.adjust("15 minutes");
-      expect((yield* instance.snapshot.getSnapshot).checkedAt).toBe(checkedAt);
+      if (!isSignedOut(yield* getSnapshot)) yield* Fiber.join(signedOut);
+      yield* recheckAfter("5 minutes");
+      yield* recheckAfter("5 minutes");
+      yield* expectNoCheckFor("10 minutes");
 
-      const recovered = yield* nextAuth("unknown");
+      // An open session ends the wait.
+      const sessionOpened = yield* next((snapshot) => snapshot.auth.status === "unknown");
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
         normalizeAcpRegistryLiveConfiguration([], undefined, undefined),
       );
-      yield* Fiber.join(recovered);
+      yield* Fiber.join(sessionOpened);
+      yield* recheckAfter("5 minutes");
+
+      signedIn = true;
+      yield* expectNoCheckFor("25 minutes");
+      const discovered = yield* next((snapshot) =>
+        snapshot.models.some((model) => model.slug === "model-b"),
+      );
       yield* TestClock.adjust("5 minutes");
-      expect((yield* instance.snapshot.getSnapshot).checkedAt).not.toBe(checkedAt);
+      expect(Option.getOrThrow(yield* Fiber.join(discovered)).auth.status).toBe("unknown");
     }),
   );
 });
