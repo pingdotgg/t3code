@@ -251,15 +251,18 @@ const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(fun
   if (state._tag === "Symlink") {
     yield* input.fileSystem.remove(privatePath).pipe(
       Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
+        PlatformError: (cause) => {
+          // A concurrent materialization already removed the link; cleanup has nothing left to do.
+          if (cause.reason._tag === "NotFound") return Effect.void;
+          return new CodexShadowHomeFileSystemError({
             sharedHomePath: input.sharedHomePath,
             effectiveHomePath: input.effectiveHomePath,
             operation: "remove",
             path: privatePath,
             entryName: input.entryName,
             cause,
-          }),
+          });
+        },
       }),
     );
   }
