@@ -11,10 +11,10 @@ import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import type * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import { hasPersonBehind } from "../../runOrigin.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import { hasPersonBehind } from "../mcp/runOrigin.ts";
 
 type ExternalHost = Effect.Success<
   ReturnType<PreviewAutomationBroker.PreviewAutomationBroker["Service"]["listExternalHosts"]>

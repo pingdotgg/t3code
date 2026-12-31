@@ -1,11 +1,11 @@
 import * as Effect from "effect/Effect";
+import { resolvePreviewHost } from "../../../preview/browserHost.ts";
 import * as Preview from "../../../preview/Manager.ts";
 import { requireThreadMcpCapability } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
-import { resolvePreviewHost } from "../preview/browserHost.ts";
 
 const access = Effect.gen(function* () {
   const scope = yield* requireThreadMcpCapability("preview");

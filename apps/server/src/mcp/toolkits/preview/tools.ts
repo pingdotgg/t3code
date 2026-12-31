@@ -33,7 +33,6 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const dependencies = [
@@ -93,7 +92,7 @@ const PreviewOpenTool = browserTool(
       snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
     }),
     failure: PreviewToolFailure,
-    dependencies: [...dependencies, ServerSettings.ServerSettingsService],
+    dependencies,
   })
     .annotate(Tool.Title, "Open browser preview")
     .annotate(Tool.Destructive, false),
