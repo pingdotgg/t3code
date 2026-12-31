@@ -1571,16 +1571,20 @@ export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMa
 
 function plainText(node: MarkdownNode): string {
   if ("children" in node) return node.children.map(plainText).join("");
-  if (node.type === "image") return node.alt ?? "";
+  if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
   return node.type === "break" ? " " : "value" in node ? node.value : "";
 }
 
 function holdsImage(node: MarkdownNode): boolean {
-  return node.type === "image" || ("children" in node && node.children.some(holdsImage));
+  return (
+    node.type === "image" ||
+    node.type === "imageReference" ||
+    ("children" in node && node.children.some(holdsImage))
+  );
 }
 
 /** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
-function markdownForAndroid(markdown: string): string {
+function markdownForAndroid(markdown: string, definitions: string): string {
   // Formulas stand aside, so flattening a link cannot read `$a*b*c$` as emphasis.
   const formulas = markdownMathRanges(markdown);
   // The marker is a character the text does not hold, also not as an entity the parser decodes.
@@ -1613,7 +1617,7 @@ function markdownForAndroid(markdown: string): string {
       edits.push({ start, end, content });
     } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(parseMarkdownSource(source));
+  visit(parseMarkdownSource(source + definitions));
   return applyMarkdownEdits(source, edits).replace(
     new RegExp(`${marker}(\\d+)${marker}`, "g"),
     (_, index) => formulas[index]!.source,
@@ -1637,7 +1641,9 @@ function markdownWithAndroidHtml(markdown: string): string {
       read && read.endsWith(definitions)
         ? read.slice(0, read.length - definitions.length)
         : markdownWithHtml(block);
-    return converted === block ? [] : [{ start, end, content: markdownForAndroid(converted) }];
+    return converted === block
+      ? []
+      : [{ start, end, content: markdownForAndroid(converted, definitions) }];
   });
   return applyMarkdownEdits(markdown, edits);
 }

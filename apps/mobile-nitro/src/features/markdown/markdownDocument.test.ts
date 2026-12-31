@@ -769,6 +769,10 @@ it.each([
   ['before <a href="https://x.dev"></a>after', "before after"],
   ['<a href="https://x.dev"><img src="/tmp/a.png"></a>', "[https://x.dev](<https://x.dev>)"],
   ['<a href="https://x.dev">**![](a.png)**</a>', "[https://x.dev](<https://x.dev>)"],
+  [
+    "[![CI][a]](https://x.dev) [![][a]](https://x.dev) <kbd>x</kbd>\n\n[a]: a.png",
+    "[CI](https://x.dev) [https://x.dev](https://x.dev) x\n\n[a]: a.png",
+  ],
   ["<kbd>x</kbd> <https://x.dev/?a=![&b=](1>", "x <https://x.dev/?a=![&b=](1>"],
   ["<kbd>x</kbd> [`![`](https://x.dev)", "x [!\\[](https://x.dev)"],
   ["<kbd>x</kbd> [foo](<https://x.dev/?q=](1>)", "x [foo](<https://x.dev/?q=](1>)"],
