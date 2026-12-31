@@ -27,6 +27,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -63,6 +64,8 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/** How long a listing waits on a link that did not answer the last one; its probe goes on without it. */
+const SILENT_PROBE_WAIT = Duration.millis(300);
 /**
  * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
  * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
@@ -352,6 +355,10 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
+  /** Links that did not answer a full listing probe, and have not answered anything since. */
+  const silent = new Set<EnvironmentId>();
+  const probes = yield* Effect.scope;
+
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
   const probe = (origin: string, retryDelay = Duration.seconds(1)) => {
     const timeout = probeTimeout(origin);
@@ -364,6 +371,7 @@ const make = Effect.gen(function* () {
         while: (error) => certificateErrorCode(error) === undefined,
       }),
       Effect.timeout(timeout),
+      Effect.tap((peer) => Effect.sync(() => silent.delete(peer.environmentId))),
       // No cause: a decode error can carry the response body to the client.
       Effect.mapError((error) => probeFailure(origin, error, timeout)),
     );
@@ -790,14 +798,25 @@ const make = Effect.gen(function* () {
     if (expired) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
-    const answered = yield* Effect.raceAll(
+    const probing = Effect.raceAll(
       link.urls.map((url) =>
         answersAs(url, link.environmentId, LIST_PROBE_RETRY_DELAY).pipe(
           Effect.flatMap(Effect.fromOption),
         ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
-    if (Option.isNone(answered)) return { ...link, status: "unreachable" };
+    const wasSilent = silent.has(link.environmentId);
+    const answered = wasSilent
+      ? yield* Effect.forkIn(probing, probes).pipe(
+          Effect.flatMap(Fiber.join),
+          Effect.timeoutOption(SILENT_PROBE_WAIT),
+          Effect.map(Option.flatten),
+        )
+      : yield* probing;
+    if (Option.isNone(answered)) {
+      if (!wasSilent) silent.add(link.environmentId);
+      return { ...link, status: "unreachable" };
+    }
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
