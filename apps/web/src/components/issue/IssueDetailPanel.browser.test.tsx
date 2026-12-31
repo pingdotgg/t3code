@@ -215,13 +215,11 @@ describe("IssueDetailPanel", () => {
     await screen.rerender(panel("opened again"));
     await expect.element(input).toHaveValue("Something is broken again");
 
-    // Cancelling it in one panel leaves what was typed in another.
     await screen.rerender([panel("one"), panel("two")]);
     await userEvent.type(input.first(), "!");
     await userEvent.type(input.last(), "{Escape}");
     await expect.element(input).toHaveValue("Something is broken again!");
 
-    // A save the tracker takes ends the text it refused before.
     const older = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     const newer = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update

@@ -342,7 +342,6 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     yield* Deferred.succeed(renamed, undefined);
     yield* Fiber.join(renaming);
     const later = { ...before, title: "Renamed later", updatedAt: "2026-10-02T00:00:00.000Z" };
-    // A host can answer from before the write, both at first and after it has shown it.
     for (const [answer, title] of [
       [before, "Renamed"],
       [later, "Renamed later"],
@@ -354,7 +353,6 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       expect(listed()).toEqual([[title, "Issue 2"], [title]]);
     }
 
-    // Two writes taken before any read shows them: the first one's date must not end the second.
     for (const text of [{ body: "First" }, { title: "Second" }])
       yield* update.run(registry, { environmentId, input: { ...input, ...text } });
     const first = { ...later, body: "First", updatedAt: "2026-10-03T00:00:00.000Z" };
@@ -368,7 +366,6 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       expect(yield* settled).toMatchObject({ body: "First", title });
     }
 
-    // Closed and reopened: an answer from before both already has the values of the second.
     moves = Effect.void;
     for (const state of ["Closed", "Open"])
       yield* setState.run(registry, { environmentId, input: { ...input, state } });
@@ -469,7 +466,6 @@ it.effect("keeps a reopened row while a list answer from before the reopen lacks
     yield* settle();
     expect(shown()).toEqual({ rows: 1, reads: 3 });
 
-    // Reopened while the read that followed the close is on its way.
     const answered = yield* Deferred.make<void>();
     listing = Deferred.await(answered);
     yield* click("Closed");
@@ -482,7 +478,6 @@ it.effect("keeps a reopened row while a list answer from before the reopen lacks
     yield* settle();
     expect(shown()).toEqual({ rows: 1, reads: 5 });
 
-    // The row that was kept for a reopen goes away again when that is refused.
     yield* click("Closed");
     yield* click("Open");
     yield* settle();

@@ -567,8 +567,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     const failure = issueCommandError(await command(), m);
     setBusy(null);
     setMutationError(failure);
-    // The list beside this issue shows its state and comment count, and reads only when asked. It
-    // may have kept a row for a state change that was then refused.
+    // The list beside this issue shows its state and comment count, and reads only when asked.
     if (failure === null || kind === "state") refreshIssueLists(target.environmentId);
     return failure === null;
   };
