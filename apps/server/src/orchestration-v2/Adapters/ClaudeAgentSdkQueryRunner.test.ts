@@ -237,17 +237,26 @@ it.effect("resumes on a fork when a compaction hides the rolled-back head", () =
     });
     const head = id(2);
     const visibleHead = id(6);
+    const preservedHead = id(7);
     const projectDir = yield* writeClaudeSession(configDir, [
       user(id(1), null, "hello"),
       sessionEntry(head, id(1), { role: "assistant", content: [{ type: "text", text: "hi" }] }),
       user(id(3), head, "rolled back"),
+      sessionEntry(preservedHead, id(3), {
+        role: "assistant",
+        content: [{ type: "text", text: "preserved" }],
+      }),
       {
         ...sessionEntry(id(4), null, undefined),
         type: "system",
         subtype: "compact_boundary",
         content: "Conversation compacted",
-        logicalParentUuid: id(3),
-        compactMetadata: { trigger: "auto", preTokens: 1 },
+        logicalParentUuid: preservedHead,
+        compactMetadata: {
+          trigger: "auto",
+          preTokens: 1,
+          preservedMessages: { anchorUuid: id(5), uuids: [preservedHead] },
+        },
       },
       { ...user(id(5), id(4), "summary"), isCompactSummary: true },
       sessionEntry(visibleHead, id(5), {
@@ -299,9 +308,12 @@ it.effect("resumes on a fork when a compaction hides the rolled-back head", () =
     assert.notEqual(relativeHome?.resume, FORK_SESSION_ID);
     assert.equal(relativeHome?.env?.CLAUDE_CONFIG_DIR, path.basename(configDir));
 
-    const reachable = yield* openAt(visibleHead);
-    assert.equal(reachable?.resume, FORK_SESSION_ID);
-    assert.equal(reachable?.resumeSessionAt, visibleHead);
+    // The compaction preserved one message from before its boundary, which stays resumable.
+    for (const reachableHead of [preservedHead, visibleHead]) {
+      const reachable = yield* openAt(reachableHead);
+      assert.equal(reachable?.resume, FORK_SESSION_ID);
+      assert.equal(reachable?.resumeSessionAt, reachableHead);
+    }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

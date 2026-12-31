@@ -2860,14 +2860,29 @@ export const makeClaudeQueryRunner = (
         sessionId,
       );
       if (transcriptPath === undefined) return false;
-      const boundary = yield* fileSystem.stream(transcriptPath).pipe(
-        Stream.decodeText,
-        Stream.splitLines,
-        Stream.dropWhile((line) => !line.includes(messageId)),
-        Stream.filter((line) => line.includes('"compact_boundary"')),
-        Stream.runHead,
-      );
-      return Option.isSome(boundary);
+      // Undefined when the lines read from `offset` do not hold the message.
+      const scanFrom = (offset: number) =>
+        Effect.suspend(() => {
+          let found = false;
+          return fileSystem.stream(transcriptPath, { offset }).pipe(
+            Stream.decodeText,
+            Stream.splitLines,
+            Stream.filter((line) => {
+              if (found) return line.includes('"compact_boundary"');
+              found = claudeTranscriptLinesHold([line], messageId);
+              return false;
+            }),
+            Stream.runHead,
+            Effect.map((boundary) => (found ? Option.isSome(boundary) : undefined)),
+          );
+        });
+      // Most reverts undo the last turn, and a long session's file runs to hundreds of MB.
+      const size = Number((yield* fileSystem.stat(transcriptPath)).size);
+      if (size > CLAUDE_TRANSCRIPT_TAIL_BYTES) {
+        const inTail = yield* scanFrom(size - CLAUDE_TRANSCRIPT_TAIL_BYTES);
+        if (inTail !== undefined) return inTail;
+      }
+      return (yield* scanFrom(0)) ?? false;
     });
 
     // The CLI loads only the messages after the newest compaction, so it refuses to resume at a
@@ -2891,12 +2906,23 @@ export const makeClaudeQueryRunner = (
         const messages = yield* runClaudeWorker({ ...source, method: "getSessionMessages" }).pipe(
           Effect.flatMap(decodeClaudeHistoryMessages),
         );
+        // A compaction keeps its last messages, which the CLI still resumes at.
         if (messages.some((message) => message.uuid === resumeSessionAt)) return input;
         const forked = yield* forkClaudeSessionInWorker({
           ...source,
-          options: { upToMessageId: resumeSessionAt },
+          options: {
+            upToMessageId: resumeSessionAt,
+            readHead: false,
+            // The same thread goes on in the fork, so it keeps its name.
+            ...(options.title === undefined ? {} : { title: options.title }),
+          },
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
+        });
+        yield* Effect.logInfo("orchestration-v2.claude-unreachable-head-forked", {
+          threadId: input.threadId,
+          fromSessionId: source.sessionId,
+          toSessionId: forked.sessionId,
         });
         // The adapter adopts the fork's id from the init message, as it does after /clear.
         return { ...input, options: { ...options, resume: forked.sessionId } };
