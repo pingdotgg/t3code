@@ -193,6 +193,23 @@ describe("workEntryIndicatesToolFailure", () => {
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
     },
   );
+
+  it.each([
+    ["file_search", "ENOENT"],
+    ["subagent", "Fixed the bug where process exited with exit code 1"],
+  ] as const)("reads %s failure from its status, not from its detail", (itemType, detail) => {
+    const completed: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType,
+      detail,
+      toolLifecycleStatus: "completed",
+    };
+    expect(workEntryDisplayIndicatesToolFailure(completed)).toBe(false);
+    expect(
+      workEntryDisplayIndicatesToolFailure({ ...completed, toolLifecycleStatus: "failed" }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {
