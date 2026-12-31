@@ -2243,8 +2243,8 @@ const observeWorkerRequests = (
         .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
         .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
           post.apply(this, args);
-          // The checkpoint worker's timer posts a bare 0 at any moment.
-          if (args[0] === 0) return;
+          // The checkpoint worker gets a bare 0 on a timer after a write; it is not a SQLite request.
+          if (typeof args[0] !== "object") return;
           const request = args[0] as Parameters<typeof onRequest>[0] & { readonly type?: string };
           if (request.type !== "close" && request.type !== "check") onRequest(request);
         });
