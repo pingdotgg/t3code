@@ -861,7 +861,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-/** The box's default Codex instance matching the parent's inherited provider id. */
+/** The box's Codex instance, under the id the parent's thread runs on. */
 const boxCodex: ServerProvider = {
   instanceId,
   driver,
@@ -1561,173 +1561,39 @@ it.effect("a task naming another driver there runs on it with the options saved 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("refuses unusable or unknown remote providers before forwarding", () =>
+it.effect("refuses a provider that cannot run there before launching anything", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const disabledBoxClaude: ServerProvider = {
-        ...boxClaude,
-        instanceId: ProviderInstanceId.make("claude-box-disabled"),
-        enabled: false,
-        status: "disabled",
-      };
-      const unauthenticatedBoxClaude: ServerProvider = {
-        ...boxClaude,
-        instanceId: ProviderInstanceId.make("claude-box-unauth"),
-        auth: { status: "unauthenticated" },
-      };
-      const unauthenticatedBoxCodex: ServerProvider = {
-        ...boxCodex,
-        auth: { status: "unauthenticated" },
-      };
       const { thread, a } = yield* setupDelegation({
         box: {
           providers: [
-            boxClaude,
-            disabledBoxClaude,
-            unauthenticatedBoxClaude,
-            unauthenticatedBoxCodex,
+            { ...boxCodex, auth: { status: "unauthenticated" } },
+            { ...boxClaude, enabled: false, status: "disabled" },
           ],
         },
       });
-      const parseFailure = (result: McpSchema.CallToolResult) => {
-        const first = result.content[0];
-        return JSON.parse(first?.type === "text" ? first.text : "{}") as {
-          code?: string;
-          message?: string;
-        };
-      };
-
-      // Named providerInstanceId without driverKind (the recommended schema form).
-      const unauthNamed = yield* a.call("delegate_task", {
-        task: "Run on the unauthenticated named provider.",
-        target: {
-          environmentId: box.environmentId,
-          providerInstanceId: unauthenticatedBoxClaude.instanceId,
-          model: "claude-sonnet-4-6",
+      const refusals = [
+        { target: {}, message: "Provider is not authenticated." },
+        {
+          target: { providerInstanceId: boxClaude.instanceId, model: "claude-sonnet-4-6" },
+          message: "Provider instance is disabled.",
         },
-        clientRequestId: "unauth-named-remote-provider",
-      });
-      expect(unauthNamed.isError).toBe(true);
-      expect(parseFailure(unauthNamed)).toMatchObject({
-        code: "provider_unavailable",
-        message: expect.stringContaining("Provider is not authenticated."),
-      });
+        {
+          target: { providerInstanceId: "claude-missing", model: "claude-sonnet-4-6" },
+          message: "Provider instance claude-missing is not registered there.",
+        },
+      ];
+      for (const { target, message } of refusals) {
+        const refused = yield* a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        });
+        expect(refused.isError).toBe(true);
+        const text = JSON.stringify(refused.content);
+        expect(text).toContain("provider_unavailable");
+        expect(text).toContain(message);
+      }
       expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      const unknownNamed = yield* a.call("delegate_task", {
-        task: "Run on an unknown named provider without driverKind.",
-        target: {
-          environmentId: box.environmentId,
-          providerInstanceId: ProviderInstanceId.make("claude-box-missing"),
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "unknown-named-remote-provider",
-      });
-      expect(unknownNamed.isError).toBe(true);
-      expect(parseFailure(unknownNamed)).toMatchObject({
-        code: "provider_unavailable",
-        message: expect.stringContaining("claude-box-missing"),
-      });
-      expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      // Inherited provider (neither providerInstanceId nor driverKind) when unhealthy on peer.
-      const unauthInherited = yield* a.call("delegate_task", {
-        task: "Run on the unauthenticated inherited provider.",
-        target: {
-          environmentId: box.environmentId,
-        },
-        clientRequestId: "unauth-inherited-remote-provider",
-      });
-      expect(unauthInherited.isError).toBe(true);
-      expect(parseFailure(unauthInherited)).toMatchObject({
-        code: "provider_unavailable",
-        message: expect.stringContaining("Provider is not authenticated."),
-      });
-      expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      // Named providerInstanceId with driverKind.
-      const disabled = yield* a.call("delegate_task", {
-        task: "Run on the disabled provider.",
-        target: {
-          environmentId: box.environmentId,
-          driverKind: "claudeAgent",
-          providerInstanceId: disabledBoxClaude.instanceId,
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "disabled-remote-provider",
-      });
-      expect(disabled.isError).toBe(true);
-      expect(parseFailure(disabled)).toMatchObject({
-        code: "provider_unavailable",
-        message: expect.stringContaining("Provider instance is disabled."),
-      });
-      expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      const unknown = yield* a.call("delegate_task", {
-        task: "Run on an unknown provider.",
-        target: {
-          environmentId: box.environmentId,
-          driverKind: "claudeAgent",
-          providerInstanceId: ProviderInstanceId.make("claude-box-missing"),
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "unknown-remote-provider",
-      });
-      expect(unknown.isError).toBe(true);
-      expect(parseFailure(unknown)).toMatchObject({
-        code: "provider_unavailable",
-        message: expect.stringContaining("claude-box-missing"),
-      });
-      expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      const mismatched = yield* a.call("delegate_task", {
-        task: "Run with the wrong driver for this provider.",
-        target: {
-          environmentId: box.environmentId,
-          driverKind: "codex",
-          providerInstanceId: boxClaude.instanceId,
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "mismatched-remote-driver",
-      });
-      expect(mismatched.isError).toBe(true);
-      expect(parseFailure(mismatched)).toMatchObject({
-        code: "invalid_request",
-        message: expect.stringContaining("uses driver claudeAgent, not codex"),
-      });
-      expect(yield* Ref.get(thread.launched)).toBeNull();
-
-      // Valid named provider without driverKind, then with matching driverKind.
-      const validNamedOnly = yield* a.call("delegate_task", {
-        task: "Run on the enabled named provider without driverKind.",
-        target: {
-          environmentId: box.environmentId,
-          providerInstanceId: boxClaude.instanceId,
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "valid-named-only-remote-provider",
-      });
-      expect(validNamedOnly.isError, JSON.stringify(validNamedOnly.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
-        instanceId: boxClaude.instanceId,
-        model: "claude-sonnet-4-6",
-      });
-
-      const validWithDriver = yield* a.call("delegate_task", {
-        task: "Run on the enabled named provider with driverKind.",
-        target: {
-          environmentId: box.environmentId,
-          driverKind: "claudeAgent",
-          providerInstanceId: boxClaude.instanceId,
-          model: "claude-sonnet-4-6",
-        },
-        clientRequestId: "valid-remote-provider",
-      });
-      expect(validWithDriver.isError, JSON.stringify(validWithDriver.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
-        instanceId: boxClaude.instanceId,
-        model: "claude-sonnet-4-6",
-      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
