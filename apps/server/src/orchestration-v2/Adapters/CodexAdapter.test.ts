@@ -1357,11 +1357,14 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     { since: "an unload", reloads: 0 },
     // Codex can refuse a resume after loading the thread.
     { since: "a late refusal and another lost resume", reloads: 1 },
+    // But it refuses an archived thread before loading it.
+    { since: "a late archived refusal", reloads: 0 },
   ])(
     "keeps the settings of the resume that may have loaded the thread: after $since",
     ({ since, reloads }) =>
       Effect.gen(function* () {
-        const refused = since === "a late refusal and another lost resume";
+        const archived = since === "a late archived refusal";
+        const loseAgain = since === "a late refusal and another lost resume";
         const late = yield* Deferred.make<void>();
         let compaction = false;
         let resumes = 0;
@@ -1376,11 +1379,15 @@ describe("CodexAdapter session lifecycle & initialize", () => {
               if (resumes === 1) {
                 return Deferred.await(late).pipe(
                   Effect.andThen(
-                    Effect.fail(codexRpcError(method, -32603, "rollout path missing")),
+                    Effect.fail(
+                      archived
+                        ? codexRpcError(method, -32600, "session x is archived")
+                        : codexRpcError(method, -32603, "rollout path missing"),
+                    ),
                   ),
                 );
               }
-              return refused && resumes === 2 ? Effect.never : fallback();
+              return loseAgain && resumes === 2 ? Effect.never : fallback();
             },
           },
         });
@@ -1400,11 +1407,11 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         yield* lose;
         if (since === "an unload") yield* unload;
         compaction = true;
-        if (refused) {
+        if (archived || loseAgain) {
           yield* Deferred.succeed(late, undefined);
           yield* TestClock.adjust("1 second");
-          yield* lose;
         }
+        if (loseAgain) yield* lose;
         yield* thread.resume();
         const before = unloads();
         assert.equal((yield* thread.turn("Hello")).terminal.status, "completed");

@@ -482,6 +482,10 @@ function isCodexThreadNotFoundError(error: unknown): boolean {
   );
 }
 
+function isCodexArchivedError(error: CodexErrors.CodexAppServerRequestError): boolean {
+  return /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(error.errorMessage);
+}
+
 // Codex refuses a request this way before reading it, so whatever it asked for did not happen.
 function isCodexOverloadedError(error: unknown): boolean {
   return isCodexAppServerRequestError(error) && error.code === -32001;
@@ -9671,11 +9675,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 // Nobody waits for a lost one any more, so it sends nothing further.
-                const resend = Effect.suspend(() =>
-                  sent.lost === undefined ? resume : Effect.fail(cause),
-                );
+                const resend = Effect.suspend(() => {
+                  if (sent.lost === undefined) return resume;
+                  // Codex refuses an archived thread before loading it, so nothing was loaded.
+                  if (isCodexArchivedError(cause)) loadedConfig.delete(threadId);
+                  return Effect.fail(cause);
+                });
                 if (sent.lost !== undefined) return resend;
-                if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
+                if (isCodexArchivedError(cause)) {
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
                     // The retried resume can still fail, and the thread is unarchived either way.
                     Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
