@@ -7435,9 +7435,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
-          const commandError = context.terminalOutputToolCallIds.has(toolCall.toolCallId)
-            ? context.commandErrors.get(toolCall.toolCallId)
-            : undefined;
+          const commandError =
+            turnItem.status === "failed" &&
+            context.terminalOutputToolCallIds.has(toolCall.toolCallId)
+              ? context.commandErrors.get(toolCall.toolCallId)
+              : undefined;
           if (turnItem.type === "command_execution" && commandError?.trim()) {
             const output = withCommandError(turnItem.output ?? "", commandError);
             turnItem = { ...turnItem, output };
@@ -8863,7 +8865,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const { toolCallId, status, rawOutput, content } = update;
                 const known = context.commandErrors.get(toolCallId);
                 if (rawOutput !== undefined) context.terminalOutputToolCallIds.delete(toolCallId);
-                if (status == null ? known === undefined : status !== "failed") {
+                if (status === undefined ? known === undefined : status !== "failed") {
                   context.commandErrors.delete(toolCallId);
                 } else if (!context.interrupted) {
                   const error = textFromUnknown(rawOutput) || textFromUnknown(content);
