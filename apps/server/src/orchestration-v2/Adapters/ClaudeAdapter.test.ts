@@ -5376,6 +5376,34 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a user's steer interrupts Claude while it is only thinking", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Compare the two designs.");
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "long-thought" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: "Weighing both" },
+        }),
+      );
+      yield* h.steerTurn(turn, "Stop, do something else instead.");
+
+      assert.isTrue(
+        h.claude.interrupts() > 0 || h.claude.offers().at(-1)?.priority === "now",
+        "the steer waits for the thought to finish",
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
