@@ -159,7 +159,9 @@ export const piUsageReader: ProviderUsageReader<PiSettings, PiUsageReaderEnv> = 
     // Relative launch paths depend on the turn's workspace, which usage doesn't know.
     const expanded = expandHomePath(launch.sessionDir ?? launch.agentDir, launchHome);
     if (!path.isAbsolute(expanded)) return [terminal];
-    const dir = launch.sessionDir ? path.resolve(expanded) : path.resolve(expanded, "sessions");
+    const dir = launch.sessionDir
+      ? path.resolve(expanded)
+      : yield* resolvePiSessionsDir({ ...environment, PI_CODING_AGENT_DIR: expanded }, launchHome);
     return dir === terminal.dir ? [terminal] : [{ dir }, terminal];
   }),
 };

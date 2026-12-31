@@ -31,7 +31,13 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
     cwd: options.cwd,
     methods: [{ id: "meta", name: "Meta account", login: Effect.succeed({ args: ["login"] }) }],
     isSignedIn: () => login.pipe(Effect.map((auth) => auth.status !== "unauthenticated")),
-    logoutCommands: Effect.succeed([{ args: ["logout"], detail: "Muse Code could not sign out." }]),
+    logoutCommands: login.pipe(
+      Effect.map((auth) =>
+        auth.canLogout === false
+          ? []
+          : [{ args: ["logout"], detail: "Muse Code could not sign out." }],
+      ),
+    ),
     onChanged: options.onChanged,
   });
 });

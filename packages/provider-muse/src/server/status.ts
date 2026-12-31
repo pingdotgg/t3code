@@ -92,7 +92,9 @@ export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
   const meta = Option.getOrUndefined(decodeMuseAuthFile(text))?.providers?.meta;
   const email = meta?.user_email?.trim();
   const inKeychain = platform === "darwin" && meta?.storage === "keychain";
-  if (meta?.access_token?.trim() || meta?.api_key?.trim() || inKeychain)
+  // `muse logout` would delete a saved key, and Muse keeps either a key or a login.
+  if (meta?.api_key?.trim()) return { status: "authenticated", canLogout: false };
+  if (meta?.access_token?.trim() || inKeychain)
     return { status: "authenticated", ...(email ? { email } : {}) };
   return { status: platform === "darwin" ? "unknown" : "unauthenticated" };
 });
