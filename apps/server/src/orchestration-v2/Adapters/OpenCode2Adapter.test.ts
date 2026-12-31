@@ -4392,6 +4392,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not emit items again that settled before a reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        textEnded("msg_assistant_gap", "Before the gap."),
+        ...toolOk("call_before", "shell", { command: "echo BEFORE" }, [
+          { type: "text", text: "BEFORE" },
+        ]),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [
+            { type: "text", text: "Before the gap." },
+            {
+              type: "tool",
+              id: "call_before",
+              name: "shell",
+              executed: false,
+              state: {
+                status: "completed",
+                input: { command: "echo BEFORE" },
+                content: [{ type: "text", text: "BEFORE" }],
+                metadata: {},
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+          ],
+        }),
+        ...openRequests(),
+        textEnded("msg_assistant_after", "Arrived after."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const settled = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.status !== "completed"
+            ? []
+            : turnItem.type === "assistant_message"
+              ? [turnItem.text]
+              : turnItem.type === "command_execution"
+                ? [turnItem.input]
+                : [],
+        );
+      assert.deepEqual(settled, ["Before the gap.", "echo BEFORE", "Arrived after."]);
+    }),
+  );
+
   it.effect("closes every streamed block when the server died mid-response", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
