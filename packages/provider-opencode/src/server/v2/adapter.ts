@@ -285,6 +285,8 @@ interface Wake {
   running: boolean;
   /** Started while the event stream was down, so its run is read from history, not from events. */
   readonly missed: boolean;
+  /** Its history is being read; the session's events wait on it even after its run ended. */
+  reading?: boolean;
   readonly reports: Array<BackgroundWorkReport>;
   readonly detail: string | null;
   dropped: boolean;
@@ -4680,8 +4682,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return;
       }
-      const holder = sessionId === undefined ? undefined : holderOf(sessionId);
-      const held = holder?.wakes.at(-1);
+      const own = sessionId === undefined ? undefined : threads.get(sessionId);
+      const reading = own?.wakes.find((wake) => wake.reading === true);
+      const holder =
+        reading !== undefined ? own : sessionId === undefined ? undefined : holderOf(sessionId);
+      const held = reading ?? holder?.wakes.at(-1);
       if (holder !== undefined && held !== undefined) {
         held.events.push(event);
         if (
@@ -5304,10 +5309,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         return yield* Effect.forEach([...wanted], ([caller, calls]) =>
           Effect.gen(function* () {
-            const left = new Map<string, number>();
+            const open = new Map<string, number>();
             for (const call of calls) {
               const child = call.child!.sessionId;
-              left.set(child, (left.get(child) ?? 0) + 1);
+              open.set(child, (open.get(child) ?? 0) + 1);
             }
             // No report precedes the turn that launched its subagent.
             const starts = new Set<string>();
@@ -5316,27 +5321,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (start !== undefined) starts.add(start);
             }
             const bounded = starts.size > 0;
-            // Newest first: each child's newest unseen reports answer its open calls.
-            const reports: Array<History[number]> = [];
-            let done = false;
+            // A child can be called again during the gap, so every report since its last seen one
+            // is read, and the oldest ones answer the calls T3 knows.
+            const unseen = new Map<string, Array<History[number]>>();
+            const scanning = new Set(open.keys());
             const visit = (message: History[number]) => {
-              // One message past the oldest report tells whether it started a run.
-              if (done) return true;
+              for (const id of scanning) {
+                if (threads.get(id)?.subagent?.reported === message.id) scanning.delete(id);
+              }
               const child = isSubagentReport(message)
                 ? stringField(message.metadata, "childID")
                 : undefined;
-              for (const [id] of left) {
-                if (threads.get(id)?.subagent?.reported === message.id) left.delete(id);
+              if (child !== undefined && scanning.has(child)) {
+                unseen.set(child, [...(unseen.get(child) ?? []), message]);
               }
-              const open = child === undefined ? undefined : left.get(child);
-              if (child !== undefined && open !== undefined) {
-                reports.push(message);
-                if (open === 1) left.delete(child);
-                else left.set(child, open - 1);
-              }
-              done = left.size === 0;
               starts.delete(message.id);
-              return bounded && starts.size === 0 && !done;
+              return scanning.size === 0 || (bounded && starts.size === 0);
             };
             const known = caller === root ? histories.get(root)?.all : undefined;
             const read =
@@ -5354,14 +5354,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 Effect.catchTags({ SessionNotFoundError: () => Effect.succeed([]) }),
               ));
             if (known !== undefined) known.some(visit);
+            const answers = new Set<History[number]>();
+            let missing = false;
+            for (const [child, count] of open) {
+              const found = (unseen.get(child) ?? []).slice(-count);
+              for (const report of found) answers.add(report);
+              missing ||= found.length < count;
+            }
+            const reports = read.filter((message) => answers.has(message)).toReversed();
             // A busy caller reads a report only at its next step, so it can still be queued.
             const queued =
-              left.size > 0 && caller.sessionId in active
+              missing && caller.sessionId in active
                 ? yield* client.session.inbox
                     .list({ sessionID: Session.ID.make(caller.sessionId) })
                     .pipe(Effect.catchTags({ SessionNotFoundError: () => Effect.succeed([]) }))
                 : [];
-            return { caller, read, reports: reports.toReversed(), queued };
+            return { caller, read, reports, queued };
           }),
         );
       });
@@ -5394,16 +5402,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (isSubagentReport(message)) yield* applyReport(root, message);
         }
       });
-      // Queued reports stay pending: their delivery and any wake they start arrive as live events.
+      // Queued reports settle their calls before the rest is called lost. They stay pending, as
+      // their delivery and any wake they start arrive as live events, so `keepQueued` puts back
+      // what settling the lost calls cleared.
+      const stillQueued: Array<readonly [ThreadState, PendingReport]> = [];
       const applyQueued = Effect.fnUntraced(function* (found: Found) {
         for (const { caller, queued } of found) {
           for (const item of queued) {
             if (item.type !== "synthetic" || caller.reports.has(item.id)) continue;
             if (stringField(item.payload.metadata, "source") !== "subagent") continue;
             yield* onReport(caller, item.id, item.payload);
+            const entry = caller.reports.get(item.id);
+            if (entry !== undefined) stillQueued.push([caller, entry]);
           }
         }
       });
+      const keepQueued = () => {
+        for (const [caller, entry] of stillQueued) caller.reports.set(entry.inboxId, entry);
+      };
       // Each idle entry ends a run, and each run T3 saw start would have been its own continuation.
       const offerMissed = Effect.fnUntraced(function* (root: ThreadState) {
         const runs: Array<MissedWake> = [];
@@ -5482,8 +5498,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             if (settlesLost) {
               yield* applyDelivered(state, found);
-              yield* settleLost(state, turn);
               yield* applyQueued(found);
+              yield* settleLost(state, turn);
+              keepQueued();
             }
             if (ended?.outcome === "missing") {
               yield* finishTurn(state, { status: "interrupted" }, "broken");
@@ -5506,9 +5523,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           for (const [state, found] of reports) {
             yield* applyDelivered(state, found);
+            yield* applyQueued(found);
             yield* settleLost(state);
             yield* emitLost(state);
-            yield* applyQueued(found);
+            keepQueued();
             yield* offerMissed(state);
           }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
@@ -6704,6 +6722,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (wake.missed) {
             // It keeps holding the run's events while history is read; the end follows that read.
             turn.missedEvents = true;
+            wake.reading = true;
             const end = wake.events.findIndex(
               (event) =>
                 sessionOfEvent(event) === state.sessionId &&
@@ -6740,6 +6759,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const index = state.wakes.indexOf(missed);
           if (index < 0) return;
           state.wakes.splice(index, 1);
+          missed.reading = false;
+          const ownEnd = (event: OpenCode2Client.OpenCode2StreamEvent) =>
+            sessionOfEvent(event) === state.sessionId &&
+            (event.type === "unreadable.execution.ended" || executionEnd(event.type));
+          const end = missed.events.findIndex(ownEnd);
+          yield* replay(missed, missed.events.splice(0, end < 0 ? missed.events.length : end + 1));
+          // What followed this run's end while its history was read is the next run's, held as
+          // any run that starts with no turn to take it.
+          const next = missed.events.findIndex(
+            (event) =>
+              sessionOfEvent(event) === state.sessionId &&
+              (event.type === "session.execution.started" ||
+                event.type === "unreadable.execution.started"),
+          );
+          if (next >= 0 && state.active === undefined) {
+            yield* replay(missed, missed.events.splice(0, next));
+            const before = state.wakes.length;
+            yield* onWake(state);
+            const wake = state.wakes.length > before ? state.wakes.at(-1) : undefined;
+            if (wake !== undefined) {
+              const rest = missed.events.splice(0);
+              wake.events.push(...rest);
+              wake.running = !rest.some(ownEnd);
+            }
+          }
           yield* replay(missed, missed.events.splice(0));
           if (state.active === turn) {
             if (ended?.outcome === "missing") {
