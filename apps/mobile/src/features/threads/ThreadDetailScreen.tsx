@@ -44,7 +44,6 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -74,6 +73,7 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
+  type OrchestrationV2PromptSuggestion,
   type OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
@@ -99,7 +99,7 @@ import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
+import { resolveThreadSubagentsPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -196,6 +196,7 @@ import {
 import {
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -306,7 +307,6 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed?: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingCreationMessage?: QueuedThreadMessage | null;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
@@ -346,7 +346,7 @@ export interface ThreadDetailScreenProps {
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
   /** The provider's predicted next prompt, offered while the composer is empty. */
-  readonly promptSuggestion?: string | null;
+  readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
@@ -691,7 +691,10 @@ function ThreadDetailBody(
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
+  const activeAgentCount = useAtomValue(threadActiveAgentCountAtom(props.selectedThreadDetailRef));
+  const agentsSegment = hasSubagents
+    ? resolveThreadSubagentsPillSegment(activeAgentCount, turnSubagents, messages)
+    : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1835,6 +1838,7 @@ function ThreadDetailBody(
     detailRef: props.selectedThreadDetailRef,
     workspaceRoot: props.threadCwd,
     childThreadInputs,
+    activeAgentCount,
     onOpenAgents: hasSubagents
       ? () => {
           Keyboard.dismiss();
@@ -1848,7 +1852,6 @@ function ThreadDetailBody(
           });
         }
       : undefined,
-    pendingHandoff: props.pendingHandoff,
     statusLines,
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />

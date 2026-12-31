@@ -1235,6 +1235,22 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const cliThread = ThreadId.make("thread-cli");
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
+    let portReads = 0;
+    let failedReads: ReadonlyArray<number> = [];
+    let failedStep: "listeners" | "owners" = "listeners";
+    let failedExit = 0;
+    const fails = (step: typeof failedStep) =>
+      step === failedStep && failedReads.includes(portReads);
+    const failedOutput = () => ({
+      ...processOutput(""),
+      code: ChildProcessSpawner.ExitCode(failedExit),
+    });
+    let onSecondRead = () => {};
+    const readPorts = <A>(output: A, failed: A) => {
+      portReads += 1;
+      if (portReads === 2) onSecondRead();
+      return Effect.as(Effect.yieldNow, fails("listeners") ? failed : output);
+    };
     // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
     // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
     const procTcp = [
@@ -1261,7 +1277,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
           FileSystem.layerNoop({
             readDirectory: (path) => {
               if (mode !== "linux-proc") return missing.readDirectory(path);
-              if (path === "/proc") return Effect.succeed(Object.keys(procInodesByPid));
+              if (path === "/proc") return readPorts(Object.keys(procInodesByPid), []);
               const match = /^\/proc\/(\d+)\/fd$/.exec(path);
               if (match && procInodesByPid[match[1]!]) return Effect.succeed(["3"]);
               return missing.readDirectory(path);
@@ -1273,6 +1289,17 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               return inode ? Effect.succeed(`socket:[${inode}]`) : missing.readLink(path);
             },
             readFileString: (path) => {
+              if (path.endsWith("/environ") && fails("owners")) {
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "readFile",
+                    pathOrDescriptor: path,
+                    cause: Object.assign(new Error("EMFILE"), { code: "EMFILE" }),
+                  }),
+                );
+              }
               if (mode === "linux-proc") {
                 if (path === "/proc/net/tcp") return Effect.succeed(procTcp);
                 if (path === "/proc/net/tcp6") return Effect.succeed(procTcp6);
@@ -1318,16 +1345,27 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 return processProbeFailure(input);
               }
               if (input.command === "netstat.exe") {
-                return Effect.succeed(
+                if (input.args.includes("tcpv6")) {
+                  return Effect.succeed(
+                    fails("listeners")
+                      ? failedOutput()
+                      : processOutput(
+                          "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n",
+                        ),
+                  );
+                }
+                return readPorts(
                   processOutput(
-                    input.args.includes("tcpv6")
-                      ? "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n"
-                      : "  TCP    127.0.0.1:43130        0.0.0.0:0              LISTENING       4242\r\n" +
-                          "  TCP    0.0.0.0:43130          0.0.0.0:0              LISTENING       4500\r\n" +
-                          "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       4300\r\n" +
-                          "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       4400\r\n",
+                    "  TCP    127.0.0.1:43130        0.0.0.0:0              LISTENING       4242\r\n" +
+                      "  TCP    0.0.0.0:43130          0.0.0.0:0              LISTENING       4500\r\n" +
+                      "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       4300\r\n" +
+                      "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       4400\r\n",
                   ),
+                  failedOutput(),
                 );
+              }
+              if (input.command !== "netstat.exe" && !isLsofProbe(input) && fails("owners")) {
+                return Effect.succeed(failedOutput());
               }
               if (input.command.endsWith("powershell.exe")) {
                 const rows: Record<string, string> = {
@@ -1346,7 +1384,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 );
               }
               if (isLsofProbe(input)) {
-                return Effect.succeed(
+                return readPorts(
                   processOutput(
                     "p4242\ncnode\nn127.0.0.1:43130\n" +
                       "p4243\ncnode\nn[::1]:43130\n" +
@@ -1354,6 +1392,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                       "p4300\ncclaude\nn127.0.0.1:43131\n" +
                       "p4400\ncvite\nn127.0.0.1:43132\n",
                   ),
+                  failedOutput(),
                 );
               }
               return Effect.succeed(
@@ -1406,6 +1445,37 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       reused = true;
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+
+      // Threads that start together share scans begun after they asked. Thread A's server exits
+      // after the first scan, so that scan cannot answer the threads that asked while it ran.
+      const together = Effect.fnUntraced(function* (failed: ReadonlyArray<number>) {
+        [reused, portReads, failedReads] = [false, 0, failed];
+        // Callers told "no server" stop their agent, often while the next scan runs.
+        const stopAgent = scanner.trackAgent();
+        onSecondRead = () => {
+          reused = true;
+          stopAgent();
+        };
+        return yield* Effect.forEach(
+          [threadA, threadB, threadA, threadB, threadA, threadB],
+          (threadId) => scanner.hasAgentServerForThreads(new Set([threadId])),
+          { concurrency: "unbounded" },
+        );
+      });
+      expect(yield* together([])).toEqual([true, true, false, true, false, true]);
+      expect(portReads).toBe(3);
+      // A scan that quietly misses a server answers "no server" only to the caller that ran it.
+      expect(yield* together([2])).toEqual([true, false, false, true, false, true]);
+      expect(portReads).toBe(3);
+      // A scan with a failure it can see is never shared, however often it fails in a row.
+      failedExit = 1;
+      for (const step of ["listeners", "owners"] as const) {
+        // The /proc listener walk runs no command that could report a failure.
+        if (mode === "linux-proc" && step === "listeners") continue;
+        failedStep = step;
+        expect(yield* together([2, 3])).toEqual([true, false, false, true, false, true]);
+        expect(portReads).toBe(5);
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(layer),
@@ -1426,6 +1496,7 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
     { pid: 4500, parent: 1, group: 4400, command: "node next dev", environment: marker },
     { pid: 4600, parent: 4500, group: 4400, command: "next-server (v16.4.6)", environment: "" },
   ];
+  let portReads = 0;
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1433,30 +1504,30 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
             if (isLsofProbe(input)) {
-              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+              portReads += 1;
+              return Effect.as(Effect.yieldNow, processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
             }
             const pidsAt = input.args.indexOf("-p");
             const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
             const columns = input.args[input.args.indexOf("-o") + 1]!.split(",");
-            return Effect.succeed(
-              processOutput(
-                processes
-                  .filter(({ pid }) => pids === null || pids.includes(pid))
-                  .map((row) =>
-                    columns
-                      .map((column) => {
-                        if (column === "pid=") return row.pid;
-                        if (column === "ppid=") return row.parent;
-                        if (column === "pgid=") return row.group;
-                        return input.args.includes("-E")
-                          ? `${row.command} ${row.environment}`
-                          : row.command;
-                      })
-                      .join(" "),
-                  )
-                  .join("\n"),
-              ),
-            );
+            const output = processes
+              .filter(({ pid }) => pids === null || pids.includes(pid))
+              .map((row) =>
+                columns
+                  .map((column) => {
+                    if (column === "pid=") return row.pid;
+                    if (column === "ppid=") return row.parent;
+                    if (column === "pgid=") return row.group;
+                    return input.args.includes("-E")
+                      ? `${row.command} ${row.environment}`
+                      : row.command;
+                  })
+                  .join(" "),
+              )
+              .join("\n");
+            // As macOS does when no process matches.
+            const code = ChildProcessSpawner.ExitCode(output === "" ? 1 : 0);
+            return Effect.succeed({ ...processOutput(output), code });
           },
         }),
         Layer.succeed(HostProcess.Platform, "darwin"),
@@ -1469,7 +1540,14 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
   return Effect.gen(function* () {
     const scanner = yield* PortScanner.PortDiscovery;
     // Without this the idle release closes the session and kills the server with it.
-    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    const answers = yield* Effect.forEach(
+      Array.from({ length: 4 }),
+      () => scanner.hasAgentServerForThreads(new Set([thread])),
+      { concurrency: "unbounded" },
+    );
+    expect(answers).toEqual([true, true, true, true]);
+    // The exited group leader is no failed scan, so the callers still share one.
+    expect(portReads).toBe(2);
   }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
 });
 
