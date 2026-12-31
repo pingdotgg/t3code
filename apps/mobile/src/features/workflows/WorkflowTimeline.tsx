@@ -136,7 +136,7 @@ function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) 
 }
 
 const VERB_TONE = {
-  working: "text-primary",
+  working: "text-primary-text",
   input: "text-warning-foreground",
   quiet: "text-foreground-muted",
 } as const;

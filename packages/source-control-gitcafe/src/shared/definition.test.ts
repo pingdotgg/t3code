@@ -87,6 +87,7 @@ describe("GitCafe repository page URLs", () => {
     for (const [pageUrl, expected] of [
       ["https://git.cafe/pingdotgg/t3code/commits/main", "https://git.cafe/pingdotgg/t3code"],
       ["https://git.cafe/pingdotgg/t3code/releases", "https://git.cafe/pingdotgg/t3code"],
+      ["https://git.cafe/pingdotgg/t3code#install", "https://git.cafe/pingdotgg/t3code"],
       [
         "https://alice:tok@staging.git.cafe:8443/pingdotgg/t3code/pulls/?state=open#top",
         "https://alice:tok@staging.git.cafe:8443/pingdotgg/t3code",

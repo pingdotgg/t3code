@@ -424,7 +424,7 @@ export function SubagentNotificationLink(props: {
   const m = useMessages();
   // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
@@ -538,7 +538,7 @@ function SubagentTimelineLink(props: {
   };
 }) {
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const remote = props.remote ?? agent?.remoteChild;
@@ -850,11 +850,10 @@ export function PendingMergeBackRow() {
   );
 }
 
-export function HandoffRow(props: {
+function HandoffRow(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
   const gt = useGT();
@@ -864,7 +863,7 @@ export function HandoffRow(props: {
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
+      label={gt`Context handoff`}
       icon={ArrowRightLeftIcon}
       centerDetail
       tone={props.failed ? "danger" : "neutral"}
