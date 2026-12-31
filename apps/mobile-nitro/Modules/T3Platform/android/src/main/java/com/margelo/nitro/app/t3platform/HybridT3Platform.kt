@@ -220,6 +220,21 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
     writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
 
+  override fun keepCacheFiles(paths: Array<String>): Promise<Unit> =
+    Promise.async {
+      var failure: Throwable? = null
+      for (path in paths) {
+        // One file that cannot be copied does not hold up the rest.
+        try {
+          keepCacheFile(path)
+        } catch (error: Throwable) {
+          failure = error
+        }
+      }
+      failure?.let { throw it }
+      Unit
+    }
+
   private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
     writeFileAtomically({ cacheFile(path) }, write)
 
@@ -242,8 +257,10 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun removeCacheFiles(path: String): Promise<Unit> =
     Promise.async {
-      val file = cacheFile(path)
-      if (file.exists()) file.deleteRecursively()
+      val files = listOfNotNull(cachedFile(path), keptFile(path))
+      synchronized(keptFilesLock) {
+        for (file in files) if (file.exists()) file.deleteRecursively()
+      }
     }
 
   override fun readCacheFileSync(path: String): String? =
@@ -764,7 +781,45 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       return File(AndroidHost.context.filesDir, name)
     }
 
+    /** Holds a removal until a running copy is done, so the copy cannot outlive the removed file. */
+    private val keptFilesLock = Any()
+
+    /**
+     * Where [keepCacheFiles] puts the attachment at [path]; null for every other cache path.
+     * T3UIKit's CacheFilePreviewer resolves the same two locations.
+     */
+    private fun keptFile(path: String): File? {
+      val parts = path.split('/').filter { it.isNotEmpty() }
+      if (parts.size != 2 || parts[0] != "composer-attachments") return null
+      return File(documentFile(parts[0]), parts[1])
+    }
+
+    private fun keepCacheFile(path: String) {
+      val cached = cachedFile(path)
+      val kept = keptFile(path) ?: throw IllegalArgumentException("Cannot keep $path")
+      synchronized(keptFilesLock) {
+        if (kept.exists() || !cached.isFile) return
+        // Copied inside the cache, then renamed into place, so a kill during the copy leaves nothing
+        // in filesDir.
+        val partial = File(cached.parentFile, "${cached.name}.partial")
+        try {
+          kept.parentFile?.mkdirs()
+          cached.copyTo(partial, overwrite = true)
+          if (!partial.renameTo(kept)) throw IOException("Could not keep $path")
+        } catch (error: Throwable) {
+          partial.delete()
+          throw error
+        }
+      }
+    }
+
+    /** The kept copy of an attachment, or the cache file. */
     private fun cacheFile(path: String): File {
+      val cached = cachedFile(path)
+      return keptFile(path)?.takeIf(File::isFile) ?: cached
+    }
+
+    private fun cachedFile(path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
       if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
         throw IllegalArgumentException("Invalid cache path $path")
