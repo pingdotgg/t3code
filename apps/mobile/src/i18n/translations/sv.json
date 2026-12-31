@@ -7416,6 +7416,7 @@
   "acb057fb20f6832a": "Gemini API-nyckel",
   "100e50358fc96dc1": "Lokalt kommando",
   "179f379d4573d10f": "t.ex. dsh",
+  "24354fddbe6a7c3e": "När du loggar in ersätts den sparade API-nyckeln; muse logout tar bort den.",
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "8666717172688da8": "Kontrollerar leverantörsstatus",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",

@@ -70,8 +70,10 @@ function vendorCliInstallDirectory(
       : input.env[name]
     )?.trim() || undefined;
   if (!windows) {
-    const chosen = driver === "fx" ? read("FX_INSTALL_DIR") : undefined;
-    return chosen ?? `${read("HOME") ?? input.home}/.local/bin`;
+    const chosen = driver === "fx" ? input.env.FX_INSTALL_DIR : undefined;
+    // The script runs in the server's home, so a relative folder starts there.
+    if (chosen) return chosen.startsWith("/") ? chosen : `${input.home}/${chosen}`;
+    return `${read("HOME") ?? input.home}/.local/bin`;
   }
   const profile = read("USERPROFILE") ?? input.home;
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;

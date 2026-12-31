@@ -9190,6 +9190,7 @@
   "acb057fb20f6832a": "Gemini API-nyckel",
   "100e50358fc96dc1": "Lokalt kommando",
   "179f379d4573d10f": "t.ex. dsh",
+  "24354fddbe6a7c3e": "När du loggar in ersätts den sparade API-nyckeln; muse logout tar bort den.",
   "f01602eaa3509e7f": "Argument",
   "a5da2235db62fa30": ["Argument ", ["number"]],
   "69e76525c4ea77a0": ["Ta bort argument ", ["number"]],

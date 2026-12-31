@@ -120,6 +120,7 @@ export const MuseDriver: ProviderDriver<
       const provider = withIdentity(draft);
       return {
         ...provider,
+        auth: { canLogout: false, ...provider.auth },
         setup: { canInstall: false, ...provider.setup, canAuthenticate },
       };
     };

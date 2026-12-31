@@ -9499,6 +9499,7 @@
   "acb057fb20f6832a": "Clé d’API Gemini",
   "100e50358fc96dc1": "Commande locale",
   "179f379d4573d10f": "ex. dsh",
+  "24354fddbe6a7c3e": "Se connecter remplace la clé API enregistrée ; muse logout la supprime.",
   "f01602eaa3509e7f": "Arguments",
   "a5da2235db62fa30": ["Argument ", ["number"]],
   "69e76525c4ea77a0": ["Supprimer l’argument ", ["number"]],

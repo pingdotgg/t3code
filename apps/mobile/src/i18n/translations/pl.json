@@ -8257,6 +8257,7 @@
   "acb057fb20f6832a": "Klucz API Gemini",
   "100e50358fc96dc1": "Lokalne polecenie",
   "179f379d4573d10f": "np. dsh",
+  "24354fddbe6a7c3e": "Zalogowanie się zastąpi zapisany klucz API; muse logout go usuwa.",
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",

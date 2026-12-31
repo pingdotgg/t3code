@@ -9404,6 +9404,7 @@
   "acb057fb20f6832a": "Chave de API do Gemini",
   "100e50358fc96dc1": "Comando local",
   "179f379d4573d10f": "ex.: dsh",
+  "24354fddbe6a7c3e": "Entrar substitui a chave de API salva; muse logout a remove.",
   "f01602eaa3509e7f": "Argumentos",
   "a5da2235db62fa30": ["Argumento ", ["number"]],
   "69e76525c4ea77a0": ["Remover argumento ", ["number"]],

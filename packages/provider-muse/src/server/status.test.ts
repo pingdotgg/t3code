@@ -79,8 +79,15 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const fs = yield* FileSystem.FileSystem;
-      const authPath = `${yield* fs.makeTempDirectoryScoped({ prefix: "muse-auth-test-" })}/auth.json`;
-      const environment = { ...process.env, META_API_KEY: undefined, MUSE_AUTH_PATH: authPath };
+      const configHome = yield* fs.makeTempDirectoryScoped({ prefix: "muse-auth-test-" });
+      const authPath = `${configHome}/muse/auth.json`;
+      yield* fs.makeDirectory(`${configHome}/muse`);
+      const environment = {
+        ...process.env,
+        META_API_KEY: undefined,
+        MUSE_AUTH_PATH: undefined,
+        XDG_CONFIG_HOME: configHome,
+      };
       const host = makeHost(metaCatalog);
       const check = checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
@@ -101,7 +108,11 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(snapshot.status).toBe("ready");
       expect(snapshot.message).toBeUndefined();
       expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
-      expect(snapshot.auth).toEqual({ status: "authenticated", email: "a@b.test" });
+      expect(snapshot.auth).toEqual({
+        status: "authenticated",
+        email: "a@b.test",
+        canLogout: true,
+      });
       expect(snapshot.version).toBe("1.0.3-R2198.1");
       expect(snapshot.models.map((model) => model.slug)).toEqual([
         "muse-wonder-1.0",
@@ -123,7 +134,10 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
         authPath,
         JSON.stringify({ schema_version: 2, providers: { meta: { storage: "keychain" } } }),
       );
-      expect(yield* readMuseLogin(environment, "darwin")).toEqual({ status: "authenticated" });
+      expect(yield* readMuseLogin(environment, "darwin")).toEqual({
+        status: "authenticated",
+        canLogout: false,
+      });
     }),
   );
 
@@ -138,6 +152,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       );
       expect(yield* readMuseLogin({ USERPROFILE: profile }, "win32")).toEqual({
         status: "authenticated",
+        canLogout: true,
       });
     }),
   );

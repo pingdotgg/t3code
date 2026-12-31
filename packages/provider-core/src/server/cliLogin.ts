@@ -318,25 +318,35 @@ export const makeCliLoginAuth = Effect.fn("CliLogin.makeCliLoginAuth")(function*
         });
     }),
     logout: Effect.fn("CliLogin.logout")(function* (stopSessions) {
-      const commands = yield* options.logoutCommands;
-      if (commands.length === 0)
-        return yield* new ProviderSetupError({
-          instanceId,
-          operation: "logout",
-          detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
-        });
+      const readCommands = options.logoutCommands.pipe(
+        Effect.filterOrFail(
+          (commands) => commands.length > 0,
+          () =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: "No account to sign out of. Manage API keys and custom providers in the CLI.",
+            }),
+        ),
+      );
+      yield* readCommands;
       yield* stopSessions;
-      yield* Effect.forEach(
-        commands,
-        ({ args, detail }) =>
-          runCliCommand(options.binaryPath, args, options.environment).pipe(
-            Effect.filterOrFail(
-              (result) => Option.exists(result, (output) => output.code === 0),
-              () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
-            ),
+      // Read again: an API key saved while the sessions stopped would be deleted.
+      yield* readCommands.pipe(
+        Effect.flatMap(
+          Effect.forEach(
+            ({ args, detail }) =>
+              runCliCommand(options.binaryPath, args, options.environment).pipe(
+                Effect.filterOrFail(
+                  (result) => Option.exists(result, (output) => output.code === 0),
+                  () => new ProviderSetupError({ instanceId, operation: "logout", detail }),
+                ),
+              ),
+            { discard: true },
           ),
-        { discard: true },
-      ).pipe(Effect.ensuring(refresh));
+        ),
+        Effect.ensuring(refresh),
+      );
     }, withSpawner),
   });
 });

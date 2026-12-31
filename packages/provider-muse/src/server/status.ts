@@ -60,17 +60,25 @@ const MuseAuthFile = Schema.fromJsonString(
 const decodeMuseAuthFile = Schema.decodeUnknownOption(MuseAuthFile);
 
 /**
- * The credential file `muse login` writes: `MUSE_AUTH_PATH`, else
- * `$XDG_CONFIG_HOME/muse/auth.json`, else under `~/.config`.
+ * The credential file `muse login` writes: `$XDG_CONFIG_HOME/muse/auth.json`, else under
+ * `~/.config`. Muse 1.5.5 ignores `MUSE_AUTH_PATH`.
  */
 export const museAuthFile = (environment: NodeJS.ProcessEnv, path: Path.Path) => {
   const home = environment.HOME?.trim() || environment.USERPROFILE?.trim();
-  const configHome =
-    environment.XDG_CONFIG_HOME?.trim() || (home ? path.join(home, ".config") : undefined);
-  const file =
-    environment.MUSE_AUTH_PATH?.trim() ||
-    (configHome ? path.join(configHome, "muse", "auth.json") : undefined);
-  return file === undefined ? undefined : path.resolve(file);
+  const configHome = environment.XDG_CONFIG_HOME || (home ? path.join(home, ".config") : undefined);
+  return configHome ? path.resolve(configHome, "muse", "auth.json") : undefined;
+};
+
+/** False when Muse may keep its credentials somewhere other than `museAuthFile`. */
+const isMuseAuthFileCertain = (
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  path: Path.Path,
+) => {
+  const { HOME, USERPROFILE, XDG_CONFIG_HOME } = environment;
+  if (environment.MUSE_AUTH_PATH || environment.TBH_CREDENTIAL_BACKEND) return false;
+  if (XDG_CONFIG_HOME) return path.isAbsolute(XDG_CONFIG_HOME);
+  return platform === "win32" ? !HOME || HOME === USERPROFILE : !!HOME;
 };
 
 /**
@@ -85,17 +93,22 @@ export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
   if (environment.META_API_KEY?.trim())
     return { status: "authenticated", type: "apiKey", label: "META_API_KEY" };
   const fileSystem = yield* FileSystem.FileSystem;
-  const file = museAuthFile(environment, yield* Path.Path);
+  const path = yield* Path.Path;
+  const file = museAuthFile(environment, path);
   const text = file
     ? yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
     : "";
   const meta = Option.getOrUndefined(decodeMuseAuthFile(text))?.providers?.meta;
   const email = meta?.user_email?.trim();
   const inKeychain = platform === "darwin" && meta?.storage === "keychain";
-  // `muse logout` would delete a saved key, and Muse keeps either a key or a login.
-  if (meta?.api_key?.trim()) return { status: "authenticated", canLogout: false };
+  // `muse logout` deletes a key as well, so only a login that was surely read can be signed out.
+  if (meta?.api_key?.trim()) return { status: "authenticated", type: "apiKey", canLogout: false };
   if (meta?.access_token?.trim() || inKeychain)
-    return { status: "authenticated", ...(email ? { email } : {}) };
+    return {
+      status: "authenticated",
+      ...(email ? { email } : {}),
+      canLogout: !inKeychain && isMuseAuthFileCertain(environment, platform, path),
+    };
   return { status: platform === "darwin" ? "unknown" : "unauthenticated" };
 });
 

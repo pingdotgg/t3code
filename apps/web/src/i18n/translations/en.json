@@ -8918,6 +8918,7 @@
   "acb057fb20f6832a": "Gemini API key",
   "100e50358fc96dc1": "Local command",
   "179f379d4573d10f": "e.g. dsh",
+  "24354fddbe6a7c3e": "Signing in replaces the saved API key; muse logout removes it.",
   "f01602eaa3509e7f": "Arguments",
   "a5da2235db62fa30": ["Argument ", ["number"]],
   "69e76525c4ea77a0": ["Remove argument ", ["number"]],

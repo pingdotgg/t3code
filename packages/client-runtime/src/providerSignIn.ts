@@ -89,7 +89,13 @@ export function providerAccountStatus(
   resolve: M = mSource,
 ): string {
   const { name, program } = providerNames(provider);
-  if (isProviderSignedIn(provider, auth)) return resolve(msg("Signed in."));
+  if (isProviderSignedIn(provider, auth)) {
+    return resolve(
+      provider.driver === "muse" && provider.auth.type === "apiKey"
+        ? msg("Signing in replaces the saved API key; muse logout removes it.")
+        : msg("Signed in."),
+    );
+  }
   if (!provider.enabled) return resolve(msg`Turn on ${{ provider: name }} to sign in.`);
   if (checking || isProviderCheckPending(provider)) {
     return resolve(msg`Checking ${{ provider: name }}…`);
