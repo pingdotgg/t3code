@@ -22,6 +22,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
@@ -252,7 +253,15 @@ const issueEnvironment = Effect.fnUntraced(function* (client: Record<string, unk
   const supervisor = {
     target,
     state: yield* SubscriptionRef.make({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
-    session: yield* SubscriptionRef.make(Option.some({ client, closed: Effect.never })),
+    session: yield* SubscriptionRef.make(
+      Option.some({
+        client,
+        closed: Effect.never,
+        initialConfig: Effect.succeed({
+          environment: { capabilities: { gitHubIssueSummaries: true } },
+        }),
+      }),
+    ),
     prepared: yield* SubscriptionRef.make(Option.some({ ...target, httpAuthorization, target })),
   } as unknown as EnvironmentSupervisor["Service"];
   const environments = {
@@ -372,6 +381,36 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       registry.refresh(atom);
       expect((yield* settled).state).toEqual(open);
     }
+  }),
+);
+
+it.effect("reads a mounted badge again when the open issue shows a change", () =>
+  Effect.gen(function* () {
+    let host = entry({ key: "1" });
+    const { detail, linked, registry, environmentId } = yield* issueEnvironment({
+      [WS_METHODS.issuesDetail]: () => Effect.sync(() => ({ ...host, body: "", states: [] })),
+      [WS_METHODS.issuesSummaries]: () => Effect.sync(() => [host]),
+    });
+    const link = { ...host, source: "manual", linkedAt: host.createdAt } as const;
+    const badge = linked(environmentId, link, ["github"], "sidebar");
+    registry.mount(badge);
+    const count = AtomRegistry.getResult(registry, badge, { suspendOnWaiting: true }).pipe(
+      Effect.map((issue) => issue?.commentCount),
+    );
+    yield* Effect.forkChild(TestClock.adjust("10 millis"));
+    expect(yield* count).toBe(0);
+
+    host = { ...host, commentCount: 3 };
+    const { projectId, tracker, scope, key } = host;
+    const issue = detail({
+      environmentId,
+      input: { projectId, tracker, host: host.host, scope, key },
+    });
+    registry.mount(issue);
+    yield* AtomRegistry.getResult(registry, issue, { suspendOnWaiting: true });
+    yield* Effect.yieldNow;
+    yield* Effect.forkChild(TestClock.adjust("10 millis"));
+    expect(yield* count).toBe(3);
   }),
 );
 

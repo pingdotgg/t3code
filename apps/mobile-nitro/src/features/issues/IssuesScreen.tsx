@@ -601,7 +601,10 @@ export function IssuesScreen() {
             left.data.entry.state.name === right.data.entry.state.name &&
             left.data.entry.title === right.data.entry.title &&
             left.data.entry.commentCount === right.data.entry.commentCount &&
-            left.data.entry.labels.length === right.data.entry.labels.length,
+            left.data.entry.labels.length === right.data.entry.labels.length &&
+            left.data.entry.labels.every(
+              ({ name }, index) => name === right.data.entry.labels[index]?.name,
+            ),
         },
       }),
   );

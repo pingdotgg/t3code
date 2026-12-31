@@ -608,7 +608,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (!Object.hasOwn(summaryCapabilities, target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
-        const linked = summary({
+        const linked = summaryQuery({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
