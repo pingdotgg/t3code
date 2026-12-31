@@ -181,6 +181,7 @@ export interface ThreadComposerProps {
   readonly compactDraftControls?: ReactNode;
   readonly onDraftBaseHeightChange?: (height: number) => void;
   readonly availableDraftEditorHeight?: number;
+  readonly singleLineDraftEditor?: boolean;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
@@ -695,6 +696,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? replacedSuggestion.height
       : 0,
     props.availableDraftEditorHeight,
+    props.singleLineDraftEditor,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -955,9 +957,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const showsModelLabel = compactEditor.isExpanded && !props.singleLineDraftEditor;
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
+    <View className={showsModelLabel ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
         modelOption={currentModelOption}
@@ -966,7 +969,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
-        iconOnly={!compactEditor.isExpanded}
+        iconOnly={!showsModelLabel}
         onPress={openSettings}
       />
     </View>

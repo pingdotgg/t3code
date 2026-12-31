@@ -955,7 +955,7 @@ export function NewTaskDraftScreen(props: {
     ? gt`No project`
     : (selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
-    <View className="flex-row items-center gap-1 px-2">
+    <View className={usesLargeText ? "px-2" : "flex-row items-center gap-1 px-2"}>
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
@@ -1009,7 +1009,7 @@ export function NewTaskDraftScreen(props: {
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
   const workspaceControls = (
-    <View className="flex-row flex-wrap items-center gap-x-1 px-2">
+    <View className={usesLargeText ? "px-2" : "flex-row flex-wrap items-center gap-x-1 px-2"}>
       <ComposerInlineControl
         accessibilityHint={
           flow.workspaceMode === "local"
@@ -1167,6 +1167,7 @@ export function NewTaskDraftScreen(props: {
           controls: draftControls,
           compactControls: contextControls,
           headingHeight,
+          usesLargeText,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,

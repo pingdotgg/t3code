@@ -52,6 +52,7 @@ export function useCompactComposerEditor(
   animate: boolean,
   expandedSuggestionHeight = 0,
   availableEditorHeight = Infinity,
+  singleVisibleLine = false,
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
@@ -64,7 +65,7 @@ export function useCompactComposerEditor(
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
   // Keep whole lines visible when Dynamic Type uses more of the room above the keyboard.
   const visibleLines = Math.min(
-    4,
+    singleVisibleLine ? 1 : 4,
     Math.floor((availableEditorHeight - 2 * inset) / text.lineHeight),
   );
   const maximum = Math.max(minimum, text.lineHeight * visibleLines + 2 * inset);
@@ -79,7 +80,11 @@ export function useCompactComposerEditor(
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + Math.max(EXPANDED_EDITOR_BOTTOM, text.lineHeight + 8);
+  const expandedRowHeight =
+    height +
+    (singleVisibleLine
+      ? EXPANDED_EDITOR_BOTTOM
+      : Math.max(EXPANDED_EDITOR_BOTTOM, text.lineHeight + 8));
   const target = isExpanded ? 1 : 0;
   const expansion = useSharedValue(target);
   const expansionTarget = useSharedValue(target);

@@ -289,6 +289,7 @@ export interface ThreadDetailScreenProps {
     readonly controls: React.ReactNode;
     readonly compactControls: React.ReactNode;
     readonly headingHeight: number | null;
+    readonly usesLargeText: boolean;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -2373,6 +2374,7 @@ function ThreadDetailBody(
                             ? setDraftBaseComposerHeight
                             : undefined
                         }
+                        singleLineDraftEditor={props.draftMode?.usesLargeText}
                         availableDraftEditorHeight={
                           props.draftMode && Platform.OS === "ios"
                             ? draftViewportHeight * 0.3
