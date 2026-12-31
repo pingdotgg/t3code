@@ -49,6 +49,36 @@ describe("ConnectionStorage.makeCatalogStore", () => {
     }),
   );
 
+  it.effect("keeps the readable environments when one entry cannot be decoded", () =>
+    Effect.gen(function* () {
+      const target = (id: string) => ({
+        _tag: "BearerConnectionTarget",
+        environmentId: id,
+        label: id,
+        connectionId: `bearer:${id}`,
+      });
+      let stored = JSON.stringify({
+        ...emptyCatalog,
+        targets: [
+          target("one"),
+          target("two"),
+          { _tag: "UnknownConnectionTarget", environmentId: "three", label: "three" },
+        ],
+      });
+      const store = yield* ConnectionStorage.makeCatalogStore({
+        read: Effect.sync(() => stored),
+        write: (raw) => Effect.sync(() => void (stored = raw)),
+        quarantine: () => Effect.void,
+      });
+
+      expect((yield* store.read).targets.map((entry) => entry.environmentId)).toEqual([
+        "one",
+        "two",
+      ]);
+      expect((yield* store.readStored).targets).toHaveLength(2);
+    }),
+  );
+
   it.effect("does not hide catalog read failures", () =>
     Effect.gen(function* () {
       const failure = new ConnectionTransientError({
