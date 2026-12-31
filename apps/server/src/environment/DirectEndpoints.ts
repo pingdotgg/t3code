@@ -1,8 +1,9 @@
 import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
+  isPrivateTailscaleHttpsRootRoute,
   probeTailscaleHttpsEndpoint,
-  readTailscalePrivateHttpsRootOwned,
+  readTailscaleServeStatusJson,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
@@ -18,6 +19,8 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -39,6 +42,7 @@ import {
   isLoopbackHost,
   isPrivateNetworkAddress,
   isVirtualInterface,
+  loopbackUrlHostForAddress,
   WINDOWS_HOST_ADAPTER_MAC,
 } from "../startupAccess.ts";
 
@@ -194,6 +198,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
+  const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
@@ -297,61 +302,83 @@ export const make = Effect.gen(function* () {
       : usable;
   });
 
+  const boundAddress = Option.flatMap(httpServer, (server) =>
+    typeof server.address !== "string" && "port" in server.address
+      ? Option.some(server.address)
+      : Option.none(),
+  );
+  const serveTargetHosts = Option.match(boundAddress, {
+    onSome: (address) =>
+      NetAddress.formatIp(address.address) === "::"
+        ? ["127.0.0.1", "::1"]
+        : [loopbackUrlHostForAddress(address).replace(/^\[|\]$/gu, "")],
+    onNone: () => {
+      const configuredHost = config.host?.trim();
+      if (configuredHost === "::" || configuredHost === "[::]") {
+        return ["127.0.0.1", "::1"];
+      }
+      return [
+        configuredHost === undefined ||
+        configuredHost.length === 0 ||
+        isWildcardHost(configuredHost)
+          ? "127.0.0.1"
+          : configuredHost.replace(/^\[|\]$/gu, ""),
+      ];
+    },
+  });
+  const serveTargetPort = Option.match(boundAddress, {
+    onSome: (address) => address.port,
+    onNone: () => config.port,
+  });
+
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const discovered = yield* readTailscaleStatus.pipe(
-        Effect.flatMap(({ magicDnsName, tailnetIpv4Addresses }) => {
+      const discovered = yield* Effect.scoped(
+        Effect.gen(function* () {
+          // Run `tailscale serve status --json` concurrently with `tailscale status --json` so
+          // slow Windows CLI startups (~1.8-2.6 s each) fit within TAILSCALE_ENDPOINT_TIMEOUT.
+          const serveStatusFiber = yield* Effect.forkScoped(
+            readTailscaleServeStatusJson.pipe(Effect.option),
+            { startImmediately: true },
+          );
+          const { magicDnsName, tailnetIpv4Addresses } = yield* readTailscaleStatus;
           if (magicDnsName === null) {
-            return Effect.succeed({
+            return {
               servedUrl: Option.none<string>(),
               httpsOwnsPort: false,
               tailnetIpv4Addresses,
-            });
+            };
           }
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
             magicDnsName,
             servePort: config.tailscaleServePort,
           });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.flatMap((result) => {
-              const configuredHost = config.host?.trim();
-              const targetHosts =
-                configuredHost === undefined ||
-                configuredHost.length === 0 ||
-                isWildcardHost(configuredHost)
-                  ? ["127.0.0.1"]
-                  : configuredHost.toLowerCase() === "localhost"
-                    ? ["127.0.0.1", "::1"]
-                    : [configuredHost.replace(/^\[|\]$/gu, "")];
-              return (
-                result === "matched"
-                  ? Effect.gen(function* () {
-                      for (const host of targetHosts) {
-                        const owned = yield* readTailscalePrivateHttpsRootOwned({
-                          servePort: config.tailscaleServePort,
-                          magicDnsName,
-                          target: { host, port: config.port },
-                        }).pipe(Effect.orElseSucceed(() => false));
-                        if (owned) return true;
-                      }
-                      return false;
-                    })
-                  : Effect.succeed(false)
-              ).pipe(
-                Effect.map((privateServeOwned) => ({
-                  servedUrl:
-                    result === "matched" && privateServeOwned
-                      ? Option.some(httpBaseUrl)
-                      : Option.none<string>(),
-                  httpsOwnsPort:
-                    result !== "unreachable" && config.tailscaleServePort === config.port,
-                  tailnetIpv4Addresses,
-                })),
-              );
-            }),
-          );
+          const result = yield* probeTailscaleHttpsEndpoint({
+            baseUrl: httpBaseUrl,
+            environmentId,
+          });
+          const serveStatus =
+            result === "matched" ? yield* Fiber.join(serveStatusFiber) : Option.none<string>();
+          const privateServeOwned =
+            result === "matched" &&
+            Option.isSome(serveStatus) &&
+            serveTargetHosts.some(
+              (host) =>
+                isPrivateTailscaleHttpsRootRoute(serveStatus.value, {
+                  servePort: config.tailscaleServePort,
+                  magicDnsName,
+                  target: { host, port: serveTargetPort },
+                }) === true,
+            );
+          return {
+            servedUrl: privateServeOwned ? Option.some(httpBaseUrl) : Option.none<string>(),
+            httpsOwnsPort:
+              result !== "unreachable" && config.tailscaleServePort === serveTargetPort,
+            tailnetIpv4Addresses,
+          };
         }),
+      ).pipe(
         Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
         Effect.orElseSucceed(() => Option.none()),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

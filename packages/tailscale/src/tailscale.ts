@@ -578,13 +578,8 @@ const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(TailscaleServeStatusJson)),
 );
 
-/**
- * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
- * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
- * `localhost` may resolve to whatever the server binds.
- */
-const reaches = (hostname: string, bindHost: string): "exact" | "either" | undefined => {
-  let address = normalizeHostname(hostname);
+const normalizeIpLiteral = (host: string): string => {
+  let address = normalizeHostname(host);
   // Compare IPv6 by value: 0:0:0:0:0:ffff:7f00:1 is ::ffff:7f00:1.
   if (address.includes(":") && URL.canParse(`http://[${address}]`)) {
     address = normalizeHostname(new URL(`http://[${address}]`).hostname);
@@ -598,14 +593,36 @@ const reaches = (hostname: string, bindHost: string): "exact" | "either" | undef
   } else if (address.startsWith("::ffff:")) {
     address = address.slice("::ffff:".length);
   }
-  // Strict, as Go's ParseIP is; anything else, such as `127.1` or `box.1`, goes to the resolver.
-  const literal =
-    address.includes(":") ||
-    /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/u.test(address);
-  if (!literal) return "either";
-  if (address === "::")
-    return bindHost === "127.0.0.1" || bindHost === "::1" ? "either" : undefined;
-  return (address === "0.0.0.0" ? "127.0.0.1" : address) === bindHost ? "exact" : undefined;
+  return address;
+};
+
+// Strict, as Go's ParseIP is; anything else, such as `127.1` or `box.1`, goes to the resolver.
+const isIpLiteral = (address: string): boolean =>
+  address.includes(":") ||
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/u.test(address);
+
+/**
+ * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
+ * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
+ * `localhost` may resolve to whatever the server binds.
+ */
+const reaches = (hostname: string, bindHost: string): "exact" | "either" | undefined => {
+  const address = normalizeIpLiteral(hostname);
+  const target = normalizeIpLiteral(bindHost);
+  if (!isIpLiteral(address)) return "either";
+  if (!isIpLiteral(target)) {
+    if (target === "localhost") {
+      return address === "127.0.0.1" ||
+        address === "::1" ||
+        address === "0.0.0.0" ||
+        address === "::"
+        ? "either"
+        : undefined;
+    }
+    return "either";
+  }
+  if (address === "::") return target === "127.0.0.1" || target === "::1" ? "either" : undefined;
+  return (address === "0.0.0.0" ? "127.0.0.1" : address) === target ? "exact" : undefined;
 };
 
 /** The URL Tailscale's proxy dials for a handler's `Proxy`, expanded as its `expandProxyArg` does. */
@@ -689,12 +706,19 @@ export const parseTailscaleServeRoutesTo = (
   ];
 };
 
+/** Raw JSON output of `tailscale serve status --json`. */
+export const readTailscaleServeStatusJson = readTailscaleOutput(
+  "serve",
+  ["serve", "status", "--json"],
+  TAILSCALE_SERVE_TIMEOUT,
+);
+
 /** The Serve routes that forward to the server bound at `target` on this machine. */
 export const readTailscaleServeRoutesTo = (target: {
   readonly host: string;
   readonly port: number;
 }) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
+  readTailscaleServeStatusJson.pipe(
     Effect.flatMap((status) => {
       const routes = parseTailscaleServeRoutesTo(status, target);
       return routes === undefined
@@ -705,7 +729,7 @@ export const readTailscaleServeRoutesTo = (target: {
 
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
-  | { readonly ours: true; readonly host: string }
+  | { readonly ours: true; readonly host: string; readonly ambiguous?: true }
   | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
 
 const parseHostPort = (
@@ -752,14 +776,13 @@ const foregroundUsesServePort = (
       ),
   );
 
-const isManagedRootProxyTo = (
+const matchManagedRootProxy = (
   proxy: string,
   target: { readonly host: string; readonly port: number },
-): boolean => {
+): "exact" | "either" | undefined => {
   const url = expandProxy(proxy);
-  if (!/^http:\/\/(?:\[[^\]]*\]|[^/?#:@]+)(?::\d*)?\/?$/iu.test(url)) return false;
-  const found = reachesTarget(url, target);
-  return found !== undefined && found.reach === "exact";
+  if (!/^http:\/\/(?:\[[^\]]*\]|[^/?#:@]+)(?::\d*)?\/?$/iu.test(url)) return undefined;
+  return reachesTarget(url, target)?.reach;
 };
 
 /**
@@ -792,8 +815,15 @@ export const parseTailscaleServeRootHolders = (
       const root = site.Handlers?.["/"];
       if (parsed === undefined || parsed.port !== servePort || root === undefined) return [];
       if (!httpsPort || root.Proxy === undefined) return [{ ours: false }];
-      if (isManagedRootProxyTo(root.Proxy, target)) {
-        return [{ ours: true, host: parsed.host.toLowerCase() }];
+      const match = matchManagedRootProxy(root.Proxy, target);
+      if (match !== undefined) {
+        return [
+          {
+            ours: true,
+            host: parsed.host.toLowerCase(),
+            ...(match === "either" ? { ambiguous: true as const } : {}),
+          },
+        ];
       }
       const url = expandProxy(root.Proxy);
       if (reachesTarget(url, target) !== undefined) {
@@ -838,11 +868,7 @@ export const readTailscalePrivateHttpsRootOwned = Effect.fn(
   readonly magicDnsName: string;
   readonly target: { readonly host: string; readonly port: number };
 }) {
-  const raw = yield* readTailscaleOutput(
-    "serve",
-    ["serve", "status", "--json"],
-    TAILSCALE_SERVE_TIMEOUT,
-  );
+  const raw = yield* readTailscaleServeStatusJson;
   const owned = isPrivateTailscaleHttpsRootRoute(raw, input);
   if (owned === undefined) {
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
@@ -854,7 +880,7 @@ const readTailscaleServeRootHolders = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
 ) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
+  readTailscaleServeStatusJson.pipe(
     Effect.flatMap((status) => {
       const holders = parseTailscaleServeRootHolders(status, servePort, target);
       return holders === undefined
@@ -911,9 +937,7 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 export const readTailscaleServePortIsShareable = Effect.fn(
   "tailscale.readTailscaleServePortIsShareable",
 )(function* (servePort: number) {
-  const status = decodeTailscaleServeStatusJson(
-    yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
-  );
+  const status = decodeTailscaleServeStatusJson(yield* readTailscaleServeStatusJson);
   if (Option.isNone(status)) {
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
   }
@@ -947,7 +971,7 @@ export const disableOwnedTailscaleServe = Effect.fn("tailscale.disableOwnedTails
         const currentName = status.magicDnsName?.toLowerCase();
         return (
           currentName !== undefined &&
-          holders.some((holder) => holder.ours && holder.host === currentName)
+          holders.some((holder) => holder.ours && !holder.ambiguous && holder.host === currentName)
         );
       }),
       Effect.orElseSucceed(() => false),

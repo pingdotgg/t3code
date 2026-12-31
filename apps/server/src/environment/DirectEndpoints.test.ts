@@ -9,16 +9,20 @@ import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -533,6 +537,123 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* service.resolve()).toEqual([
           { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
         ]);
+      }),
+  );
+
+  effectIt.effect(
+    "advertises the private Serve URL when config.host is a hostname bound to an IP",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("my-box", 443),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({})),
+              Layer.succeed(
+                HttpServer.HttpServer,
+                HttpServer.HttpServer.of({
+                  address: NetAddress.inetAddressFromIpStringUnsafe("192.168.1.10", 3773),
+                  serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+                }),
+              ),
+              NodeFileSystem.layer,
+              layerTailscaleWithServe(
+                JSON.stringify({
+                  TCP: { "443": { HTTPS: true } },
+                  Web: {
+                    "bb-1.tail1234.ts.net:443": {
+                      Handlers: { "/": { Proxy: "http://192.168.1.10:3773" } },
+                    },
+                  },
+                }),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+              ),
+            ),
+          ),
+        );
+        expect(yield* service.resolve()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+      }),
+  );
+
+  effectIt.effect(
+    "runs status and serve status concurrently so slow CLI spawns stay within the 3s budget",
+    () =>
+      Effect.gen(function* () {
+        let serveStatusCalls = 0;
+        const slowTailscale = Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+            const isStatus = args[0] === "status";
+            if (!isStatus) serveStatusCalls += 1;
+            const stdout = isStatus
+              ? JSON.stringify({
+                  Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
+                })
+              : JSON.stringify({
+                  TCP: { "443": { HTTPS: true } },
+                  Web: {
+                    "bb-1.tail1234.ts.net:443": {
+                      Handlers: { "/": { Proxy: "http://[::1]:3773" } },
+                    },
+                  },
+                });
+            return Effect.sleep(Duration.millis(2_000)).pipe(
+              Effect.as(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(1),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.make(new TextEncoder().encode(stdout)),
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              ),
+            );
+          }),
+        );
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("localhost", 443),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({})),
+              NodeFileSystem.layer,
+              slowTailscale,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.sleep(Duration.millis(200)).pipe(
+                    Effect.as(serveProbeResponse(request, 200)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const resolving = yield* Effect.forkScoped(service.resolve());
+        yield* TestClock.adjust(Duration.millis(2_500));
+        expect(yield* Fiber.join(resolving)).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
+        expect(serveStatusCalls).toBe(1);
       }),
   );
 });

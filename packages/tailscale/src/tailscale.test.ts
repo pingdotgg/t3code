@@ -296,12 +296,8 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8445, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8446, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8447, target), [{ ours: false }]);
-    // Upstream proxies using https, a subpath, or an ambiguous host are not managed root routes.
-    for (const proxy of [
-      "https://127.0.0.1:3773",
-      "http://127.0.0.1:3773/sub",
-      "http://localhost:3773",
-    ]) {
+    // Upstream proxies using https or a subpath are not managed root routes.
+    for (const proxy of ["https://127.0.0.1:3773", "http://127.0.0.1:3773/sub"]) {
       assert.deepEqual(
         parseTailscaleServeRootHolders(
           JSON.stringify({
@@ -314,6 +310,44 @@ describe("tailscale", () => {
         [{ ours: false }],
       );
     }
+    // Hostname proxies and hostname targets remain ours (marked ambiguous so shutdown leaves them).
+    const wrapRoot = (proxy: string) =>
+      JSON.stringify({
+        TCP: { "443": { HTTPS: true } },
+        Web: { "box.tailnet.ts.net:443": { Handlers: { "/": { Proxy: proxy } } } },
+      });
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(wrapRoot("http://localhost:3773"), 443, target),
+      [{ ours: true, host: "box.tailnet.ts.net", ambiguous: true }],
+    );
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(wrapRoot("http://127.0.0.1:3773"), 443, {
+        host: "localhost",
+        port: 3773,
+      }),
+      [{ ours: true, host: "box.tailnet.ts.net", ambiguous: true }],
+    );
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(wrapRoot("http://[::1]:3773"), 443, {
+        host: "localhost",
+        port: 3773,
+      }),
+      [{ ours: true, host: "box.tailnet.ts.net", ambiguous: true }],
+    );
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(wrapRoot("http://10.0.0.5:3773"), 443, {
+        host: "localhost",
+        port: 3773,
+      }),
+      [{ ours: false }],
+    );
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(wrapRoot("http://192.168.1.10:3773"), 443, {
+        host: "my-box",
+        port: 3773,
+      }),
+      [{ ours: true, host: "box.tailnet.ts.net", ambiguous: true }],
+    );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });
@@ -758,6 +792,44 @@ describe("tailscale", () => {
         );
         assert.isFalse(published);
         yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "manageTailscaleServe accepts a private localhost Serve route and leaves it alone on shutdown when unrewritten",
+    () =>
+      Effect.gen(function* () {
+        const mutatingCalls: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout: JSON.stringify({
+                  TCP: { "8443": { HTTPS: true } },
+                  Web: {
+                    "desktop.tail.ts.net:8443": {
+                      Handlers: { "/": { Proxy: "http://localhost:3773" } },
+                    },
+                  },
+                }),
+              };
+            }
+            mutatingCalls.push(args);
+            return { code: 1, stderr: "Access denied: serve config denied" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: (port) => Effect.succeed(port === 3773),
+          }),
+        );
+        const scope = yield* Scope.make("sequential");
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        assert.isTrue(published);
+        yield* Scope.close(scope, Exit.void);
+        assert.isFalse(mutatingCalls.some((args) => args[args.length - 1] === "off"));
       }),
   );
 
