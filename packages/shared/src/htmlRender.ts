@@ -11,6 +11,7 @@ import {
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
+  NEEDS_KEYBOARD_METHOD,
   OPEN_IMAGE_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
@@ -503,6 +504,16 @@ export function readHtmlRenderKeyDown(data: unknown):
     altKey: altKey === true,
     repeat: repeat === true,
   };
+}
+
+/** A full-screen page arrived and nothing in it has the focus. */
+export function isHtmlRenderKeyboardNeeded(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "method" in data &&
+    data.method === NEEDS_KEYBOARD_METHOD
+  );
 }
 
 export interface HtmlRenderShortcut {
