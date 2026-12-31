@@ -217,7 +217,6 @@ export async function promptSecrets(input: {
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
-  if (input.fields.length === 0) return undefined;
   native ??= new T3UIKit();
   const values = await native.promptSecrets(
     input.title,

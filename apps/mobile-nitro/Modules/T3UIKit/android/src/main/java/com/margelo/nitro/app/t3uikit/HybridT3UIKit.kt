@@ -280,19 +280,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   private fun outlinedField(activity: Context, disableAutofill: Boolean = false): TextInputLayout {
     val style = com.google.android.material.R.attr.textInputOutlinedStyle
     val layout = TextInputLayout(activity, null, style)
-    if (disableAutofill) {
-      layout.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-    }
-    val edit = if (disableAutofill) {
-      // Newer Android can request autofill even with importantForAutofill=no.
-      object : TextInputEditText(layout.context) {
-        override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
-      }.apply {
-        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    val edit =
+      if (disableAutofill) {
+        // Newer Android can request autofill even with importantForAutofill=no.
+        object : TextInputEditText(layout.context) {
+          override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
+        }
+      } else {
+        TextInputEditText(layout.context)
       }
-    } else {
-      TextInputEditText(layout.context)
-    }
     layout.addView(edit)
     val colors = TextInputTheme.colors ?: return layout
     val menu = T3MenuStyle.resolve(activity)
@@ -804,7 +800,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     confirmTitle: String,
   ): Promise<Array<String>?> =
     Promise.async {
-      if (fields.isEmpty()) return@async null
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
           val activity = runCatching { AndroidHost.activity }.getOrNull()
@@ -823,13 +818,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           val inputs = fields.mapIndexed { index, field ->
             val layout = outlinedField(activity, disableAutofill = true)
             layout.hint = field.label.ifEmpty { field.placeholder }
-            if (
-              field.label.isNotEmpty() &&
-              field.placeholder.isNotEmpty() &&
-              field.placeholder != field.label
-            ) {
-              layout.placeholderText = field.placeholder
-            }
+            if (field.label.isNotEmpty() && field.placeholder.isNotEmpty()) layout.placeholderText = field.placeholder
             if (field.secure) layout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             container.addView(
               layout,
@@ -851,124 +840,64 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               ) or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             }
           }
-          fun canSubmit(): Boolean {
-            if (inputs.isEmpty()) return false
-            var hasValue = false
-            for (index in inputs.indices) {
-              val filled = !inputs[index].text.isNullOrBlank()
-              if (filled) {
-                hasValue = true
-              } else if (fields[index].optional != true) {
-                return false
-              }
-            }
-            return hasValue
+          // The field that keeps the prompt from being confirmed: a blank required one, or the first when all are blank.
+          fun missingInput(): EditText? {
+            val blank = inputs.filter { it.text.isNullOrBlank() }
+            return blank.firstOrNull { fields[inputs.indexOf(it)].optional != true }
+              ?: blank.firstOrNull().takeIf { blank.size == inputs.size }
           }
 
-          fun firstMissingInput(): EditText? {
-            for (index in inputs.indices) {
-              if (fields[index].optional != true && inputs[index].text.isNullOrBlank()) {
-                return inputs[index]
-              }
-            }
-            return inputs.firstOrNull { it.text.isNullOrBlank() }
-          }
-
-          // Emptied before the dialog closes so Android Autofill never offers to save one-time secrets.
-          fun clearInputs() {
-            for (input in inputs) {
-              val editable = input.text
-              if (!editable.isNullOrEmpty()) {
-                editable.clear()
-                input.setText("")
-              }
-            }
-          }
-
-          fun cancelPrompt() {
-            clearInputs()
-            if (!resolved) {
-              resolved = true
-              if (cont.isActive) cont.resume(null)
-            }
+          // Emptied before the dialog closes, so Android never offers to save a secret as a password.
+          fun finish(values: Array<String>?) {
+            if (resolved) return
+            resolved = true
+            inputs.forEach { it.text?.clear() }
+            if (cont.isActive) cont.resume(values)
           }
 
           val builder = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setView(container)
-            .setPositiveButton(confirmTitle, null)
-            .setNegativeButton(cancelTitle) { _, _ -> cancelPrompt() }
-            .setOnCancelListener { cancelPrompt() }
-            .setOnDismissListener { cancelPrompt() }
+            .setPositiveButton(confirmTitle) { _, _ ->
+              finish(inputs.map { it.text?.toString() ?: "" }.toTypedArray())
+            }
+            .setNegativeButton(cancelTitle) { _, _ -> finish(null) }
+            .setOnDismissListener { finish(null) }
           if (message.isNotEmpty()) builder.setMessage(message)
           val dialog = builder.showThemed {
             it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
             it.window?.decorView?.importantForAutofill =
               View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
           }
-          val positiveButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-          fun updateConfirmEnabled() {
-            positiveButton?.isEnabled = canSubmit()
-          }
-          fun submitIfValid(): Boolean {
-            if (resolved || !canSubmit()) return false
-            val values = inputs.map { it.text?.toString() ?: "" }.toTypedArray()
-            clearInputs()
-            resolved = true
-            dialog.dismiss()
-            if (cont.isActive) cont.resume(values)
-            return true
-          }
-          fun handleAdvanceOrSubmit(index: Int) {
-            if (index < fields.lastIndex) {
-              inputs[index + 1].requestFocus()
-            } else if (!submitIfValid()) {
-              firstMissingInput()?.requestFocus()
-            }
-          }
-          updateConfirmEnabled()
-          positiveButton?.setOnClickListener { submitIfValid() }
+          val confirm = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+          confirm.isEnabled = false
           val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-              updateConfirmEnabled()
+              confirm.isEnabled = missingInput() == null
             }
           }
           inputs.forEachIndexed { index, input ->
             input.addTextChangedListener(watcher)
             input.setOnEditorActionListener { _, actionId, event ->
-              if (
-                event?.keyCode == KeyEvent.KEYCODE_ENTER ||
-                event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-              ) {
-                // Consume DOWN without moving focus so TextView delivers UP to this same input
-                // instead of falling through to shouldAdvanceFocusOnEnter() on the next field.
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
-                  handleAdvanceOrSubmit(index)
-                }
-                return@setOnEditorActionListener true
+              if (event == null && actionId != EditorInfo.IME_ACTION_NEXT && actionId != EditorInfo.IME_ACTION_DONE) {
+                return@setOnEditorActionListener false
               }
-              when (actionId) {
-                EditorInfo.IME_ACTION_NEXT -> {
-                  inputs.getOrNull(index + 1)?.requestFocus()
-                  true
-                }
-                EditorInfo.IME_ACTION_DONE -> {
-                  if (!submitIfValid()) {
-                    firstMissingInput()?.requestFocus()
-                  }
-                  true
-                }
-                else -> false
+              // A hardware Enter arrives as DOWN and UP. Moving focus on DOWN would hand UP to the
+              // next field, which then advances again.
+              if (event == null || (event.action == KeyEvent.ACTION_UP && !event.isCanceled)) {
+                val target = inputs.getOrNull(index + 1) ?: missingInput()
+                if (target != null) target.requestFocus() else confirm.performClick()
               }
+              true
             }
           }
           inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation {
             mainHandler.post {
-              clearInputs()
-              runCatching { dialog.dismiss() }
+              finish(null)
+              dialog.dismiss()
             }
           }
         }

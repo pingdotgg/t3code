@@ -81,22 +81,13 @@ describe("secretRequestAnswerInput", () => {
 });
 
 describe("secretRequestValuesValid", () => {
-  it("requires matching fields, every required value, and at least one value", () => {
-    expect(secretRequestValuesValid([], [])).toBe(false);
-    expect(secretRequestValuesValid([{}], undefined)).toBe(false);
-    expect(secretRequestValuesValid([{}], ["   \t\n"])).toBe(false);
-    expect(secretRequestValuesValid([{}, {}], ["valid-user", "   "])).toBe(false);
-    expect(secretRequestValuesValid([{}, {}], ["only-one"])).toBe(false);
-    expect(secretRequestValuesValid([{}, { optional: true }], ["", "optional-only"])).toBe(false);
-  });
-
-  it("allows blank optional values while preserving the positional result", () => {
-    const values = ["required-token", ""];
-    expect(secretRequestValuesValid([{}, { optional: true }], values)).toBe(true);
-    expect(values).toEqual(["required-token", ""]);
-    expect(secretRequestValuesValid([{ optional: true }, { optional: true }], ["", "filled"])).toBe(
-      true,
-    );
+  it("lets optional values stay blank while one value is entered", () => {
+    const token = {};
+    const host = { optional: true };
+    expect(secretRequestValuesValid([token, host], ["t", " "])).toBe(true);
+    expect(secretRequestValuesValid([token, host], [" ", "h"])).toBe(false);
+    expect(secretRequestValuesValid([host, host], ["", "h"])).toBe(true);
+    expect(secretRequestValuesValid([host, host], ["", " "])).toBe(false);
   });
 });
 

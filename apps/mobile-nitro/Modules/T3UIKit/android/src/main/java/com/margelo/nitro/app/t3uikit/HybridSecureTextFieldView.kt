@@ -8,6 +8,7 @@ import android.text.method.HideReturnsTransformationMethod
 import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -94,9 +95,12 @@ private constructor(
         }
       },
     )
-    input.setOnEditorActionListener { _, actionId, _ ->
-      if (actionId != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
-      onSubmit?.callAndForget(input.text?.toString() ?: "")
+    input.setOnEditorActionListener { _, actionId, event ->
+      if (event == null && actionId != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+      // A hardware Enter arrives as DOWN and UP, and as IME_NULL on Android 13 and earlier.
+      if (event == null || (event.action == KeyEvent.ACTION_UP && !event.isCanceled)) {
+        onSubmit?.callAndForget(input.text?.toString() ?: "")
+      }
       true
     }
   }

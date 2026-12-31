@@ -116,10 +116,11 @@ class T3SecretInputView(context: Context, appContext: AppContext) : ExpoView(con
       if (
         actionId == EditorInfo.IME_ACTION_DONE ||
         actionId == EditorInfo.IME_ACTION_NEXT ||
-        event?.keyCode == KeyEvent.KEYCODE_ENTER
+        event != null
       ) {
         // Hardware Enter reports IME_NULL on Android 13 and earlier, and both key down and key up.
-        if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+        // Submitting on key down lets JS move focus first, so key up would advance the next field too.
+        if (event == null || (event.action == KeyEvent.ACTION_UP && !event.isCanceled)) {
           onSubmit(mapOf("value" to input.text.toString()))
         }
         true
