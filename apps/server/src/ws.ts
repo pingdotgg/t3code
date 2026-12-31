@@ -116,7 +116,10 @@ import {
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
+  serverProviderUsageLimitsDeltas,
+  type ServerProviderUsageLimitsDelta,
   usageLimitSourceCheckStamps,
+  usageLimitSourceDeltas,
 } from "@t3tools/contracts/server";
 import {
   CLIENT_LABS_SETTING_KEYS,
@@ -749,6 +752,7 @@ const withConfigDeltas = (
   options: {
     readonly providerStatusDeltas: boolean;
     readonly checkStampDeltas: boolean;
+    readonly usageLimitDeltas: boolean;
   },
 ) =>
   Stream.mapAccum(
@@ -771,9 +775,14 @@ const withConfigDeltas = (
           return [{ ...state, providers: event.config.providers }, [event]];
         case "providerStatuses": {
           const { providers } = event.payload;
+          const limitDeltas = options.usageLimitDeltas
+            ? serverProviderUsageLimitsDeltas(state.providers, providers)
+            : null;
           if (
             options.checkStampDeltas &&
-            sameProvidersIgnoringCheckedAt(state.providers, providers)
+            (limitDeltas === null
+              ? sameProvidersIgnoringCheckedAt(state.providers, providers)
+              : !changesUsageReading(state.providers, limitDeltas))
           ) {
             const stamps = serverProviderCheckStamps(state.providers, providers);
             return [
@@ -781,6 +790,14 @@ const withConfigDeltas = (
               stamps.length === 0
                 ? []
                 : [{ version: 1, type: "checkStampsUpdated", payload: { providers: stamps } }],
+            ];
+          }
+          if (limitDeltas !== null) {
+            return [
+              { ...state, providers },
+              limitDeltas.length === 0
+                ? []
+                : [{ version: 1, type: "usageLimitsUpdated", payload: { providers: limitDeltas } }],
             ];
           }
           if (options.providerStatusDeltas) {
@@ -820,6 +837,23 @@ const withConfigDeltas = (
                     },
                   ],
             ];
+          }
+          if (options.usageLimitDeltas && state.usageLimitSources !== undefined) {
+            const deltas = usageLimitSourceDeltas(state.usageLimitSources, sources);
+            if (deltas !== null) {
+              return [
+                { ...state, usageLimitSources: sources },
+                deltas.length === 0
+                  ? []
+                  : [
+                      {
+                        version: 1,
+                        type: "usageLimitsUpdated",
+                        payload: { usageLimitSources: deltas },
+                      },
+                    ],
+              ];
+            }
           }
           return [{ ...state, usageLimitSources: sources }, [event]];
         }
@@ -1270,6 +1304,47 @@ function projectFileFailureContext(
 }
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
+
+/** False when the checks behind `deltas` only confirmed the readings `previous` has. */
+const changesUsageReading = (
+  previous: ReadonlyArray<ServerProvider>,
+  deltas: ReadonlyArray<ServerProviderUsageLimitsDelta>,
+): boolean => {
+  const before = new Map(previous.map((provider) => [provider.instanceId, provider.usageLimits]));
+  return deltas.some(
+    ({ instanceId, usageLimits }) =>
+      !sameJsonValue(before.get(instanceId) ?? null, usageLimits, true),
+  );
+};
+
+/**
+ * Drops the first element, the state the client already has, and sends a new usage reading at once,
+ * since someone may be watching the meter. Every element is the full state, so one that replaces a
+ * waiting status change still carries it.
+ */
+const debounceExceptUsageLimits = <E, R>(
+  updates: Stream.Stream<ReadonlyArray<ServerProvider>, E, R>,
+) =>
+  updates.pipe(
+    Stream.mapAccum(
+      (): ReadonlyArray<ServerProvider> | null => null,
+      (previous, providers) => {
+        if (previous === null) return [providers, []];
+        // Also drops an unchanged element, so no comparison runs before this one.
+        const deltas = serverProviderUsageLimitsDeltas(previous, providers);
+        if (deltas?.length === 0) return [previous, []];
+        const immediate = deltas !== null && changesUsageReading(previous, deltas);
+        return [providers, [{ providers, immediate }]];
+      },
+    ),
+    Stream.switchMap(({ providers, immediate }) =>
+      immediate
+        ? Stream.succeed(providers)
+        : Stream.fromEffect(
+            Effect.as(Effect.sleep(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)), providers),
+          ),
+    ),
+  );
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
@@ -2307,6 +2382,7 @@ export const layerServerConfigWsRpc = (options: {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
+      const limitsRefreshing = new Set<string>();
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
@@ -2563,7 +2639,7 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             if (input.limitsOnly === true) {
-              yield* Effect.all(
+              const refreshLimits = Effect.all(
                 [
                   input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
                   providerRegistry.refreshUsageLimits(input.instanceId, {
@@ -2571,6 +2647,19 @@ export const layerServerConfigWsRpc = (options: {
                   }),
                 ],
                 { concurrency: "unbounded", discard: true },
+              );
+              if (input.nonBlocking !== true) {
+                yield* refreshLimits;
+                return { providers: [] };
+              }
+              // The reply no longer waits for the reads, so repeated clicks would queue hub reads.
+              const key = `${input.fresh === true}:${input.instanceId ?? ""}`;
+              if (limitsRefreshing.has(key)) return { providers: [] };
+              limitsRefreshing.add(key);
+              yield* refreshLimits.pipe(
+                Effect.ignoreCause({ log: true }),
+                Effect.ensuring(Effect.sync(() => limitsRefreshing.delete(key))),
+                Effect.forkIn(connectionScope),
               );
               return { providers: [] };
             }
@@ -2780,14 +2869,19 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([serverConfig.providers]), updates),
-                Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
-                Stream.drop(1),
+                (updates) =>
+                  input.usageLimitDeltas === true
+                    ? debounceExceptUsageLimits(updates)
+                    : updates.pipe(
+                        Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
+                        Stream.drop(1),
+                        Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
+                      ),
                 Stream.map((providers) => ({
                   version: 1 as const,
                   type: "providerStatuses" as const,
                   payload: { providers },
                 })),
-                Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
               );
               // Gate capability-specific events; older clients reject them and lose their config subscription.
               const environmentThemeUpdates =
@@ -2911,11 +3005,14 @@ export const layerServerConfigWsRpc = (options: {
                 : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
               const events = Stream.concat(
                 rpcInitialItems([initialEvent]),
-                input.providerStatusDeltas === true || input.checkStampDeltas === true
+                input.providerStatusDeltas === true ||
+                  input.checkStampDeltas === true ||
+                  input.usageLimitDeltas === true
                   ? updates.pipe(
                       withConfigDeltas(initialConfig.providers, {
                         providerStatusDeltas: input.providerStatusDeltas === true,
                         checkStampDeltas: input.checkStampDeltas === true,
+                        usageLimitDeltas: input.usageLimitDeltas === true,
                       }),
                     )
                   : updates,

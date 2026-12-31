@@ -2945,6 +2945,242 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
+it.effect(
+  "subscribeServerConfig sends usage-limit changes as compact deltas without the status debounce",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const hubId = UsageLimitSourceId.make("hub");
+      const secondHubId = UsageLimitSourceId.make("hub-2");
+      const initialProvider = makeTestServerProvider({
+        instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        models: Array.from({ length: 10 }, (_, index) => ({
+          slug: `model-${index}`,
+          name: `Model ${index}`,
+          isCustom: false,
+          capabilities: null,
+        })),
+        usageLimits: {
+          checkedAt: "2026-10-25T00:00:00.000Z",
+          windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+        },
+      });
+      const initialHubA: UsageLimitSourceSnapshot = {
+        id: hubId,
+        kind: "cliproxy",
+        label: "Hub A",
+        origin: "http://hub-a.test:8317",
+        endpoint: "http://hub-a.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [
+          {
+            id: "acc-1",
+            driver: ProviderDriverKind.make("codex"),
+            email: "first@example.com",
+            plan: "Pro",
+            models: Array.from({ length: 30 }, (_, index) => `gpt-model-${index}`),
+            usageLimits: {
+              checkedAt: "2026-10-25T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 35 }],
+            },
+          },
+        ],
+      };
+      const initialHubB: UsageLimitSourceSnapshot = {
+        id: secondHubId,
+        kind: "cliproxy",
+        label: "Hub B",
+        origin: "http://hub-b.test:8317",
+        endpoint: "http://hub-b.test:8317",
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        accounts: [],
+      };
+
+      const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const sourceChanges = yield* PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("usage-limit-delta-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([initialProvider]),
+          streamChanges: Stream.fromQueue(providerChanges),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed([
+            makeTestProviderInstance({
+              instanceId,
+              driverKind: ProviderDriverKind.make("claudeAgent"),
+              snapshotForCwd: () => Effect.die("unused"),
+            }),
+          ]),
+        }),
+        Layer.succeed(
+          UsageLimitSources.UsageLimitSources,
+          UsageLimitSources.UsageLimitSources.of({
+            current: Effect.succeed([initialHubA, initialHubB]),
+            streamChanges: Stream.unwrap(
+              Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
+                Stream.concat(
+                  Stream.make([initialHubA, initialHubB]),
+                  Stream.fromSubscription(subscription),
+                ),
+              ),
+            ),
+            refresh: Effect.void,
+            consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+          }),
+        ),
+      );
+
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("usage-limit-delta-test").pipe(Layer.provide(configRpcServices)),
+        ),
+      );
+
+      const requestId = RpcMessage.RequestId("usage-limit-deltas");
+      const ack = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          workspaceSnapshotsOnDemand: true,
+          providerStatusDeltas: true,
+          usageLimitSources: true,
+          checkStampDeltas: true,
+          usageLimitDeltas: true,
+        },
+        headers: Headers.empty,
+      });
+
+      assert.equal((yield* Queue.take(responses)).type, "snapshot");
+      yield* ack;
+      assert.equal((yield* Queue.take(responses)).type, "usageLimitSourcesUpdated");
+      yield* ack;
+
+      yield* Queue.offer(providerChanges, [
+        {
+          ...initialProvider,
+          checkedAt: "2026-10-25T00:01:00.000Z",
+          usageLimits: {
+            checkedAt: "2026-10-25T00:01:00.000Z",
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+          },
+        },
+      ]);
+      const providerEvent = yield* Queue.take(responses);
+      assert.deepEqual(providerEvent, {
+        version: 1,
+        type: "usageLimitsUpdated",
+        payload: {
+          providers: [
+            {
+              instanceId,
+              checkedAt: "2026-10-25T00:01:00.000Z",
+              usageLimits: {
+                checkedAt: "2026-10-25T00:01:00.000Z",
+                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+              },
+            },
+          ],
+        },
+      });
+      yield* ack;
+
+      yield* PubSub.publish(sourceChanges, [
+        {
+          ...initialHubA,
+          checkedAt: "2026-10-25T00:05:00.000Z",
+          accounts: [
+            {
+              ...initialHubA.accounts[0]!,
+              usageLimits: {
+                checkedAt: "2026-10-25T00:05:00.000Z",
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 62 }],
+              },
+            },
+          ],
+        },
+        initialHubB,
+      ]);
+      const sourceDeltaEvent = yield* Queue.take(responses);
+      assert.equal(sourceDeltaEvent.type, "usageLimitsUpdated");
+      if (sourceDeltaEvent.type === "usageLimitsUpdated") {
+        assert.lengthOf(sourceDeltaEvent.payload.usageLimitSources ?? [], 1);
+        const deltaHub = sourceDeltaEvent.payload.usageLimitSources?.[0];
+        assert.equal(deltaHub?.id, hubId);
+        assert.isUndefined(deltaHub?.accounts?.[0]?.models);
+        assert.equal(deltaHub?.accounts?.[0]?.usageLimits.windows[0]?.usedPercent, 62);
+      }
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "serverRefreshProviders answers a nonBlocking limits refresh before its reads finish",
+  () =>
+    Effect.gen(function* () {
+      const reads = yield* Queue.unbounded<void>();
+      const release = yield* Deferred.make<void>();
+      const finished = yield* Queue.unbounded<void>();
+      const responses = yield* Queue.unbounded<unknown>();
+      const configRpcServices = Layer.mergeAll(
+        layerServerConfigRpcServices("limits-refresh-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          refreshUsageLimits: () =>
+            Queue.offer(reads, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(Queue.offer(finished, undefined)),
+            ),
+        }),
+      );
+      const rpcContext = yield* Layer.build(
+        makeServerConfigRpcLayer("limits-refresh-test").pipe(Layer.provide(configRpcServices)),
+      );
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsServerRefreshProvidersRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Exit" ? Queue.offer(responses, response.exit._tag) : Effect.void,
+        },
+      ).pipe(Effect.provide(rpcContext));
+      const refresh = (id: string) =>
+        server.write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId(id),
+          tag: WS_METHODS.serverRefreshProviders,
+          payload: { limitsOnly: true, fresh: true, nonBlocking: true },
+          headers: Headers.empty,
+        });
+
+      yield* refresh("first");
+      assert.equal(yield* Queue.take(responses), "Success");
+      yield* Queue.take(reads);
+      yield* refresh("repeated");
+      assert.equal(yield* Queue.take(responses), "Success");
+      assert.equal(yield* Queue.size(reads), 0);
+      yield* Deferred.succeed(release, undefined);
+      yield* Queue.take(finished);
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
 it.effect("a git action that fails partway still refreshes the repository status", () =>
   Effect.gen(function* () {
     const failure = new GitManagerError({ operation: "test", cwd: "/repo", detail: "push failed" });

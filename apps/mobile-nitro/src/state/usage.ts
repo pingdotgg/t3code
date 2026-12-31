@@ -5,7 +5,7 @@ import {
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
-  mayAskForUsageAccess,
+  hasPendingUsageAccessPrompt,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -136,15 +136,16 @@ const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStat
  * it does only then, to ask first.
  */
 export const usageAccessPendingAtom = Atom.make((get): boolean =>
-  [...get(environmentPresentations.presentationsAtom)].some(([environmentId, { connection }]) => {
-    if (connection.phase !== "connected") return false;
-    const session = get(environmentSession.sessionStateAtom(environmentId));
-    return (
-      sessionHasScope(session, AuthDiagnosticsReadScope) &&
-      sessionHasScope(session, AuthProvidersManageScope) &&
-      mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
-    );
-  }),
+  hasPendingUsageAccessPrompt(
+    [...get(environmentPresentations.presentationsAtom)].map(([environmentId, { connection }]) => ({
+      connectionPhase: connection.phase,
+      session: AsyncResult.getOrElse(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        () => null,
+      ),
+      config: get(serverEnvironment.configValueAtom(environmentId)),
+    })),
+  ),
 ).pipe(Atom.withLabel("nitro:usage:access-pending"));
 
 const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);

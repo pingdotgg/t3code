@@ -47,7 +47,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
-import { useUsage } from "../../state/usage";
+import { usageAccessPendingAtom, useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   enumerateDays,
@@ -217,6 +217,7 @@ export function UsagePage() {
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
+  const accessPending = useAtomValue(usageAccessPendingAtom);
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
@@ -232,7 +233,13 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(
+    window,
+    selectedEnvironmentIds,
+    hiddenProviders,
+    // Model prices suggests the models that usage names, and it opens from Limits too.
+    !showingLimits || accessPending || priceDialog !== null,
+  );
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
@@ -288,7 +295,7 @@ export function UsagePage() {
               () =>
                 refreshProviders({
                   environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
+                  input: { limitsOnly: true, fresh: !automatic, nonBlocking: true },
                 }),
               automatic,
             );

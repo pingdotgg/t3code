@@ -10,6 +10,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
+  nextPendingWindowResetMs,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
@@ -1359,5 +1360,34 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("nextPendingWindowResetMs", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const earlierReset = "2026-09-03T13:00:00.000Z";
+  const laterReset = "2026-09-06T12:00:00.000Z";
+
+  it("picks the earliest finite resetsAt strictly after checkedAt and ignores already-checked resets", () => {
+    expect(
+      nextPendingWindowResetMs({
+        checkedAt,
+        windows: [
+          { ...window, id: "no-reset", resetsAt: undefined },
+          { ...window, id: "invalid", resetsAt: "invalid-date" },
+          { ...window, id: "already-past", resetsAt: "2026-09-03T10:30:00.000Z" },
+          { ...window, id: "equal-to-checked", resetsAt: checkedAt },
+          { ...window, id: "weekly", kind: "weekly", resetsAt: laterReset },
+          { ...window, id: "session", resetsAt: earlierReset },
+        ],
+      }),
+    ).toBe(Date.parse(earlierReset));
+
+    expect(
+      nextPendingWindowResetMs({
+        checkedAt: earlierReset,
+        windows: [{ ...window, resetsAt: earlierReset }],
+      }),
+    ).toBeNull();
   });
 });

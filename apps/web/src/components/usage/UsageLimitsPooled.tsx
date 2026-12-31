@@ -42,15 +42,24 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  StaleLimitsNotice,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+} from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
+  poolStaleLimitsNotices,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
@@ -800,6 +809,25 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
+/** Ticks by itself, so a reading's age stays true without redrawing the pool. */
+function PoolStaleNotices({ pool, label }: { readonly pool: LimitPool; readonly label: string }) {
+  const m = useMessages();
+  const nowMinute = useNowMinute();
+  return poolStaleLimitsNotices(
+    pool,
+    Date.parse(`${nowMinute}:00Z`),
+    (account) => account.displayName ?? (account.email ? accountInitials(account.email) : label),
+    m,
+  ).map((notice) => (
+    <p
+      key={notice.key}
+      className={cn("text-xs", notice.failed ? "text-warning-foreground" : "text-muted-foreground")}
+    >
+      {notice.text}
+    </p>
+  ));
+}
+
 function PoolSection({
   pool,
   now,
@@ -830,6 +858,7 @@ function PoolSection({
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
       </div>
+      <PoolStaleNotices pool={pool} label={label} />
       {windows.map((window) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
@@ -926,6 +955,9 @@ export function UsageLimitsPooled({
                   </div>
                 );
               })}
+              <StaleLimitsNotice
+                limits={{ checkedAt: source.checkedAt, windows: account.windows }}
+              />
             </div>
           ))}
         </section>

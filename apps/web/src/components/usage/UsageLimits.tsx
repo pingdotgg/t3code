@@ -4,6 +4,7 @@ import {
   type ProviderConsumeResetCreditOutcome,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  type ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import { ServerProvider } from "@t3tools/contracts/server";
@@ -23,6 +24,7 @@ import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
@@ -41,7 +43,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatResetsIn,
+  formatStaleLimitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -407,6 +413,25 @@ export function ResetCredits({
         disabled={!canManageProviders}
       />
     </div>
+  );
+}
+
+/** Ticks by itself, so a reading's age stays true without redrawing the bars around it. */
+export function StaleLimitsNotice({ limits }: { readonly limits: ServerProviderUsageLimits }) {
+  const m = useMessages();
+  const nowMinute = useNowMinute();
+  const notice = formatStaleLimitsNotice(limits, Date.parse(`${nowMinute}:00Z`), m);
+  if (notice === null) return null;
+  return (
+    <p
+      className={
+        limits.lastRefreshFailedAt === undefined
+          ? "text-xs text-muted-foreground"
+          : "text-xs text-warning-foreground"
+      }
+    >
+      {notice}
+    </p>
   );
 }
 

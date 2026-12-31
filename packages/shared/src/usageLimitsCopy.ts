@@ -11,9 +11,11 @@ import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   collectLimitNotices as collectLimitNoticesWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitAccount,
   type LimitPool,
   type LimitPresentations,
   limitsNotice as limitsNoticeWith,
+  nextPendingWindowResetMs,
   type ResetCreditChoice,
   resetCountdown,
 } from "./usageLimits.ts";
@@ -189,4 +191,68 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+/** Says how old a reading is once a refresh failed or a window in it has already reset. */
+export function formatStaleLimitsNotice(
+  limits: ServerProviderUsageLimits,
+  now: number,
+  resolve: M = mSource,
+): string | null {
+  if (limits.unavailable || limits.needsUsageAccess || limits.windows.length === 0) {
+    return null;
+  }
+  const failed = limits.lastRefreshFailedAt !== undefined;
+  const nextResetMs = nextPendingWindowResetMs(limits);
+  const expiredPastGrace = nextResetMs !== null && now - nextResetMs >= MINUTE;
+  if (!failed && !expiredPastGrace) {
+    return null;
+  }
+  const readAtMs = Date.parse(limits.unreadSince ?? limits.checkedAt);
+  const ageMs = Number.isFinite(readAtMs) ? Math.max(0, now - readAtMs) : null;
+  const age =
+    ageMs === null
+      ? null
+      : ageMs < MINUTE
+        ? resolve(msg("less than 1m ago"))
+        : resolve(msg`${{ age: formatDuration(ageMs, resolve) }} ago`);
+  if (failed) {
+    return age
+      ? resolve(msg`Could not refresh limits · last updated ${{ age }}`)
+      : resolve(msg("Could not refresh limits."));
+  }
+  return age ? resolve(msg`Last updated ${{ age }}`) : null;
+}
+
+export interface StaleLimitsNotice {
+  readonly key: string;
+  readonly text: string;
+  readonly failed: boolean;
+}
+
+/** One line when every account of a pool is equally stale, otherwise one per stale account. */
+export function poolStaleLimitsNotices(
+  pool: Pick<LimitPool, "accounts">,
+  now: number,
+  accountName: (account: LimitAccount) => string,
+  resolve: M = mSource,
+): readonly StaleLimitsNotice[] {
+  const entries = pool.accounts.flatMap((account) => {
+    const text = formatStaleLimitsNotice(account.limits, now, resolve);
+    const failed = account.limits.lastRefreshFailedAt !== undefined;
+    return text === null ? [] : [{ account, text, failed }];
+  });
+  const first = entries[0];
+  if (first === undefined) return [];
+  if (
+    entries.length === pool.accounts.length &&
+    entries.every((entry) => entry.text === first.text)
+  ) {
+    return [{ key: first.text, text: first.text, failed: first.failed }];
+  }
+  return entries.map(({ account, text, failed }) => ({
+    key: account.key,
+    text: `${accountName(account)}: ${text}`,
+    failed,
+  }));
 }

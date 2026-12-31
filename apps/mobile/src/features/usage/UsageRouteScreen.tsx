@@ -60,7 +60,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { usageAccessPendingAtom, useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -145,7 +146,8 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -157,6 +159,11 @@ function UsageScreen(props: {
     });
   }
   const { view } = selection;
+  const showingLimits = view === "limits";
+  const accessPending = useAtomValueWhileVisible(
+    usageAccessPendingAtom,
+    tabActivity?.active ?? true,
+  );
   const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
@@ -177,12 +184,12 @@ function UsageScreen(props: {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !headerOnly,
+    !headerOnly && (!showingLimits || accessPending),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
-    isFocused && view === "limits" && !headerOnly,
+    isFocused && showingLimits && !headerOnly,
   );
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
@@ -215,7 +222,6 @@ function UsageScreen(props: {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -290,7 +296,9 @@ function UsageScreen(props: {
         id: `environment:${environment.environmentId}`,
         title: environment.label,
         icon: symbolOf(environment.environmentId),
-        subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
+        ...(showingLimits
+          ? {}
+          : { subtitle: usageEnvironmentStatus(environment, refreshingUsage, m) }),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>

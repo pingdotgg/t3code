@@ -9,6 +9,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +30,8 @@ import {
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
 } from "./sdk.ts";
+
+import { checkCopilotProvider } from "./status.ts";
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
@@ -1325,3 +1328,49 @@ describe("CopilotAdapter", () => {
     );
   });
 });
+
+it.effect("a status check keeps the monthly limit through a rejected quota call", () =>
+  Effect.gen(function* () {
+    const { client } = new FakeCopilotRuntime();
+    const monthly = {
+      entitlementRequests: 300,
+      isUnlimitedEntitlement: false,
+      overage: 0,
+      overageAllowedWithExhaustedQuota: false,
+      remainingPercentage: 40,
+      usageAllowedWithExhaustedQuota: false,
+      usedRequests: 180,
+    };
+    let rejects = false;
+    const check = checkCopilotProvider(
+      { enabled: true, binaryPath: "copilot", customModels: [] },
+      {},
+      CWD,
+      () => Effect.undefined,
+    ).pipe(
+      Effect.provideService(CopilotSdk, {
+        open: () =>
+          Effect.succeed({
+            ...client,
+            models: async () => [{ id: "gpt-5", name: "GPT-5", capabilities: {} }] as never,
+            quota: async () => {
+              if (rejects) throw new Error("socket hang up");
+              return { quotaSnapshots: { premium_interactions: monthly } };
+            },
+          }),
+      }),
+      Effect.map(({ provider }) => provider.usageLimits),
+    );
+
+    const read = yield* check;
+    assert.strictEqual(read?.windows[0]?.usedPercent, 60);
+    rejects = true;
+    const kept = resolveUsageLimitsAfterProbe({ published: read, probed: yield* check });
+    assert.deepStrictEqual(kept?.windows, read?.windows);
+    assert.isDefined(kept?.lastRefreshFailedAt);
+    rejects = false;
+    const recovered = resolveUsageLimitsAfterProbe({ published: kept, probed: yield* check });
+    assert.strictEqual(recovered?.windows[0]?.usedPercent, 60);
+    assert.isUndefined(recovered?.lastRefreshFailedAt);
+  }).pipe(Effect.provide(COPILOT_TEST_LAYER)),
+);

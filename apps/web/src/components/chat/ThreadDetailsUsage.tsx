@@ -16,7 +16,12 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatStaleLimitsNotice,
+  limitsNotice,
+  poolStaleLimitsNotices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -114,11 +119,37 @@ export function ThreadDetailsUsage({
   const notice = limits && limitsNotice(limits, m);
   const windows =
     resolved?.kind === "pool" ? resolved.windows : notice ? [] : (limits?.windows ?? []);
+  const instanceStaleNotice = limits ? formatStaleLimitsNotice(limits, now, m) : null;
+  const staleNotices =
+    resolved?.kind === "pool"
+      ? poolStaleLimitsNotices(
+          {
+            accounts: Arr.dedupeWith(
+              resolved.windows.flatMap((window) => window.members.map(({ account }) => account)),
+              (left, right) => left.key === right.key,
+            ),
+          },
+          now,
+          (account) =>
+            account.displayName ??
+            (account.email ? accountInitials(account.email) : String(account.driver)),
+          m,
+        )
+      : instanceStaleNotice
+        ? [
+            {
+              key: "instance",
+              text: instanceStaleNotice,
+              failed: limits?.lastRefreshFailedAt !== undefined,
+            },
+          ]
+        : [];
   const rows = [
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
       window,
       accountLabel: undefined,
+      limits: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
@@ -139,7 +170,15 @@ export function ThreadDetailsUsage({
           driver !== "claudeAgent" ||
           reading.window.id === "seven_day"),
     );
-    return { key, group, limits, weeklyLimits };
+    // Two quota accounts can share a label, and so a group.
+    const quotaNotices = new Set(
+      group.flatMap((row) => (row.limits && formatStaleLimitsNotice(row.limits, now, m)) ?? []),
+    );
+    const notices =
+      accountLabel === undefined
+        ? staleNotices
+        : [...quotaNotices].map((text) => ({ key: text, text, failed: false }));
+    return { key, group, limits, weeklyLimits, notices };
   });
   const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
@@ -187,7 +226,7 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {groups.map(({ key, group, limits, weeklyLimits }) => {
+        {groups.map(({ key, group, limits, weeklyLimits, notices }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
@@ -287,6 +326,17 @@ export function ThreadDetailsUsage({
                       />
                     ));
                   })}
+                  {notices.map(({ key, text, failed }) => (
+                    <p
+                      key={key}
+                      className={cn(
+                        "w-full text-2xs",
+                        failed ? "text-warning-foreground" : "text-muted-foreground",
+                      )}
+                    >
+                      {text}
+                    </p>
+                  ))}
                 </div>
               </CollapsiblePanel>
             </Collapsible>

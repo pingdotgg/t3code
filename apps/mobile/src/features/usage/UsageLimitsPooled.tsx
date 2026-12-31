@@ -19,6 +19,8 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatStaleLimitsNotice,
+  poolStaleLimitsNotices,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -37,7 +39,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
-import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
+import { refillLabel, ResetCredits, resetLabels, StaleLimitsNotice } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -621,6 +623,9 @@ export function UsageLimitsSection({
                   </View>
                 );
               })}
+              <StaleLimitsNotice
+                limits={{ checkedAt: source.checkedAt, windows: account.windows }}
+              />
             </View>
           ))}
         </View>
@@ -663,6 +668,12 @@ export function UsageLimitsSection({
             pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
         }));
         const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+        const staleNotices = poolStaleLimitsNotices(
+          pool,
+          now,
+          (account) => accountName(account, m),
+          m,
+        );
         return (
           <View
             key={pool.driver}
@@ -684,6 +695,18 @@ export function UsageLimitsSection({
                 description={details?.description}
                 wide={wide}
               />
+            ))}
+            {staleNotices.map((notice) => (
+              <Text
+                key={notice.key}
+                className={
+                  notice.failed
+                    ? "text-xs text-warning-foreground"
+                    : "text-xs text-foreground-muted"
+                }
+              >
+                {notice.text}
+              </Text>
             ))}
           </View>
         );
@@ -771,6 +794,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
+  const m = useMessages();
+  const staleNotice = account ? formatStaleLimitsNotice(account.limits, now, m) : null;
   return (
     <SettingsScreen title={gt({ context: "screen title" })`Account`}>
       <ScrollView
@@ -855,6 +880,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool
                   </T>
+                </Text>
+              ) : null}
+              {staleNotice ? (
+                <Text
+                  className={
+                    account.limits.lastRefreshFailedAt === undefined
+                      ? "text-sm text-foreground-muted"
+                      : "text-sm text-warning-foreground"
+                  }
+                >
+                  {staleNotice}
                 </Text>
               ) : null}
             </View>

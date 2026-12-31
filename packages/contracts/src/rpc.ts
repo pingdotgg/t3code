@@ -874,6 +874,11 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
+    /**
+     * With `limitsOnly`, start the refresh in the background and return immediately while updates
+     * stream over `subscribeServerConfig`.
+     */
+    nonBlocking: Schema.optional(Schema.Boolean),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**
@@ -2610,6 +2615,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     discoveryDeltas: Schema.optional(Schema.Boolean),
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
+    /** Send usage-limit updates as compact `usageLimitsUpdated` deltas; older clients reject the event type. */
+    usageLimitDeltas: Schema.optional(Schema.Boolean),
     /**
      * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
      * When it matches, the server replies with `snapshotUnchanged` instead of resending the

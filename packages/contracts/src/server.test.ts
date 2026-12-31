@@ -10,7 +10,9 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyServerProviderUsageLimitsDeltas,
   applyUsageLimitSourceCheckStamps,
+  applyUsageLimitSourceDeltas,
   compactProviderModelCapabilities,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
@@ -24,8 +26,10 @@ import {
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
   serverProviderDeltas,
+  serverProviderUsageLimitsDeltas,
   ServerProviders,
   usageLimitSourceCheckStamps,
+  usageLimitSourceDeltas,
 } from "./server.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -331,6 +335,411 @@ describe("provider status deltas", () => {
     expect(afterAmbiguous[0]?.accounts[0]).toBe(duplicateHeld[0]?.accounts[0]);
     expect(afterAmbiguous[0]?.accounts[1]).toBe(duplicateHeld[0]?.accounts[1]);
     expect(afterAmbiguous[0]?.accounts[2]?.usageLimits.checkedAt).toBe("2026-04-10T00:05:00.000Z");
+  });
+
+  it("round-trips provider usage-limit deltas, preserves references, and falls back on non-limit changes or missing baselines", () => {
+    const codex = decodeServerProvider({
+      ...baseProviderSnapshot,
+      models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
+      slashCommands: [{ name: "compact" }],
+      skills: [{ name: "review", path: "/skills/review", enabled: true }],
+      usageLimits: {
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+      },
+      versionAdvisory: {
+        status: "current",
+        currentVersion: "1.0.0",
+        latestVersion: "1.0.0",
+        updateCommand: null,
+        canUpdate: false,
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        message: null,
+      },
+    });
+    const claude = decodeServerProvider({
+      ...baseProviderSnapshot,
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+    });
+    const previous = [codex, claude];
+
+    expect(serverProviderUsageLimitsDeltas(previous, previous)).toEqual([]);
+    expect(applyServerProviderUsageLimitsDeltas(previous, [])).toBe(previous);
+
+    const updatedNext = [
+      {
+        ...codex,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        usageLimits: {
+          checkedAt: "2026-04-10T00:05:00.000Z",
+          windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent: 45 }],
+        },
+      },
+      claude,
+    ];
+    const deltas = serverProviderUsageLimitsDeltas(previous, updatedNext);
+    expect(deltas).toEqual([
+      {
+        instanceId: "codex",
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        usageLimits: updatedNext[0]!.usageLimits,
+      },
+    ]);
+
+    const encodeEvent = Schema.encodeSync(serverConfigStreamEventJson);
+    const wireEvent = decodeServerConfigStreamEvent(
+      JSON.parse(
+        JSON.stringify(
+          encodeEvent({
+            version: 1,
+            type: "usageLimitsUpdated",
+            payload: { providers: deltas! },
+          }),
+        ),
+      ),
+    );
+    expect(wireEvent.type).toBe("usageLimitsUpdated");
+    if (wireEvent.type !== "usageLimitsUpdated") return;
+
+    const rebuilt = applyServerProviderUsageLimitsDeltas(previous, wireEvent.payload.providers!);
+    expect(rebuilt).toEqual(updatedNext);
+    expect(rebuilt?.[0]?.models).toBe(codex.models);
+    expect(rebuilt?.[0]?.slashCommands).toBe(codex.slashCommands);
+    expect(rebuilt?.[0]?.skills).toBe(codex.skills);
+    expect(rebuilt?.[1]).toBe(claude);
+
+    const { usageLimits: _cleared, ...codexWithoutLimits } = codex;
+    const clearedAndAddedNext: ReadonlyArray<ServerProvider> = [
+      { ...codexWithoutLimits, checkedAt: "2026-04-10T00:10:00.000Z" },
+      {
+        ...claude,
+        checkedAt: "2026-04-10T00:10:00.000Z",
+        usageLimits: {
+          checkedAt: "2026-04-10T00:10:00.000Z",
+          windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 10 }],
+        },
+      },
+    ];
+    const clearDeltas = serverProviderUsageLimitsDeltas(previous, clearedAndAddedNext);
+    expect(clearDeltas).toEqual([
+      { instanceId: "codex", checkedAt: "2026-04-10T00:10:00.000Z", usageLimits: null },
+      {
+        instanceId: "claudeAgent",
+        checkedAt: "2026-04-10T00:10:00.000Z",
+        usageLimits: clearedAndAddedNext[1]!.usageLimits,
+      },
+    ]);
+    const clearedRebuilt = applyServerProviderUsageLimitsDeltas(previous, clearDeltas!);
+    expect(clearedRebuilt).toEqual(clearedAndAddedNext);
+    expect(clearedRebuilt?.[0]).not.toHaveProperty("usageLimits");
+
+    // Non-limit changes, membership changes, or reorders must fall back to full provider updates.
+    expect(
+      serverProviderUsageLimitsDeltas(previous, [{ ...codex, message: "Degraded" }, claude]),
+    ).toBeNull();
+    expect(
+      serverProviderUsageLimitsDeltas(previous, [
+        {
+          ...codex,
+          versionAdvisory: { ...codex.versionAdvisory!, checkedAt: "2026-04-10T01:00:00.000Z" },
+        },
+        claude,
+      ]),
+    ).toBeNull();
+    expect(serverProviderUsageLimitsDeltas(previous, [codex])).toBeNull();
+    expect(serverProviderUsageLimitsDeltas(previous, [claude, codex])).toBeNull();
+
+    // Missing baseline must return null so the client triggers a full-snapshot fallback.
+    expect(applyServerProviderUsageLimitsDeltas([], deltas!)).toBeNull();
+    expect(applyServerProviderUsageLimitsDeltas([claude], deltas!)).toBeNull();
+  });
+
+  it("round-trips usage-limit source deltas, omits unchanged models arrays, and handles model edits and fallbacks", () => {
+    const sharedModels = Array.from({ length: 40 }, (_, index) => `model-identifier-${index}`);
+    const claudeModels = Array.from({ length: 30 }, (_, index) => `claude-model-${index}`);
+    const previous = decodeUsageLimitSourceSnapshots([
+      {
+        id: "hub-a",
+        kind: "cliproxy",
+        label: "Hub A",
+        origin: "https://hub-a.example",
+        endpoint: "https://hub-a.example/v1",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        unreadProviders: ["cursor"],
+        accounts: [
+          {
+            id: "acc-1",
+            driver: "codex",
+            email: "one@example.com",
+            models: sharedModels,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+            },
+          },
+          {
+            id: "acc-2",
+            driver: "codex",
+            models: sharedModels,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 50 }],
+            },
+          },
+          {
+            id: "acc-1",
+            driver: "claudeAgent",
+            models: claudeModels,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 15 }],
+            },
+          },
+          {
+            id: "acc-no-models",
+            driver: "codex",
+            usageLimits: {
+              checkedAt: "2026-04-10T00:00:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 5 }],
+            },
+          },
+        ],
+      },
+      {
+        id: "hub-b",
+        kind: "http",
+        label: "Hub B",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        accounts: [],
+      },
+    ]);
+
+    expect(usageLimitSourceDeltas(previous, previous)).toEqual([]);
+    expect(applyUsageLimitSourceDeltas(previous, [])).toBe(previous);
+
+    const percentChangedNext: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      {
+        ...previous[0]!,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: [
+          {
+            ...previous[0]!.accounts[0]!,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:05:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 35 }],
+            },
+          },
+          previous[0]!.accounts[1]!,
+          previous[0]!.accounts[2]!,
+          previous[0]!.accounts[3]!,
+        ],
+      },
+      previous[1]!,
+    ];
+
+    const deltas = usageLimitSourceDeltas(previous, percentChangedNext);
+    expect(deltas).not.toBeNull();
+    expect(deltas).toHaveLength(1);
+    expect(deltas?.[0]?.id).toBe("hub-a");
+    for (const accountDelta of deltas?.[0]?.accounts ?? []) {
+      expect(accountDelta).not.toHaveProperty("models");
+    }
+
+    const encodeEvent = Schema.encodeSync(serverConfigStreamEventJson);
+    const fullWire = JSON.stringify(
+      encodeEvent({
+        version: 1,
+        type: "usageLimitSourcesUpdated",
+        payload: { sources: percentChangedNext },
+      }),
+    );
+    const deltaWire = JSON.stringify(
+      encodeEvent({
+        version: 1,
+        type: "usageLimitsUpdated",
+        payload: { usageLimitSources: deltas! },
+      }),
+    );
+    expect(utf8Bytes(deltaWire)).toBeLessThan(utf8Bytes(fullWire) * 0.45);
+
+    const decodedEvent = decodeServerConfigStreamEvent(JSON.parse(deltaWire));
+    expect(decodedEvent.type).toBe("usageLimitsUpdated");
+    if (decodedEvent.type !== "usageLimitsUpdated") return;
+
+    const rebuilt = applyUsageLimitSourceDeltas(previous, decodedEvent.payload.usageLimitSources!);
+    expect(rebuilt).toEqual(percentChangedNext);
+    expect(rebuilt?.[1]).toBe(previous[1]);
+    expect(rebuilt?.[0]?.accounts[0]?.models).toBe(previous[0]?.accounts[0]?.models);
+    expect(rebuilt?.[0]?.accounts[1]).toBe(previous[0]?.accounts[1]);
+    expect(rebuilt?.[0]?.accounts[2]).toBe(previous[0]?.accounts[2]);
+    expect(rebuilt?.[0]?.accounts[3]).toBe(previous[0]?.accounts[3]);
+    expect(rebuilt?.[0]?.accounts[3]).not.toHaveProperty("models");
+
+    // Model list edits, clears to undefined, and newly added accounts round-trip without losing models.
+    const { models: _clearedModels, ...acc2WithoutModels } = previous[0]!.accounts[1]!;
+    const modelsChangedNext: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      {
+        ...previous[0]!,
+        checkedAt: "2026-04-10T00:10:00.000Z",
+        accounts: [
+          { ...previous[0]!.accounts[0]!, models: [...sharedModels, "gpt-6"] },
+          acc2WithoutModels,
+          previous[0]!.accounts[2]!,
+          {
+            id: "acc-new-no-models",
+            driver: ProviderDriverKind.make("codex"),
+            usageLimits: { checkedAt: "2026-04-10T00:10:00.000Z", windows: [] },
+          },
+          {
+            id: "acc-new-with-models",
+            driver: ProviderDriverKind.make("codex"),
+            models: ["gpt-6"],
+            usageLimits: { checkedAt: "2026-04-10T00:10:00.000Z", windows: [] },
+          },
+        ],
+      },
+      previous[1]!,
+    ];
+    const modelDeltas = usageLimitSourceDeltas(previous, modelsChangedNext);
+    expect(modelDeltas?.[0]?.accounts?.[0]?.models).toEqual([...sharedModels, "gpt-6"]);
+    expect(modelDeltas?.[0]?.accounts?.[1]?.models).toBeNull();
+    expect(modelDeltas?.[0]?.accounts?.[2]).not.toHaveProperty("models");
+    expect(modelDeltas?.[0]?.accounts?.[3]?.models).toBeNull();
+    expect(modelDeltas?.[0]?.accounts?.[4]?.models).toEqual(["gpt-6"]);
+
+    const decodedModelEvent = decodeServerConfigStreamEvent(
+      JSON.parse(
+        JSON.stringify(
+          encodeEvent({
+            version: 1,
+            type: "usageLimitsUpdated",
+            payload: { usageLimitSources: modelDeltas! },
+          }),
+        ),
+      ),
+    );
+    expect(decodedModelEvent.type).toBe("usageLimitsUpdated");
+    if (decodedModelEvent.type !== "usageLimitsUpdated") return;
+    const rebuiltModels = applyUsageLimitSourceDeltas(
+      previous,
+      decodedModelEvent.payload.usageLimitSources!,
+    );
+    expect(rebuiltModels).toEqual(modelsChangedNext);
+    expect(rebuiltModels?.[0]?.accounts[1]).not.toHaveProperty("models");
+    expect(rebuiltModels?.[0]?.accounts[2]).toBe(previous[0]?.accounts[2]);
+    expect(rebuiltModels?.[0]?.accounts[3]).not.toHaveProperty("models");
+
+    // Source metadata-only change omits `accounts` completely and keeps the held accounts array.
+    const metadataOnlyNext: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      { ...previous[0]!, checkedAt: "2026-04-10T00:15:00.000Z", error: "Temporary timeout" },
+      previous[1]!,
+    ];
+    const metadataDeltas = usageLimitSourceDeltas(previous, metadataOnlyNext);
+    expect(metadataDeltas).toHaveLength(1);
+    expect(metadataDeltas?.[0]).not.toHaveProperty("accounts");
+    const rebuiltMetadata = applyUsageLimitSourceDeltas(previous, metadataDeltas!);
+    expect(rebuiltMetadata).toEqual(metadataOnlyNext);
+    expect(rebuiltMetadata?.[0]?.accounts).toBe(previous[0]?.accounts);
+
+    // Clearing a transient source error works on the next metadata delta.
+    const { error: _clearedError, ...recoveredSource } = metadataOnlyNext[0]!;
+    const recoveredNext = [recoveredSource, previous[1]!];
+    const recoveryDeltas = usageLimitSourceDeltas(metadataOnlyNext, recoveredNext);
+    const rebuiltRecovered = applyUsageLimitSourceDeltas(metadataOnlyNext, recoveryDeltas!);
+    expect(rebuiltRecovered).toEqual(recoveredNext);
+    expect(rebuiltRecovered?.[0]).not.toHaveProperty("error");
+
+    // Added, removed, or reordered sources return null so the caller sends the full list.
+    expect(usageLimitSourceDeltas(previous, [previous[0]!])).toBeNull();
+    expect(usageLimitSourceDeltas(previous, [previous[1]!, previous[0]!])).toBeNull();
+    expect(
+      usageLimitSourceDeltas(previous, [
+        ...previous,
+        { ...previous[1]!, id: UsageLimitSourceId.make("hub-c") },
+      ]),
+    ).toBeNull();
+
+    // Missing source baseline or omitted models for an unknown (id, driver) returns null.
+    expect(applyUsageLimitSourceDeltas([], deltas!)).toBeNull();
+    expect(applyUsageLimitSourceDeltas([previous[1]!], deltas!)).toBeNull();
+    expect(
+      applyUsageLimitSourceDeltas(previous, [
+        {
+          id: UsageLimitSourceId.make("hub-a"),
+          kind: "cliproxy",
+          label: "Hub A",
+          checkedAt: "2026-04-10T00:20:00.000Z",
+          accounts: [
+            {
+              id: "acc-unknown",
+              driver: ProviderDriverKind.make("codex"),
+              usageLimits: { checkedAt: "2026-04-10T00:20:00.000Z", windows: [] },
+            },
+          ],
+        },
+      ]),
+    ).toBeNull();
+
+    // Duplicate (id, driver) accounts stay explicit on encode and cannot resolve omitted models.
+    const duplicateSources = decodeUsageLimitSourceSnapshots([
+      {
+        id: "hub-dup",
+        kind: "cliproxy",
+        label: "Dup",
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        accounts: [
+          {
+            id: "dup",
+            driver: "codex",
+            models: ["m1"],
+            usageLimits: { checkedAt: "2026-04-10T00:00:00.000Z", windows: [] },
+          },
+          {
+            id: "dup",
+            driver: "codex",
+            models: ["m2"],
+            usageLimits: { checkedAt: "2026-04-10T00:00:00.000Z", windows: [] },
+          },
+        ],
+      },
+    ]);
+    const duplicateNext = [
+      {
+        ...duplicateSources[0]!,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        accounts: [
+          {
+            ...duplicateSources[0]!.accounts[0]!,
+            usageLimits: { checkedAt: "2026-04-10T00:05:00.000Z", windows: [] },
+          },
+          duplicateSources[0]!.accounts[1]!,
+        ],
+      },
+    ];
+    const duplicateDeltas = usageLimitSourceDeltas(duplicateSources, duplicateNext);
+    expect(duplicateDeltas?.[0]?.accounts?.map((account) => account.models)).toEqual([
+      ["m1"],
+      ["m2"],
+    ]);
+    expect(applyUsageLimitSourceDeltas(duplicateSources, duplicateDeltas!)).toEqual(duplicateNext);
+    expect(
+      applyUsageLimitSourceDeltas(duplicateSources, [
+        {
+          id: UsageLimitSourceId.make("hub-dup"),
+          kind: "cliproxy",
+          label: "Dup",
+          checkedAt: "2026-04-10T00:05:00.000Z",
+          accounts: [
+            {
+              id: "dup",
+              driver: ProviderDriverKind.make("codex"),
+              usageLimits: { checkedAt: "2026-04-10T00:05:00.000Z", windows: [] },
+            },
+          ],
+        },
+      ]),
+    ).toBeNull();
   });
 });
 

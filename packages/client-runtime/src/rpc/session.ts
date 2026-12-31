@@ -5,7 +5,9 @@ import { WsSubscribeServerConfigRpc, WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyServerProviderUsageLimitsDeltas,
   applyUsageLimitSourceCheckStamps,
+  applyUsageLimitSourceDeltas,
   expandSnapshotUnchangedConfig,
   serverConfigSnapshotDigest,
   type ServerConfig,
@@ -479,7 +481,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     };
   };
-  // Config state merges fetched snapshots, discovery deltas, and check-stamp deltas back in,
+  // Config state merges fetched snapshots, discovery, check-stamp, and usage-limit deltas back in,
   // so no subscriber needs them broadcast. An explicit `false` opts a subscriber out.
   const withSessionConfigDefaults = (
     input: ServerConfigSubscriptionInput,
@@ -487,6 +489,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...input,
     discoveryDeltas: input.discoveryDeltas ?? true,
     checkStampDeltas: input.checkStampDeltas ?? true,
+    usageLimitDeltas: input.usageLimitDeltas ?? true,
   });
   const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
@@ -514,6 +517,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const {
       providerStatusDeltas: _deltas,
       checkStampDeltas: _checkStamps,
+      usageLimitDeltas: _usageLimitDeltas,
       knownConfigDigest: _knownConfigDigest,
       ...rest
     } = input;
@@ -762,23 +766,25 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             const resolved = protocolClient[WS_METHODS.subscribeServerConfig](
               withWireSubscriptionDefaults(requestInput),
             ).pipe(
-              Stream.map((wireEvent): ServerConfigStreamEvent | null => {
+              Stream.map((wireEvent): ReadonlyArray<ServerConfigStreamEvent> | null => {
                 if (wireEvent.type === "snapshotUnchanged") {
                   if (unchangedBaseline === undefined) {
                     if (canFallbackToFull) {
                       needsFullFallback = true;
                       return null;
                     }
-                    return wireEvent;
+                    return [wireEvent];
                   }
                   const reconstructed = expandSnapshotUnchangedConfig(unchangedBaseline, wireEvent);
                   wireProviders = reconstructed.providers;
                   wireSettings = reconstructed.settings;
-                  return {
-                    version: 1 as const,
-                    type: "snapshot" as const,
-                    config: reconstructed,
-                  };
+                  return [
+                    {
+                      version: 1 as const,
+                      type: "snapshot" as const,
+                      config: reconstructed,
+                    },
+                  ];
                 }
                 const expanded = expandServerConfigStreamEvent(
                   wireEvent,
@@ -787,19 +793,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 if (expanded.type === "snapshot") {
                   wireProviders = expanded.config.providers;
                   wireSettings = expanded.config.settings;
-                  return expanded;
+                  return [expanded];
                 }
                 if (expanded.type === "settingsUpdated") {
                   wireSettings = expanded.payload.settings;
-                  return expanded;
+                  return [expanded];
                 }
                 if (expanded.type === "providerStatuses") {
                   wireProviders = expanded.payload.providers;
-                  return expanded;
+                  return [expanded];
                 }
                 if (expanded.type === "usageLimitSourcesUpdated") {
                   wireUsageLimitSources = expanded.payload.sources;
-                  return expanded;
+                  return [expanded];
                 }
                 if (expanded.type === "providerStatusDeltas") {
                   const rebuilt = applyServerProviderDeltas(
@@ -811,11 +817,65 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     return null;
                   }
                   wireProviders = rebuilt;
-                  return {
-                    version: 1,
-                    type: "providerStatuses",
-                    payload: { providers: rebuilt },
-                  };
+                  return [
+                    {
+                      version: 1,
+                      type: "providerStatuses",
+                      payload: { providers: rebuilt },
+                    },
+                  ];
+                }
+                if (expanded.type === "usageLimitsUpdated") {
+                  const providerDeltas = expanded.payload.providers;
+                  const sourceDeltas = expanded.payload.usageLimitSources;
+                  let nextProviders: ReadonlyArray<ServerProvider> | undefined;
+                  if (providerDeltas !== undefined && providerDeltas.length > 0) {
+                    const applied = applyServerProviderUsageLimitsDeltas(
+                      wireProviders,
+                      providerDeltas,
+                    );
+                    if (applied === null) {
+                      if (canFallbackToFull) {
+                        needsFullFallback = true;
+                        return null;
+                      }
+                      return [];
+                    }
+                    nextProviders = applied;
+                  }
+                  let nextSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
+                  if (sourceDeltas !== undefined && sourceDeltas.length > 0) {
+                    const applied =
+                      wireUsageLimitSources === undefined
+                        ? null
+                        : applyUsageLimitSourceDeltas(wireUsageLimitSources, sourceDeltas);
+                    if (applied === null) {
+                      if (canFallbackToFull) {
+                        needsFullFallback = true;
+                        return null;
+                      }
+                      return [];
+                    }
+                    nextSources = applied;
+                  }
+                  const emitted: Array<ServerConfigStreamEvent> = [];
+                  if (nextProviders !== undefined) {
+                    wireProviders = nextProviders;
+                    emitted.push({
+                      version: 1,
+                      type: "providerStatuses",
+                      payload: { providers: nextProviders },
+                    });
+                  }
+                  if (nextSources !== undefined) {
+                    wireUsageLimitSources = nextSources;
+                    emitted.push({
+                      version: 1,
+                      type: "usageLimitSourcesUpdated",
+                      payload: { sources: nextSources },
+                    });
+                  }
+                  return emitted;
                 }
                 if (expanded.type === "checkStampsUpdated") {
                   const providerStamps = expanded.payload.providers;
@@ -853,11 +913,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                       );
                     }
                   }
-                  return expanded;
+                  return [expanded];
                 }
-                return expanded;
+                return [expanded];
               }),
-              Stream.takeWhile((event): event is ServerConfigStreamEvent => event !== null),
+              Stream.takeWhile(
+                (events): events is ReadonlyArray<ServerConfigStreamEvent> => events !== null,
+              ),
+              Stream.flattenIterable,
             );
             return Stream.concat(
               resolved,
@@ -873,6 +936,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         resolvedInput,
         resolvedInput.providerStatusDeltas === true ||
           resolvedInput.checkStampDeltas === true ||
+          resolvedInput.usageLimitDeltas === true ||
           resolvedInput.knownConfigDigest !== undefined,
         baselineConfig,
       );

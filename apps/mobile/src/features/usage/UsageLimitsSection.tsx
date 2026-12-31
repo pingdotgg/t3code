@@ -9,6 +9,7 @@ import type {
   ProviderConsumeResetCreditOutcome,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
+  ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -20,7 +21,12 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatStaleLimitsNotice,
+  limitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
@@ -182,6 +188,24 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
   );
 }
 
+/** Ticks by itself, so a reading's age stays true without redrawing the bars around it. */
+export function StaleLimitsNotice({ limits }: { readonly limits: ServerProviderUsageLimits }) {
+  const m = useMessages();
+  const notice = formatStaleLimitsNotice(limits, useNowMinuteMs(), m);
+  if (notice === null) return null;
+  return (
+    <Text
+      className={
+        limits.lastRefreshFailedAt === undefined
+          ? "text-xs text-foreground-muted"
+          : "text-xs text-warning-foreground"
+      }
+    >
+      {notice}
+    </Text>
+  );
+}
+
 export function AccountLimits(props: {
   readonly driver: Driver;
   readonly accentColor?: string | undefined;
@@ -231,6 +255,7 @@ export function AccountLimits(props: {
           {limits.windows.map((window) => (
             <WindowRow key={window.id} window={window} color={color} now={now} />
           ))}
+          <StaleLimitsNotice limits={limits} />
         </View>
       )}
       {externalUsage ? (

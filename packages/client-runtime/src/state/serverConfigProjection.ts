@@ -2,7 +2,9 @@ import { worstHostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  applyServerProviderUsageLimitsDeltas,
   applyUsageLimitSourceCheckStamps,
+  applyUsageLimitSourceDeltas,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type ServerConfig,
@@ -425,6 +427,36 @@ export function applyServerConfigProjection(
           latestEvent: event,
           source: "live",
         };
+      });
+    case "usageLimitsUpdated":
+      return Option.flatMap(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.providers !== undefined && payload.providers.length > 0) {
+          const providers = applyServerProviderUsageLimitsDeltas(next.providers, payload.providers);
+          if (providers !== null && providers !== next.providers) {
+            next = { ...next, providers };
+          }
+        }
+        if (
+          payload.usageLimitSources !== undefined &&
+          payload.usageLimitSources.length > 0 &&
+          next.usageLimitSources !== undefined
+        ) {
+          const usageLimitSources = applyUsageLimitSourceDeltas(
+            next.usageLimitSources,
+            payload.usageLimitSources,
+          );
+          if (usageLimitSources !== null && usageLimitSources !== next.usageLimitSources) {
+            next = { ...next, usageLimitSources };
+          }
+        }
+        if (next === projection.config) return current;
+        return Option.some({
+          config: next,
+          latestEvent: event,
+          source: "live",
+        });
       });
   }
 }

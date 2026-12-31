@@ -565,4 +565,87 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
     const resnapped = applyServerConfigProjection(cleared, snap);
     expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
   });
+
+  it("applies usageLimitsUpdated deltas in place while preserving unchanged references", () => {
+    const models = [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }];
+    const codex = {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-10-25T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: "2026-10-25T00:00:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 10 }],
+      },
+    } as unknown as ServerConfig["providers"][number];
+    const hubAccountModels = ["gpt-5"];
+    const initial = Option.some({
+      config: {
+        providers: [codex],
+        usageLimitSources: [
+          {
+            ...source(20),
+            accounts: [
+              {
+                ...source(20).accounts[0]!,
+                models: hubAccountModels,
+              },
+            ],
+          },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+
+    const updated = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "usageLimitsUpdated",
+      payload: {
+        providers: [
+          {
+            instanceId: codex.instanceId,
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            usageLimits: {
+              checkedAt: "2026-10-25T00:05:00.000Z",
+              windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 42 }],
+            },
+          },
+        ],
+        usageLimitSources: [
+          {
+            id: "hub" as NonNullable<ServerConfig["usageLimitSources"]>[number]["id"],
+            kind: "cliproxy",
+            label: "Hub",
+            checkedAt: "2026-10-25T00:05:00.000Z",
+            accounts: [
+              {
+                id: "acc-1",
+                driver: "codex" as ServerConfig["providers"][number]["driver"],
+                usageLimits: {
+                  checkedAt: "2026-10-25T00:05:00.000Z",
+                  windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 55 }],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const nextConfig = Option.getOrThrow(updated).config;
+    expect(nextConfig.providers[0]?.usageLimits?.windows[0]?.usedPercent).toBe(42);
+    expect(nextConfig.providers[0]?.models).toBe(models);
+    expect(
+      nextConfig.usageLimitSources?.[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent,
+    ).toBe(55);
+    expect(nextConfig.usageLimitSources?.[0]?.accounts[0]?.models).toBe(hubAccountModels);
+  });
 });

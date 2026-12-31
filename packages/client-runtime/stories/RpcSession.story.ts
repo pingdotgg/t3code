@@ -432,6 +432,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               workspaceSnapshotsOnDemand: true,
               discoveryDeltas: true,
               checkStampDeltas: true,
+              usageLimitDeltas: true,
             });
           },
         ),
@@ -445,7 +446,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           },
         ),
 
-        Rpc.startConfigSub(compactHost, { count: 6, subscribeOptions: COMPACT_CONFIG_OPTS }),
+        Rpc.startConfigSub(compactHost, { count: 8, subscribeOptions: COMPACT_CONFIG_OPTS }),
         Rpc.expectRequests(
           compactHost,
           WS_METHODS.subscribeServerConfig,
@@ -478,10 +479,49 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
                       {
                         id: "acc-1",
                         driver: TEST_PROVIDER.driver,
+                        models: ["gpt-a"],
                         usageLimits: {
                           checkedAt: T0,
                           windows: [
                             { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+            {
+              version: 1,
+              type: "usageLimitsUpdated",
+              payload: {
+                providers: [
+                  {
+                    instanceId: TEST_PROVIDER.instanceId,
+                    checkedAt: T1,
+                    usageLimits: {
+                      checkedAt: T1,
+                      windows: [
+                        { id: "session", kind: "session", label: "Session", usedPercent: 45 },
+                      ],
+                    },
+                  },
+                ],
+                usageLimitSources: [
+                  {
+                    id: UsageLimitSourceId.make("proxy"),
+                    kind: "cliproxy",
+                    label: "Proxy",
+                    checkedAt: T1,
+                    accounts: [
+                      {
+                        id: "acc-1",
+                        driver: TEST_PROVIDER.driver,
+                        usageLimits: {
+                          checkedAt: T1,
+                          windows: [
+                            { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 60 },
                           ],
                         },
                       },
@@ -525,6 +565,8 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             "settingsUpdated",
             "keybindingsUpdated",
             "usageLimitSourcesUpdated",
+            "providerStatuses",
+            "usageLimitSourcesUpdated",
             "checkStampsUpdated",
             "discoveryUpdated",
           ]);
@@ -537,6 +579,15 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               live[2].payload.keybindings.filter((r) => r.command === "terminal.toggle"),
             ).toEqual(overrideRule);
           }
+          if (live[4]?.type === "providerStatuses") {
+            expect(live[4].payload.providers[0]?.usageLimits?.windows[0]?.usedPercent).toBe(45);
+          }
+          if (live[5]?.type === "usageLimitSourcesUpdated") {
+            expect(live[5].payload.sources[0]?.accounts[0]?.models).toEqual(["gpt-a"]);
+            expect(
+              live[5].payload.sources[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent,
+            ).toBe(60);
+          }
         }),
         Rpc.expectConfigReplay(
           compactHost,
@@ -547,7 +598,16 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               type: "snapshot",
               config: {
                 settings: nextSettings,
-                providers: [{ instanceId: "codex", checkedAt: T1, usageLimits: { checkedAt: T1 } }],
+                providers: [
+                  {
+                    instanceId: "codex",
+                    checkedAt: T1,
+                    usageLimits: {
+                      checkedAt: T1,
+                      windows: [{ id: "session", usedPercent: 45 }],
+                    },
+                  },
+                ],
                 directEndpoints: [{ httpBaseUrl: "http://192.168.1.99:3773", kind: "lan" }],
               },
             });
@@ -558,7 +618,16 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
                   {
                     id: "proxy",
                     checkedAt: T1,
-                    accounts: [{ id: "acc-1", usageLimits: { checkedAt: T1 } }],
+                    accounts: [
+                      {
+                        id: "acc-1",
+                        models: ["gpt-a"],
+                        usageLimits: {
+                          checkedAt: T1,
+                          windows: [{ id: "weekly", usedPercent: 60 }],
+                        },
+                      },
+                    ],
                   },
                 ],
               },
@@ -610,14 +679,33 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           "receives snapshot with checkStampDeltas opted out",
           (events) => expect(events).toHaveLength(1),
         ),
+        Rpc.expectConfigReplay(
+          host,
+          { count: 1, subscribeOptions: { usageLimitDeltas: false } },
+          "receives snapshot with usageLimitDeltas opted out",
+          (events) => expect(events).toHaveLength(1),
+        ),
         Rpc.expectRequests(
           host,
           WS_METHODS.subscribeServerConfig,
           "sends exact opt-out flags on dedicated subscriptions",
           (reqs) => {
             expect(reqs.slice(1).map((r) => r.payload)).toEqual([
-              expect.objectContaining({ discoveryDeltas: false, checkStampDeltas: true }),
-              expect.objectContaining({ discoveryDeltas: true, checkStampDeltas: false }),
+              expect.objectContaining({
+                discoveryDeltas: false,
+                checkStampDeltas: true,
+                usageLimitDeltas: true,
+              }),
+              expect.objectContaining({
+                discoveryDeltas: true,
+                checkStampDeltas: false,
+                usageLimitDeltas: true,
+              }),
+              expect.objectContaining({
+                discoveryDeltas: true,
+                checkStampDeltas: true,
+                usageLimitDeltas: false,
+              }),
             ]);
           },
         ),
@@ -680,6 +768,33 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           type: "checkStampsUpdated",
           payload: { providers: [{ instanceId: TEST_PROVIDER.instanceId, checkedAt: T1 }] },
         },
+        {
+          version: 1,
+          type: "usageLimitsUpdated",
+          payload: {
+            providers: [
+              {
+                instanceId: TEST_PROVIDER.instanceId,
+                checkedAt: T1,
+                usageLimits: null,
+              },
+            ],
+          },
+        },
+        {
+          version: 1,
+          type: "usageLimitsUpdated",
+          payload: {
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("proxy"),
+                kind: "cliproxy",
+                label: "Proxy",
+                checkedAt: T1,
+              },
+            ],
+          },
+        },
       ];
 
       return Story.make({ name: "rpc-missing-baseline-fallback", hosts: [edgeHost] })(
@@ -715,6 +830,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
               expect(reqs[1]!.payload).toMatchObject({ modelCapabilityProfiles: true });
               expect(reqs[1]!.payload).not.toHaveProperty("providerStatusDeltas");
               expect(reqs[1]!.payload).not.toHaveProperty("checkStampDeltas");
+              expect(reqs[1]!.payload).not.toHaveProperty("usageLimitDeltas");
             },
           ),
           Rpc.closeDirect(edgeHost),

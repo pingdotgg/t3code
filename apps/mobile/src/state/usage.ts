@@ -13,6 +13,7 @@ import {
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
+  hasPendingUsageAccessPrompt,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -114,6 +115,20 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
     summary: null,
   })),
 ).pipe(Atom.withLabel("mobile-usage:environments"));
+
+/** Limits loads usage only while an agent may still need a usage access answer. */
+export const usageAccessPendingAtom = Atom.make((get): boolean =>
+  hasPendingUsageAccessPrompt(
+    [...get(environmentPresentations.presentationsAtom)].map(([environmentId, { connection }]) => ({
+      connectionPhase: connection.phase,
+      session: AsyncResult.getOrElse(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        () => null,
+      ),
+      config: get(serverEnvironment.configValueAtom(environmentId)),
+    })),
+  ),
+).pipe(Atom.withLabel("mobile-usage:access-pending"));
 
 export interface UsageView {
   readonly merged: MergedUsage;

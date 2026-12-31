@@ -1,5 +1,6 @@
 import {
   AuthDiagnosticsReadScope,
+  AuthProvidersManageScope,
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts/auth";
@@ -88,7 +89,7 @@ export function unansweredUsageAccessRequests(input: {
  * Whether an environment may still have an agent to ask about, from its settings alone. Only a usage
  * summary names them, which a page that shows none need not load otherwise.
  */
-export const mayAskForUsageAccess = (
+const mayAskForUsageAccess = (
   config: Pick<ServerConfig, "settings" | "providers"> | null,
 ): boolean =>
   config?.providers.some(
@@ -97,6 +98,32 @@ export const mayAskForUsageAccess = (
       usageAccessReadsSentence(driver) !== null &&
       config.settings.providerInstances[instanceId]?.usageAccess === undefined,
   ) ?? false;
+
+export interface UsageAccessPromptCheckInput {
+  readonly connectionPhase: EnvironmentConnectionPhase;
+  readonly session: SessionGrantInput | null;
+  readonly config: Pick<ServerConfig, "settings" | "providers"> | null;
+}
+
+/**
+ * Whether any connected environment this session can both read and configure may still have
+ * an enabled agent awaiting a usage access decision.
+ */
+export function hasPendingUsageAccessPrompt(
+  environments: Iterable<UsageAccessPromptCheckInput>,
+): boolean {
+  for (const environment of environments) {
+    if (environment.connectionPhase !== "connected" || environment.session === null) continue;
+    if (
+      sessionGrantsScope(environment.session, AuthDiagnosticsReadScope) &&
+      sessionGrantsScope(environment.session, AuthProvidersManageScope) &&
+      mayAskForUsageAccess(environment.config)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
 export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {

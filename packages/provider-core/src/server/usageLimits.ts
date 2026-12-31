@@ -58,6 +58,8 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+// Updates that named a window without changing it. They read it too, but are no new report.
+const confirmedTimes = new WeakMap<ServerProviderUsageWindow, string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -124,6 +126,8 @@ export function applyUsageLimitsUpdate(input: {
       updateTimes.set(next, input.checkedAt);
       merged.set(window.id, next);
       changed = true;
+    } else {
+      confirmedTimes.set(existing, input.checkedAt);
     }
   }
   if (!changed && previous !== undefined) {
@@ -139,6 +143,34 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
+    ...(previous !== undefined ? unreadAfterUpdate(previous, input) : {}),
+  };
+}
+
+/** What is still outstanding for the windows an update did not name. */
+function unreadAfterUpdate(
+  previous: ServerProviderUsageLimits,
+  { update, checkedAt }: { readonly update: ProviderUsageLimitsUpdate; readonly checkedAt: string },
+): Pick<ServerProviderUsageLimits, "unreadSince" | "lastRefreshFailedAt"> {
+  const named = new Set(update.windows.map((window) => window.id));
+  const failedAt = previous.lastRefreshFailedAt;
+  const fullReadAt =
+    probes.get(previous.windows)?.checkedAt ?? previous.unreadSince ?? previous.checkedAt;
+  let unreadSince: string | undefined;
+  let failed = false;
+  for (const window of previous.windows) {
+    if (named.has(window.id)) continue;
+    const readAt = confirmedTimes.get(window) ?? updateTimes.get(window) ?? fullReadAt;
+    const missedRefresh = failedAt !== undefined && readAt < failedAt;
+    const resetsAtMs = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+    const expired = resetsAtMs > Date.parse(readAt) && resetsAtMs <= Date.parse(checkedAt);
+    if (!missedRefresh && !expired) continue;
+    failed ||= missedRefresh;
+    if (unreadSince === undefined || readAt < unreadSince) unreadSince = readAt;
+  }
+  return {
+    ...(unreadSince !== undefined ? { unreadSince } : {}),
+    ...(failed && failedAt !== undefined ? { lastRefreshFailedAt: failedAt } : {}),
   };
 }
 
@@ -183,7 +215,18 @@ export function resolveUsageLimitsAfterProbe(input: {
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
+  if (probed?.unavailable?.reason === "probeFailed") {
+    if (
+      published.windows.length === 0 ||
+      published.unavailable ||
+      published.lastRefreshFailedAt !== undefined
+    )
+      return published;
+    const stamped = { ...published, lastRefreshFailedAt: probed.checkedAt };
+    const fallbackUsage = workspaceUsage.get(published);
+    if (fallbackUsage !== undefined) workspaceUsage.set(stamped, fallbackUsage);
+    return stamped;
+  }
   if (
     probed &&
     !probed.unavailable &&
@@ -203,7 +246,15 @@ export function resolveUsageLimitsAfterProbe(input: {
       probes.set(windows, probed);
       return { ...probed, checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.unreadSince !== undefined ? { unreadSince: published.unreadSince } : {}),
+      ...(published.lastRefreshFailedAt !== undefined
+        ? { lastRefreshFailedAt: published.lastRefreshFailedAt }
+        : {}),
+    };
   }
   return probed;
 }

@@ -3,6 +3,7 @@ import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -19,6 +20,8 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatStaleLimitsNotice,
+  poolStaleLimitsNotices,
 } from "@t3tools/shared/usageLimitsCopy";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -65,6 +68,25 @@ const IDLE_ATOM = Atom.make(undefined);
 export function useNowMinuteMs(): number {
   const minute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
   return Date.parse(`${minute}:00Z`);
+}
+
+/** Ticks by itself, so a reading's age stays true without redrawing the bars around it. */
+export function StaleLimitsNotice(props: { readonly limits: ServerProviderUsageLimits }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const notice = formatStaleLimitsNotice(props.limits, useNowMinuteMs(), m);
+  if (notice === null) return null;
+  return (
+    <Text
+      fontSize={12}
+      color={
+        props.limits.lastRefreshFailedAt === undefined ? theme.secondary : theme.warningForeground
+      }
+      numberOfLines={0}
+    >
+      {notice}
+    </Text>
+  );
 }
 
 export function selectPresentations<Value>(
@@ -447,6 +469,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));
   const inlineHeading = rows.length === 1 && rows[0]?.details?.label === null;
+  const staleNotices = poolStaleLimitsNotices(pool, now, (account) => accountName(account, m), m);
   return (
     <View layout={CARD_SLOT_LAYOUT}>
       <View
@@ -465,6 +488,16 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
             label={details?.label}
             description={details?.description}
           />
+        ))}
+        {staleNotices.map((notice) => (
+          <Text
+            key={notice.key}
+            fontSize={12}
+            color={notice.failed ? theme.warningForeground : theme.secondary}
+            numberOfLines={0}
+          >
+            {notice.text}
+          </Text>
         ))}
       </View>
     </View>
@@ -514,6 +547,7 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
                 </View>
               );
             })}
+            <StaleLimitsNotice limits={{ checkedAt: source.checkedAt, windows: account.windows }} />
           </View>
         ))}
       </View>

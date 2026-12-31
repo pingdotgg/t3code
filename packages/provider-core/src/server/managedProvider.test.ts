@@ -3,6 +3,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
+import { makeUnavailableUsageLimits } from "./usageLimits.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -137,6 +140,8 @@ const enrichedSnapshotSecond: ServerProvider = {
     },
   ],
 };
+
+const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 describe("makeManagedServerProvider", () => {
   it.effect(
@@ -1139,5 +1144,99 @@ describe("makeManagedServerProvider", () => {
           assert.deepStrictEqual(refreshed.versionAdvisory, behindAdvisory);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect(
+    "rereads an expired window on the interval of a healthy provider until a read lands",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const t0 = Date.parse("2026-04-10T10:00:00.000Z");
+          const initialCheckedAt = isoAt(t0);
+          const resetsAt1 = isoAt(t0 + 60 * 60_000);
+          const resetsAt2 = isoAt(t0 + 7 * 24 * 60 * 60_000);
+          yield* TestClock.setTime(t0);
+
+          const initialWindows = [
+            {
+              id: "secondary",
+              kind: "weekly" as const,
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: resetsAt1,
+            },
+          ];
+          const usageChecks = yield* Ref.make(0);
+          const releaseInitialCheck = yield* Deferred.make<void>();
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Deferred.await(releaseInitialCheck).pipe(
+              Effect.as({
+                ...refreshedSnapshot,
+                checkedAt: initialCheckedAt,
+                usageLimits: {
+                  checkedAt: initialCheckedAt,
+                  windows: initialWindows,
+                },
+              }),
+            ),
+            checkUsageLimits: Effect.gen(function* () {
+              const attempt = yield* Ref.updateAndGet(usageChecks, (count) => count + 1);
+              const nowIso = isoAt(yield* Clock.currentTimeMillis);
+              if (attempt === 1) {
+                return makeUnavailableUsageLimits({ checkedAt: nowIso, reason: "probeFailed" });
+              }
+              return {
+                checkedAt: nowIso,
+                windows: [
+                  {
+                    id: "secondary",
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 0,
+                    resetsAt: resetsAt2,
+                  },
+                ],
+              };
+            }),
+            refreshOnInterval: () => false,
+          });
+
+          const published = yield* Queue.unbounded<ServerProvider>();
+          yield* Effect.forkChild(
+            provider.streamChanges.pipe(
+              Stream.runForEach((snapshot) => Queue.offer(published, snapshot)),
+            ),
+            { startImmediately: true },
+          );
+          yield* Deferred.succeed(releaseInitialCheck, undefined);
+          yield* Queue.take(published);
+
+          yield* TestClock.adjust("1 hour");
+          assert.strictEqual(yield* Ref.get(usageChecks), 0);
+
+          // A failed read keeps the bars and their age, and says that it failed.
+          yield* TestClock.adjust("5 minutes");
+          const failed = yield* Queue.take(published);
+          assert.strictEqual(yield* Ref.get(usageChecks), 1);
+          assert.deepStrictEqual(failed.usageLimits, {
+            checkedAt: initialCheckedAt,
+            windows: initialWindows,
+            lastRefreshFailedAt: isoAt(t0 + 65 * 60_000),
+          });
+
+          yield* TestClock.adjust("5 minutes");
+          const recovered = yield* Queue.take(published);
+          assert.strictEqual(recovered.usageLimits?.windows[0]?.resetsAt, resetsAt2);
+          assert.isUndefined(recovered.usageLimits?.lastRefreshFailedAt);
+
+          yield* TestClock.adjust("1 hour");
+          assert.strictEqual(yield* Ref.get(usageChecks), 2);
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 });

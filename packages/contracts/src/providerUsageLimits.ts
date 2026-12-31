@@ -69,6 +69,13 @@ export const ServerProviderUsageLimits = Schema.Struct({
       message: Schema.optional(TrimmedNonEmptyString),
     }),
   ),
+  /**
+   * When the oldest window still waiting for a fresh read was last read: it reset or failed to
+   * refresh since, while a later update, whose time `checkedAt` holds, only named other windows.
+   */
+  unreadSince: Schema.optional(IsoDateTime),
+  /** Set when the most recent refresh attempt failed while keeping the last good bars. */
+  lastRefreshFailedAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 

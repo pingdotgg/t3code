@@ -4,6 +4,8 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { nextPendingWindowResetMs } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -73,6 +75,8 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
+// Providers can take a moment to roll a window over once it resets.
+const WINDOW_ROLLOVER_GRACE_MS = 10_000;
 
 /**
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
@@ -623,24 +627,32 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const intervalUsageRead = (snapshot: ServerProvider) => {
+  const needsProviderRefresh = (snapshot: ServerProvider) =>
+    input.refreshOnInterval !== false &&
+    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
+
+  const intervalUsageRead = (snapshot: ServerProvider, nowMs: number) => {
     if (!snapshot.installed || snapshot.status !== "ready") return undefined;
     if (snapshot.auth.status !== "authenticated") return undefined;
     if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
       return input.checkUsageLimits;
-    return snapshot.usageLimits?.windows.length ? input.refreshUsageOnInterval : undefined;
+    if (!snapshot.usageLimits?.windows.length) return undefined;
+    if (input.refreshUsageOnInterval || needsProviderRefresh(snapshot))
+      return input.refreshUsageOnInterval;
+    // Nothing else rereads a healthy provider the interval skips, so its spent window would
+    // outlive its reset.
+    const resetAt = nextPendingWindowResetMs(snapshot.usageLimits);
+    return resetAt !== null && resetAt + WINDOW_ROLLOVER_GRACE_MS <= nowMs
+      ? input.checkUsageLimits
+      : undefined;
   };
-
-  const needsProviderRefresh = (snapshot: ServerProvider) =>
-    input.refreshOnInterval !== false &&
-    (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
 
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
     deferFailure: boolean,
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    const usageRead = intervalUsageRead(snapshot, yield* Clock.currentTimeMillis);
     if (!usageRead) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
@@ -652,11 +664,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const shouldRefreshOnInterval = Effect.gen(function* () {
     const state = yield* Ref.get(snapshotStateRef);
+    const nowMs = yield* Clock.currentTimeMillis;
     // A disabled instance has nothing to probe; a periodic check would only
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!intervalUsageRead(state.snapshot, nowMs) && !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }
