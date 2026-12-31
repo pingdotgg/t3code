@@ -176,12 +176,15 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("pastes into the focused screen while other text on the page is selected", async () => {
+it("pastes only into the focused screen while text in an editor is selected", async () => {
   using input = setup();
+  const onEditorPaste = vi.fn();
   await using screen = await render(
     <>
       <textarea aria-label="Source" defaultValue="pasted text" />
-      <p>Selected text</p>
+      <div contentEditable suppressContentEditableWarning onPaste={onEditorPaste}>
+        Selected text
+      </div>
       {input.view()}
     </>,
     options,
@@ -196,4 +199,5 @@ it("pastes into the focused screen while other text on the page is selected", as
   screen.getByRole("application").element().focus();
   await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
   await vi.waitFor(() => expect(input.pastes).toEqual([{ requestId: 1, text: "pasted text" }]));
+  expect(onEditorPaste).not.toHaveBeenCalled();
 });

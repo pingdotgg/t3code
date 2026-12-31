@@ -190,13 +190,14 @@ export function DeviceStreamView(props: {
       const text = event.clipboardData?.getData("text/plain");
       if (!text || ownerDocument.activeElement !== element) return;
       event.preventDefault();
+      event.stopPropagation();
       client?.sendText(text);
     };
-    // Chromium fires a paste at the selected text, which can be outside the focused screen.
-    ownerDocument.addEventListener("paste", onPaste);
+    // Chromium fires a paste at the selected text, which can be in the composer.
+    ownerDocument.addEventListener("paste", onPaste, true);
     return () => {
       stopResize();
-      ownerDocument.removeEventListener("paste", onPaste);
+      ownerDocument.removeEventListener("paste", onPaste, true);
     };
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);

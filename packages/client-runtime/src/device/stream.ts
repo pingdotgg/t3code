@@ -76,6 +76,14 @@ const serveSimApiSchema = Schema.Struct({
 const decodeServeSimApi = Schema.decodeUnknownOption(serveSimApiSchema);
 const decodeWebRtcSettings = Schema.decodeUnknownOption(webRtcSettingsSchema);
 type WebRtcSettings = typeof webRtcSettingsSchema.Type;
+const decodePasteReply = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ ok: Schema.Boolean })),
+);
+const decodeRelease = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.Literals(["up", "end"]) })),
+);
+const isRelease = (packet: Uint8Array) =>
+  Option.isSome(decodeRelease(decoder.decode(packet.subarray(1))));
 const decodeLeaseEnd = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ reason: Schema.String })),
 );
@@ -444,8 +452,9 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
-  let heldInput: Array<Uint8Array<ArrayBuffer> | string> | null = null;
+  let heldInput: Array<Uint8Array<ArrayBuffer>> | null = null;
   let heldInputTimer: ReturnType<typeof setTimeout> | null = null;
+  let pastesInFlight = 0;
   let timestamp = 0;
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
@@ -1201,6 +1210,7 @@ export function createDeviceStreamClient(
     ws.binaryType = "arraybuffer";
     socket = ws;
     iosInputAdmitted = false;
+    pastesInFlight = 0;
     iosInputUnavailable = false;
     ws.onopen = () => {
       opened = true;
@@ -1216,7 +1226,10 @@ export function createDeviceStreamClient(
         return;
       }
       if (bytes[0] === IOS_TAG_PASTE_REPLY) {
-        holdInput(IOS_PASTE_GAP_MS);
+        // The helper replies once per paste, in order, even after the timeout.
+        if (--pastesInFlight > 0) return;
+        const reply = decodePasteReply(decoder.decode(bytes.subarray(1)));
+        holdInput(IOS_PASTE_GAP_MS, Option.isSome(reply) && !reply.value.ok);
         return;
       }
       try {
@@ -1445,19 +1458,27 @@ export function createDeviceStreamClient(
     heldInput = null;
   };
 
-  const holdInput = (durationMs: number) => {
+  const holdInput = (durationMs: number, pasteFailed = false) => {
     if (heldInputTimer !== null) clearTimeout(heldInputTimer);
     const held = (heldInput ??= []);
     heldInputTimer = setTimeout(() => {
       dropHeldInput();
-      for (const payload of held) send(payload);
+      let dropping = pasteFailed;
+      for (const payload of held) {
+        if (payload[0] === IOS_MSG_PASTE) dropping = false;
+        // Keep releases so keys and touches active before the paste don't get stuck.
+        if (!dropping || isRelease(payload)) send(payload);
+      }
     }, durationMs);
   };
 
   const send = (payload: Uint8Array<ArrayBuffer> | string) => {
-    if (heldInput) {
-      heldInput.push(payload);
-      return;
+    if (heldInput && typeof payload !== "string") {
+      // Holding touches can turn a long press into a tap.
+      if (payload[0] !== IOS_MSG_TOUCH || !heldInput.every(isRelease)) {
+        heldInput.push(payload);
+        return;
+      }
     }
     if (
       !stopped &&
@@ -1465,7 +1486,10 @@ export function createDeviceStreamClient(
       socket?.readyState === WebSocket.OPEN
     ) {
       socket.send(payload);
-      if (payload[0] === IOS_MSG_PASTE) holdInput(IOS_PASTE_TIMEOUT_MS);
+      if (payload[0] === IOS_MSG_PASTE) {
+        pastesInFlight++;
+        holdInput(IOS_PASTE_TIMEOUT_MS);
+      }
     }
   };
 
