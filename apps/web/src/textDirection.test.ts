@@ -34,6 +34,16 @@ describe("textDirection", () => {
       "راجع @apps/web/src/components/ChatView.tsx وأصلح الخطأ",
       "rtl",
     ],
+    [
+      "an English list that quotes Arabic phrases",
+      "Open the shop page.\nSay: «أريد قهوة كبيرة بدون سكر، مع كأس ماء بارد»\nSay: «كم السعر اليوم؟». When it asks, say: «لا، شكرا جزيلا لك»\nSay: «أضف الـ oat milk إلى الطلب الأول». When it asks, say: «ok»",
+      "ltr",
+    ],
+    [
+      "an Arabic list that quotes long English button names",
+      "افتح الإعدادات.\nاضغط «Save and continue to the next step»\nاضغط «Send the order to the kitchen now»",
+      "rtl",
+    ],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
   });
