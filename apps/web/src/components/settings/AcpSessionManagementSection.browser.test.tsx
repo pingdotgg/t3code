@@ -210,96 +210,91 @@ it.each([true, false])(
   },
 );
 
-it.each([true])(
-  "preserves a valid selection and clears a removed project's data (sessions: %s)",
-  async (canList) => {
-    setup();
-    const second = { id: ProjectId.make("second"), title: "Second", workspaceRoot: "/second" };
-    commands.list.mockResolvedValue({
-      _tag: "Success",
-      value: { sessions: [session], nextCursor: "page-2" },
-    });
-    await using screen = await renderSection({ canList, projects: [project, second] });
-    await screen.getByRole("combobox").click();
-    if (canList) {
-      // Keys sent before the popup takes focus only move focus onto the selected option.
-      await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
-      await userEvent.keyboard("{ArrowDown}{Enter}");
-    } else await screen.getByRole("option", { name: "Second", exact: true }).click();
-    await expect
-      .element(
-        screen.getByRole("combobox", {
-          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
-        }),
-      )
-      .toHaveFocus();
-    if (canList) await screen.getByRole("button", { name: "List sessions" }).click();
-    await screen.getByRole("button", { name: "List providers" }).click();
-    await userEvent.fill(
-      screen.getByRole("textbox", { name: "google base URL" }),
-      "https://draft.test",
-    );
-    await userEvent.fill(
-      screen.getByLabelText("google write-only headers JSON"),
-      '{"Secret":"draft"}',
-    );
+it("keeps the selected session and clears the removed project's data when session listing is supported", async () => {
+  setup();
+  const second = { id: ProjectId.make("second"), title: "Second", workspaceRoot: "/second" };
+  commands.list.mockResolvedValue({
+    _tag: "Success",
+    value: { sessions: [session], nextCursor: "page-2" },
+  });
+  await using screen = await renderSection({ canList: true, projects: [project, second] });
+  await screen.getByRole("combobox").click();
+  // Keys sent before the popup takes focus only move focus onto the selected option.
+  await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect
+    .element(
+      screen.getByRole("combobox", {
+        name: "Project for ACP sessions",
+      }),
+    )
+    .toHaveFocus();
+  await screen.getByRole("button", { name: "List sessions" }).click();
+  await screen.getByRole("button", { name: "List providers" }).click();
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "google base URL" }),
+    "https://draft.test",
+  );
+  await userEvent.fill(
+    screen.getByLabelText("google write-only headers JSON"),
+    '{"Secret":"draft"}',
+  );
 
-    await screen.setProjects([project, replacement, second]);
-    await expect
-      .element(
-        screen.getByRole("combobox", {
-          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
-        }),
-      )
-      .toHaveTextContent("Second");
-    await expect
-      .element(screen.getByRole("textbox", { name: "google base URL" }))
-      .toHaveValue("https://draft.test");
-    await screen.getByRole("button", { name: "Save", exact: true }).click();
-    expect(commands.setProvider).toHaveBeenLastCalledWith({
-      environmentId,
-      input: {
-        instanceId,
-        projectId: second.id,
-        providerId: "google",
-        apiType: "openai",
-        baseUrl: "https://draft.test",
-        headers: { Secret: "draft" },
-      },
-    });
+  await screen.setProjects([project, replacement, second]);
+  await expect
+    .element(
+      screen.getByRole("combobox", {
+        name: "Project for ACP sessions",
+      }),
+    )
+    .toHaveTextContent("Second");
+  await expect
+    .element(screen.getByRole("textbox", { name: "google base URL" }))
+    .toHaveValue("https://draft.test");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  expect(commands.setProvider).toHaveBeenLastCalledWith({
+    environmentId,
+    input: {
+      instanceId,
+      projectId: second.id,
+      providerId: "google",
+      apiType: "openai",
+      baseUrl: "https://draft.test",
+      headers: { Secret: "draft" },
+    },
+  });
 
-    await screen.setProjects([project]);
-    await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Load more" })).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("textbox", { name: "google base URL" }))
-      .not.toBeInTheDocument();
-    await screen.getByRole("button", { name: "List providers" }).click();
-    expect(commands.listProviders).toHaveBeenLastCalledWith({
-      environmentId,
-      input: { instanceId, projectId },
-    });
-    await expect.element(screen.getByLabelText("google write-only headers JSON")).toHaveValue("");
-    await expect
-      .element(screen.getByRole("textbox", { name: "google base URL" }))
-      .toHaveValue("https://api.example.test/v1");
+  await screen.setProjects([project]);
+  await expect.element(screen.getByText(session.title)).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("textbox", { name: "google base URL" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "List providers" }).click();
+  expect(commands.listProviders).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { instanceId, projectId },
+  });
+  await expect.element(screen.getByLabelText("google write-only headers JSON")).toHaveValue("");
+  await expect
+    .element(screen.getByRole("textbox", { name: "google base URL" }))
+    .toHaveValue("https://api.example.test/v1");
 
-    await screen.setProjects([second, project]);
-    await expect
-      .element(
-        screen.getByRole("combobox", {
-          name: canList ? "Project for ACP sessions" : "Project for ACP providers",
-        }),
-      )
-      .toHaveTextContent("Antigravity");
-    await expect
-      .element(screen.getByRole("textbox", { name: "google base URL" }))
-      .toHaveValue("https://api.example.test/v1");
+  await screen.setProjects([second, project]);
+  await expect
+    .element(
+      screen.getByRole("combobox", {
+        name: "Project for ACP sessions",
+      }),
+    )
+    .toHaveTextContent("Antigravity");
+  await expect
+    .element(screen.getByRole("textbox", { name: "google base URL" }))
+    .toHaveValue("https://api.example.test/v1");
 
-    await screen.setProjects([]);
-    await expect.element(screen.getByRole("button", { name: "List providers" })).toBeDisabled();
-    await expect
-      .element(screen.getByRole("textbox", { name: "google base URL" }))
-      .not.toBeInTheDocument();
-  },
-);
+  await screen.setProjects([]);
+  await expect.element(screen.getByRole("button", { name: "List providers" })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("textbox", { name: "google base URL" }))
+    .not.toBeInTheDocument();
+});

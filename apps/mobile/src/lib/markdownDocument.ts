@@ -5,8 +5,10 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
+  decodeMarkdownString,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  mayHaveProseFilePath,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -16,7 +18,8 @@ import {
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
-import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
+import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
@@ -91,21 +94,6 @@ export function decodeHtmlEntities(value: string): string {
           return entity;
       }
     },
-  );
-}
-
-const SCRIPT_SIGN_ENTITIES: Readonly<Record<string, string>> = { minus: "\u2212", plus: "+" };
-
-// Single pass: `&amp;minus;` decodes to literal `&minus;`, which stays unconverted.
-function decodeScriptText(value: string): string {
-  return value.replace(
-    /&(?:(minus|plus)|#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
-    (entity, sign: string | undefined) =>
-      sign === undefined
-        ? decodeHtmlEntities(entity)
-        : Object.hasOwn(SCRIPT_SIGN_ENTITIES, sign)
-          ? SCRIPT_SIGN_ENTITIES[sign]!
-          : entity,
   );
 }
 
@@ -358,7 +346,7 @@ export function markdownHtmlContent(
       ? scriptPair(
           match[0],
           closing[0],
-          decodeScriptText(content.slice(match.index + match[0].length, closing.index)),
+          decodeMarkdownString(content.slice(match.index + match[0].length, closing.index)),
         )
       : null;
     if (scripted !== null) {
@@ -599,7 +587,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
+  return { inlineCode, prose: mayHaveProseFilePath(markdown, drivePaths) };
 }
 
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
@@ -667,16 +655,15 @@ function transformNativeMarkdown(
     ) {
       const start = node.position.start.offset;
       const raw = source.slice(start, node.position.end.offset);
-      for (const { index, path } of absoluteFilePathMatches(raw, drivePaths)) {
+      for (const { index, path, href } of absoluteFilePathMatches(raw, drivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        const escaped = path.replace(/[\\[\]&]/g, "\\$&");
+        const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          // A path in prose holds no escapes: `%20` in it is part of the file's name.
-          content: `[${escaped}](<${escaped.replaceAll("%", "%25")}>)`,
+          content: `[${escape(path)}](<${escape(href)}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

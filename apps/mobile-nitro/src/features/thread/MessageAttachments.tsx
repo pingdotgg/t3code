@@ -155,6 +155,7 @@ function AttachmentVideo(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: ChatAttachment;
   readonly width: number;
+  readonly lone: boolean;
 }) {
   const state = useAssetUrlState(props.environmentId, attachmentResource(props.attachment));
   return (
@@ -164,6 +165,7 @@ function AttachmentVideo(props: {
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}
+        {...(props.lone ? { loneMaxWidth: props.width } : {})}
       />
     </View>
   );
@@ -270,6 +272,7 @@ export function UserMessageMedia(props: {
             environmentId={props.threadRef.environmentId}
             attachment={attachment}
             width={width}
+            lone={attachments.length === 1}
           />
         ),
       )}

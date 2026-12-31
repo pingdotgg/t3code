@@ -59,6 +59,12 @@ function useCommandRunner(fallback: string) {
   return { pending, error, run };
 }
 
+const PROVIDER_VERSION_ICONS = {
+  update: "arrow.up.circle",
+  copy: "doc.on.doc",
+  explain: "info.circle",
+} as const;
+
 /** One row that updates a provider whose version is behind or unsupported. */
 export function ProviderVersionSection({
   environment,
@@ -109,7 +115,7 @@ export function ProviderVersionSection({
   return (
     <GroupedSection {...(row.footer === null ? {} : { footer: row.footer })}>
       <ActionRow
-        icon={does.kind === "copy" ? "doc.on.doc" : "arrow.up.circle"}
+        icon={PROVIDER_VERSION_ICONS[does.kind]}
         title={does.kind === "copy" && copied === does.command ? m(msg("Copied")) : row.label}
         busyTitle={row.label}
         busy={row.isUpdating}
@@ -172,7 +178,6 @@ export function ProviderProgramSection({
           megabytes,
           m,
         );
-  if (program === null && !children) return null;
   const phase = AsyncResult.getOrElse(authResult, () => null)?.phase;
   const unread = authResult._tag === "Failure" || installResult._tag === "Failure";
   // Without its state, nothing here can be trusted to still apply.
@@ -185,10 +190,10 @@ export function ProviderProgramSection({
     program?.problem ??
     null;
   const notes = [...(program?.notes ?? []), footer].filter(Boolean).join("\n");
-  const removeRuntime = async () => {
+  const removeRuntime = async (name: string) => {
     const confirmed = await confirm({
       title: m(
-        msg`Remove the downloaded ${{ provider: program!.name }} runtime from ${{ environment: environment.label }}?`,
+        msg`Remove the downloaded ${{ provider: name }} runtime from ${{ environment: environment.label }}?`,
       ),
       message: m(msg("Your sign-in and thread history are kept.")),
       confirmText: m(msg("Remove")),
@@ -199,13 +204,21 @@ export function ProviderProgramSection({
       runAtomCommand(appAtomRegistry, serverEnvironment.removeProviderInstallation, target!),
     );
   };
+  const hasRows =
+    children ||
+    problem !== null ||
+    program?.status ||
+    program?.running ||
+    program?.action ||
+    program?.canRemove;
+  if (!hasRows) return null;
   return (
     <GroupedSection
       title={m(msg("Runtime"))}
       separated
       {...(notes === "" ? {} : { footer: notes })}
     >
-      {program === null ? null : (
+      {!program?.status ? null : (
         <StatusRow key="status" title={program.name} line={program.status} />
       )}
       {problem === null ? null : (
@@ -250,7 +263,7 @@ export function ProviderProgramSection({
           title={m(msg("Remove downloaded runtime"))}
           destructive
           disabled={disabled}
-          onPress={() => void removeRuntime()}
+          onPress={() => void removeRuntime(program.name)}
         />
       ) : null}
       {children}

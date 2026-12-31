@@ -6,6 +6,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -25,7 +26,7 @@ const thread: PullRequestReviewThread = {
   ],
 };
 
-it("leaves IME keys in a review reply to the composition", async () => {
+it("keeps a review reply open and unsent on IME, held and modified keys", async () => {
   const onReply = vi.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
@@ -76,6 +77,19 @@ it("leaves IME keys in a review reply to the composition", async () => {
       expect(heard, label).toEqual([]);
       await expect.element(reply()).toHaveValue("Draft");
     }
+  }
+
+  for (const keys of [
+    { key: "Escape", repeat: true },
+    { key: "Escape", shiftKey: true },
+    { key: "Enter", ctrlKey: true, repeat: true },
+  ]) {
+    const label = JSON.stringify(keys);
+    const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+    await act(() => reply().element().dispatchEvent(event));
+    expect(event.defaultPrevented, label).toBe(true);
+    expect(heard, label).toEqual([]);
+    await expect.element(reply()).toHaveValue("Draft");
   }
   expect(onReply).not.toHaveBeenCalled();
 
@@ -164,9 +178,13 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await reply().fill("Second");
   await act(() => sends[0]?.(true));
   await expect.element(reply()).toHaveValue("Second");
+  // The review store is what survives a reload.
+  const savedReplies = () => Object.values(usePullRequestReviewStore.getState().commentBodies);
+  expect(savedReplies()).toEqual(["Second"]);
 
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(savedReplies()).toEqual([]);
   await expect.element(reply()).not.toBeInTheDocument();
 });

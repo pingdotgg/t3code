@@ -4,15 +4,18 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   androidMathJson,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
+  markdownAppLink,
   markdownLinksJson,
   markdownLinkUrls,
   markdownParts,
+  markdownPartsWithTemplates,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
@@ -27,6 +30,29 @@ it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
+
+it("splits a reply around a saved template, keeping its links, images and quotes", () => {
+  const directive =
+    '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
+  const fenced = `~~~\n${directive}\n~~~`;
+  const parts = markdownPartsWithTemplates(
+    `See [docs][d].\n\n${fenced}\n\n${directive}\n\n![](https://example.com/a.png)\n\n${directive}\nDone.\n\n[d]: https://example.com`,
+  );
+  expect(
+    parts.map((part) => [part.line, part.kind === "markdown" ? part.text.trim() : part.kind]),
+  ).toEqual([
+    [0, `[d]: https://example.com\n\nSee [docs][d].\n\n${fenced}`],
+    [6, "template"],
+    [8, "image"],
+    [10, "template"],
+    [11, "[d]: https://example.com\n\nDone.\n\n[d]: https://example.com"],
+  ]);
+  expect(markdownCitationRange(parts, 4, () => "same", 0, 4)).toEqual({
+    text: "same\nsame",
+    start: 5,
+    end: 9,
+  });
 });
 
 it("keeps artifact tasks read-only without changing links or code examples", () => {
@@ -499,6 +525,21 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
+  it("marks inline code and formatted app links as tappable without replacing their text", () => {
+    const url = "/Applications/Foo.app";
+    const color = "#0096af";
+    for (const text of ["`/Applications/Foo.app`", "[**Launch**](/Applications/Foo.app)"]) {
+      expect(JSON.parse(markdownLinksJson(text, color))).toEqual([
+        { url, color, appLink: true, icon: "context-chip-icons/app-window.png", iconTint: color },
+      ]);
+    }
+    expect([
+      ...markdownLinkUrls("`/Applications/Foo XL.app` and `/Applications/tool run.sh`"),
+    ]).toEqual(["/Applications/Foo XL.app"]);
+    const icon = "https://host.test/icon.png";
+    expect(markdownAppLink(url, color, icon)).toEqual({ url, color, appLink: true, icon });
+  });
+
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
@@ -568,6 +609,48 @@ describe("markdownLinksJson", () => {
       "notes.md · L10",
     ]);
   });
+
+  it("links bare file paths and file URLs in prose, as apps/mobile does", () => {
+    const markdown = [
+      "Saved to file:///home/user/a%20b.md and /home/user/c%20d.md, not /api/users.json.",
+      "Kept: `/home/user/code.md`, [named](/home/user/named.md) and C:\\src\\app.ts",
+      "```",
+      "/home/user/fenced.md",
+      "```",
+    ].join("\n");
+    const prepared = preparedMarkdown(markdown, false, false);
+    expect(prepared).toBe(
+      markdown
+        .replace("file:///home/user/a%20b.md", "[$&](<$&>)")
+        .replace("/home/user/c%20d.md", "[$&](</home/user/c%2520d.md>)"),
+    );
+    expect(preparedMarkdown(markdown, false)).toContain(
+      "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
+    );
+    const emphasized = "Saved **/home/user/report.md**.";
+    expect(preparedMarkdown(emphasized, false, false)).toBe(
+      "Saved **[/home/user/report.md](</home/user/report.md>)**.",
+    );
+    expect([...markdownLinkUrls(emphasized)]).toEqual(["/home/user/report.md"]);
+    const formula = "$$\n\\text{saved at /home/user/report.md today}\n$$";
+    expect(preparedMarkdown(formula, false, false)).toBe(formula);
+    expect(preparedMarkdown("Saved /tmp/my_report.md.", false, false)).toBe(
+      "Saved [/tmp/my_report.md](</tmp/my_report.md>).",
+    );
+    expect(preparedMarkdown("Saved /tmp/report.md with $x$.", false, false)).toBe(
+      "Saved [/tmp/report.md](</tmp/report.md>) with $x$.",
+    );
+    const labels = (text: string) =>
+      JSON.parse(markdownLinksJson(text, "#0096af")).map(
+        (entry: { pill: { label: string } }) => entry.pill.label,
+      );
+    expect(labels(prepared)).toContain("a b.md");
+    expect(labels(prepared)).toContain("c%20d.md");
+    // The link menus read the message as written.
+    expect([...markdownLinkUrls(markdown)]).toEqual(
+      expect.arrayContaining(["file:///home/user/a%20b.md", "/home/user/c%2520d.md"]),
+    );
+  });
 });
 
 describe("a streaming reply", () => {
@@ -624,6 +707,11 @@ describe("a streaming reply", () => {
         "    10<sup>6</sup>",
         "[<sup>6</sup>]: /plot.png\n[10<sup>6</sup>]: https://example.com",
       ].join("\n\n"),
+    "bare file paths": [
+      "Saved /home/user/report.md and *file:///home/user/notes.md*.",
+      "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
+      "Done with [a link](/tmp/linked.ts) and /tmp/last.md",
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -635,8 +723,10 @@ describe("a streaming reply", () => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
         const images = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
-        const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+        const whole = markdownWithProseFileLinks(
+          markdownWithMultilineFileLinks(
+            nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          ),
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([
